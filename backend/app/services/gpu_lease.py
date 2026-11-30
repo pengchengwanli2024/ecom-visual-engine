@@ -12,9 +12,10 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 from urllib.parse import urlparse
 
+import httpx
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -104,3 +105,20 @@ async def local_model_lease(
         return
     async with gpu_lease("llm", max(600, int(timeout_seconds) + 120)):
         yield
+
+
+async def lease_gpu(owner: str, ttl: int = 1800) -> dict[str, Any]:
+    """Ask the external gpu-broker to swap the resident model (llama <-> comfy)."""
+    base = (getattr(get_settings(), "gpu_broker_url", "") or "").rstrip("/")
+    if not base:
+        return {"notes": ["gpu broker disabled"]}
+    try:
+        async with httpx.AsyncClient(timeout=180) as client:
+            resp = await client.post(f"{base}/lease", json={"owner": owner, "ttl": ttl})
+            resp.raise_for_status()
+            payload = resp.json()
+            logger.info("gpu broker lease -> %s: %s", owner, payload.get("notes"))
+            return payload
+    except Exception as exc:
+        logger.warning("gpu broker lease %s failed: %s", owner, exc)
+        return {"notes": [f"gpu lease failed: {exc}"]}

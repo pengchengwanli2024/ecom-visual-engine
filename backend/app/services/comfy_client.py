@@ -11,7 +11,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from app.config import get_settings
-from app.services.gpu_lease import gpu_lease
+from app.services.gpu_lease import gpu_lease, lease_gpu
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -207,6 +207,7 @@ class ComfyUIClient:
         persist: bool = True,
     ) -> str:
         async with gpu_lease("comfy", max(900, timeout_seconds + 120)):
+            await lease_gpu("comfy", max(900, timeout_seconds + 120))
             client_id = str(uuid.uuid4())
             http, owns = self._borrow(30.0)
             try:
@@ -262,6 +263,7 @@ class ComfyUIClient:
                         break
                     await asyncio.sleep(2)
             finally:
+                await lease_gpu("llm")
                 if owns:
                     await http.aclose()
         raise TimeoutError(f"ComfyUI 任务超时 ({timeout_seconds}s)")

@@ -47,6 +47,9 @@ class Settings(BaseSettings):
 
     comfyui_mode: str = "local"
     comfyui_base_url: str = "http://127.0.0.1:8188"
+    # 部署环境专属：外部 gpu-broker 换卡 + 无 SD1.5 时的模板覆盖
+    gpu_broker_url: str = "http://127.0.0.1:8090"
+    image_workflow_key: str = ""
     gpu_lease_enabled: bool = True
     gpu_lease_wait_seconds: int = 600
     comfyui_video_mode: str = "serverless"

@@ -419,6 +419,15 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                     else task.workflow_key
                 )
             )
+            # 部署环境专属：本机没有 SD1.5 时用 IMAGE_WORKFLOW_KEY 覆盖 img2img 模板
+            override_key = (getattr(settings, "image_workflow_key", "") or "").strip()
+            if (
+                override_key
+                and not mask_staged
+                and not isinstance(outpaint_bounds, dict)
+                and task.task_type in ("main", "scene", "detail")
+            ):
+                workflow_key = override_key
             workflow = resolve_workflow_json(
                 workflow_key,
                 image_path=staged,
