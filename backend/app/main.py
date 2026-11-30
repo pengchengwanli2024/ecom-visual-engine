@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
+from app.commerce.collection_routes import router as commerce_collection_router
 from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.routes import router as commerce_router
 from app.database import AsyncSessionLocal, engine, get_db_session
@@ -146,6 +147,7 @@ configure_telemetry("ecomflow-api", fastapi_app=app)
 app.include_router(workbench_router)
 app.include_router(commerce_router)
 app.include_router(commerce_listing_router)
+app.include_router(commerce_collection_router)
 app.include_router(router)
 
 

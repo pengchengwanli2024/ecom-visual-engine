@@ -11,6 +11,8 @@
 | `DEEPSEEK_API_KEY` | Planner、对话和翻译密钥 |
 | `LISTING_PUBLISHER_URL` | 只接受冻结 JSON 与幂等键的 HTTPS 上架提交网关 |
 | `LISTING_PUBLISHER_TOKEN` | 上架提交网关鉴权令牌 |
+| `COMMERCE_DATA_GATEWAY_URL` | 只读销售/库存快照网关 HTTPS 地址 |
+| `COMMERCE_DATA_GATEWAY_TOKEN` | 只读数据网关鉴权令牌 |
 | `GPU_LEASE_ENABLED` | Redis GPU 分布式租约开关，生产必须为 `true` |
 | `S3_*` | 生产对象存储，禁止使用默认 MinIO 凭据 |
 | `OAUTH_TOKEN_ENCRYPTION_KEY` | Fernet 密钥 |

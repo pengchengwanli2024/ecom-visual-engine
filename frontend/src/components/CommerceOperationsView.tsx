@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Calculator,
   CheckCircle2,
   CircleDollarSign,
@@ -16,8 +17,9 @@ import {
   type UnitEconomicsResult,
 } from '../api/client';
 import { ListingReleasePanel } from './ListingReleasePanel';
+import { CommerceOverviewPanel } from './CommerceOverviewPanel';
 
-type CommerceTab = 'economics' | 'restock' | 'listing';
+type CommerceTab = 'overview' | 'economics' | 'restock' | 'listing';
 
 const FIELD_LABELS: Record<string, string> = {
   currency: '结算币种',
@@ -531,6 +533,20 @@ export function CommerceOperationsView() {
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'overview'}
+              onClick={() => setTab('overview')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+                tab === 'overview'
+                  ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
+                  : 'text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+              经营概览
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'economics'}
               onClick={() => setTab('economics')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
@@ -574,6 +590,7 @@ export function CommerceOperationsView() {
         </div>
       </div>
       <div className="mx-auto flex w-full max-w-[1480px] flex-1 flex-col p-4 sm:p-6">
+        {tab === 'overview' && <CommerceOverviewPanel />}
         {tab === 'economics' && <EconomicsPanel />}
         {tab === 'restock' && <RestockPanel />}
         {tab === 'listing' && <ListingReleasePanel />}

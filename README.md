@@ -107,6 +107,9 @@ ecom-visual-engine/
   上架网关时生产环境返回 503，开发环境只返回明确的本地模拟结果。
 - 本地 ComfyUI、LM Studio Planner、视觉 QA、对话和翻译共享 Redis GPU 租约，避免并发争用；
   两个并发任务实测最大同时进入数为 1，租约下的真实 ComfyUI img2img 成片通过。
+- 新增“经营概览”：销售与库存来自不可变授权快照，缺数据或过期时 HOLD；采集任务支持
+  ARQ 租约、取消、显式重试和中断 UNKNOWN，不创建虚拟订单或库存。外部网关契约见
+  [`docs/COMMERCE_INTEGRATIONS.md`](./docs/COMMERCE_INTEGRATIONS.md)。
 - Python 生产依赖使用跨 Linux 容器的完整锁文件；CI 从锁文件安装并执行 `pip-audit`，
   同时启用 Dependabot 与 CodeQL 持续检查。
 
@@ -186,6 +189,7 @@ cd backend
 .\.venv\Scripts\python.exe scripts\oauth_storage_acceptance.py
 .\.venv\Scripts\python.exe scripts\listing_release_acceptance.py
 .\.venv\Scripts\python.exe scripts\gpu_lease_acceptance.py
+.\.venv\Scripts\python.exe scripts\commerce_collection_acceptance.py
 ```
 
 数据库与媒体备份/恢复：
@@ -221,4 +225,4 @@ docker compose --env-file .env.production `
 ```
 
 上线预检会拒绝开发 CORS、默认对象存储凭据、缺失视频服务器、缺失语义视觉 QA、
-非 HTTPS 公网地址、本地告警 Webhook 和缺失生产密钥。
+非 HTTPS 公网地址、本地告警 Webhook、缺失上架/只读数据网关、关闭 GPU 租约和缺失生产密钥。

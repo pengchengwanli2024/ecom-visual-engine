@@ -147,6 +147,11 @@ try {
   await commerceNavigation.focus();
   await commerceNavigation.press("Enter");
   await page.getByText("贡献毛利测算", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: "经营概览" }).click();
+  await page.getByText("暂不生成经营结论", { exact: true }).waitFor();
+  await page
+    .getByText("只读经营数据网关尚未配置", { exact: false })
+    .waitFor();
   await page.getByRole("tab", { name: "补货测算" }).click();
   await page.getByText("库存覆盖与补货测算", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "上架审批" }).click();

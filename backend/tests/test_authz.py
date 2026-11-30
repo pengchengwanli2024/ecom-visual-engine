@@ -13,6 +13,7 @@ def test_write_role_policy_covers_content_and_admin_operations() -> None:
     assert required_write_role("POST", "/api/collab/presence") == "viewer"
     assert required_write_role("POST", "/api/commerce/unit-economics") == "viewer"
     assert required_write_role("POST", "/api/commerce/listing/freeze") == "editor"
+    assert required_write_role("POST", "/api/commerce/collection-jobs") == "editor"
     assert (
         required_write_role("POST", "/api/commerce/listing/release-1/approve")
         == "reviewer"

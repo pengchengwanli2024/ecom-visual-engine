@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     listing_publisher_url: str = ""
     listing_publisher_token: str = ""
     listing_publisher_timeout_seconds: float = 30
+    commerce_data_gateway_url: str = ""
+    commerce_data_gateway_token: str = ""
+    commerce_data_gateway_timeout_seconds: float = 45
     arq_max_jobs: int = 1
     qa_pass_score: float = 7.5
     qa_max_retries: int = 2
@@ -89,6 +92,10 @@ class Settings(BaseSettings):
             raise ValueError("production requires LISTING_PUBLISHER_TOKEN")
         if not self.gpu_lease_enabled:
             raise ValueError("production requires GPU_LEASE_ENABLED=true")
+        if not self.commerce_data_gateway_url.strip().startswith("https://"):
+            raise ValueError("production requires COMMERCE_DATA_GATEWAY_URL")
+        if not usable_secret(self.commerce_data_gateway_token):
+            raise ValueError("production requires COMMERCE_DATA_GATEWAY_TOKEN")
         return self
 
 

@@ -385,6 +385,57 @@ describe('workbench runtime', () => {
             external_execution_allowed: false,
           });
         }
+        if (url.includes('/api/commerce/collection-jobs')) {
+          if (init?.method === 'POST') {
+            const body = JSON.parse(String(init.body)) as {
+              platform: string;
+              store_ref: string;
+              kind: 'sales' | 'inventory';
+              idempotency_key: string;
+            };
+            return jsonResponse({
+              id: 'collection-runtime',
+              workspace_id: 'workspace-runtime',
+              platform: body.platform,
+              store_ref: body.store_ref,
+              kind: body.kind,
+              status: 'QUEUED',
+              idempotency_key: body.idempotency_key,
+              requested_by: 'user-runtime',
+              attempts: 0,
+              max_attempts: 2,
+              cancel_requested_at: null,
+              lease_expires_at: null,
+              heartbeat_at: null,
+              error_code: '',
+              progress: { percent: 0, stage: 'queued' },
+              result: {},
+              retry_of: null,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              automatic_retry: false,
+              marketplace_writes: false,
+              enqueued: true,
+            });
+          }
+          return jsonResponse({
+            items: [],
+            count: 0,
+            gateway_configured: true,
+            automatic_retry: false,
+          });
+        }
+        if (url.includes('/api/commerce/overview')) {
+          return jsonResponse({
+            status: 'HOLD',
+            missing: ['sales_snapshot', 'inventory_snapshot'],
+            stale: false,
+            marketplace_writes: false,
+            review_required: true,
+            data_source: 'authorized_store_snapshots',
+            collection_jobs: [],
+          });
+        }
         if (url.includes('/api/commerce/unit-economics')) {
           return jsonResponse({
             model: 'explicit_unit_contribution',
@@ -1017,6 +1068,18 @@ describe('workbench runtime', () => {
       );
 
     await act(async () => {
+      useWorkbenchStore.setState({
+        currentUser: {
+          id: 'user-runtime',
+          email: 'editor@runtime.local',
+          name: '运行编辑',
+          role: 'editor',
+          title: '测试编辑',
+          avatar_color: '#E5A93C',
+          status: 'active',
+          created_at: new Date().toISOString(),
+        },
+      });
       root.render(<App />);
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
@@ -1134,5 +1197,66 @@ describe('workbench runtime', () => {
       price: 29.9,
     });
     expect(body.idempotency_key).toMatch(/^freeze:/);
+  });
+
+  it('queues an authorized sales snapshot collection without synthesizing data', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      useWorkbenchStore.setState({
+        currentUser: {
+          id: 'user-runtime',
+          email: 'editor@runtime.local',
+          name: '运行编辑',
+          role: 'editor',
+          title: '测试编辑',
+          avatar_color: '#E5A93C',
+          status: 'active',
+          created_at: new Date().toISOString(),
+        },
+      });
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('经营测算')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('经营概览')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await waitForText('暂不生成经营结论');
+    await act(async () => {
+      findButton('采集销售')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/commerce/collection-jobs') &&
+          init?.method === 'POST'
+      );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      platform: 'ozon',
+      store_ref: 'primary-store',
+      kind: 'sales',
+    });
+    await waitForText('排队中');
   });
 });

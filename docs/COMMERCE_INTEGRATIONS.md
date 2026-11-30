@@ -1,0 +1,115 @@
+# 电商运营外部网关契约
+
+EcomFlow 不保存平台账号密码，也不允许浏览器直接调用平台。生产环境通过两个
+HTTPS 网关隔离外部写操作和只读经营数据。
+
+## 1. 上架提交网关
+
+配置：
+
+```text
+LISTING_PUBLISHER_URL=https://gateway.example.com/v1/listings/submit
+LISTING_PUBLISHER_TOKEN=<secret>
+```
+
+请求只发送冻结后的 JSON，并携带稳定业务幂等键：
+
+```http
+POST /v1/listings/submit
+Authorization: Bearer <secret>
+Idempotency-Key: submit:<operation-id>
+Content-Type: application/json
+```
+
+请求体就是 `listing_release.frozen_json`。网关必须保证同一声明域、同一幂等键
+只执行一次；同键不同内容返回冲突，不能覆盖或再次提交。
+
+响应：
+
+```json
+{
+  "status": "CONFIRMED",
+  "external_ref": "platform-task-id",
+  "detail": {}
+}
+```
+
+`status` 只能是：
+
+- `CONFIRMED`：平台已明确受理或确认；
+- `REJECTED`：平台明确拒绝，且可安全判定未产生目标变更；
+- `UNKNOWN`：请求可能已到达平台但结果无法确定。
+
+超时、断连、非 2xx、响应 schema 错误一律由 EcomFlow 记录为 `UNKNOWN`，
+不会自动重发。操作员必须先用原平台任务引用只读复核。
+
+## 2. 只读经营数据网关
+
+配置：
+
+```text
+COMMERCE_DATA_GATEWAY_URL=https://gateway.example.com/v1/store-snapshots
+COMMERCE_DATA_GATEWAY_TOKEN=<secret>
+```
+
+请求：
+
+```json
+{
+  "platform": "ozon",
+  "store_ref": "primary-store",
+  "kind": "sales",
+  "idempotency_key": "collect-sales:<operation-id>"
+}
+```
+
+网关只允许读取运营者已授权的店铺范围，不得返回账号密码、Cookie、会话令牌或
+任意股票个人信息。请求 idempotency key 用于外部网关去重。
+
+响应：
+
+```json
+{
+  "observed_at": "2026-11-30T15:00:00+00:00",
+  "source_ref": "authorized-sales-export-id",
+  "payload": {
+    "currency": "EUR",
+    "period_start": "2026-11-01T00:00:00+00:00",
+    "period_end": "2026-11-30T00:00:00+00:00",
+    "rows": [
+      {
+        "sku": "SKU-1",
+        "units": 290,
+        "orders": 240,
+        "gross_revenue": "5800.10",
+        "refunds": "120.00"
+      }
+    ]
+  }
+}
+```
+
+`kind=inventory` 的行结构：
+
+```json
+{
+  "sku": "SKU-1",
+  "available": 20,
+  "inbound": 12,
+  "reserved": 3
+}
+```
+
+EcomFlow 会拒绝重复 SKU、负数、非整数库存、非 ISO 币种、无时区时间、超过
+10,000 行的响应。金额进入数据库前规范为十进制定点字符串。
+
+成功响应会原子地关联到 `collection_job`；中断、超时或进程退出保留
+`UNKNOWN`，不会自动请求第二次。取消只停止本地采用结果，不声称远端读取已经
+取消。
+
+## 3. 网络与密钥
+
+- 两个 URL 生产环境必须是 HTTPS；
+- Token 通过环境变量或密钥托管注入，不写入数据库、不返回浏览器；
+- 生产 `production_readiness.py` 在两套网关或令牌缺失时拒绝部署；
+- 网关应记录请求哈希、幂等键、结果和外部引用，但不能记录明文密钥。

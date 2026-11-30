@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import random
 from datetime import timedelta, timezone
@@ -10,6 +11,8 @@ from arq.connections import RedisSettings
 from sqlalchemy import select, update
 
 from app.config import get_settings
+from app.commerce.collection_pg import PgSnapshotStore
+from app.commerce.collection_service import CollectionService
 from app.database import AsyncSessionLocal
 from app.models import BrandPreset, RenderTask, SkuProject, utc_now
 from app.realtime import publish_task_event
@@ -715,8 +718,59 @@ async def recover_stale_render_tasks(ctx: dict[str, Any]) -> None:
         )
 
 
+async def execute_collection_job(ctx: dict[str, Any], job_id: str) -> None:
+    """Claim and execute one read-only store snapshot collection job."""
+    async with AsyncSessionLocal() as session:
+        service = CollectionService(PgSnapshotStore(session))
+        job = await service.claim(job_id)
+        if job is None:
+            return
+        try:
+            completed = await service.execute_claimed(job)
+        except Exception:
+            logger.exception("collection job %s failed unexpectedly", job_id)
+            current = await service.get(job.workspace_id, job_id)
+            current.status = "UNKNOWN"
+            current.error_code = "collection_worker_exception"
+            current.progress = {"percent": 0, "stage": "outcome_unknown"}
+            await service.store.update_job(
+                current,
+                expected_statuses={"RUNNING"},
+                expected_cancel=False,
+            )
+            completed = current
+    await ctx["redis_pubsub"].publish(
+        settings.redis_pubsub_channel,
+        json.dumps(
+            {
+                "event_type": "COMMERCE_COLLECTION_UPDATED",
+                "workspace_id": completed.workspace_id,
+                "job_id": completed.id,
+                "status": completed.public()["status"],
+            }
+        ),
+    )
+
+
+async def recover_collection_jobs(ctx: dict[str, Any]) -> None:
+    """Mark interrupted jobs UNKNOWN and enqueue queued jobs idempotently."""
+    async with AsyncSessionLocal() as session:
+        store = PgSnapshotStore(session)
+        service = CollectionService(store)
+        recovered = await service.recover_stale()
+        queued_ids = await store.queued_job_ids(100)
+    for job_id in queued_ids:
+        await ctx["redis"].enqueue_job(
+            "execute_collection_job",
+            job_id,
+            _job_id=f"collection-{job_id}",
+        )
+    if recovered:
+        logger.warning("marked %s interrupted collection jobs UNKNOWN", recovered)
+
+
 class WorkerSettings:
-    functions = [plan_sku_project, execute_render_task]
+    functions = [plan_sku_project, execute_render_task, execute_collection_job]
     on_startup = startup
     on_shutdown = shutdown
     max_jobs = settings.arq_max_jobs
@@ -735,5 +789,14 @@ class WorkerSettings:
             unique=True,
             timeout=60,
             keep_result=0,
-        )
+        ),
+        cron(
+            recover_collection_jobs,
+            minute=set(range(60)),
+            second=5,
+            run_at_startup=True,
+            unique=True,
+            timeout=60,
+            keep_result=0,
+        ),
     ]

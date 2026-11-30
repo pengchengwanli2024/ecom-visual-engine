@@ -99,6 +99,11 @@ def main() -> int:
         errors.append("LISTING_PUBLISHER_URL 必须是 HTTPS 上架提交网关")
     if not _present(values, "LISTING_PUBLISHER_TOKEN"):
         errors.append("LISTING_PUBLISHER_TOKEN 未配置")
+    commerce_gateway = str(values.get("COMMERCE_DATA_GATEWAY_URL") or "").strip()
+    if urlparse(commerce_gateway).scheme != "https":
+        errors.append("COMMERCE_DATA_GATEWAY_URL 必须是 HTTPS 只读数据网关")
+    if not _present(values, "COMMERCE_DATA_GATEWAY_TOKEN"):
+        errors.append("COMMERCE_DATA_GATEWAY_TOKEN 未配置")
     if str(values.get("GPU_LEASE_ENABLED") or "").lower() != "true":
         errors.append("GPU_LEASE_ENABLED 必须为 true，避免本地模型与渲染争用显存")
 

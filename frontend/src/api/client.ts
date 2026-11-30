@@ -329,3 +329,125 @@ export function refreshListingRelease(releaseId: string) {
     `/api/commerce/listing/${encodeURIComponent(releaseId)}/refresh`
   );
 }
+
+export type CollectionJobStatus =
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'UNKNOWN'
+  | 'CANCELLED';
+
+export interface CollectionJob {
+  id: string;
+  workspace_id: string;
+  platform: string;
+  store_ref: string;
+  kind: 'sales' | 'inventory';
+  status: CollectionJobStatus;
+  idempotency_key: string;
+  requested_by: string;
+  attempts: number;
+  max_attempts: number;
+  cancel_requested_at: string | null;
+  lease_expires_at: string | null;
+  heartbeat_at: string | null;
+  error_code: string;
+  progress: { percent?: number; stage?: string };
+  result: { snapshot_id?: string };
+  retry_of: string | null;
+  created_at: string;
+  updated_at: string;
+  automatic_retry: false;
+  marketplace_writes: false;
+}
+
+export interface CollectionJobList {
+  items: CollectionJob[];
+  count: number;
+  gateway_configured: boolean;
+  automatic_retry: false;
+}
+
+export function fetchCollectionJobs() {
+  return request<CollectionJobList>('/api/commerce/collection-jobs');
+}
+
+export function createCollectionJob(payload: {
+  platform: string;
+  store_ref: string;
+  kind: 'sales' | 'inventory';
+  idempotency_key: string;
+}) {
+  return request<CollectionJob & { enqueued: boolean }>(
+    '/api/commerce/collection-jobs',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function cancelCollectionJob(jobId: string, idempotencyKey: string) {
+  return request<CollectionJob>(
+    `/api/commerce/collection-jobs/${encodeURIComponent(jobId)}/cancel`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    }
+  );
+}
+
+export function retryCollectionJob(jobId: string, idempotencyKey: string) {
+  return request<CollectionJob & { enqueued: boolean }>(
+    `/api/commerce/collection-jobs/${encodeURIComponent(jobId)}/retry`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    }
+  );
+}
+
+export interface OperatingOverview {
+  status: 'READY' | 'HOLD';
+  missing: string[];
+  stale: boolean;
+  marketplace_writes: false;
+  review_required: true;
+  data_source: string;
+  collection_jobs?: CollectionJob[];
+  currency?: string;
+  period_start?: string;
+  period_end?: string;
+  sales_observed_at?: string;
+  inventory_observed_at?: string;
+  totals?: {
+    gross_revenue: string;
+    refunds: string;
+    net_revenue: string;
+    units: number;
+    orders: number;
+  };
+  items?: Array<{
+    sku: string;
+    units: number;
+    orders: number;
+    gross_revenue: string;
+    refunds: string;
+    available: number;
+    inbound: number;
+    reserved: number;
+    velocity_per_day: number;
+    days_of_cover: number | null;
+    stock_state: 'HEALTHY' | 'LOW_COVER' | 'OUT_OF_STOCK' | 'INCOMPLETE';
+  }>;
+  assumptions?: string[];
+}
+
+export function fetchOperatingOverview(platform: string, storeRef: string) {
+  const query = new URLSearchParams({ platform, store_ref: storeRef });
+  return request<OperatingOverview>(`/api/commerce/overview?${query}`);
+}

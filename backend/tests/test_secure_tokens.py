@@ -55,6 +55,8 @@ def test_production_rejects_missing_or_default_secrets() -> None:
         otel_exporter_otlp_endpoint="http://jaeger:4318",
         listing_publisher_url="https://commerce.example.com/v1/listings/submit",
         listing_publisher_token="strong-publisher-token",
+        commerce_data_gateway_url="https://commerce.example.com/v1/store-snapshots",
+        commerce_data_gateway_token="strong-data-token",
     )
     assert production.app_env == "production"
 
@@ -70,4 +72,6 @@ def test_production_rejects_missing_or_default_secrets() -> None:
             otel_exporter_otlp_endpoint="http://jaeger:4318",
             listing_publisher_url="",
             listing_publisher_token="strong-publisher-token",
+            commerce_data_gateway_url="https://commerce.example.com/v1/store-snapshots",
+            commerce_data_gateway_token="strong-data-token",
         )
