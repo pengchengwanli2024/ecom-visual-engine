@@ -1,0 +1,14 @@
+[Unit]
+Description=SeaweedFS S3 gateway (EcomFlow object storage)
+After=network.target
+
+[Service]
+Type=simple
+# MinIO 社区版已停发（新版本需商业许可），改用 SeaweedFS 3.80 提供 S3 兼容接口
+ExecStart=/usr/local/bin/weed server -dir=/var/lib/seaweed -master.port=9333 -volume.port=8380 -filer -filer.port=8888 -s3 -s3.port=9000
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
