@@ -33,6 +33,7 @@ $env:ENV_FILE=".env.production"
 预检必须全部通过后才可启动：
 
 ```powershell
+$env:ENV_FILE=".env.production"
 docker compose --env-file .env.production `
   -f docker-compose.yml `
   -f docker-compose.production.yml `

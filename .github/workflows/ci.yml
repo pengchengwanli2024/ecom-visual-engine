@@ -71,6 +71,8 @@ jobs:
 
   production-config:
     runs-on: ubuntu-latest
+    env:
+      ENV_FILE: .env.production.example
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --env-file .env.production.example -f docker-compose.yml -f docker-compose.production.yml --profile observability config >/dev/null
