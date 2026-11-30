@@ -15,7 +15,7 @@
     "test:e2e:session:update": "node scripts/e2e-session-smoke.mjs --update"
   },
   "dependencies": {
-    "@tanstack/react-table": "^8.20.5",
+    "@tanstack/react-table": "^9.3.1",
     "@xyflow/react": "^12.3.4",
     "konva": "^9.3.18",
     "lucide-react": "^0.460.0",
