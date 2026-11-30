@@ -1,0 +1,3600 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import type {
+  ActivityLogItem,
+  AgentCanvasAction,
+  AgentConfig,
+  AgentSkill,
+  AIPatchEvent,
+  Asset,
+  BrandPreset,
+  CanvasCheckupIssue,
+  CanvasJson,
+  CollabComment,
+  ComfyEngineConfig,
+  ComfyWorkflowTemplate,
+  ConnectorItem,
+  ConnectorType,
+  CopyStyleKey,
+  CountryLocalePreset,
+  EvolutionCycleRecord,
+  EvolutionProposal,
+  ExtractedMediaItem,
+  ExtractedPageResult,
+  EditableTextLayer,
+  GeneratedWorkflowSpec,
+  ImageTransform,
+  LayoutTemplate,
+  MarketplaceProfile,
+  MemoryItem,
+  MemoryScope,
+  MemoryTier,
+  NodeModuleDefinition,
+  OAuthProviderConfig,
+  OAuthProviderId,
+  OcrTextResult,
+  OnlinePresence,
+  ProductClaimEvidence,
+  ProductVariant,
+  ProductionMode,
+  QueueStats,
+  RenderTask,
+  ResearchReport,
+  SafeAreaPosition,
+  SkillCategory,
+  SkuProject,
+  SkuArtifact,
+  StatePagination,
+  SupportedLanguageCode,
+  TaskType,
+  UserRole,
+  WorkbenchStatePayload,
+  WorkflowRun,
+  WorkflowValidationResult,
+  WorkflowArchitectTurnResponse,
+  WorkflowKey,
+  WorkspaceSummary,
+  WorkspaceUser,
+} from '../types/workbench';
+import {
+  DEFAULT_COUNTRY_LOCALE_PRESETS,
+  getCopyStyleConfig,
+  getLanguageConfig,
+} from '../constants/localization';
+import {
+  createDefaultAgentConfig,
+  createDefaultEngineConfig,
+} from '../constants/models';
+import { BUILTIN_NODE_MODULES } from '../constants/nodeModules';
+import type { NodeModuleDefinition as NodeModuleDefinitionForMerge } from '../types/workbench';
+
+function mergeNodeModules(remote: NodeModuleDefinitionForMerge[]): NodeModuleDefinitionForMerge[] {
+  const map = new Map(BUILTIN_NODE_MODULES.map((item) => [item.key, item]));
+  for (const item of remote) map.set(item.key, item);
+  return [...map.values()];
+}
+
+function derivedAssetsForSkus(skus: SkuProject[]): Asset[] {
+  const assets: Asset[] = [];
+  for (const sku of skus) {
+    const groups: Array<[Asset['asset_type'], string[]]> = [
+      ['source', sku.source_images || []],
+      ['competitor', sku.competitor_images || []],
+      ['cutout', sku.cutout_image_url ? [sku.cutout_image_url] : []],
+    ];
+    for (const [assetType, urls] of groups) {
+      urls.forEach((url, index) => {
+        if (!url) return;
+        assets.push({
+          id: `derived_${sku.id}_${assetType}_${index}`,
+          asset_type: assetType,
+          url,
+          label: sku.sku_code,
+          sku_code: sku.sku_code,
+          tags: [assetType],
+          created_at: sku.created_at,
+        });
+      });
+    }
+  }
+  return assets;
+}
+
+export type WorkbenchView =
+  | 'matrix'
+  | 'canvas'
+  | 'studio'
+  | 'brands'
+  | 'assets'
+  | 'settings';
+export type AssetHubTab = 'folders' | 'library' | 'research' | 'extractor';
+export type EngineDrawerTab =
+  | 'members'
+  | 'nodes'
+  | 'skills'
+  | 'memory'
+  | 'engine'
+  | 'workflows'
+  | 'oauth'
+  | 'connectors';
+
+const CLIENT_SESSION_ID = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+const STATE_PAGE_SIZE = 50;
+const STATE_TASK_LIMIT = 2000;
+const canvasSaveQueues = new Map<string, Promise<void>>();
+
+interface WorkbenchStore {
+  brands: BrandPreset[];
+  skus: SkuProject[];
+  tasks: RenderTask[];
+  templates: LayoutTemplate[];
+  assets: Asset[];
+  queue: QueueStats;
+  engineConfig: ComfyEngineConfig;
+  agentConfig: AgentConfig;
+  connectors: ConnectorItem[];
+  oauthConfigs: OAuthProviderConfig[];
+  researchReports: ResearchReport[];
+  localePresets: CountryLocalePreset[];
+  nodeModules: NodeModuleDefinition[];
+  users: WorkspaceUser[];
+  onlinePresence: OnlinePresence[];
+  comments: CollabComment[];
+  activityLog: ActivityLogItem[];
+  adminClaimed: boolean;
+  skills: AgentSkill[];
+  memories: MemoryItem[];
+  evolutionProposals: EvolutionProposal[];
+  evolutionHistory: EvolutionCycleRecord[];
+
+  currentUser: WorkspaceUser | null;
+  authToken: string | null;
+  clientId: string;
+  currentWorkspaceId: string | null;
+  workspaces: WorkspaceSummary[];
+  statePagination: StatePagination | null;
+
+  activeView: WorkbenchView;
+  assetHubTab: AssetHubTab;
+  pendingExtractUrls: string[];
+  pendingResearchContext: {
+    keyword?: string;
+    sellingPoints?: string[];
+  } | null;
+  engineDrawerTab: EngineDrawerTab;
+  selectedSkuId: string | null;
+  selectedTaskId: string | null;
+  isNewSkuModalOpen: boolean;
+  isEngineDrawerOpen: boolean;
+  isCollabDrawerOpen: boolean;
+  collabTargetNodeId: string | null;
+  isAuthModalOpen: boolean;
+
+  loading: boolean;
+  sseConnected: boolean;
+  notice: { type: 'info' | 'error'; text: string } | null;
+
+  setActiveView: (view: WorkbenchView) => void;
+  setAssetHubTab: (tab: AssetHubTab) => void;
+  openExtractorWithUrls: (
+    urls: string[],
+    context?: { keyword?: string; sellingPoints?: string[] }
+  ) => void;
+  clearPendingExtractUrls: () => void;
+  setSelectedSkuId: (skuId: string | null) => void;
+  openCanvasForSku: (skuId: string) => void;
+  openStudioForTask: (taskId: string) => void;
+  openProductFolder: (skuId: string) => void;
+  setNewSkuModalOpen: (open: boolean) => void;
+  setEngineDrawerOpen: (open: boolean, tab?: EngineDrawerTab) => void;
+  setEngineDrawerTab: (tab: EngineDrawerTab) => void;
+  setCollabDrawerOpen: (open: boolean, nodeId?: string | null) => void;
+  setAuthModalOpen: (open: boolean) => void;
+  setCurrentWorkspace: (workspaceId: string) => Promise<void>;
+  createWorkspace: (name: string) => Promise<boolean>;
+  setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
+
+  fetchState: () => Promise<void>;
+  loadMoreSkus: () => Promise<void>;
+  refreshSkus: (skuIds: string[]) => Promise<void>;
+  connectEvents: () => () => void;
+
+  updateEngineConfig: (
+    patch: Partial<Omit<ComfyEngineConfig, 'workflows'>>
+  ) => Promise<void>;
+  testComfyServer: (serverUrlOverride?: string) => Promise<boolean>;
+  updateComfyWorkflow: (
+    workflowKey: WorkflowKey,
+    patch: Partial<Omit<ComfyWorkflowTemplate, 'workflow_key'>>
+  ) => Promise<void>;
+  resetComfyWorkflow: (workflowKey: WorkflowKey) => Promise<void>;
+
+  updateAgentConfig: (patch: Partial<AgentConfig>) => Promise<void>;
+  sendCanvasAgentChat: (
+    skuId: string,
+    message: string,
+    history: Array<{ role: 'user' | 'assistant'; content: string }>
+  ) => Promise<{ reply: string; actions: AgentCanvasAction[] } | null>;
+  applyCanvasAgentActions: (
+    skuId: string,
+    actions: AgentCanvasAction[]
+  ) => Promise<boolean>;
+  runCanvasCheckup: (skuId: string) => Promise<{
+    score: number;
+    summary: string;
+    issues: CanvasCheckupIssue[];
+  } | null>;
+
+  createConnector: (input: {
+    name: string;
+    type: ConnectorType;
+    provider: string;
+    description: string;
+    endpoint_url?: string;
+    transport?: 'streamable-http' | 'sse' | 'http-post';
+    auth_env_var?: string;
+  }) => Promise<ConnectorItem | null>;
+  updateConnector: (
+    id: string,
+    patch: Partial<Omit<ConnectorItem, 'id'>>
+  ) => Promise<void>;
+  deleteConnector: (id: string) => Promise<void>;
+  testConnector: (id: string) => Promise<{ ok: boolean; message: string }>;
+
+  updateOAuthConfig: (
+    provider: OAuthProviderId,
+    patch: Partial<Omit<OAuthProviderConfig, 'provider'>>
+  ) => Promise<OAuthProviderConfig | null>;
+  disconnectOAuth: (provider: OAuthProviderId) => Promise<boolean>;
+  syncOAuthAssets: (
+    provider: OAuthProviderId,
+    skuId?: string
+  ) => Promise<{ ok: boolean; message: string; syncedUrl?: string }>;
+
+  runKeywordResearch: (
+    keyword: string,
+    market: string,
+    platform: string
+  ) => Promise<ResearchReport | null>;
+  deleteResearchReport: (id: string) => Promise<void>;
+  extractMediaFromUrls: (urls: string[]) => Promise<ExtractedPageResult[]>;
+  importExtractedMedia: (payload: {
+    items: ExtractedMediaItem[];
+    mode: 'assets_only' | 'attach_source' | 'attach_competitor' | 'create_sku';
+    skuId?: string;
+    skuCode?: string;
+    productName?: string;
+    brandId?: string;
+    sellingPoints?: string[];
+  }) => Promise<{ importedCount: number; skuId?: string } | null>;
+
+  createSkusBatch: (
+    items: Array<{
+      sku_code: string;
+      brand_id: string;
+      product_name: string;
+      model_number?: string;
+      category?: string;
+      supplier_url?: string;
+      notes?: string;
+      variants?: ProductVariant[];
+      selling_points: string[];
+      target_lang?: SupportedLanguageCode;
+      copy_style?: CopyStyleKey;
+      marketplace_profile?: MarketplaceProfile;
+      production_mode?: ProductionMode;
+      image_model?: string;
+      video_model?: string;
+      source_image_url?: string;
+      source_images?: string[];
+      competitor_image_url?: string;
+      competitor_images?: string[];
+    }>,
+    autoPlan?: boolean
+  ) => Promise<{ created: number; skuIds: string[] } | null>;
+
+  approveVideosForSku: (skuId: string, sceneTaskIds: string[]) => Promise<number>;
+  bindSkuBrand: (skuId: string, brandId: string) => Promise<boolean>;
+  updateSkuProduction: (
+    skuId: string,
+    patch: {
+      production_mode?: ProductionMode;
+      image_model?: string;
+      video_model?: string;
+    }
+  ) => Promise<void>;
+  updateSkuLocalization: (
+    skuId: string,
+    targetLang: SupportedLanguageCode,
+    copyStyle: CopyStyleKey
+  ) => Promise<void>;
+  localizeSku: (
+    skuId: string,
+    targetLang: SupportedLanguageCode,
+    copyStyle: CopyStyleKey
+  ) => Promise<boolean>;
+  runVlmPlan: (
+    skuId: string,
+    autoEnqueueImages?: boolean,
+    enqueueMode?: 'none' | 'image_only' | 'video_only' | 'image_and_video'
+  ) => Promise<void>;
+  enqueueTask: (taskId: string) => Promise<void>;
+  cancelTask: (taskId: string) => Promise<boolean>;
+  retryAllFailed: (skuId?: string) => Promise<void>;
+  triggerVideos: (skuId?: string) => Promise<void>;
+  saveCanvasJson: (skuId: string, canvasJson: CanvasJson) => Promise<void>;
+  saveRefinedArtifact: (
+    skuId: string,
+    dataUrl: string,
+    fileName: string,
+    metadata?: Record<string, unknown>
+  ) => Promise<SkuArtifact | null>;
+  validateWorkflow: (skuId: string) => Promise<WorkflowValidationResult | null>;
+  publishWorkflow: (skuId: string) => Promise<WorkflowValidationResult | null>;
+  discardWorkflowDraft: (skuId: string) => Promise<boolean>;
+  startWorkflowRun: (
+    skuId: string,
+    options?: {
+      idempotencyKey?: string;
+      timeoutSeconds?: number;
+      resumeFromRunId?: string;
+    }
+  ) => Promise<WorkflowRun | null>;
+  getWorkflowRun: (runId: string) => Promise<WorkflowRun | null>;
+  cancelWorkflowRun: (runId: string) => Promise<WorkflowRun | null>;
+  listWorkflowRuns: (skuId: string, limit?: number) => Promise<WorkflowRun[] | null>;
+  updateWorkflowRun: (
+    runId: string,
+    patch: Partial<
+      Pick<
+        WorkflowRun,
+        | 'status'
+        | 'node_count'
+        | 'success_count'
+        | 'error_count'
+        | 'skipped_count'
+        | 'trace'
+        | 'checkpoint'
+        | 'last_node_id'
+      >
+    > & {
+      heartbeat?: boolean;
+    }
+  ) => Promise<WorkflowRun | null>;
+  recordAiPatch: (
+    skuId: string,
+    payload: {
+      node_id: string;
+      patch_id: string;
+      action: 'APPLIED' | 'REVERTED';
+      source_type?: string;
+      before: Record<string, unknown>;
+      after: Record<string, unknown>;
+    }
+  ) => Promise<AIPatchEvent | null>;
+  listAiPatches: (
+    skuId: string,
+    nodeId?: string
+  ) => Promise<AIPatchEvent[] | null>;
+  createTaskNode: (
+    skuId: string,
+    input: {
+      task_type: TaskType;
+      title?: string;
+      positive_prompt?: string;
+      camera_movement?: string | null;
+      safe_area?: RenderTask['prompt_payload']['safe_area'];
+      aspect_ratio?: RenderTask['prompt_payload']['aspect_ratio'];
+      overlay_copy_title?: string;
+      overlay_copy_sub?: string;
+      position?: { x: number; y: number };
+      source_node_id?: string;
+      source_handle?: string;
+    }
+  ) => Promise<{ task: RenderTask; nodeId: string } | null>;
+  deleteTaskNode: (skuId: string, taskId: string) => Promise<boolean>;
+  applyWorkflowBlueprint: (
+    skuId: string,
+    blueprintId: string,
+    mode?: 'replace' | 'append',
+    autoEnqueue?: boolean
+  ) => Promise<{ workflow_name: string; summary: string; createdCount: number } | null>;
+  generateWorkflowByPrompt: (
+    skuId: string,
+    prompt: string,
+    mode?: 'replace' | 'append',
+    autoEnqueue?: boolean
+  ) => Promise<{ workflow_name: string; summary: string; createdCount: number } | null>;
+  sendWorkflowArchitectChat: (
+    skuId: string,
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+    mode?: 'replace' | 'append'
+  ) => Promise<WorkflowArchitectTurnResponse | null>;
+  commitWorkflowSpec: (
+    skuId: string,
+    spec: GeneratedWorkflowSpec,
+    mode?: 'replace' | 'append',
+    autoEnqueue?: boolean
+  ) => Promise<{
+    workflow_name: string;
+    summary: string;
+    createdCount: number;
+    nodesCount: number;
+    edgesCount: number;
+  } | null>;
+  updateTask: (
+    taskId: string,
+    patch: {
+      title?: string;
+      task_type?: TaskType;
+      workflow_key?: WorkflowKey;
+      positive_prompt?: string;
+      camera_movement?: string | null;
+      safe_area?: RenderTask['prompt_payload']['safe_area'];
+      overlay_copy_title?: string;
+      overlay_copy_sub?: string;
+      copy_lang?: SupportedLanguageCode;
+      copy_style?: CopyStyleKey;
+      text_direction?: 'ltr' | 'rtl';
+      back_translation_zh?: string;
+      model_id?: string;
+      aspect_ratio?: RenderTask['prompt_payload']['aspect_ratio'];
+      image_size?: RenderTask['prompt_payload']['image_size'];
+      video_duration?: RenderTask['prompt_payload']['video_duration'];
+      seed?: number;
+      text_layers?: EditableTextLayer[];
+      image_transform?: ImageTransform | null;
+    }
+  ) => Promise<boolean>;
+  inpaintTask: (
+    taskId: string,
+    baseImageUrl: string,
+    maskDataUrl: string,
+    instruction: string
+  ) => Promise<string | null>;
+  outpaintTask: (
+    taskId: string,
+    baseImageUrl: string,
+    aspectRatio: '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
+  ) => Promise<boolean>;
+  ocrTask: (
+    taskId: string,
+    baseImageUrl: string,
+    language?: string
+  ) => Promise<OcrTextResult | null>;
+  translateCopy: (
+    title: string,
+    sub: string,
+    targetLang: SupportedLanguageCode,
+    copyStyle?: CopyStyleKey,
+    productContext?: string
+  ) => Promise<{
+    title: string;
+    sub: string;
+    lang: SupportedLanguageCode;
+    style: CopyStyleKey;
+    direction: 'ltr' | 'rtl';
+    back_translation_zh: string;
+    layout_check: string;
+  } | null>;
+  createBrand: (input: Omit<BrandPreset, 'id'>) => Promise<BrandPreset | null>;
+  updateBrand: (
+    id: string,
+    patch: Partial<Omit<BrandPreset, 'id'>>
+  ) => Promise<BrandPreset | null>;
+  deleteBrand: (id: string) => Promise<boolean>;
+  generateAiBrand: (brief: string, category: string) => Promise<BrandPreset | null>;
+
+  createTemplate: (
+    input: Omit<LayoutTemplate, 'id' | 'updated_at'>
+  ) => Promise<LayoutTemplate | null>;
+  updateTemplate: (
+    id: string,
+    patch: Partial<Omit<LayoutTemplate, 'id'>>
+  ) => Promise<LayoutTemplate | null>;
+  deleteTemplate: (id: string) => Promise<boolean>;
+
+  updateLocalePreset: (
+    code: SupportedLanguageCode,
+    patch: Partial<Omit<CountryLocalePreset, 'code'>>
+  ) => Promise<CountryLocalePreset | null>;
+  resetLocalePreset: (code: SupportedLanguageCode) => Promise<CountryLocalePreset | null>;
+
+  updateSkuProfile: (
+    skuId: string,
+    patch: {
+      sku_code?: string;
+      product_name?: string;
+      model_number?: string;
+      category?: string;
+      supplier_url?: string;
+      notes?: string;
+      selling_points?: string[];
+      variants?: ProductVariant[];
+      cutout_image_url?: string;
+      marketplace_profile?: MarketplaceProfile;
+      claim_evidence?: ProductClaimEvidence[];
+    }
+  ) => Promise<SkuProject | null>;
+  uploadSkuFolderMedia: (
+    skuId: string,
+    folderType: 'source' | 'competitor' | 'logo' | 'video',
+    dataUrlOrUrl: string,
+    label?: string
+  ) => Promise<string | null>;
+  removeSkuFolderMedia: (
+    skuId: string,
+    folderType: 'source' | 'competitor' | 'logo' | 'video',
+    url: string
+  ) => Promise<void>;
+  uploadMediaFile: (dataUrl: string, prefix?: string) => Promise<string | null>;
+
+  // Node-Scoped TapNow/Lovart AI Dialog
+  sendNodeChat: (payload: {
+    skuId: string;
+    nodeId: string;
+    nodeType: string;
+    label: string;
+    nodeData: Record<string, unknown>;
+    taskId?: string | null;
+    message: string;
+    history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  }) => Promise<{
+    reply: string;
+    summary: string | null;
+    task_patch: {
+      positive_prompt?: string;
+      camera_movement?: string | null;
+      safe_area?: SafeAreaPosition;
+      aspect_ratio?: '1:1' | '4:3' | '3:4' | '16:9' | '9:16';
+      overlay_copy_title?: string;
+      overlay_copy_sub?: string;
+      enqueue?: boolean;
+    } | null;
+    node_data_patch: Record<string, unknown> | null;
+  } | null>;
+
+  // Single-Node / Workflow Step Execution
+  executeNode: (
+    payload: {
+      skuId: string;
+      nodeId: string;
+      nodeType: string;
+      label: string;
+      nodeData: Record<string, unknown>;
+      upstreamOutputs?: Record<string, unknown>;
+      upstreamOutputsById?: Record<string, unknown>;
+    },
+    options?: { signal?: AbortSignal }
+  ) => Promise<{
+    nodeId: string;
+    nodeType: string;
+    status: 'ok' | 'error';
+    durationMs: number;
+    summary: string;
+    output: unknown;
+    branch?: 'true-out' | 'false-out';
+    error?: string;
+    ranAt: string;
+  } | null>;
+
+  // Custom Node Module Library CRUD
+  createNodeModule: (
+    input: Omit<NodeModuleDefinition, 'key' | 'updated_at'>
+  ) => Promise<NodeModuleDefinition | null>;
+  updateNodeModule: (
+    key: string,
+    patch: Partial<Omit<NodeModuleDefinition, 'key'>>
+  ) => Promise<NodeModuleDefinition | null>;
+  deleteNodeModule: (key: string) => Promise<boolean>;
+  resetBuiltinNodeModules: () => Promise<boolean>;
+
+  // Multi-User Auth, RBAC & Real-Time Collaboration
+  fetchAuthMe: () => Promise<void>;
+  claimAdminPassword: (password: string, email?: string) => Promise<boolean>;
+  loginUser: (email: string, password: string) => Promise<boolean>;
+  logoutUser: () => Promise<void>;
+  createWorkspaceUser: (input: {
+    email: string;
+    name: string;
+    role: UserRole;
+    title?: string;
+    avatar_color?: string;
+    password?: string;
+  }) => Promise<WorkspaceUser | null>;
+  updateWorkspaceUser: (
+    id: string,
+    patch: {
+      name?: string;
+      role?: UserRole;
+      title?: string;
+      avatar_color?: string;
+      status?: 'active' | 'invited' | 'disabled';
+      password?: string;
+    }
+  ) => Promise<WorkspaceUser | null>;
+  deleteWorkspaceUser: (id: string) => Promise<boolean>;
+  reportPresence: (viewOverride?: WorkbenchView, skuOverride?: string | null) => Promise<void>;
+  addCollabComment: (input: {
+    sku_id: string;
+    task_id?: string | null;
+    node_id?: string | null;
+    content: string;
+  }) => Promise<CollabComment | null>;
+  toggleCommentResolved: (id: string) => Promise<void>;
+  deleteCollabComment: (id: string) => Promise<void>;
+
+  // Installable / Optimizable Skills & Plugins
+  createSkill: (input: {
+    name: string;
+    slug?: string;
+    category?: SkillCategory;
+    version?: string;
+    description?: string;
+    instructions: string;
+    trigger_keywords?: string[];
+  }) => Promise<AgentSkill | null>;
+  updateSkill: (
+    id: string,
+    patch: Partial<
+      Pick<
+        AgentSkill,
+        'name' | 'category' | 'version' | 'description' | 'instructions' | 'trigger_keywords' | 'enabled'
+      >
+    >
+  ) => Promise<AgentSkill | null>;
+  deleteSkill: (id: string) => Promise<boolean>;
+  optimizeSkill: (
+    id: string,
+    goal?: string
+  ) => Promise<{ skill: AgentSkill; changelog: string } | null>;
+
+  // Layered Memory & Claude Dream / Hermes Self-Evolution
+  createMemory: (input: {
+    tier?: MemoryTier;
+    scope?: MemoryScope;
+    scope_label?: string;
+    title: string;
+    content: string;
+    pinned?: boolean;
+  }) => Promise<MemoryItem | null>;
+  updateMemory: (
+    id: string,
+    patch: Partial<Pick<MemoryItem, 'tier' | 'scope' | 'title' | 'content' | 'pinned'>>
+  ) => Promise<MemoryItem | null>;
+  deleteMemory: (id: string) => Promise<boolean>;
+  runDreamEvolution: (
+    mode: 'dream_consolidation' | 'hermes_evolution'
+  ) => Promise<{
+    cycle: EvolutionCycleRecord;
+    createdMemories: MemoryItem[];
+    createdProposals: EvolutionProposal[];
+  } | null>;
+  applyEvolutionProposal: (id: string) => Promise<boolean>;
+  dismissEvolutionProposal: (id: string) => Promise<boolean>;
+}
+
+function buildAuthHeaders(token: string | null, json = true): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+const WORKSPACE_COOKIE = 'ecom_workspace_id';
+
+function readWorkspaceCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split(';')
+    .map((item) => item.trim())
+    .find((item) => item.startsWith(`${WORKSPACE_COOKIE}=`));
+  return match ? decodeURIComponent(match.slice(WORKSPACE_COOKIE.length + 1)) : null;
+}
+
+function writeWorkspaceCookie(workspaceId: string | null): void {
+  if (typeof document === 'undefined') return;
+  const value = workspaceId ? encodeURIComponent(workspaceId) : '';
+  document.cookie = `${WORKSPACE_COOKIE}=${value}; Path=/; SameSite=Lax; Max-Age=${
+    workspaceId ? 31536000 : 0
+  }`;
+}
+
+async function responseError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.clone().json()) as {
+      error?: unknown;
+      detail?: unknown;
+    };
+    if (typeof data.error === 'string' && data.error.trim()) return data.error;
+    if (typeof data.detail === 'string' && data.detail.trim()) return data.detail;
+    if (Array.isArray(data.detail)) {
+      const messages = data.detail
+        .map((item) =>
+          item && typeof item === 'object' && 'msg' in item
+            ? String((item as { msg?: unknown }).msg || '')
+            : ''
+        )
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join('；');
+    }
+  } catch {
+    // Fall back to a stable human-readable message.
+  }
+  return fallback;
+}
+
+function showError(
+  set: (partial: Partial<WorkbenchStore>) => void,
+  error: unknown,
+  fallback: string
+) {
+  set({
+    notice: {
+      type: 'error',
+      text: error instanceof Error ? error.message : fallback,
+    },
+  });
+}
+
+function setValidationNotice(
+  set: (partial: Partial<WorkbenchStore>) => void,
+  result: WorkflowValidationResult
+) {
+  const errors = result.issues.filter((issue) => issue.severity === 'error').length;
+  const warnings = result.issues.filter(
+    (issue) => issue.severity === 'warning'
+  ).length;
+  set({
+    notice: {
+      type: result.valid ? 'info' : 'error',
+      text: result.valid
+        ? `工作流校验通过${warnings > 0 ? `，有 ${warnings} 条提示` : ''}`
+        : `工作流校验未通过：${errors} 个错误，${warnings} 个提示`,
+    },
+  });
+}
+
+export const useWorkbenchStore = create<WorkbenchStore>()(
+  persist(
+    (set, get) => ({
+  brands: [],
+  skus: [],
+  tasks: [],
+  templates: [],
+  assets: [],
+  queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
+  engineConfig: createDefaultEngineConfig(),
+  agentConfig: createDefaultAgentConfig(),
+  connectors: [],
+  oauthConfigs: [],
+  researchReports: [],
+  localePresets: DEFAULT_COUNTRY_LOCALE_PRESETS,
+  nodeModules: BUILTIN_NODE_MODULES,
+  users: [],
+  onlinePresence: [],
+  comments: [],
+  activityLog: [],
+  adminClaimed: false,
+  skills: [],
+  memories: [],
+  evolutionProposals: [],
+  evolutionHistory: [],
+
+  currentUser: null,
+  authToken: null,
+  clientId: CLIENT_SESSION_ID,
+  currentWorkspaceId: readWorkspaceCookie(),
+  workspaces: [],
+  statePagination: null,
+
+  activeView: 'matrix',
+  assetHubTab: 'folders',
+  pendingExtractUrls: [],
+  pendingResearchContext: null,
+  engineDrawerTab: 'members',
+  selectedSkuId: null,
+  selectedTaskId: null,
+  isNewSkuModalOpen: false,
+  isEngineDrawerOpen: false,
+  isCollabDrawerOpen: false,
+  collabTargetNodeId: null,
+  isAuthModalOpen: false,
+
+  loading: true,
+  sseConnected: false,
+  notice: null,
+
+  setActiveView: (view) => {
+    set({ activeView: view });
+    void get().reportPresence(view, get().selectedSkuId);
+  },
+  setAssetHubTab: (tab) => set({ assetHubTab: tab }),
+  openExtractorWithUrls: (urls, context) =>
+    set({
+      activeView: 'assets',
+      assetHubTab: 'extractor',
+      pendingExtractUrls: urls,
+      pendingResearchContext: context || null,
+    }),
+  clearPendingExtractUrls: () => set({ pendingExtractUrls: [] }),
+  setSelectedSkuId: (skuId) => {
+    set({ selectedSkuId: skuId });
+    void get().reportPresence(get().activeView, skuId);
+  },
+  openCanvasForSku: (skuId) => {
+    set({ selectedSkuId: skuId, activeView: 'canvas' });
+    void get().reportPresence('canvas', skuId);
+  },
+  openStudioForTask: (taskId) => {
+    const task = get().tasks.find((t) => t.id === taskId);
+    const nextSkuId = task ? task.sku_id : get().selectedSkuId;
+    set({
+      selectedTaskId: taskId,
+      selectedSkuId: nextSkuId,
+      activeView: 'studio',
+    });
+    void get().reportPresence('studio', nextSkuId);
+  },
+  openProductFolder: (skuId) => {
+    set({
+      selectedSkuId: skuId,
+      activeView: 'assets',
+      assetHubTab: 'folders',
+    });
+    void get().reportPresence('assets', skuId);
+  },
+  setNewSkuModalOpen: (open) => set({ isNewSkuModalOpen: open }),
+  setEngineDrawerOpen: (open, tab) =>
+    set((state) => ({
+      isEngineDrawerOpen: open,
+      activeView: open ? 'settings' : state.activeView,
+      engineDrawerTab: tab || state.engineDrawerTab,
+    })),
+  setEngineDrawerTab: (tab) => set({ engineDrawerTab: tab }),
+  setCollabDrawerOpen: (open, nodeId) =>
+    set({
+      isCollabDrawerOpen: open,
+      collabTargetNodeId: open ? nodeId ?? null : null,
+    }),
+  setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
+  setCurrentWorkspace: async (workspaceId) => {
+    if (!workspaceId || workspaceId === get().currentWorkspaceId) return;
+    writeWorkspaceCookie(workspaceId);
+    set({
+      currentWorkspaceId: workspaceId,
+      selectedSkuId: null,
+      selectedTaskId: null,
+      notice: { type: 'info', text: '正在切换工作区…' },
+    });
+    await get().fetchState();
+    void get().reportPresence();
+  },
+  createWorkspace: async (name) => {
+    try {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error('请填写工作区名称');
+      const res = await fetch('/api/workspaces', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '创建工作区失败'));
+      const workspace = (await res.json()) as WorkspaceSummary;
+      set((state) => ({
+        workspaces: [...state.workspaces, workspace],
+        notice: { type: 'info', text: `工作区「${workspace.name}」已创建` },
+      }));
+      await get().setCurrentWorkspace(workspace.id);
+      return true;
+    } catch (error) {
+      showError(set, error, '创建工作区失败');
+      return false;
+    }
+  },
+  setNotice: (notice) => set({ notice }),
+
+  fetchState: async () => {
+    try {
+      const res = await fetch(
+        `/api/state?sku_offset=0&sku_limit=${STATE_PAGE_SIZE}&task_limit=${STATE_TASK_LIMIT}`,
+        {
+        headers: buildAuthHeaders(get().authToken, false),
+        }
+      );
+      if (res.status === 401) {
+        writeWorkspaceCookie(null);
+        set({
+          loading: false,
+          currentUser: null,
+          authToken: null,
+          currentWorkspaceId: null,
+          workspaces: [],
+          isAuthModalOpen: true,
+          notice: { type: 'error', text: '登录会话已失效，请重新登录' },
+        });
+        return;
+      }
+      if (res.status === 403 && get().currentWorkspaceId) {
+        writeWorkspaceCookie(null);
+        set({ currentWorkspaceId: null });
+        return get().fetchState();
+      }
+      if (!res.ok) throw new Error('无法拉取工作台数据');
+      const data = (await res.json()) as WorkbenchStatePayload;
+      writeWorkspaceCookie(data.currentWorkspaceId || null);
+      set((state) => ({
+        brands: data.brands,
+        skus: data.skus,
+        tasks: data.tasks,
+        templates: data.templates,
+        assets: data.assets,
+        queue: data.queue,
+        engineConfig: data.engineConfig || state.engineConfig,
+        agentConfig: data.agentConfig || state.agentConfig,
+        connectors: Array.isArray(data.connectors) ? data.connectors : state.connectors,
+        oauthConfigs: Array.isArray(data.oauthConfigs)
+          ? data.oauthConfigs
+          : state.oauthConfigs,
+        researchReports: Array.isArray(data.researchReports)
+          ? data.researchReports
+          : state.researchReports,
+        localePresets:
+          Array.isArray(data.localePresets) && data.localePresets.length > 0
+            ? data.localePresets
+            : state.localePresets,
+        nodeModules: mergeNodeModules(Array.isArray(data.nodeModules) ? data.nodeModules : []),
+        users: Array.isArray(data.users) ? data.users : state.users,
+        onlinePresence: Array.isArray(data.onlinePresence)
+          ? data.onlinePresence
+          : state.onlinePresence,
+        comments: Array.isArray(data.comments) ? data.comments : state.comments,
+        activityLog: Array.isArray(data.activityLog) ? data.activityLog : state.activityLog,
+        adminClaimed: Boolean(data.adminClaimed),
+        skills: Array.isArray(data.skills) ? data.skills : state.skills,
+        memories: Array.isArray(data.memories) ? data.memories : state.memories,
+        evolutionProposals: Array.isArray(data.evolutionProposals)
+          ? data.evolutionProposals
+          : state.evolutionProposals,
+        evolutionHistory: Array.isArray(data.evolutionHistory)
+          ? data.evolutionHistory
+          : state.evolutionHistory,
+        currentWorkspaceId:
+          data.currentWorkspaceId || state.currentWorkspaceId || null,
+        workspaces: Array.isArray(data.workspaces)
+          ? data.workspaces
+          : state.workspaces,
+        statePagination: data.pagination ?? null,
+        currentUser:
+          state.currentUser && Array.isArray(data.users)
+            ? data.users.find((u) => u.id === state.currentUser?.id) ?? null
+            : null,
+        selectedSkuId:
+          state.selectedSkuId && data.skus.some((sku) => sku.id === state.selectedSkuId)
+            ? state.selectedSkuId
+            : data.skus[0]?.id || null,
+        selectedTaskId:
+          state.selectedTaskId && data.tasks.some((task) => task.id === state.selectedTaskId)
+            ? state.selectedTaskId
+            : data.tasks.find((task) => Boolean(task.output_url))?.id ||
+              data.tasks[0]?.id ||
+              null,
+        loading: false,
+        notice: null,
+      }));
+      void get().fetchAuthMe();
+    } catch (err) {
+      set({
+        loading: false,
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '加载工作台失败',
+        },
+      });
+    }
+  },
+
+  loadMoreSkus: async () => {
+    const pagination = get().statePagination;
+    if (!pagination?.has_more || !pagination.limit) return;
+    try {
+      const offset = pagination.offset + pagination.limit;
+      const res = await fetch(
+        `/api/state?sku_offset=${offset}&sku_limit=${pagination.limit}&task_limit=${STATE_TASK_LIMIT}&minimal=true`,
+        { headers: buildAuthHeaders(get().authToken, false) }
+      );
+      if (!res.ok) throw new Error(await responseError(res, '加载更多 SKU 失败'));
+      const data = (await res.json()) as WorkbenchStatePayload;
+      set((state) => {
+        const skuMap = new Map(state.skus.map((sku) => [sku.id, sku]));
+        for (const sku of data.skus) skuMap.set(sku.id, sku);
+        const taskMap = new Map(state.tasks.map((task) => [task.id, task]));
+        for (const task of data.tasks) taskMap.set(task.id, task);
+        const assetMap = new Map(state.assets.map((asset) => [asset.url, asset]));
+        for (const asset of derivedAssetsForSkus(data.skus)) {
+          assetMap.set(asset.url, asset);
+        }
+        return {
+          skus: [...skuMap.values()],
+          tasks: [...taskMap.values()],
+          assets: [...assetMap.values()],
+          queue: data.queue || state.queue,
+          statePagination: data.pagination ?? state.statePagination,
+        };
+      });
+    } catch (error) {
+      showError(set, error, '加载更多 SKU 失败');
+    }
+  },
+
+  refreshSkus: async (skuIds) => {
+    const ids = Array.from(
+      new Set(skuIds.map((id) => id.trim()).filter(Boolean))
+    ).slice(0, 100);
+    if (ids.length === 0) return;
+    try {
+      const res = await fetch(
+        `/api/state?ids=${encodeURIComponent(ids.join(','))}&minimal=true&task_limit=${STATE_TASK_LIMIT}`,
+        { headers: buildAuthHeaders(get().authToken, false) }
+      );
+      if (!res.ok) throw new Error(await responseError(res, '刷新 SKU 失败'));
+      const data = (await res.json()) as WorkbenchStatePayload;
+      set((state) => {
+        const skuMap = new Map(state.skus.map((sku) => [sku.id, sku]));
+        for (const sku of data.skus) skuMap.set(sku.id, sku);
+        const idSet = new Set(ids);
+        const tasks = state.tasks.filter(
+          (task) => !idSet.has(task.sku_id)
+        );
+        tasks.push(...data.tasks);
+        const refreshedCodes = new Set(data.skus.map((sku) => sku.sku_code));
+        const assets = state.assets.filter(
+          (asset) =>
+            !(
+              asset.id.startsWith('derived_') &&
+              asset.sku_code &&
+              refreshedCodes.has(asset.sku_code)
+            )
+        );
+        assets.push(...derivedAssetsForSkus(data.skus));
+        return {
+          skus: [...skuMap.values()],
+          tasks,
+          assets,
+          queue: data.queue || state.queue,
+        };
+      });
+    } catch (error) {
+      showError(set, error, '刷新 SKU 失败');
+    }
+  },
+
+  connectEvents: () => {
+    const cid = get().clientId;
+    const uid = get().currentUser?.id || '';
+    const view = get().activeView;
+    const sku = get().selectedSkuId || '';
+    const es = new EventSource(
+      `/api/events?clientId=${encodeURIComponent(cid)}&userId=${encodeURIComponent(
+        uid
+      )}&view=${encodeURIComponent(view)}&skuId=${encodeURIComponent(sku)}`
+    );
+    let invalidationTimer: ReturnType<typeof setTimeout> | null = null;
+    const pendingSkuIds = new Set<string>();
+    const scheduleInvalidation = (skuIds: string[], refreshAll: boolean) => {
+      for (const skuId of skuIds) pendingSkuIds.add(skuId);
+      if (invalidationTimer) clearTimeout(invalidationTimer);
+      invalidationTimer = setTimeout(() => {
+        const ids = [...pendingSkuIds];
+        pendingSkuIds.clear();
+        invalidationTimer = null;
+        if (ids.length > 0) {
+          void get().refreshSkus(ids);
+        } else if (refreshAll) {
+          void get().fetchState();
+        }
+      }, 120);
+    };
+
+    es.addEventListener('connected', () => {
+      set({ sseConnected: true });
+      void get().reportPresence();
+      void get().fetchState();
+    });
+
+    es.addEventListener('state_sync', (e) => {
+      const data = JSON.parse((e as MessageEvent).data) as WorkbenchStatePayload;
+      set((state) => {
+        if (
+          state.currentWorkspaceId &&
+          data.currentWorkspaceId &&
+          state.currentWorkspaceId !== data.currentWorkspaceId
+        ) {
+          return state;
+        }
+        return {
+        brands: data.brands,
+        skus: data.skus,
+        tasks: data.tasks,
+        templates: data.templates,
+        assets: data.assets,
+        queue: data.queue,
+        engineConfig: data.engineConfig || state.engineConfig,
+        agentConfig: data.agentConfig || state.agentConfig,
+        connectors: Array.isArray(data.connectors) ? data.connectors : state.connectors,
+        oauthConfigs: Array.isArray(data.oauthConfigs)
+          ? data.oauthConfigs
+          : state.oauthConfigs,
+        researchReports: Array.isArray(data.researchReports)
+          ? data.researchReports
+          : state.researchReports,
+        localePresets:
+          Array.isArray(data.localePresets) && data.localePresets.length > 0
+            ? data.localePresets
+            : state.localePresets,
+        nodeModules: mergeNodeModules(Array.isArray(data.nodeModules) ? data.nodeModules : []),
+        users: Array.isArray(data.users) ? data.users : state.users,
+        onlinePresence: Array.isArray(data.onlinePresence)
+          ? data.onlinePresence
+          : state.onlinePresence,
+        comments: Array.isArray(data.comments) ? data.comments : state.comments,
+        activityLog: Array.isArray(data.activityLog) ? data.activityLog : state.activityLog,
+        adminClaimed: Boolean(data.adminClaimed),
+        skills: Array.isArray(data.skills) ? data.skills : state.skills,
+        memories: Array.isArray(data.memories) ? data.memories : state.memories,
+        evolutionProposals: Array.isArray(data.evolutionProposals)
+          ? data.evolutionProposals
+          : state.evolutionProposals,
+        evolutionHistory: Array.isArray(data.evolutionHistory)
+          ? data.evolutionHistory
+          : state.evolutionHistory,
+        currentWorkspaceId:
+          data.currentWorkspaceId || state.currentWorkspaceId || null,
+        workspaces: Array.isArray(data.workspaces)
+          ? data.workspaces
+          : state.workspaces,
+        statePagination: data.pagination ?? state.statePagination,
+        };
+      });
+    });
+
+    es.addEventListener('task_patch', (e) => {
+      const data = JSON.parse((e as MessageEvent).data) as {
+        workspaceId?: string;
+        eventType?: string;
+        task?: Partial<RenderTask> & { id?: string | null; sku_id?: string };
+        skuStatus?: string | null;
+      };
+      const patch = data.task;
+      if (!patch?.id || !patch.sku_id) return;
+      set((state) => {
+        if (
+          state.currentWorkspaceId &&
+          data.workspaceId &&
+          state.currentWorkspaceId !== data.workspaceId
+        ) {
+          return state;
+        }
+        const existing = state.tasks.find((task) => task.id === patch.id);
+        if (!existing) {
+          void get().refreshSkus([patch.sku_id as string]);
+          return state;
+        }
+        const updatedTask = {
+          ...existing,
+          ...Object.fromEntries(
+            Object.entries(patch).filter(([, value]) => value !== undefined)
+          ),
+          updated_at: new Date().toISOString(),
+        } as RenderTask;
+        const tasks = state.tasks.map((task) =>
+          task.id === updatedTask.id ? updatedTask : task
+        );
+        return {
+          tasks,
+          queue: {
+            ...state.queue,
+            activeJobs: tasks.filter(
+              (task) =>
+                task.status === 'RENDERING' || task.status === 'QA_CHECK'
+            ).length,
+            queuedJobs: tasks.filter((task) => task.status === 'PENDING').length,
+          },
+          skus: data.skuStatus
+            ? state.skus.map((sku) =>
+                sku.id === patch.sku_id
+                  ? { ...sku, status: data.skuStatus as SkuProject['status'] }
+                  : sku
+              )
+            : state.skus,
+        };
+      });
+    });
+
+    es.addEventListener('state_invalidate', (e) => {
+      const data = JSON.parse((e as MessageEvent).data) as {
+        workspaceId?: string;
+        skuIds?: string[];
+      };
+      if (
+        get().currentWorkspaceId &&
+        data.workspaceId &&
+        get().currentWorkspaceId !== data.workspaceId
+      ) {
+        return;
+      }
+      const skuIds = Array.isArray(data.skuIds)
+        ? data.skuIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      scheduleInvalidation(skuIds, skuIds.length === 0);
+    });
+
+    es.addEventListener('presence_updated', (e) => {
+      const presence = JSON.parse((e as MessageEvent).data) as OnlinePresence[];
+      if (Array.isArray(presence)) {
+        set({ onlinePresence: presence });
+      }
+    });
+
+    es.addEventListener('comments_updated', (e) => {
+      const comments = JSON.parse((e as MessageEvent).data) as CollabComment[];
+      if (Array.isArray(comments)) {
+        set({ comments });
+      }
+    });
+
+    es.addEventListener('task_updated', (e) => {
+      const updated = JSON.parse((e as MessageEvent).data) as RenderTask;
+      set((state) => ({
+        tasks: state.tasks.map((t) => (t.id === updated.id ? updated : t)),
+      }));
+    });
+
+    es.addEventListener('sku_updated', (e) => {
+      const updated = JSON.parse((e as MessageEvent).data) as SkuProject;
+      set((state) => ({
+        skus: state.skus.map((s) => (s.id === updated.id ? updated : s)),
+      }));
+    });
+
+    es.addEventListener('queue_stats', (e) => {
+      const stats = JSON.parse((e as MessageEvent).data) as QueueStats;
+      set({ queue: stats });
+    });
+
+    es.addEventListener('error', (e) => {
+      const msgEvent = e as MessageEvent;
+      if (msgEvent.data) {
+        try {
+          const payload = JSON.parse(msgEvent.data) as { message?: string };
+          if (payload.message) {
+            set({ notice: { type: 'error', text: payload.message } });
+          }
+        } catch {
+          // ignore non-JSON SSE connection error
+        }
+      }
+    });
+
+    es.onerror = () => {
+      set({ sseConnected: false });
+    };
+
+    return () => {
+      es.close();
+      if (invalidationTimer) clearTimeout(invalidationTimer);
+      set({ sseConnected: false });
+    };
+  },
+
+  updateEngineConfig: async (patch) => {
+    try {
+      const res = await fetch('/api/engine/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存渲染引擎配置失败');
+      set({
+        engineConfig: data as ComfyEngineConfig,
+        notice: { type: 'info', text: '已更新渲染引擎与默认模型配置' },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新引擎配置失败',
+        },
+      });
+    }
+  },
+
+  testComfyServer: async (serverUrlOverride) => {
+    try {
+      const res = await fetch('/api/engine/comfy/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ server_url: serverUrlOverride }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message: string;
+        engineConfig?: ComfyEngineConfig;
+      };
+      if (data.engineConfig) {
+        set({ engineConfig: data.engineConfig });
+      }
+      set({
+        notice: {
+          type: data.ok ? 'info' : 'error',
+          text: data.message,
+        },
+      });
+      return Boolean(data.ok);
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '测试 ComfyUI 连接失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  updateComfyWorkflow: async (workflowKey, patch) => {
+    try {
+      const res = await fetch(`/api/engine/workflows/${workflowKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新 ComfyUI 工作流失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已保存工作流模板「${data.name || workflowKey}」`,
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存工作流失败',
+        },
+      });
+    }
+  },
+
+  resetComfyWorkflow: async (workflowKey) => {
+    try {
+      const res = await fetch(`/api/engine/workflows/${workflowKey}/reset`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error(await responseError(res, '恢复工作流模板失败'));
+      await get().fetchState();
+      set({
+        notice: { type: 'info', text: `已恢复工作流 ${workflowKey} 默认节点模板` },
+      });
+    } catch (error) {
+      showError(set, error, '恢复工作流模板失败');
+    }
+  },
+
+  createSkusBatch: async (items, autoPlan = false) => {
+    try {
+      const res = await fetch('/api/skus/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '新建 SKU 失败');
+
+      await get().fetchState();
+      const createdItems = Array.isArray(data.created) ? data.created : [];
+      const skuIds = createdItems
+        .map((item: { sku?: { id?: string } }) => item.sku?.id)
+        .filter((id: string | undefined): id is string => Boolean(id));
+      const firstSkuId = skuIds[0];
+      if (firstSkuId) {
+        set({ selectedSkuId: firstSkuId });
+      }
+      set({
+        isNewSkuModalOpen: false,
+        notice: {
+          type: 'info',
+          text: `已创建 ${createdItems.length || items.length} 个 SKU 生产批次`,
+        },
+      });
+
+      if (autoPlan && createdItems.length > 0) {
+        for (const item of createdItems) {
+          const mode = (item.sku.production_mode || 'image_and_video') as ProductionMode;
+          await get().runVlmPlan(item.sku.id, true, mode);
+        }
+      }
+      return { created: createdItems.length || items.length, skuIds };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '建档失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  approveVideosForSku: async (skuId, sceneTaskIds) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/approve-videos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved_scene_task_ids: sceneTaskIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.detail || '视频任务放行失败');
+      const count = Array.isArray(data.enqueued_video_task_ids)
+        ? data.enqueued_video_task_ids.length
+        : 0;
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: count > 0 ? `已用所选场景图放行 ${count} 条视频任务` : '没有待放行的视频任务',
+        },
+      });
+      return count;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '视频任务放行失败',
+        },
+      });
+      return 0;
+    }
+  },
+
+  bindSkuBrand: async (skuId, brandId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/brand`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brand_id: brandId }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '切换品牌基因失败'));
+      const updated = (await res.json()) as SkuProject;
+      set((state) => ({
+        skus: state.skus.map((s) => (s.id === skuId ? updated : s)),
+        notice: { type: 'info', text: `已更新 ${updated.sku_code} 品牌基因` },
+      }));
+      return true;
+    } catch (error) {
+      showError(set, error, '切换品牌基因失败');
+      return false;
+    }
+  },
+
+  updateSkuProduction: async (skuId, patch) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/production`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '切换生产策略失败'));
+      await get().fetchState();
+      const label =
+        patch.production_mode === 'image_only'
+          ? '仅生图'
+          : patch.production_mode === 'video_only'
+          ? '仅生视频'
+          : patch.production_mode === 'image_and_video'
+          ? '生图 + 生视频'
+          : '模型参数';
+      set({
+        notice: { type: 'info', text: `已切换生产策略：${label}` },
+      });
+    } catch (error) {
+      showError(set, error, '切换生产策略失败');
+    }
+  },
+
+  updateSkuLocalization: async (skuId, targetLang, copyStyle) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/localization`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_lang: targetLang, copy_style: copyStyle }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '切换目标语种失败'));
+      await get().fetchState();
+      const lang = getLanguageConfig(targetLang);
+      const style = getCopyStyleConfig(copyStyle);
+      set({
+        notice: {
+          type: 'info',
+          text: `已切换目标语种：${lang.nameZh}（${lang.direction.toUpperCase()}）· ${style.label}`,
+        },
+      });
+    } catch (error) {
+      showError(set, error, '切换目标语种失败');
+    }
+  },
+
+  localizeSku: async (skuId, targetLang, copyStyle) => {
+    const lang = getLanguageConfig(targetLang);
+    const style = getCopyStyleConfig(copyStyle);
+    try {
+      set({
+        notice: {
+          type: 'info',
+          text: `正在按「${lang.nameZh} · ${style.label}」翻译并校对全链路产品文案...`,
+        },
+      });
+      const res = await fetch(`/api/skus/${skuId}/localize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_lang: targetLang, copy_style: copyStyle }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '全链路文案翻译失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已完成 ${lang.nameZh}（${lang.direction.toUpperCase()}）文案翻译与防错字排版锁定`,
+        },
+      });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '全链路文案翻译失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  runVlmPlan: async (skuId, autoEnqueueImages = false, enqueueMode) => {
+    try {
+      set({
+        notice: {
+          type: 'info',
+          text: 'VLM 视觉大脑正在拉片竞品并注入品牌基因...',
+        },
+      });
+      const res = await fetch(`/api/skus/${skuId}/plan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoEnqueueImages, enqueueMode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'VLM 策划失败');
+
+      await get().fetchState();
+      const dispatched =
+        enqueueMode === 'video_only'
+          ? '已完成分镜规划并直接派发视频生成队列'
+          : autoEnqueueImages || (enqueueMode && enqueueMode !== 'none')
+          ? '已完成 10 格分镜规划并按生产模式派发队列'
+          : '已完成竞品拉片与 10 格提示词规划';
+      set({
+        notice: {
+          type: 'info',
+          text: dispatched,
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : 'VLM 策划请求失败',
+        },
+      });
+    }
+  },
+
+  enqueueTask: async (taskId) => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/enqueue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resetRetry: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '入队失败');
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '任务入队失败',
+        },
+      });
+    }
+  },
+
+  cancelTask: async (taskId) => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/cancel`, {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '取消任务失败'));
+      const updated = (await res.json()) as RenderTask;
+      set((state) => ({
+        tasks: state.tasks.map((task) =>
+          task.id === taskId ? updated : task
+        ),
+        notice: {
+          type: 'info',
+          text: `已取消「${updated.title}」，队列中的旧任务会被安全忽略`,
+        },
+      }));
+      await get().fetchState();
+      return true;
+    } catch (error) {
+      showError(set, error, '取消任务失败');
+      return false;
+    }
+  },
+
+  retryAllFailed: async (skuId) => {
+    try {
+      const res = await fetch('/api/tasks/retry-failed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku_id: skuId }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '重跑失败任务失败'));
+      const data = await res.json();
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text:
+            data.retried > 0
+              ? `已重新入队 ${data.retried} 个失败格`
+              : '当前没有失败格需要重跑',
+        },
+      });
+    } catch (error) {
+      showError(set, error, '重跑失败任务失败');
+    }
+  },
+
+  triggerVideos: async (skuId) => {
+    try {
+      const res = await fetch('/api/tasks/trigger-videos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku_id: skuId }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '触发视频任务失败'));
+      const data = await res.json();
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text:
+            data.triggered > 0
+              ? `已解锁并触发 ${data.triggered} 个视频任务`
+              : '没有待审批的视频节点',
+        },
+      });
+    } catch (error) {
+      showError(set, error, '触发视频任务失败');
+    }
+  },
+
+  saveCanvasJson: async (skuId, canvasJson) => {
+    const previous = canvasSaveQueues.get(skuId) ?? Promise.resolve();
+    const task = previous.catch(() => undefined).then(async () => {
+      const revision =
+        get().skus.find((sku) => sku.id === skuId)?.canvas_revision ?? 0;
+      const res = await fetch(`/api/skus/${skuId}/canvas`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Canvas-Revision': String(revision),
+        },
+        body: JSON.stringify(canvasJson),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const text = data.error || '保存画布失败';
+        set({ notice: { type: 'error', text } });
+        if (res.status === 409) {
+          void get().fetchState();
+        }
+        throw new Error(text);
+      }
+      const data = (await res.json()) as {
+        ok: boolean;
+        canvas_revision: number;
+      };
+      set((state) => ({
+        skus: state.skus.map((s) =>
+          s.id === skuId
+            ? {
+                ...s,
+                canvas_json: canvasJson,
+                canvas_revision: data.canvas_revision,
+              }
+            : s
+        ),
+      }));
+    });
+    canvasSaveQueues.set(skuId, task);
+    try {
+      await task;
+    } finally {
+      if (canvasSaveQueues.get(skuId) === task) {
+        canvasSaveQueues.delete(skuId);
+      }
+    }
+  },
+
+  saveRefinedArtifact: async (skuId, dataUrl, fileName, metadata = {}) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/artifacts/refined`, {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify({
+          dataUrl,
+          fileName,
+          label: fileName,
+          metadata,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await responseError(res, '保存精修 PNG 失败'));
+      }
+      const artifact = (await res.json()) as SkuArtifact;
+      set({
+        notice: {
+          type: 'info',
+          text: `精修 PNG 已归档：${fileName}，下次导出 ZIP 会自动包含`,
+        },
+      });
+      return artifact;
+    } catch (error) {
+      showError(set, error, '保存精修 PNG 失败');
+      return null;
+    }
+  },
+
+  validateWorkflow: async (skuId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/validate`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as WorkflowValidationResult;
+      if (!res.ok) {
+        throw new Error(
+          (data as unknown as { error?: string }).error || '工作流校验失败'
+        );
+      }
+      setValidationNotice(set, data);
+      return data;
+    } catch (error) {
+      showError(set, error, '工作流校验失败');
+      return null;
+    }
+  },
+
+  publishWorkflow: async (skuId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/publish`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as WorkflowValidationResult;
+      if (!res.ok || !data.valid) {
+        setValidationNotice(set, data);
+        return data;
+      }
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `工作流 v${data.workflow_version} 已发布`,
+        },
+      });
+      return data;
+    } catch (error) {
+      showError(set, error, '发布工作流失败');
+      return null;
+    }
+  },
+
+  discardWorkflowDraft: async (skuId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/discard`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error(await responseError(res, '放弃草稿失败'));
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已恢复到最近发布版本' } });
+      return true;
+    } catch (error) {
+      showError(set, error, '放弃草稿失败');
+      return false;
+    }
+  },
+
+  startWorkflowRun: async (skuId, options) => {
+    try {
+      const idempotencyKey =
+        options?.idempotencyKey ||
+        `ui-${skuId}-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 10)}`;
+      const res = await fetch(`/api/skus/${skuId}/workflow/runs`, {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(get().authToken),
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          idempotency_key: idempotencyKey,
+          timeout_seconds: options?.timeoutSeconds ?? 300,
+          ...(options?.resumeFromRunId
+            ? { resume_from_run_id: options.resumeFromRunId }
+            : {}),
+        }),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '创建运行记录失败'));
+      return (await res.json()) as WorkflowRun;
+    } catch (error) {
+      showError(set, error, '创建运行记录失败');
+      return null;
+    }
+  },
+
+  getWorkflowRun: async (runId) => {
+    try {
+      const res = await fetch(`/api/workflow/runs/${runId}`, {
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '刷新运行状态失败'));
+      return (await res.json()) as WorkflowRun;
+    } catch (error) {
+      showError(set, error, '刷新运行状态失败');
+      return null;
+    }
+  },
+
+  cancelWorkflowRun: async (runId) => {
+    try {
+      const res = await fetch(`/api/workflow/runs/${runId}/cancel`, {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '取消工作流失败'));
+      return (await res.json()) as WorkflowRun;
+    } catch (error) {
+      showError(set, error, '取消工作流失败');
+      return null;
+    }
+  },
+
+  listWorkflowRuns: async (skuId, limit = 20) => {
+    try {
+      const res = await fetch(
+        `/api/skus/${skuId}/workflow/runs?limit=${Math.max(1, Math.min(limit, 100))}`,
+        {
+          headers: buildAuthHeaders(get().authToken, false),
+        }
+      );
+      if (res.status === 401) {
+        set({
+          authToken: null,
+          currentUser: null,
+          isAuthModalOpen: true,
+        });
+      }
+      if (!res.ok) throw new Error(await responseError(res, '加载运行历史失败'));
+      return (await res.json()) as WorkflowRun[];
+    } catch (error) {
+      showError(set, error, '加载运行历史失败');
+      return null;
+    }
+  },
+
+  updateWorkflowRun: async (runId, patch) => {
+    try {
+      const res = await fetch(`/api/workflow/runs/${runId}`, {
+        method: 'PATCH',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '保存运行记录失败'));
+      return (await res.json()) as WorkflowRun;
+    } catch (error) {
+      showError(set, error, '保存运行记录失败');
+      return null;
+    }
+  },
+
+  recordAiPatch: async (skuId, payload) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/ai-patches`, {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '记录 AI 补丁失败'));
+      return (await res.json()) as AIPatchEvent;
+    } catch (error) {
+      showError(set, error, '记录 AI 补丁失败');
+      return null;
+    }
+  },
+
+  listAiPatches: async (skuId, nodeId) => {
+    try {
+      const query = nodeId
+        ? `?node_id=${encodeURIComponent(nodeId)}&limit=50`
+        : '?limit=50';
+      const res = await fetch(`/api/skus/${skuId}/ai-patches${query}`, {
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '加载 AI 补丁历史失败'));
+      return (await res.json()) as AIPatchEvent[];
+    } catch (error) {
+      showError(set, error, '加载 AI 补丁历史失败');
+      return null;
+    }
+  },
+
+  updateTask: async (taskId, patch) => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(await responseError(res, '保存节点参数失败'));
+      const updated = (await res.json()) as RenderTask;
+      set((state) => ({
+        tasks: state.tasks.map((t) => (t.id === taskId ? updated : t)),
+        notice: { type: 'info', text: `已保存节点「${updated.title}」参数` },
+      }));
+      return true;
+    } catch (error) {
+      showError(set, error, '保存节点参数失败');
+      return false;
+    }
+  },
+
+  inpaintTask: async (taskId, baseImageUrl, maskDataUrl, instruction) => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/inpaint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseImageUrl, maskDataUrl, instruction }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '局部重绘失败');
+      await get().fetchState();
+      set({
+        notice: { type: 'info', text: '局部重绘已入队，底图会在渲染完成后更新' },
+      });
+      return data.output_url as string;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '局部重绘失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  outpaintTask: async (taskId, baseImageUrl, aspectRatio) => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/outpaint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseImageUrl, aspectRatio }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '扩图任务提交失败');
+      set({
+        notice: {
+          type: 'info',
+          text: `扩图任务已入队，目标比例 ${aspectRatio}，完成后画板会自动更新`,
+        },
+      });
+      return true;
+    } catch (error) {
+      showError(set, error, '扩图任务提交失败');
+      return false;
+    }
+  },
+
+  ocrTask: async (taskId, baseImageUrl, language = 'auto') => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/ocr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseImageUrl, language }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '文字识别失败');
+      return data as OcrTextResult;
+    } catch (error) {
+      showError(set, error, '文字识别失败');
+      return null;
+    }
+  },
+
+  translateCopy: async (
+    title,
+    sub,
+    targetLang,
+    copyStyle = 'luxury_minimal',
+    productContext
+  ) => {
+    try {
+      const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          sub,
+          targetLang,
+          copyStyle,
+          productContext,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '多语言翻译失败');
+      return data as {
+        title: string;
+        sub: string;
+        lang: SupportedLanguageCode;
+        style: CopyStyleKey;
+        direction: 'ltr' | 'rtl';
+        back_translation_zh: string;
+        layout_check: string;
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '翻译请求失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  createBrand: async (input) => {
+    try {
+      const res = await fetch('/api/brands', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '创建品牌基因失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已创建品牌基因「${data.name}」` } });
+      return data as BrandPreset;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '创建品牌失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateBrand: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/brands/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存品牌基因失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已保存品牌「${data.name}」视觉基因` } });
+      return data as BrandPreset;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存品牌失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteBrand: async (id) => {
+    try {
+      const res = await fetch(`/api/brands/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '删除品牌失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已删除品牌基因包' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除品牌失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  generateAiBrand: async (brief, category) => {
+    try {
+      set({
+        notice: { type: 'info', text: '正在依据品牌理念生成完整 Brand Identity 基因包...' },
+      });
+      const res = await fetch('/api/brands/ai-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief, category }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI 生成品牌基因失败');
+      await get().fetchState();
+      set({
+        notice: { type: 'info', text: `已生成品牌「${data.name}」全套色彩、字体与布光规范` },
+      });
+      return data as BrandPreset;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : 'AI 生成品牌基因失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  createTemplate: async (input) => {
+    try {
+      const res = await fetch('/api/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '创建排版模板失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已保存新排版模板「${data.name}」` } });
+      return data as LayoutTemplate;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '创建排版模板失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateTemplate: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/templates/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存模板修改失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已更新模板「${data.name}」布局与样式` } });
+      return data as LayoutTemplate;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新模板失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteTemplate: async (id) => {
+    try {
+      const res = await fetch(`/api/templates/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '删除模板失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已删除排版模板' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除模板失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  updateLocalePreset: async (code, patch) => {
+    try {
+      const res = await fetch(`/api/locales/${code}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存国家排版预设失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已保存「${data.nameZh}」国家排版布局与风格规范`,
+        },
+      });
+      return data as CountryLocalePreset;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存国家排版预设失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  resetLocalePreset: async (code) => {
+    try {
+      const res = await fetch(`/api/locales/${code}/reset`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '恢复默认失败');
+      await get().fetchState();
+      set({
+        notice: { type: 'info', text: `已恢复「${data.nameZh}」出厂国家排版预设` },
+      });
+      return data as CountryLocalePreset;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '恢复默认国家预设失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateSkuProfile: async (skuId, patch) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/profile`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存产品目录资料失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已更新产品文件夹「${data.sku_code}」型号、规格与资料档案`,
+        },
+      });
+      return data as SkuProject;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存产品档案失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  uploadSkuFolderMedia: async (skuId, folderType, dataUrlOrUrl, label) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/folder-media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          folderType,
+          dataUrl: dataUrlOrUrl.startsWith('data:') ? dataUrlOrUrl : undefined,
+          url: dataUrlOrUrl.startsWith('data:') ? undefined : dataUrlOrUrl,
+          label,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '上传至产品文件夹失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已归档至该产品专属文件夹' } });
+      return String(data.url || '');
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '上传产品目录素材失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  removeSkuFolderMedia: async (skuId, folderType, url) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/folder-media`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderType, url }),
+      });
+      if (!res.ok) throw new Error('移除素材失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已从产品文件夹移除该素材' } });
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '移除素材失败',
+        },
+      });
+    }
+  },
+
+  uploadMediaFile: async (dataUrl, prefix = 'logo') => {
+    try {
+      const res = await fetch('/api/uploads/media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl, prefix }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '上传文件失败');
+      return String(data.url || '');
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '上传文件失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateAgentConfig: async (patch) => {
+    try {
+      const res = await fetch('/api/agent/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存 Agent 配置失败');
+      set({
+        agentConfig: data as AgentConfig,
+        notice: { type: 'info', text: '已保存 Agent 角色与大模型配置' },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存 Agent 配置失败',
+        },
+      });
+    }
+  },
+
+  sendCanvasAgentChat: async (skuId, message, history) => {
+    try {
+      const res = await fetch('/api/agent/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skuId, message, history }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '画布 Agent 调用失败');
+      return data as { reply: string; actions: AgentCanvasAction[] };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '画布 Agent 响应失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  applyCanvasAgentActions: async (skuId, actions) => {
+    try {
+      for (const action of actions) {
+        if (action.type === 'update_task_prompt' && action.task_ids?.length) {
+          for (const taskId of action.task_ids) {
+            await get().updateTask(taskId, {
+              ...(action.positive_prompt ? { positive_prompt: action.positive_prompt } : {}),
+              ...(action.camera_movement !== undefined
+                ? { camera_movement: action.camera_movement }
+                : {}),
+              ...(action.safe_area ? { safe_area: action.safe_area } : {}),
+              ...(action.overlay_copy_title
+                ? { overlay_copy_title: action.overlay_copy_title }
+                : {}),
+              ...(action.overlay_copy_sub
+                ? { overlay_copy_sub: action.overlay_copy_sub }
+                : {}),
+            });
+          }
+        } else if (action.type === 'switch_task_type' && action.task_ids?.length && action.task_type) {
+          for (const taskId of action.task_ids) {
+            await get().updateTask(taskId, {
+              task_type: action.task_type,
+              ...(action.camera_movement !== undefined
+                ? { camera_movement: action.camera_movement }
+                : {}),
+            });
+          }
+        } else if (action.type === 'enqueue_tasks' && action.task_ids?.length) {
+          for (const taskId of action.task_ids) {
+            await get().enqueueTask(taskId);
+          }
+        } else if (action.type === 'trigger_videos') {
+          await get().triggerVideos(skuId);
+        } else if (action.type === 'localize_sku' && action.target_lang) {
+          await get().localizeSku(
+            skuId,
+            action.target_lang,
+            action.copy_style || 'luxury_minimal'
+          );
+        } else if (action.type === 'build_workflow' && action.workflow_prompt) {
+          await get().generateWorkflowByPrompt(
+            skuId,
+            action.workflow_prompt,
+            action.workflow_mode || 'append',
+            false
+          );
+        }
+      }
+      set({
+        notice: { type: 'info', text: `已将 ${actions.length} 项 Agent 指令应用到当前画布` },
+      });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '应用 Agent 画布指令失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  createTaskNode: async (skuId, input) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '新建画布节点失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已新增画布节点「${data.task?.title || '生成节点'}」`,
+        },
+      });
+      return { task: data.task as RenderTask, nodeId: String(data.node?.id || data.task?.node_id) };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '新建画布节点失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteTaskNode: async (skuId, taskId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/tasks/${taskId}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '删除节点失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已删除该生成节点与连线' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除节点失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  applyWorkflowBlueprint: async (skuId, blueprintId, mode = 'replace', autoEnqueue = false) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/blueprint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blueprintId, mode, autoEnqueue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '应用工作流模板失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已${mode === 'append' ? '追加' : '构建'}「${data.workflow_name}」（新增 ${data.createdCount} 个生成节点）`,
+        },
+      });
+      return {
+        workflow_name: String(data.workflow_name || ''),
+        summary: String(data.summary || ''),
+        createdCount: Number(data.createdCount || 0),
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '应用工作流模板失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  generateWorkflowByPrompt: async (skuId, prompt, mode = 'replace', autoEnqueue = false) => {
+    try {
+      set({
+        notice: {
+          type: 'info',
+          text: '正在根据自然语言描述编排模块化工作流与节点连线...',
+        },
+      });
+      const res = await fetch(`/api/skus/${skuId}/workflow/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, mode, autoEnqueue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '自然语言创建工作流失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已生成「${data.workflow_name}」：共编排 ${data.nodesCount} 个节点、${data.edgesCount} 条连线`,
+        },
+      });
+      return {
+        workflow_name: String(data.workflow_name || ''),
+        summary: String(data.summary || ''),
+        createdCount: Number(data.createdCount || 0),
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '自然语言创建工作流失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  sendWorkflowArchitectChat: async (skuId, messages, mode = 'replace') => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/architect-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages, mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '苏格拉底式工作流对话失败');
+      return data as WorkflowArchitectTurnResponse;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '工作流架构师对话失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  commitWorkflowSpec: async (skuId, spec, mode = 'replace', autoEnqueue = false) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}/workflow/commit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spec, mode, autoEnqueue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '提交创建工作流失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已按确认方案创建「${data.workflow_name}」：共编排 ${data.nodesCount} 个节点、${data.edgesCount} 条连线`,
+        },
+      });
+      return {
+        workflow_name: String(data.workflow_name || ''),
+        summary: String(data.summary || ''),
+        createdCount: Number(data.createdCount || 0),
+        nodesCount: Number(data.nodesCount || 0),
+        edgesCount: Number(data.edgesCount || 0),
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '提交创建工作流失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  runCanvasCheckup: async (skuId) => {
+    try {
+      const res = await fetch('/api/agent/checkup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skuId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '画布体检失败');
+      return data as {
+        score: number;
+        summary: string;
+        issues: CanvasCheckupIssue[];
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '画布体检失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  createConnector: async (input) => {
+    try {
+      const res = await fetch('/api/connectors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '新建连接器失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已添加连接器「${data.name}」` } });
+      return data as ConnectorItem;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '新建连接器失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateConnector: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/connectors/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新连接器失败');
+      await get().fetchState();
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新连接器失败',
+        },
+      });
+    }
+  },
+
+  deleteConnector: async (id) => {
+    try {
+      const res = await fetch(`/api/connectors/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await responseError(res, '移除连接器失败'));
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已移除连接器' } });
+    } catch (error) {
+      showError(set, error, '移除连接器失败');
+    }
+  },
+
+  testConnector: async (id) => {
+    try {
+      const res = await fetch(`/api/connectors/${id}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as { ok: boolean; message: string };
+      await get().fetchState();
+      set({
+        notice: {
+          type: data.ok ? 'info' : 'error',
+          text: data.message,
+        },
+      });
+      return data;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '测试连接失败';
+      set({ notice: { type: 'error', text: message } });
+      return { ok: false, message };
+    }
+  },
+
+  updateOAuthConfig: async (provider, patch) => {
+    try {
+      const res = await fetch(`/api/oauth/${provider}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存 OAuth 凭据配置失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已保存 ${data.config?.display_name || provider} 客户端配置与同步策略`,
+        },
+      });
+      return data.config as OAuthProviderConfig;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '保存 OAuth 配置失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  disconnectOAuth: async (provider) => {
+    try {
+      const res = await fetch(`/api/oauth/${provider}/disconnect`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error('断开 OAuth 授权失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已断开 ${provider.toUpperCase()} 授权会话并清除服务端内存令牌`,
+        },
+      });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '断开 OAuth 授权失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  syncOAuthAssets: async (provider, skuId) => {
+    try {
+      const res = await fetch(`/api/oauth/${provider}/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skuId }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        syncedUrl?: string;
+      };
+      await get().fetchState();
+      const ok = Boolean(res.ok && data.ok);
+      const message = data.message || data.error || (ok ? '资产同步完成' : '资产同步失败');
+      set({
+        notice: {
+          type: ok ? 'info' : 'error',
+          text: message,
+        },
+      });
+      return { ok, message, syncedUrl: data.syncedUrl };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '资产同步请求失败';
+      set({ notice: { type: 'error', text: message } });
+      return { ok: false, message };
+    }
+  },
+
+  runKeywordResearch: async (keyword, market, platform) => {
+    try {
+      set({
+        notice: {
+          type: 'info',
+          text: `正在实时检索「${keyword}」竞品与货源并提炼视觉建议...`,
+        },
+      });
+      const res = await fetch('/api/research/keyword', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keyword, market, platform }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '关键词调研失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已完成「${keyword}」竞品与货源调研，共提取 ${data.links?.length ?? 0} 条真实参考链接`,
+        },
+      });
+      return data as ResearchReport;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '关键词调研失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteResearchReport: async (id) => {
+    try {
+      const res = await fetch(`/api/research/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await responseError(res, '删除调研报告失败'));
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已删除调研报告' } });
+    } catch (error) {
+      showError(set, error, '删除调研报告失败');
+    }
+  },
+
+  extractMediaFromUrls: async (urls) => {
+    try {
+      const res = await fetch('/api/extract/media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ urls }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '提取链接媒体失败');
+      const pages = (data.pages || []) as ExtractedPageResult[];
+      const total = pages.reduce((acc, p) => acc + p.items.length, 0);
+      set({
+        notice: {
+          type: total > 0 ? 'info' : 'error',
+          text:
+            total > 0
+              ? `已从 ${pages.length} 个链接中提取 ${total} 个图片/视频素材`
+              : pages[0]?.error || '未从指定链接解析到可公开读取的媒体文件',
+        },
+      });
+      return pages;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '批量提取链接媒体失败',
+        },
+      });
+      return [];
+    }
+  },
+
+  importExtractedMedia: async (payload) => {
+    try {
+      const res = await fetch('/api/extract/import-assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '导入素材失败');
+      await get().fetchState();
+      if (data.sku?.id) {
+        set({ selectedSkuId: data.sku.id });
+      }
+      set({
+        notice: {
+          type: 'info',
+          text:
+            payload.mode === 'create_sku' && data.sku
+              ? `已下载 ${data.importedCount} 个素材并新建 SKU 批次「${data.sku.sku_code}」`
+              : payload.mode === 'attach_source'
+              ? `已导入 ${data.importedCount} 个素材并设为 SKU 货源图`
+              : payload.mode === 'attach_competitor'
+              ? `已导入 ${data.importedCount} 个素材并设为 SKU 竞品参考图`
+              : `已下载并入库 ${data.importedCount} 个素材至资产库`,
+        },
+      });
+      return {
+        importedCount: Number(data.importedCount || 0),
+        skuId: data.sku?.id,
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '导入提取素材失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  sendNodeChat: async (payload) => {
+    try {
+      const res = await fetch('/api/nodes/chat', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '节点对话失败');
+      return data;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '节点对话失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  executeNode: async (payload, options) => {
+    try {
+      const res = await fetch('/api/nodes/execute', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(payload),
+        signal: options?.signal,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '节点执行失败');
+      return data;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return null;
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '节点执行失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  createNodeModule: async (input) => {
+    try {
+      const res = await fetch('/api/node-modules', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '创建节点模块失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已创建节点模块「${data.name}」` } });
+      return data as NodeModuleDefinition;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '创建节点模块失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateNodeModule: async (key, patch) => {
+    try {
+      const res = await fetch(`/api/node-modules/${encodeURIComponent(key)}`, {
+        method: 'PATCH',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新节点模块失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已保存节点模块「${data.name}」` } });
+      return data as NodeModuleDefinition;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新节点模块失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteNodeModule: async (key) => {
+    try {
+      const res = await fetch(`/api/node-modules/${encodeURIComponent(key)}`, {
+        method: 'DELETE',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '删除节点模块失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已删除该节点模块' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除节点模块失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  resetBuiltinNodeModules: async () => {
+    try {
+      const res = await fetch('/api/node-modules/reset-builtin', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error('恢复默认节点库失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已恢复系统默认节点模块库' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '恢复默认节点库失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  fetchAuthMe: async () => {
+    try {
+      const res = await fetch('/api/auth/me', {
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) {
+        set({ currentUser: null, authToken: null });
+        return;
+      }
+      const data = (await res.json()) as {
+        user: WorkspaceUser | null;
+        adminClaimed: boolean;
+        workspaces: WorkspaceSummary[];
+        currentWorkspaceId: string | null;
+      };
+      set((state) => ({
+        currentUser: data.user ?? null,
+        adminClaimed: Boolean(data.adminClaimed),
+        authToken: data.user ? state.authToken : null,
+        workspaces: Array.isArray(data.workspaces)
+          ? data.workspaces
+          : state.workspaces,
+        currentWorkspaceId:
+          data.currentWorkspaceId || state.currentWorkspaceId || null,
+      }));
+    } catch {
+      // ignore non-fatal auth probe error
+    }
+  },
+
+  claimAdminPassword: async (password, email) => {
+    try {
+      const res = await fetch('/api/auth/claim-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, email }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '设置管理员密码失败');
+      set({
+        authToken: data.token,
+        currentUser: data.user,
+        adminClaimed: true,
+        isAuthModalOpen: false,
+        notice: { type: 'info', text: '已完成管理员密码认领并登录' },
+      });
+      await get().fetchState();
+      void get().reportPresence();
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '设置管理员密码失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  loginUser: async (email, password) => {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '登录失败');
+      set({
+        authToken: data.token,
+        currentUser: data.user,
+        isAuthModalOpen: false,
+        notice: { type: 'info', text: `已登录为 ${data.user.name}` },
+      });
+      await get().fetchState();
+      void get().reportPresence();
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '登录失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  logoutUser: async () => {
+    const token = get().authToken;
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: buildAuthHeaders(token, false),
+    }).catch(() => {});
+    writeWorkspaceCookie(null);
+    set({
+      authToken: null,
+      currentUser: null,
+      currentWorkspaceId: null,
+      workspaces: [],
+      brands: [],
+      skus: [],
+      tasks: [],
+      templates: [],
+      assets: [],
+      selectedSkuId: null,
+      selectedTaskId: null,
+      activeView: 'matrix',
+      isAuthModalOpen: true,
+      notice: { type: 'info', text: '已退出当前登录会话' },
+    });
+  },
+
+  createWorkspaceUser: async (input) => {
+    try {
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '添加成员失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已邀请成员「${data.name}」` } });
+      return data as WorkspaceUser;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '添加成员失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateWorkspaceUser: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新成员失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已更新成员「${data.name}」` } });
+      return data as WorkspaceUser;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新成员失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteWorkspaceUser: async (id) => {
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '移除成员失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已移除团队成员' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '移除成员失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  reportPresence: async (viewOverride, skuOverride) => {
+    try {
+      const state = get();
+      await fetch('/api/collab/presence', {
+        method: 'POST',
+        headers: buildAuthHeaders(state.authToken),
+        body: JSON.stringify({
+          clientId: state.clientId,
+          activeView: viewOverride ?? state.activeView,
+          skuId: skuOverride !== undefined ? skuOverride : state.selectedSkuId,
+        }),
+      });
+    } catch {
+      // ignore non-fatal presence update error
+    }
+  },
+
+  addCollabComment: async (input) => {
+    try {
+      const res = await fetch('/api/collab/comments', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '发布批注失败');
+      return data as CollabComment;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '发布批注失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  toggleCommentResolved: async (id) => {
+    const res = await fetch(`/api/collab/comments/${encodeURIComponent(id)}/resolve`, {
+      method: 'PATCH',
+      headers: buildAuthHeaders(get().authToken, false),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      set({ notice: { type: 'error', text: data.error || '更新批注状态失败' } });
+    }
+  },
+
+  deleteCollabComment: async (id) => {
+    const res = await fetch(`/api/collab/comments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildAuthHeaders(get().authToken, false),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      set({ notice: { type: 'error', text: data.error || '删除批注失败' } });
+    }
+  },
+
+  createSkill: async (input) => {
+    try {
+      const res = await fetch('/api/skills', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '安装技能失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已安装技能「${data.name}」` } });
+      return data as AgentSkill;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '安装技能失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateSkill: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/skills/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新技能失败');
+      await get().fetchState();
+      return data as AgentSkill;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新技能失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteSkill: async (id) => {
+    try {
+      const res = await fetch(`/api/skills/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '卸载技能失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已卸载技能' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '卸载技能失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  optimizeSkill: async (id, goal) => {
+    try {
+      const res = await fetch(`/api/skills/${encodeURIComponent(id)}/optimize`, {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify({ goal }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI 优化技能失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `技能已优化升级至 v${data.skill?.version || ''}`,
+        },
+      });
+      return data as { skill: AgentSkill; changelog: string };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : 'AI 优化技能失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  createMemory: async (input) => {
+    try {
+      const res = await fetch('/api/memories', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '写入记忆失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: `已写入记忆「${data.title}」` } });
+      return data as MemoryItem;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '写入记忆失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  updateMemory: async (id, patch) => {
+    try {
+      const res = await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '更新记忆失败');
+      await get().fetchState();
+      return data as MemoryItem;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新记忆失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteMemory: async (id) => {
+    try {
+      const res = await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: buildAuthHeaders(get().authToken, false),
+      });
+      if (!res.ok) throw new Error('删除记忆失败');
+      await get().fetchState();
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除记忆失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  runDreamEvolution: async (mode) => {
+    try {
+      set({
+        notice: {
+          type: 'info',
+          text:
+            mode === 'dream_consolidation'
+              ? '正在执行做梦记忆整理 (Dream)...'
+              : '正在执行 Hermes 自我进化复盘...',
+        },
+      });
+      const res = await fetch('/api/evolution/dream', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '自我进化执行失败');
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `完成：沉淀 ${data.createdMemories?.length ?? 0} 条长期记忆，生成 ${
+            data.createdProposals?.length ?? 0
+          } 条进化提案`,
+        },
+      });
+      return data;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '自我进化执行失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  applyEvolutionProposal: async (id) => {
+    try {
+      const res = await fetch(
+        `/api/evolution/proposals/${encodeURIComponent(id)}/apply`,
+        {
+          method: 'POST',
+          headers: buildAuthHeaders(get().authToken, false),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '应用进化提案失败');
+      await get().fetchState();
+      set({ notice: { type: 'info', text: '已采纳进化提案并同步至技能库' } });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '应用进化提案失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  dismissEvolutionProposal: async (id) => {
+    try {
+      const res = await fetch(
+        `/api/evolution/proposals/${encodeURIComponent(id)}/dismiss`,
+        {
+          method: 'POST',
+          headers: buildAuthHeaders(get().authToken, false),
+        }
+      );
+      if (!res.ok) throw new Error('忽略提案失败');
+      await get().fetchState();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+    }),
+    {
+      name: 'jaaz-studio-workbench-v1',
+      version: 1,
+      partialize: (state) => ({
+        authToken: state.authToken,
+        currentWorkspaceId: state.currentWorkspaceId,
+        activeView: state.activeView,
+        assetHubTab: state.assetHubTab,
+        engineDrawerTab: state.engineDrawerTab,
+        selectedSkuId: state.selectedSkuId,
+        selectedTaskId: state.selectedTaskId,
+      }),
+    }
+  )
+);

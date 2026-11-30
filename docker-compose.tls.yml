@@ -1,0 +1,8 @@
+services:
+  frontend:
+    ports: !override
+      - "5080:80"
+      - "5443:443"
+    volumes:
+      - ./.local/certs:/etc/nginx/certs:ro
+      - ./frontend/nginx.tls.conf:/etc/nginx/conf.d/default.conf:ro

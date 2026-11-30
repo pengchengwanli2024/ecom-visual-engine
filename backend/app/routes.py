@@ -1,0 +1,370 @@
+import hmac
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.config import get_settings
+from app.database import get_db_session
+from app.models import (
+    LayoutTemplate,
+    RenderTask,
+    SkuArtifact,
+    SkuProject,
+    WorkflowRun,
+    Workspace,
+    utc_now,
+)
+from app.schemas import (
+    LayoutTemplateRead,
+    OverlayCopyUpdate,
+)
+from app.services.export_bundle import build_sku_archive_with_media
+from app.services.storage import (
+    object_storage_reachable,
+    safe_filename,
+    sign_media_ref,
+    store_bytes,
+)
+from app.workbench.service import materialize_url
+from app.workbench.workspaces import current_workspace_id
+
+router = APIRouter()
+settings = get_settings()
+
+_IMAGE_TYPES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+_EXT_TYPES = {value: key for key, value in _IMAGE_TYPES.items()}
+_MAX_UPLOAD = 15 * 1024 * 1024
+
+
+@router.get("/api/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/api/ready")
+async def readiness(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    checks = {"database": False, "redis": False, "object_storage": False}
+    try:
+        await db.execute(text("SELECT 1"))
+        checks["database"] = True
+    except Exception:
+        pass
+    try:
+        checks["redis"] = bool(await request.app.state.arq_pool.ping())
+    except Exception:
+        pass
+    checks["object_storage"] = object_storage_reachable()
+    ready = checks["database"] and checks["redis"]
+    if settings.app_env.strip().lower() == "production":
+        ready = ready and checks["object_storage"]
+    return JSONResponse(
+        {"ready": ready, "checks": checks},
+        status_code=200 if ready else 503,
+    )
+
+
+@router.get("/api/metrics")
+async def metrics(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> PlainTextResponse:
+    token = request.headers.get("x-metrics-token") or ""
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    configured = settings.metrics_token.strip()
+    if configured:
+        if not hmac.compare_digest(token, configured):
+            return PlainTextResponse("unauthorized\n", status_code=401)
+    elif request.client and request.client.host not in {"127.0.0.1", "::1"}:
+        return PlainTextResponse("metrics token required\n", status_code=401)
+
+    db_up = 1
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception:
+        db_up = 0
+    redis_up = 1
+    try:
+        if not await request.app.state.arq_pool.ping():
+            redis_up = 0
+    except Exception:
+        redis_up = 0
+    started_at = getattr(request.app.state, "started_at", utc_now())
+    uptime = max(0.0, (utc_now() - started_at).total_seconds())
+
+    lines = [
+        "# HELP ecomflow_up Process liveness.",
+        "# TYPE ecomflow_up gauge",
+        "ecomflow_up 1",
+        "# HELP ecomflow_uptime_seconds Process uptime.",
+        "# TYPE ecomflow_uptime_seconds gauge",
+        f"ecomflow_uptime_seconds {uptime:.3f}",
+        "# HELP ecomflow_db_up Database readiness.",
+        "# TYPE ecomflow_db_up gauge",
+        f"ecomflow_db_up {db_up}",
+        "# HELP ecomflow_redis_up Redis readiness.",
+        "# TYPE ecomflow_redis_up gauge",
+        f"ecomflow_redis_up {redis_up}",
+        "# HELP ecomflow_s3_up Configured S3 endpoint reachability.",
+        "# TYPE ecomflow_s3_up gauge",
+        f"ecomflow_s3_up {1 if object_storage_reachable() else 0}",
+        "# HELP ecomflow_workspaces Workspace count.",
+        "# TYPE ecomflow_workspaces gauge",
+        f"ecomflow_workspaces {await db.scalar(select(func.count()).select_from(Workspace)) or 0}",
+        "# HELP ecomflow_render_tasks Render tasks by status.",
+        "# TYPE ecomflow_render_tasks gauge",
+    ]
+    for status, count in (
+        await db.execute(
+            select(RenderTask.status, func.count()).group_by(RenderTask.status)
+        )
+    ).all():
+        label = "".join(
+            character if character.isalnum() or character == "_" else "_"
+            for character in str(status).lower()
+        )
+        lines.append(f'ecomflow_render_tasks{{status="{label}"}} {count}')
+    lines.extend(
+        [
+            "# HELP ecomflow_workflow_runs Workflow runs by status.",
+            "# TYPE ecomflow_workflow_runs gauge",
+        ]
+    )
+    for status, count in (
+        await db.execute(
+            select(WorkflowRun.status, func.count()).group_by(WorkflowRun.status)
+        )
+    ).all():
+        label = "".join(
+            character if character.isalnum() or character == "_" else "_"
+            for character in str(status).lower()
+        )
+        lines.append(f'ecomflow_workflow_runs{{status="{label}"}} {count}')
+    return PlainTextResponse(
+        "\n".join(lines) + "\n",
+        media_type="text/plain; version=0.0.4",
+    )
+
+
+@router.get("/api/layouts", response_model=list[LayoutTemplateRead])
+async def list_layouts(db: AsyncSession = Depends(get_db_session)) -> list[LayoutTemplate]:
+    res = await db.execute(
+        select(LayoutTemplate)
+        .where(LayoutTemplate.workspace_id == current_workspace_id())
+        .order_by(LayoutTemplate.created_at.asc())
+    )
+    return list(res.scalars().all())
+
+
+async def _require_task(db: AsyncSession, task_id: str) -> RenderTask:
+    task = (
+        await db.execute(
+            select(RenderTask)
+            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+            .where(
+                RenderTask.id == task_id,
+                SkuProject.workspace_id == current_workspace_id(),
+            )
+        )
+    ).scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+def _artifact_to_dict(artifact: SkuArtifact) -> dict:
+    return {
+        "id": artifact.id,
+        "sku_id": artifact.sku_id,
+        "artifact_type": artifact.artifact_type,
+        "url": artifact.url,
+        "label": artifact.label,
+        "metadata": artifact.meta_json or {},
+        "created_at": artifact.created_at.isoformat(),
+    }
+
+
+@router.post("/api/tasks/{task_id}/retry")
+async def retry_task(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> dict[str, str]:
+    task = await _require_task(db, task_id)
+    if task.status == "PAUSED_FOR_APPROVAL":
+        raise HTTPException(status_code=409, detail="视频任务需先人工审批")
+    task.status = "PENDING"
+    task.retry_count = 0
+    task.qa_score = None
+    task.qa_feedback = None
+    await db.commit()
+    await request.app.state.arq_pool.enqueue_job("execute_render_task", task.id)
+    return {"task_id": task.id, "status": task.status}
+
+
+@router.patch("/api/tasks/{task_id}/copy")
+async def update_overlay_copy(
+    task_id: str,
+    payload: OverlayCopyUpdate,
+    db: AsyncSession = Depends(get_db_session),
+) -> dict[str, str]:
+    """只改留白区文案，不重跑底图。"""
+    task = await _require_task(db, task_id)
+    prompt_payload = dict(task.prompt_payload)
+    prompt_payload["overlay_copy_title"] = payload.overlay_copy_title
+    prompt_payload["overlay_copy_sub"] = payload.overlay_copy_sub
+    task.prompt_payload = prompt_payload
+    flag_modified(task, "prompt_payload")
+    await db.commit()
+    return {
+        "task_id": task.id,
+        "overlay_copy_title": payload.overlay_copy_title,
+        "overlay_copy_sub": payload.overlay_copy_sub,
+    }
+
+
+@router.get("/api/skus/{sku_id}/export")
+async def export_sku_zip(sku_id: str, db: AsyncSession = Depends(get_db_session)) -> Response:
+    sku = (
+        await db.execute(
+            select(SkuProject).where(
+                SkuProject.id == sku_id,
+                SkuProject.workspace_id == current_workspace_id(),
+            )
+        )
+    ).scalar_one_or_none()
+    if not sku:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    res = await db.execute(
+        select(RenderTask).where(RenderTask.sku_id == sku_id).order_by(RenderTask.slot_index)
+    )
+    tasks = [
+        {
+            "slot_index": task.slot_index,
+            "task_type": task.task_type,
+            "status": task.status,
+            "output_url": task.output_url,
+            "qa_score": task.qa_score,
+            "prompt_payload": task.prompt_payload,
+        }
+        for task in res.scalars().all()
+    ]
+    artifact_result = await db.execute(
+        select(SkuArtifact)
+        .where(
+            SkuArtifact.sku_id == sku_id,
+            SkuArtifact.workspace_id == current_workspace_id(),
+        )
+        .order_by(SkuArtifact.created_at.desc())
+    )
+    artifacts = [_artifact_to_dict(item) for item in artifact_result.scalars().all()]
+    blob = await build_sku_archive_with_media(
+        sku.sku_code,
+        sku.product_name,
+        tasks,
+        source_images=list(sku.source_images or []),
+        competitor_images=list(sku.competitor_images or []),
+        artifacts=artifacts,
+    )
+    filename = safe_filename(f"{sku.sku_code}.zip")
+    return Response(
+        content=blob,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/api/skus/{sku_id}/artifacts/refined")
+async def save_refined_artifact(
+    sku_id: str,
+    body: dict,
+    db: AsyncSession = Depends(get_db_session),
+) -> dict:
+    sku = (
+        await db.execute(
+            select(SkuProject).where(
+                SkuProject.id == sku_id,
+                SkuProject.workspace_id == current_workspace_id(),
+            )
+        )
+    ).scalar_one_or_none()
+    if not sku:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    raw = str(body.get("dataUrl") or body.get("url") or "")
+    url = await materialize_url(raw, "refined")
+    if not url:
+        raise HTTPException(status_code=400, detail="缺少精修 PNG 数据")
+    artifact = SkuArtifact(
+        workspace_id=sku.workspace_id,
+        sku_id=sku.id,
+        artifact_type="refined_png",
+        url=url,
+        label=str(body.get("label") or body.get("fileName") or "精修 PNG")[:200],
+        meta_json=body.get("metadata") if isinstance(body.get("metadata"), dict) else {},
+    )
+    db.add(artifact)
+    await db.commit()
+    result = _artifact_to_dict(artifact)
+    result["url"] = await sign_media_ref(str(result["url"]))
+    return result
+
+
+@router.get("/api/skus/{sku_id}/artifacts")
+async def list_sku_artifacts(
+    sku_id: str,
+    artifact_type: str | None = None,
+    db: AsyncSession = Depends(get_db_session),
+) -> list[dict]:
+    sku = (
+        await db.execute(
+            select(SkuProject.id).where(
+                SkuProject.id == sku_id,
+                SkuProject.workspace_id == current_workspace_id(),
+            )
+        )
+    ).scalar_one_or_none()
+    if not sku:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    stmt = select(SkuArtifact).where(
+        SkuArtifact.sku_id == sku_id,
+        SkuArtifact.workspace_id == current_workspace_id(),
+    )
+    if artifact_type:
+        stmt = stmt.where(SkuArtifact.artifact_type == artifact_type)
+    result = await db.execute(stmt.order_by(SkuArtifact.created_at.desc()))
+    artifacts = [_artifact_to_dict(item) for item in result.scalars().all()]
+    for artifact in artifacts:
+        artifact["url"] = await sign_media_ref(str(artifact["url"]))
+    return artifacts
+
+
+@router.post("/api/assets/upload")
+async def upload_asset(file: UploadFile = File(...)) -> dict[str, str]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="空文件")
+    if len(content) > _MAX_UPLOAD:
+        raise HTTPException(status_code=413, detail="文件超过 15MB")
+    filename = safe_filename(file.filename or "upload.png")
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    mime = file.content_type or ""
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime not in _IMAGE_TYPES:
+        mime = _EXT_TYPES.get(ext, "")
+    if mime not in _IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="仅支持 png、jpeg、webp、gif")
+    url = await store_bytes(filename, content, mime)
+    return {"url": url, "filename": filename}

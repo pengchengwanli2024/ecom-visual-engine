@@ -1,0 +1,185 @@
+import { useState } from 'react';
+import { KeyRound, LogIn, LogOut, ShieldCheck, X } from 'lucide-react';
+import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { InfoTip } from './InfoTip';
+
+const ROLE_LABEL: Record<string, string> = {
+  admin: '管理员',
+  editor: '编辑者',
+  reviewer: '审校员',
+  viewer: '只读访客',
+};
+
+export function AuthAccountModal() {
+  const {
+    isAuthModalOpen,
+    setAuthModalOpen,
+    currentUser,
+    users,
+    adminClaimed,
+    loginUser,
+    claimAdminPassword,
+    logoutUser,
+  } = useWorkbenchStore();
+
+  const [email, setEmail] = useState(currentUser?.email || users[0]?.email || '');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!isAuthModalOpen) return null;
+
+  const handleLogin = async () => {
+    if (!email.trim() || !password) return;
+    setBusy(true);
+    try {
+      const ok = await loginUser(email.trim(), password);
+      if (ok) setPassword('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClaim = async () => {
+    if (password.length < 6) return;
+    setBusy(true);
+    try {
+      const ok = await claimAdminPassword(password, email.trim() || undefined);
+      if (ok) setPassword('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={() => setAuthModalOpen(false)}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#12141C] shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[#E5A93C]" />
+            <span className="text-sm font-semibold text-[#F3F4F6]">账号与会话</span>
+            <InfoTip
+              title="安全会话机制"
+              content="密码在服务端采用 scrypt 加盐哈希校验，会话令牌仅保存在内存并通过 Bearer 请求头鉴权。未设置密码的新成员首次登录将自动设定密码。"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(false)}
+            className="rounded-lg p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+            aria-label="关闭"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5 text-xs">
+          {currentUser && (
+            <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#0B0D12] px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold text-[#090A0D]"
+                  style={{ backgroundColor: currentUser.avatar_color }}
+                >
+                  {currentUser.name.slice(0, 1)}
+                </span>
+                <div>
+                  <div className="font-medium text-[#F3F4F6]">{currentUser.name}</div>
+                  <div className="text-[11px] text-[#7C8496]">
+                    {currentUser.email} · {ROLE_LABEL[currentUser.role]}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void logoutUser()}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] hover:border-[#EF4444]/50 hover:text-[#FCA5A5]"
+              >
+                <LogOut className="h-3 w-3" />
+                退出
+              </button>
+            </div>
+          )}
+
+          {!adminClaimed && (
+            <div className="rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/10 p-3">
+              <div className="flex items-center gap-1.5 font-medium text-[#FDE68A]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+                首次安全初始化：认领管理员密码
+              </div>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="设置 6 位以上管理员密码"
+                  className="flex-1 rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={busy || password.length < 6}
+                  onClick={() => void handleClaim()}
+                  className="rounded-lg bg-[#E5A93C] px-3.5 py-2 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-[#EEB854] disabled:opacity-45"
+                >
+                  认领管理员
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-[#9CA3AF]">
+                选择或输入成员邮箱
+              </label>
+              <input
+                type="email"
+                list="workspace-user-emails"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              />
+              <datalist id="workspace-user-emails">
+                {users.map((u) => (
+                  <option key={u.id} value={u.email}>
+                    {u.name} ({ROLE_LABEL[u.role]})
+                  </option>
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-[#9CA3AF]">密码</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleLogin();
+                }}
+                placeholder="输入登录密码（至少 6 位）"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={busy || !email.trim() || password.length < 6}
+              onClick={() => void handleLogin()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] py-2 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:opacity-45"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              登录 / 切换成员账号
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

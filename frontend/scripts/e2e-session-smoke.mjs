@@ -1,0 +1,274 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright-core";
+import { PNG } from "pngjs";
+import pixelmatch from "pixelmatch";
+
+const baseUrl = process.env.E2E_BASE_URL ?? "http://127.0.0.1:5173";
+const token = process.env.E2E_TOKEN;
+const chromePath =
+  process.env.CHROME_PATH ??
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const outputDir =
+  process.env.E2E_OUTPUT_DIR ??
+  path.resolve(process.cwd(), "..", ".local", "e2e-current");
+const baselineDir =
+  process.env.E2E_BASELINE_DIR ??
+  path.resolve(process.cwd(), "..", ".local", "e2e-baseline");
+const updateBaseline =
+  process.env.E2E_UPDATE_BASELINE === "1" ||
+  process.argv.includes("--update");
+const skipBaseline = process.env.E2E_SKIP_BASELINE === "1";
+const expectVirtualization = process.env.E2E_EXPECT_VIRTUALIZATION === "1";
+
+if (!token) {
+  throw new Error("E2E_TOKEN is required");
+}
+
+await fs.mkdir(outputDir, { recursive: true });
+const browser = await chromium.launch({
+  executablePath: chromePath,
+  headless: true,
+  args: ["--no-sandbox"],
+});
+const context = await browser.newContext({
+  viewport: { width: 1680, height: 1050 },
+  deviceScaleFactor: 1,
+});
+await context.addInitScript(
+  ({ authToken }) => {
+    localStorage.setItem(
+      "jaaz-studio-workbench-v1",
+      JSON.stringify({
+        state: {
+          authToken,
+          currentWorkspaceId: "workspace_default",
+          activeView: "matrix",
+        },
+        version: 1,
+      }),
+    );
+  },
+  { authToken: token },
+);
+await context.addCookies([
+  {
+    name: "ecom_session",
+    value: token,
+    domain: "127.0.0.1",
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+  },
+]);
+
+const page = await context.newPage();
+const pageErrors = [];
+page.on("pageerror", (error) => pageErrors.push(error.message));
+
+try {
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.addStyleTag({
+    content:
+      "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }",
+  });
+  await page.getByRole("button", { name: "节点画布" }).waitFor();
+  if (expectVirtualization) {
+    const counts = await page.evaluate(() => ({
+      total: Number(
+        document.querySelector("table")?.getAttribute("aria-rowcount") ?? 0,
+      ),
+      rendered: document.querySelectorAll(
+        'tbody tr[data-matrix-row="true"]',
+      ).length,
+    }));
+    if (counts.total < 40 || counts.rendered >= counts.total) {
+      throw new Error(
+        `Matrix virtualization failed: total=${counts.total}, rendered=${counts.rendered}`,
+      );
+    }
+    console.log(
+      `matrix virtualization: total=${counts.total}, rendered=${counts.rendered}`,
+    );
+  }
+  const mainNavigation = page.getByRole("navigation", { name: "主工作台视图" });
+  const canvasNavigation = mainNavigation.getByRole("button", {
+    name: "节点画布",
+  });
+  await canvasNavigation.focus();
+  await canvasNavigation.press("Enter");
+  await page.getByText("货源与竞品输入", { exact: true }).waitFor();
+  await page.waitForTimeout(1000);
+  const sourceNode = page.locator(".react-flow__node-sourceNode").first();
+  await sourceNode.waitFor();
+  const sourceNodeBody = sourceNode.locator('[role="group"]').first();
+  await sourceNodeBody.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("货源与竞品素材").waitFor();
+  await page.screenshot({
+    path: path.join(outputDir, "canvas-current.png"),
+    fullPage: true,
+  });
+
+  const assetsNavigation = mainNavigation.getByRole("button", {
+    name: "调研素材",
+  });
+  await assetsNavigation.focus();
+  await assetsNavigation.press("Enter");
+  await page.getByText("资产目录与选品调研").waitFor();
+  await page.screenshot({
+    path: path.join(outputDir, "assets-current.png"),
+    fullPage: true,
+  });
+
+  const studioNavigation = mainNavigation.getByRole("button", {
+    name: "精修排版",
+  });
+  await studioNavigation.focus();
+  await studioNavigation.press("Enter");
+  await page
+    .getByRole("combobox", { name: "切换当前 Konva 精修任务" })
+    .waitFor();
+  await page.getByText("一体化 Konva 精修台").waitFor();
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll("canvas")).some(
+      (canvas) => canvas.width >= 600 && canvas.height >= 600,
+    ),
+  );
+  await page.waitForTimeout(500);
+  await page.screenshot({
+    path: path.join(outputDir, "studio-current.png"),
+    fullPage: true,
+  });
+
+  const unnamedControls = await page.evaluate(() => {
+    const visible = (element) =>
+      element instanceof HTMLElement &&
+      element.getClientRects().length > 0 &&
+      getComputedStyle(element).visibility !== "hidden";
+    const nameFor = (element) => {
+      const labelledBy = element.getAttribute("aria-labelledby");
+      const referenced = labelledBy
+        ?.split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+        .join(" ")
+        .trim();
+      const label =
+        element.getAttribute("aria-label") ||
+        referenced ||
+        element.getAttribute("title") ||
+        element.textContent?.trim() ||
+        (element instanceof HTMLInputElement
+          ? element.labels?.[0]?.textContent?.trim()
+          : "") ||
+        element.getAttribute("placeholder");
+      return label || "";
+    };
+    return Array.from(
+      document.querySelectorAll("button, a, input, select, textarea"),
+    )
+      .filter(visible)
+      .filter((element) => !nameFor(element))
+      .slice(0, 20)
+      .map((element) => ({
+        tag: element.tagName,
+        type: element.getAttribute("type"),
+        className: element.className?.toString().slice(0, 120),
+      }));
+  });
+  if (unnamedControls.length > 0) {
+    throw new Error(
+      `Visible controls without accessible names: ${JSON.stringify(unnamedControls)}`,
+    );
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const matrixNavigation = mainNavigation.getByRole("button", {
+    name: "批量矩阵",
+  });
+  await matrixNavigation.focus();
+  await matrixNavigation.press("Enter");
+  await page.getByText("主图", { exact: true }).first().waitFor();
+  const horizontalOverflow = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth >
+      document.documentElement.clientWidth + 1,
+  );
+  if (horizontalOverflow) {
+    throw new Error("Mobile page has body-level horizontal overflow");
+  }
+  await page.screenshot({
+    path: path.join(outputDir, "matrix-mobile-current.png"),
+    fullPage: true,
+  });
+
+  const baselineFiles = [
+    "assets-current.png",
+    "studio-current.png",
+    "matrix-mobile-current.png",
+  ];
+  if (skipBaseline) {
+    // A deliberate stress fixture can change row counts without invalidating
+    // the normal visual baseline.
+  } else if (updateBaseline) {
+    await fs.mkdir(baselineDir, { recursive: true });
+    for (const file of baselineFiles) {
+      await fs.copyFile(
+        path.join(outputDir, file),
+        path.join(baselineDir, file),
+      );
+    }
+  } else {
+    for (const file of baselineFiles) {
+      const current = await fs.readFile(path.join(outputDir, file));
+      let baselineBuffer;
+      try {
+        baselineBuffer = await fs.readFile(path.join(baselineDir, file));
+      } catch {
+        throw new Error(
+          `Missing screenshot baseline ${file}; run E2E_UPDATE_BASELINE=1 once`,
+        );
+      }
+      const currentImage = PNG.sync.read(current);
+      const baselineImage = PNG.sync.read(baselineBuffer);
+      if (
+        currentImage.width !== baselineImage.width ||
+        currentImage.height !== baselineImage.height
+      ) {
+        throw new Error(`Screenshot size changed: ${file}`);
+      }
+      const diff = new PNG({
+        width: currentImage.width,
+        height: currentImage.height,
+      });
+      const changed = pixelmatch(
+        currentImage.data,
+        baselineImage.data,
+        diff.data,
+        currentImage.width,
+        currentImage.height,
+        { threshold: 0.12, includeAA: false },
+      );
+      const ratio =
+        changed / (currentImage.width * currentImage.height);
+      if (ratio > 0.005) {
+        await fs.writeFile(
+          path.join(outputDir, file.replace(".png", ".diff.png")),
+          PNG.sync.write(diff),
+        );
+        throw new Error(
+          `Screenshot baseline changed: ${file}, diff=${(ratio * 100).toFixed(2)}%`,
+        );
+      }
+    }
+  }
+
+  if (pageErrors.length > 0) {
+    throw new Error(`Browser page errors: ${pageErrors.join(" | ")}`);
+  }
+  console.log(
+    `current browser e2e: ok, screenshots=${outputDir}, baseline=${baselineDir}, base=${baseUrl}`,
+  );
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,396 @@
+from datetime import datetime, timezone
+from typing import Any
+import uuid
+
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def gen_id() -> str:
+    return str(uuid.uuid4())
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    members: Mapped[list["WorkspaceMember"]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_member_user"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="editor")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="members")
+
+
+class AppUser(Base):
+    __tablename__ = "app_users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="viewer")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    avatar_color: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("app_users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WorkspaceDocument(Base):
+    __tablename__ = "workspace_documents"
+
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class OAuthCredential(Base):
+    __tablename__ = "oauth_credentials"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "provider", name="uq_oauth_workspace_provider"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    encrypted_token: Mapped[str] = mapped_column(Text, nullable=False)
+    account_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class BrandPreset(Base):
+    """品牌基因库：保证跨 SKU 视觉风格统一（SQLAlchemy 2.0 Async 声明式）"""
+
+    __tablename__ = "brand_presets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    color_palette: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False)
+    lighting_style: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    camera_lens: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    negative_prompts: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moodboard_urls: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    skus: Mapped[list["SkuProject"]] = relationship(back_populates="brand")
+
+
+class SkuProject(Base):
+    """商品批次表：对应矩阵看板的一行 & 画布视图的一个工程。
+    canvas_json 保存拓扑、节点配置和字段映射；任务状态以 render_tasks 表为唯一真实源。
+    """
+
+    __tablename__ = "sku_projects"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    sku_code: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    brand_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("brand_presets.id", ondelete="SET NULL"), nullable=True
+    )
+    product_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    selling_points: Mapped[list[str]] = mapped_column(JSON, default=list)
+    source_images: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cutout_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    competitor_images: Mapped[list[str]] = mapped_column(JSON, default=list)
+    competitor_analysis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    canvas_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    published_canvas_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    canvas_version: Mapped[int] = mapped_column(Integer, default=0)
+    canvas_revision: Mapped[int] = mapped_column(Integer, default=0)
+    canvas_published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    brand: Mapped[BrandPreset | None] = relationship(back_populates="skus")
+    render_tasks: Mapped[list["RenderTask"]] = relationship(
+        back_populates="sku_project", cascade="all, delete-orphan"
+    )
+
+
+class RenderTask(Base):
+    """子任务队列：矩阵每个单元格 & React Flow 每个 RenderNode 的唯一状态源"""
+
+    __tablename__ = "render_tasks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    sku_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sku_projects.id", ondelete="CASCADE"), index=True
+    )
+    node_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    slot_index: Mapped[int] = mapped_column(Integer, default=0)
+    task_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    workflow_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    prompt_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    qa_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    qa_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_frame_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    output_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=600)
+    queue_generation: Mapped[int] = mapped_column(Integer, default=0)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    sku_project: Mapped[SkuProject] = relationship(back_populates="render_tasks")
+
+
+class LayoutTemplate(Base):
+    """详情页无损文字排版模板（Konva.js Schema）"""
+
+    __tablename__ = "layout_templates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    safe_area_box: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False)
+    konva_schema: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Asset(Base):
+    """全局素材资产库"""
+
+    __tablename__ = "assets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    asset_type: Mapped[str] = mapped_column(String(30), index=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SkuArtifact(Base):
+    __tablename__ = "sku_artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    sku_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sku_projects.id", ondelete="CASCADE"), index=True
+    )
+    artifact_type: Mapped[str] = mapped_column(String(40), index=True)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkflowRun(Base):
+    """Persistent execution trace for one workflow invocation."""
+
+    __tablename__ = "workflow_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "sku_id",
+            "idempotency_key",
+            name="uq_workflow_run_sku_idempotency",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    sku_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sku_projects.id", ondelete="CASCADE"), index=True
+    )
+    workflow_version: Mapped[int] = mapped_column(Integer, default=0)
+    resumed_from_run_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("workflow_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(30), default="RUNNING", index=True)
+    node_count: Mapped[int] = mapped_column(Integer, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    trace_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    checkpoint_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_node_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class AIPatchEvent(Base):
+    """Append-only audit trail for AI-proposed node changes."""
+
+    __tablename__ = "ai_patch_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "sku_id",
+            "node_id",
+            "patch_id",
+            "action",
+            name="uq_ai_patch_event_action",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        default="workspace_default",
+    )
+    sku_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sku_projects.id", ondelete="CASCADE"), index=True
+    )
+    node_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    patch_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(30), default="node")
+    before_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    after_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AuditEvent(Base):
+    """Append-only request-level audit trail; updates and deletes are blocked in DB."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36),
+        index=True,
+    )
+    actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    actor_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    action: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True
+    )

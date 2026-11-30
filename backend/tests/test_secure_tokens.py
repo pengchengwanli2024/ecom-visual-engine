@@ -1,0 +1,57 @@
+import pytest
+from cryptography.fernet import Fernet
+
+from app.config import Settings
+from app.workbench import secure_tokens
+
+
+def test_external_tokens_round_trip_with_fernet(monkeypatch) -> None:
+    key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setattr(
+        secure_tokens.settings, "oauth_token_encryption_key", key
+    )
+    encrypted = secure_tokens.encrypt_external_token("provider-secret")
+    assert encrypted != "provider-secret"
+    assert secure_tokens.decrypt_external_token(encrypted) == "provider-secret"
+
+
+def test_production_rejects_missing_or_default_secrets() -> None:
+    with pytest.raises(ValueError, match="OAUTH_TOKEN_ENCRYPTION_KEY"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key="",
+            s3_access_key="strong-access",
+            s3_secret_key="strong-secret",
+        )
+
+    with pytest.raises(ValueError, match="default S3 access key"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+            s3_access_key="minioadmin",
+            s3_secret_key="minioadmin",
+        )
+
+    with pytest.raises(ValueError, match="METRICS_TOKEN"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+            s3_access_key="strong-access",
+            s3_secret_key="strong-secret",
+            metrics_token="",
+        )
+
+    production = Settings(
+        _env_file=None,
+        app_env="production",
+        oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+        s3_access_key="strong-access",
+        s3_secret_key="strong-secret",
+        metrics_token="strong-metrics-token",
+        grafana_admin_password="strong-grafana-password",
+        otel_exporter_otlp_endpoint="http://jaeger:4318",
+    )
+    assert production.app_env == "production"

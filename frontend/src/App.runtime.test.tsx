@@ -1,0 +1,945 @@
+// @vitest-environment jsdom
+
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+import {
+  createDefaultAgentConfig,
+  createDefaultEngineConfig,
+} from './constants/models';
+import {
+  createDefaultLocalePresets,
+  getCopyStyleConfig,
+} from './constants/localization';
+import { useWorkbenchStore } from './store/useWorkbenchStore';
+import type { RenderTask, WorkbenchStatePayload } from './types/workbench';
+
+vi.mock('konva', () => ({ default: {} }));
+vi.mock('react-konva', () => ({
+  Stage: 'div',
+  Layer: 'div',
+  Image: 'div',
+  Line: 'div',
+  Rect: 'div',
+  Text: 'div',
+  Transformer: 'div',
+}));
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function fixture(): WorkbenchStatePayload {
+  const now = new Date().toISOString();
+  const style = getCopyStyleConfig('luxury_minimal');
+  const task = (
+    slot: number,
+    taskType: 'main' | 'scene' | 'detail' | 'video',
+    status: 'COMPLETED' | 'RENDERING' | 'QA_CHECK' | 'FAILED' | 'PAUSED_FOR_APPROVAL',
+    score: number | null
+  ): RenderTask => ({
+    id: `task-runtime-${slot}`,
+    sku_id: 'sku-runtime',
+    node_id: `render-runtime-${slot}`,
+    slot_index: slot,
+    task_type: taskType,
+    title:
+      taskType === 'main'
+        ? '高点击主图'
+        : taskType === 'video'
+        ? `展示视频 ${slot - 7}`
+        : `${taskType === 'scene' ? '场景' : '细节'} ${slot}`,
+    workflow_key: (
+      taskType === 'main'
+        ? 'wf_relight_main'
+        : taskType === 'video'
+        ? 'wf_i2v_video'
+        : taskType === 'detail'
+        ? 'wf_macro_detail'
+        : 'wf_scene_style'
+    ) as RenderTask['workflow_key'],
+    prompt_payload: {
+      positive_prompt: 'clean product',
+      safe_area: 'left' as const,
+      overlay_copy_title: '稳定加载',
+      overlay_copy_sub: '交互完整',
+      seed: 42100 + slot,
+    },
+    status,
+    retry_count: status === 'FAILED' ? 1 : 0,
+    qa_score: score,
+    qa_feedback: status === 'FAILED' ? '产品边缘几何偏移' : '通过',
+    output_url:
+      status === 'RENDERING' || status === 'PAUSED_FOR_APPROVAL'
+        ? null
+        : '/media/runtime.png',
+    updated_at: now,
+  });
+  return {
+    brands: [
+      {
+        id: 'brand-runtime',
+        name: '运行时品牌',
+        color_palette: {
+          primary: '#16181D',
+          accent: '#E5A93C',
+          bg: '#EAE4DC',
+          text: '#F8FAFC',
+        },
+        lighting_style: 'soft studio light',
+        camera_lens: '50mm',
+        negative_prompts: 'text, watermark',
+        moodboard_urls: [],
+        updated_at: now,
+      },
+    ],
+    skus: [
+      {
+        id: 'sku-runtime',
+        sku_code: 'RUNTIME-01',
+        brand_id: 'brand-runtime',
+        product_name: '运行态测试商品',
+        selling_points: ['稳定加载', '交互完整'],
+        source_images: ['/media/runtime.png'],
+        cutout_image_url: '/media/runtime.png',
+        competitor_images: [],
+        competitor_layout_analysis: '',
+        marketplace_profile: 'general',
+        claim_evidence: [],
+        delivery_checks: [],
+        target_lang: 'zh',
+        copy_style: style.key,
+        production_mode: 'image_and_video',
+        localized_copy: {},
+        logo_urls: [],
+        extra_videos: [],
+        canvas_json: {
+          nodes: [
+            {
+              id: 'source-runtime',
+              type: 'sourceNode',
+              position: { x: 40, y: 120 },
+              data: { skuId: 'sku-runtime', label: '货源与竞品输入' },
+            },
+            {
+              id: 'brand-runtime-node',
+              type: 'brandNode',
+              position: { x: 40, y: 420 },
+              data: { skuId: 'sku-runtime', label: '品牌基因约束' },
+            },
+            {
+              id: 'planner-runtime',
+              type: 'plannerNode',
+              position: { x: 420, y: 240 },
+              data: { skuId: 'sku-runtime', label: 'VLM 视觉与多语文案大脑' },
+            },
+            {
+              id: 'render-runtime-node',
+              type: 'renderNode',
+              position: { x: 760, y: 240 },
+              data: {
+                skuId: 'sku-runtime',
+                taskId: 'task-runtime-0',
+                label: '高点击主图',
+              },
+            },
+            {
+              id: 'code-runtime-node',
+              type: 'codeNode',
+              position: { x: 760, y: 560 },
+              data: {
+                skuId: 'sku-runtime',
+                label: '变量映射测试',
+                codeBody: 'return { title: input.planned_title };',
+                variableBindings: [
+                  {
+                    id: 'binding-runtime',
+                    key: 'planned_title',
+                    sourceNodeId: 'planner-runtime',
+                    path: 'tasks[0].title',
+                    required: true,
+                  },
+                ],
+              },
+            },
+          ],
+          edges: [
+            {
+              id: 'edge-source-planner',
+              source: 'source-runtime',
+              target: 'planner-runtime',
+              sourceHandle: 'image-out',
+              targetHandle: 'image-in',
+            },
+            {
+              id: 'edge-brand-planner',
+              source: 'brand-runtime-node',
+              target: 'planner-runtime',
+              sourceHandle: 'brand-out',
+              targetHandle: 'brand-in',
+            },
+            {
+              id: 'edge-planner-render',
+              source: 'planner-runtime',
+              target: 'render-runtime-node',
+              sourceHandle: 'plan-out',
+              targetHandle: 'plan-in',
+            },
+            {
+              id: 'edge-planner-code',
+              source: 'planner-runtime',
+              target: 'code-runtime-node',
+              sourceHandle: 'plan-out',
+              targetHandle: 'data-in',
+            },
+          ],
+        },
+        canvas_revision: 1,
+        workflow_version: 0,
+        workflow_published_at: null,
+        workflow_has_unpublished_changes: true,
+        status: 'COMPLETED',
+        created_at: now,
+      },
+    ],
+    tasks: [
+      task(0, 'main', 'COMPLETED', 8.8),
+      task(1, 'scene', 'COMPLETED', 8.2),
+      task(2, 'scene', 'QA_CHECK', 7.6),
+      task(3, 'scene', 'FAILED', 6.8),
+      task(4, 'scene', 'COMPLETED', 7.7),
+      task(5, 'detail', 'COMPLETED', 8.4),
+      task(6, 'detail', 'RENDERING', null),
+      task(7, 'detail', 'COMPLETED', 8.1),
+      task(8, 'video', 'PAUSED_FOR_APPROVAL', null),
+      task(9, 'video', 'PAUSED_FOR_APPROVAL', null),
+    ],
+    templates: [],
+    assets: [],
+    queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
+    engineConfig: createDefaultEngineConfig(),
+    agentConfig: createDefaultAgentConfig(),
+    connectors: [],
+    oauthConfigs: [],
+    researchReports: [],
+    localePresets: createDefaultLocalePresets(),
+    nodeModules: [],
+    users: [],
+    onlinePresence: [],
+    comments: [],
+    activityLog: [],
+    adminClaimed: false,
+    skills: [],
+    memories: [],
+    evolutionProposals: [],
+    evolutionHistory: [],
+    currentWorkspaceId: 'workspace-runtime',
+    workspaces: [
+      {
+        id: 'workspace-runtime',
+        name: '运行时工作区',
+        slug: 'runtime',
+        role: 'admin',
+      },
+    ],
+  };
+}
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  listeners = new Map<string, Array<(event: MessageEvent) => void>>();
+  onerror: ((event: Event) => void) | null = null;
+
+  constructor(public url: string) {
+    MockEventSource.instances.push(this);
+    queueMicrotask(() => this.emit('connected', { ok: true }));
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent) => void) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  emit(type: string, data: unknown) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(new MessageEvent(type, { data: JSON.stringify(data) }));
+    }
+  }
+
+  close() {}
+}
+
+describe('workbench runtime', () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let nodeExecutionDelayMs: number;
+  let runControlStatus: 'RUNNING' | 'COMPLETED' | 'CANCELLED';
+  let variablePayloadValid: boolean;
+  let aiPatchActions: string[];
+  let lastStartWorkflowBody: Record<string, unknown> | null;
+
+  beforeEach(() => {
+    nodeExecutionDelayMs = 0;
+    runControlStatus = 'RUNNING';
+    variablePayloadValid = false;
+    aiPatchActions = [];
+    lastStartWorkflowBody = null;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    MockEventSource.instances = [];
+    vi.stubGlobal('EventSource', MockEventSource);
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches: false,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+      }))
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/ai-patches')) {
+          if (init?.method === 'POST') {
+            const body = JSON.parse(String(init.body)) as {
+              node_id: string;
+              patch_id: string;
+              action: 'APPLIED' | 'REVERTED';
+              before: Record<string, unknown>;
+              after: Record<string, unknown>;
+            };
+            aiPatchActions.push(body.action);
+            return jsonResponse(
+              {
+                id: `event-${body.action.toLowerCase()}`,
+                sku_id: 'sku-runtime',
+                node_id: body.node_id,
+                patch_id: body.patch_id,
+                action: body.action,
+                source_type: 'node',
+                before: body.before,
+                after: body.after,
+                actor_id: 'user-runtime',
+                created_at: new Date().toISOString(),
+                reused: false,
+              },
+              201
+            );
+          }
+          return jsonResponse([]);
+        }
+        if (url.includes('/api/state')) return jsonResponse(fixture());
+        if (url.includes('/api/auth/me')) {
+          return jsonResponse({
+            user: null,
+            adminClaimed: false,
+            workspaces: [],
+            currentWorkspaceId: null,
+          });
+        }
+        if (url.includes('/brand')) return jsonResponse(fixture().skus[0]);
+        if (url.includes('/api/nodes/chat')) {
+          const body = init?.body
+            ? (JSON.parse(String(init.body)) as { nodeType?: string })
+            : {};
+          return jsonResponse({
+            reply:
+              body.nodeType === 'codeNode'
+                ? '已生成代码节点补丁'
+                : '已生成节点补丁',
+            summary: 'AI 提议修改 1 个字段',
+            task_patch: null,
+            node_data_patch:
+              body.nodeType === 'codeNode'
+                ? { codeBody: 'return { ai: true };' }
+                : { promptText: 'AI adjusted prompt' },
+            source: 'local',
+          });
+        }
+        if (url.includes('/api/nodes/execute')) {
+          if (nodeExecutionDelayMs > 0) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, nodeExecutionDelayMs)
+            );
+          }
+          const body = init?.body
+            ? (JSON.parse(String(init.body)) as {
+                nodeType?: string;
+                skuId?: string;
+                nodeData?: {
+                  variableBindings?: Array<Record<string, unknown>>;
+                };
+                upstreamOutputsById?: Record<string, unknown>;
+              })
+            : {};
+          if (body.nodeType === 'codeNode') {
+            variablePayloadValid =
+              body.nodeData?.variableBindings?.[0]?.key === 'planned_title' &&
+              body.nodeData.variableBindings[0].sourceNodeId ===
+                'planner-runtime' &&
+              Boolean(body.upstreamOutputsById?.['planner-runtime']);
+          }
+          const current = fixture();
+          const output =
+            body.nodeType === 'plannerNode'
+              ? {
+                  contract_version: 1,
+                  port_kind: 'plan',
+                  tasks: current.tasks.map((task) => ({
+                    task_id: task.id,
+                    node_id: task.node_id,
+                    task_type: task.task_type,
+                    title: task.title,
+                    prompt_payload: task.prompt_payload,
+                  })),
+                }
+              : body.nodeType === 'sourceNode'
+              ? {
+                  contract_version: 1,
+                  port_kind: 'image',
+                  source_images: ['/media/runtime.png'],
+                  competitor_images: [],
+                }
+              : body.nodeType === 'brandNode'
+              ? {
+                  contract_version: 1,
+                  port_kind: 'brand',
+                  brand_id: 'brand-runtime',
+                  name: '运行时品牌',
+                  palette: {},
+                }
+              : { ok: true };
+          return jsonResponse({
+            status: 'ok',
+            durationMs: 2,
+            summary: '运行成功',
+            output,
+            ranAt: new Date().toISOString(),
+          });
+        }
+        if (url.includes('/api/tasks/task-runtime-0')) {
+          return jsonResponse(fixture().tasks[0]);
+        }
+        if (url.includes('/workflow/validate')) {
+          return jsonResponse({
+            valid: true,
+            issues: [],
+            workflow_version: 0,
+          });
+        }
+        if (url.includes('/api/workflow/runs/')) {
+          if (url.endsWith('/cancel') && init?.method === 'POST') {
+            runControlStatus = 'CANCELLED';
+          } else if (init?.method === 'PATCH' && init.body) {
+            const patch = JSON.parse(String(init.body)) as {
+              status?: typeof runControlStatus;
+            };
+            if (patch.status) runControlStatus = patch.status;
+          }
+          return jsonResponse({
+            id: 'run-runtime',
+            sku_id: 'sku-runtime',
+            workflow_version: 0,
+            status: runControlStatus,
+            node_count: 4,
+            success_count: runControlStatus === 'COMPLETED' ? 4 : 0,
+            error_count: 0,
+            skipped_count: 0,
+            trace: [
+              {
+                nodeId: 'source-runtime',
+                label: '历史货源节点',
+                nodeType: 'sourceNode',
+                status: 'ok',
+                startedAt: Date.now() - 20,
+                durationMs: 20,
+                summary: '历史轨迹持久化成功',
+              },
+            ],
+            timeout_seconds: 300,
+            started_at: new Date().toISOString(),
+            finished_at:
+              runControlStatus === 'RUNNING'
+                ? null
+                : new Date().toISOString(),
+          });
+        }
+        if (url.includes('/workflow/runs')) {
+          if (init?.method === 'POST' && init.body) {
+            lastStartWorkflowBody = JSON.parse(
+              String(init.body)
+            ) as Record<string, unknown>;
+          }
+          const persistedRun = {
+            id: 'run-runtime',
+            sku_id: 'sku-runtime',
+            workflow_version: 0,
+            status:
+              init?.method === 'POST'
+                ? (runControlStatus = 'RUNNING')
+                : runControlStatus,
+            node_count: 4,
+            success_count: init?.method === 'POST' ? 0 : 4,
+            error_count: 0,
+            skipped_count: 0,
+            trace: [
+              {
+                nodeId: 'source-runtime',
+                label: '历史货源节点',
+                nodeType: 'sourceNode',
+                status: 'ok',
+                startedAt: Date.now() - 20,
+                durationMs: 20,
+                summary: '历史轨迹持久化成功',
+              },
+            ],
+            checkpoint: {
+              completed_node_ids: ['source-runtime'],
+              outputs: {
+                'source-runtime': {
+                  contract_version: 1,
+                  port_kind: 'image',
+                  source_images: ['/media/runtime.png'],
+                },
+              },
+            },
+            timeout_seconds: 300,
+            started_at: new Date().toISOString(),
+            finished_at:
+              init?.method === 'POST' || runControlStatus === 'RUNNING'
+                ? null
+                : new Date().toISOString(),
+          };
+          return jsonResponse(
+            init?.method === 'POST' ? persistedRun : [persistedRun]
+          );
+        }
+        return jsonResponse({ ok: true });
+      })
+    );
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('mounts the real app, hydrates the matrix and opens lazy modals', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(
+        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
+      );
+    };
+    const clickButton = async (text: string) => {
+      const button = Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+      expect(button).toBeTruthy();
+      await act(async () => {
+        button?.click();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    };
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    expect(container.textContent).toContain('EcomFlow Studio');
+    expect(container.textContent).toContain('批量矩阵');
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (container.textContent?.includes('RUNTIME-01')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(container.textContent).toContain('RUNTIME-01');
+    expect(container.textContent).toContain('运行态测试商品');
+    for (const header of ['主图', '场景 1', '场景 4', '细节 3', '视频 2']) {
+      expect(container.textContent).toContain(header);
+    }
+    expect(container.textContent).toContain('拦截 6.8');
+    expect(container.textContent).toContain('待审批');
+    expect(
+      container.querySelectorAll('input[aria-label*="作为视频首帧"]')
+    ).toHaveLength(2);
+    const accountButton = container.querySelector(
+      'button[aria-label="账号与权限"]'
+    ) as HTMLButtonElement | null;
+    expect(accountButton?.textContent).toContain('U');
+    expect(accountButton?.title).toBe('账号登录');
+
+    await clickButton('节点画布');
+    await waitForText('货源与竞品输入');
+    expect(
+      container.querySelector('button[aria-label="上传或替换货源底图"]')
+    ).toBeTruthy();
+    expect(
+      container.querySelector('button[aria-label="上传或替换竞品参考图"]')
+    ).toBeTruthy();
+    const sourceNode = container.querySelector(
+      '.react-flow__node-sourceNode'
+    ) as HTMLElement | null;
+    expect(sourceNode).toBeTruthy();
+    await act(async () => {
+      sourceNode?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitForText('货源与竞品素材');
+    expect(container.textContent).toContain('打开完整产品素材目录');
+    expect(container.textContent).toContain('目标市场语种');
+    expect(container.textContent).toContain('未发布');
+    await clickButton('校验');
+    await waitForText('工作流校验通过');
+    expect(container.textContent).toContain('节点、端口、数据依赖和生成任务均已通过');
+    await clickButton('试运行工作流');
+    await waitForText('5/5 成功');
+    expect(variablePayloadValid).toBe(true);
+    expect(container.textContent).toContain('工作流运行记录');
+    const historyButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.includes('历史运行')
+    );
+    expect(historyButton).toBeTruthy();
+    await act(async () => {
+      historyButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('历史货源节点');
+    expect(container.textContent).toContain('历史轨迹持久化成功');
+    const codeNode = container.querySelector(
+      '.react-flow__node-codeNode'
+    ) as HTMLElement | null;
+    expect(codeNode).toBeTruthy();
+    await act(async () => {
+      codeNode?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitForText('变量引用');
+    expect(container.textContent).toContain('planned_title');
+    const variablePathInput = container.querySelector(
+      'input[aria-label="变量 1 字段路径"]'
+    ) as HTMLInputElement | null;
+    expect(variablePathInput?.value).toBe('tasks[0].title');
+    await clickButton('节点对话');
+    await waitForText('优化当前节点配置');
+    await clickButton('优化当前节点配置');
+    await waitForText('变更预览');
+    expect(container.textContent).toContain('return { ai: true };');
+    await clickButton('参数设置');
+    const concurrentCodeInput = container.querySelector(
+      'textarea'
+    ) as HTMLTextAreaElement | null;
+    await act(async () => {
+      if (concurrentCodeInput) {
+        const setValue = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          'value'
+        )?.set;
+        setValue?.call(
+          concurrentCodeInput,
+          'return { concurrent: true };'
+        );
+        concurrentCodeInput.dispatchEvent(
+          new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertText',
+            data: 'return { concurrent: true };',
+          })
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await clickButton('节点对话');
+    await clickButton('应用变更');
+    await waitForText('确认覆盖');
+    await clickButton('确认覆盖');
+    await waitForText('已应用');
+    await clickButton('参数设置');
+    const codeBodyInput = container.querySelector(
+      'textarea'
+    ) as HTMLTextAreaElement | null;
+    expect(codeBodyInput?.value).toBe('return { ai: true };');
+    await clickButton('节点对话');
+    await clickButton('撤销');
+    await waitForText('已从持久化补丁历史恢复修改前字段');
+    await waitForText('重新应用');
+    await clickButton('参数设置');
+    const revertedCodeBodyInput = container.querySelector(
+      'textarea'
+    ) as HTMLTextAreaElement | null;
+    expect(revertedCodeBodyInput?.value).toBe(
+      'return { title: input.planned_title };'
+    );
+    expect(aiPatchActions).toEqual(['APPLIED', 'REVERTED']);
+    const renderNode = container.querySelector(
+      '.react-flow__node-renderNode'
+    ) as HTMLElement | null;
+    expect(renderNode).toBeTruthy();
+    await act(async () => {
+      renderNode?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitForText('Planner 字段映射');
+    expect(container.textContent).toContain('提示词 positive_prompt');
+
+    await clickButton('精修排版');
+    await waitForText('一体化 Konva 精修台');
+
+    await clickButton('品牌基因');
+    await waitForText('品牌基因库');
+
+    await clickButton('调研素材');
+    await waitForText('资产目录与选品调研');
+
+    await clickButton('批量矩阵');
+    await waitForText('RUNTIME-01');
+
+    const settingsButton = container.querySelector(
+      'button[aria-label="设置与管理"]'
+    ) as HTMLButtonElement | null;
+    expect(settingsButton).toBeTruthy();
+    await act(async () => {
+      settingsButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('团队成员与权限');
+
+    await clickButton('批量矩阵');
+    await waitForText('RUNTIME-01');
+
+    const batchCheckbox = container.querySelector(
+      'input[aria-label="选择 RUNTIME-01 用于批量操作"]'
+    ) as HTMLInputElement | null;
+    const batchBrand = container.querySelector(
+      'select[aria-label="批量品牌基因"]'
+    ) as HTMLSelectElement | null;
+    expect(batchCheckbox).toBeTruthy();
+    expect(batchBrand).toBeTruthy();
+    await act(async () => {
+      batchCheckbox?.click();
+      if (batchBrand) {
+        batchBrand.value = 'brand-runtime';
+        batchBrand.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await clickButton('批量应用');
+    await waitForText('已将品牌基因应用到 1 个 SKU');
+
+    const newSkuButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.includes('新建 SKU')
+    );
+    expect(newSkuButton).toBeTruthy();
+    await act(async () => {
+      newSkuButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('账号与会话');
+    expect(container.textContent).not.toContain('批量创建 SKU 视觉生产批次');
+
+    await act(async () => {
+      useWorkbenchStore.setState({
+        isAuthModalOpen: false,
+        currentUser: {
+          id: 'user-runtime',
+          email: 'admin@runtime.local',
+          name: '运行管理员',
+          role: 'admin',
+          title: '测试管理员',
+          avatar_color: '#E5A93C',
+          status: 'active',
+          created_at: new Date().toISOString(),
+        },
+        currentWorkspaceId: 'workspace-runtime',
+        workspaces: fixture().workspaces,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(
+      container.querySelector('select[aria-label="切换工作区"]')
+    ).toBeTruthy();
+    const authenticatedNewSkuButton = Array.from(
+      container.querySelectorAll('button')
+    ).find((button) => button.textContent?.includes('新建 SKU'));
+    await act(async () => {
+      authenticatedNewSkuButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (container.textContent?.includes('批量创建 SKU 视觉生产批次')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(container.textContent).toContain('批量创建 SKU 视觉生产批次');
+  });
+
+  it('cancels an active workflow and preserves the cancelled terminal state', async () => {
+    nodeExecutionDelayMs = 500;
+    const waitForText = async (text: string, attempts = 50) => {
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(
+        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
+      );
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('RUNTIME-01');
+    await act(async () => {
+      findButton('节点画布')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await waitForText('试运行工作流');
+    await act(async () => {
+      findButton('试运行工作流')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await waitForText('取消运行');
+    await act(async () => {
+      findButton('取消运行')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await waitForText('工作流已取消');
+    await waitForText('已取消', 80);
+
+    expect(vi.mocked(fetch).mock.calls.some(([input]) =>
+      String(input).endsWith('/cancel')
+    )).toBe(true);
+    expect(useWorkbenchStore.getState().notice?.text).toContain('工作流已取消');
+  });
+
+  it('merges lightweight task patches and schedules targeted SKU refresh', async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const source = MockEventSource.instances.at(-1);
+    expect(source).toBeTruthy();
+    await act(async () => {
+      source?.emit('task_patch', {
+        workspaceId: useWorkbenchStore.getState().currentWorkspaceId,
+        task: {
+          id: 'task-runtime-1',
+          sku_id: 'sku-runtime',
+          status: 'FAILED',
+          qa_score: 5.5,
+          qa_feedback: '增量事件更新',
+        },
+        skuStatus: 'RUNNING',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const patchedTask = useWorkbenchStore
+      .getState()
+      .tasks.find((task) => task.id === 'task-runtime-1');
+    expect(patchedTask?.status).toBe('FAILED');
+    expect(patchedTask?.qa_score).toBe(5.5);
+    expect(patchedTask?.qa_feedback).toBe('增量事件更新');
+
+    vi.mocked(fetch).mockClear();
+    await act(async () => {
+      source?.emit('state_invalidate', {
+        workspaceId: useWorkbenchStore.getState().currentWorkspaceId,
+        skuIds: ['sku-runtime'],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    });
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) =>
+        String(input).includes('/api/state?ids=sku-runtime')
+      )
+    ).toBe(true);
+  });
+
+  it('resumes a failed workflow from its persisted checkpoint', async () => {
+    runControlStatus = 'CANCELLED';
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(
+        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
+      );
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    await waitForText('RUNTIME-01');
+    await act(async () => {
+      findButton('节点画布')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await act(async () => {
+      findButton('运行记录')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await waitForText('断点续跑');
+    await act(async () => {
+      findButton('断点续跑')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
+    expect(lastStartWorkflowBody?.resume_from_run_id).toBe('run-runtime');
+    await waitForText('5/5 成功');
+  });
+
+  it('surfaces rejected actions instead of silently doing nothing', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ error: '品牌更新被拒绝' }, 409)
+    );
+    await act(async () => {
+      await useWorkbenchStore
+        .getState()
+        .bindSkuBrand('sku-runtime', 'brand-runtime');
+    });
+    expect(useWorkbenchStore.getState().notice).toEqual({
+      type: 'error',
+      text: '品牌更新被拒绝',
+    });
+  });
+});

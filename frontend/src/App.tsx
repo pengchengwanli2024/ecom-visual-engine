@@ -1,0 +1,196 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Loader2, RefreshCw, X } from 'lucide-react';
+import { TopBar } from './components/TopBar';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
+import { useWorkbenchStore } from './store/useWorkbenchStore';
+
+const MatrixBoardView = lazy(() =>
+  import('./components/MatrixBoardView').then((module) => ({
+    default: module.MatrixBoardView,
+  }))
+);
+const NodeCanvasView = lazy(() =>
+  import('./components/NodeCanvasView').then((module) => ({
+    default: module.NodeCanvasView,
+  }))
+);
+const StudioComposerView = lazy(() =>
+  import('./components/StudioComposerView').then((module) => ({
+    default: module.StudioComposerView,
+  }))
+);
+const BrandLibraryView = lazy(() =>
+  import('./components/BrandLibraryView').then((module) => ({
+    default: module.BrandLibraryView,
+  }))
+);
+const AssetLibraryView = lazy(() =>
+  import('./components/AssetLibraryView').then((module) => ({
+    default: module.AssetLibraryView,
+  }))
+);
+const SettingsAdminView = lazy(() =>
+  import('./components/SettingsAdminView').then((module) => ({
+    default: module.SettingsAdminView,
+  }))
+);
+const NewSkuModal = lazy(() =>
+  import('./components/NewSkuModal').then((module) => ({
+    default: module.NewSkuModal,
+  }))
+);
+const CollaborationDrawer = lazy(() =>
+  import('./components/CollaborationDrawer').then((module) => ({
+    default: module.CollaborationDrawer,
+  }))
+);
+const AuthAccountModal = lazy(() =>
+  import('./components/AuthAccountModal').then((module) => ({
+    default: module.AuthAccountModal,
+  }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((module) => ({
+    default: module.CommandPaletteModal,
+  }))
+);
+
+function ViewLoading() {
+  return (
+    <div className="flex h-full items-center justify-center bg-[#090A0D]">
+      <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#11141B] px-4 py-2.5 text-xs text-[#9CA3AF]">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+        正在加载生产模块...
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const {
+    activeView,
+    loading,
+    notice,
+    setNotice,
+    fetchState,
+    connectEvents,
+    isNewSkuModalOpen,
+    isCollabDrawerOpen,
+    isAuthModalOpen,
+    setActiveView,
+    setNewSkuModalOpen,
+    setCollabDrawerOpen,
+    setAuthModalOpen,
+    authToken,
+    currentWorkspaceId,
+  } = useWorkbenchStore();
+
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    void fetchState();
+    const disconnect = connectEvents();
+    return () => disconnect();
+  }, [authToken, connectEvents, currentWorkspaceId, fetchState]);
+
+  useEffect(() => {
+    if (!notice || notice.type === 'error') return;
+    const timer = setTimeout(() => setNotice(null), 4500);
+    return () => clearTimeout(timer);
+  }, [notice, setNotice]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0D11] text-[#F1F3F5]">
+      <TopBar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
+
+      {notice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between border-b px-6 py-2 text-xs ${
+            notice.type === 'error'
+              ? 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
+              : 'border-[#E5A93C]/30 bg-[#E5A93C]/10 text-[#FCD34D]'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <div className="flex items-center gap-1.5">
+            {notice.type === 'error' && (
+              <button
+                type="button"
+                onClick={() => void fetchState()}
+                className="inline-flex items-center gap-1 rounded-md border border-current/20 px-2 py-1 font-medium hover:bg-white/[0.06]"
+              >
+                <RefreshCw className="h-3 w-3" />
+                重试同步
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="rounded p-0.5 hover:bg-white/10"
+              aria-label="关闭通知"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="relative flex-1 overflow-hidden">
+        {loading ? (
+          <div className="flex h-full items-center justify-center text-xs text-[#7C8496]">
+            正在加载工作台...
+          </div>
+        ) : (
+          <ViewErrorBoundary
+            key={activeView}
+            onReturnHome={() => setActiveView('matrix')}
+          >
+            <Suspense fallback={<ViewLoading />}>
+              {activeView === 'matrix' && <MatrixBoardView />}
+              {activeView === 'canvas' && <NodeCanvasView />}
+              {activeView === 'studio' && <StudioComposerView />}
+              {activeView === 'brands' && <BrandLibraryView />}
+              {activeView === 'assets' && <AssetLibraryView />}
+              {activeView === 'settings' && <SettingsAdminView />}
+            </Suspense>
+          </ViewErrorBoundary>
+        )}
+      </main>
+
+      <ViewErrorBoundary
+        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}`}
+        onReturnHome={() => {
+          setCommandPaletteOpen(false);
+          setNewSkuModalOpen(false);
+          setCollabDrawerOpen(false);
+          setAuthModalOpen(false);
+          setActiveView('matrix');
+        }}
+      >
+        <Suspense fallback={null}>
+          {isNewSkuModalOpen && <NewSkuModal />}
+          {isCollabDrawerOpen && <CollaborationDrawer />}
+          {isAuthModalOpen && <AuthAccountModal />}
+          {commandPaletteOpen && (
+            <CommandPaletteModal
+              open={commandPaletteOpen}
+              onClose={() => setCommandPaletteOpen(false)}
+            />
+          )}
+        </Suspense>
+      </ViewErrorBoundary>
+    </div>
+  );
+}

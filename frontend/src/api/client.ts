@@ -1,0 +1,148 @@
+import type { Locale, SkuRow } from "../types/domain";
+
+const base = import.meta.env.VITE_API_BASE ?? "";
+
+async function readError(res: Response): Promise<string> {
+  const raw = await res.text();
+  try {
+    const data = JSON.parse(raw) as { detail?: unknown };
+    if (typeof data.detail === "string") return data.detail;
+    if (data.detail) return JSON.stringify(data.detail);
+  } catch {
+    if (res.status >= 500) return "无法连接后端";
+  }
+  return raw || res.statusText || `请求失败 ${res.status}`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${base}${path}`, init);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as T;
+}
+
+export function taskSocketUrl(): string {
+  if (base) {
+    const url = new URL(base, window.location.origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.pathname = "/ws/tasks";
+    url.search = "";
+    return url.toString();
+  }
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${window.location.host}/ws/tasks`;
+}
+
+export function fetchSkus(): Promise<SkuRow[]> {
+  return request<SkuRow[]>("/api/skus");
+}
+
+export function fetchBrands() {
+  return request<import("../types/domain").BrandPreset[]>("/api/brands");
+}
+
+export function fetchLayouts() {
+  return request<import("../types/domain").LayoutTemplate[]>("/api/layouts");
+}
+
+export function createSkus(
+  items: Array<{
+    sku_code: string;
+    product_name: string;
+    brand_id?: string | null;
+    selling_points?: string[];
+    source_images?: string[];
+    competitor_images?: string[];
+  }>,
+) {
+  return request<{ created_sku_ids: string[] }>("/api/skus/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(items),
+  });
+}
+
+export async function uploadAsset(file: File): Promise<string> {
+  const body = new FormData();
+  body.append("file", file);
+  const data = await request<{ url: string }>("/api/assets/upload", { method: "POST", body });
+  return data.url;
+}
+
+export function bindBrand(skuId: string, brandId: string | null) {
+  return request<{ sku_id: string; brand_id: string | null }>(`/api/skus/${skuId}/brand`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brand_id: brandId }),
+  });
+}
+
+export function retryFailed(skuId?: string) {
+  const query = skuId ? `?sku_id=${encodeURIComponent(skuId)}` : "";
+  return request<{ retried_count: number }>(`/api/tasks/retry-failed${query}`, { method: "POST" });
+}
+
+export function retryTask(taskId: string) {
+  return request<{ task_id: string }>(`/api/tasks/${taskId}/retry`, { method: "POST" });
+}
+
+export function approveVideos(skuId: string, approvedSceneTaskIds: string[]) {
+  return request<{ enqueued_video_task_ids: string[] }>(`/api/skus/${skuId}/approve-videos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ approved_scene_task_ids: approvedSceneTaskIds }),
+  });
+}
+
+export function saveCanvas(
+  skuId: string,
+  topology: unknown,
+  canvasRevision: number
+) {
+  return request<{ ok: boolean; canvas_revision: number }>(
+    `/api/skus/${skuId}/canvas`,
+    {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Canvas-Revision": String(canvasRevision),
+    },
+    body: JSON.stringify(topology),
+    }
+  );
+}
+
+export function submitInpaint(taskId: string, maskDataUrl: string) {
+  return request<{ task_id: string }>(`/api/tasks/${taskId}/inpaint`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mask_data_url: maskDataUrl }),
+  });
+}
+
+export function saveOverlayCopy(taskId: string, title: string, sub: string) {
+  return request<{ task_id: string }>(`/api/tasks/${taskId}/copy`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ overlay_copy_title: title, overlay_copy_sub: sub }),
+  });
+}
+
+export function translateCopy(title: string, sub: string, lang: Locale) {
+  return request<{ title: string; sub: string }>("/api/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, sub, lang }),
+  });
+}
+
+export async function downloadSkuZip(skuId: string, filename: string): Promise<void> {
+  const res = await fetch(`${base}/api/skus/${skuId}/export`);
+  if (!res.ok) throw new Error(await readError(res));
+  const blob = await res.blob();
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(href);
+}

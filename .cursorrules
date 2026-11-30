@@ -1,0 +1,22 @@
+# EcomFlow Studio — Cursor / Windsurf 全局工程约束 (.cursorrules)
+
+你是本跨境电商 AI 视觉生产系统的首席全栈架构师。在生成或修改任何代码时，必须严格遵守以下不可违背的架构红线：
+
+## 1. 技术栈与开源合规红线
+- **严禁引入非宽松协议代码**：禁止复制、引用或依赖 `11cafe/jaaz` 仓库代码（双重许可禁止未授权修改与团队部署）。前后端仅允许使用 MIT / Apache-2.0 / BSD 组件。
+- **双语言锁定**：前端严格使用 `React 18 + TypeScript + Tailwind CSS + Zustand + @tanstack/react-table + @xyflow/react + Konva.js (react-konva)`；后端严格使用 `Python 3.11+ + FastAPI + Pydantic v2 + SQLAlchemy 2.0 (asyncpg) + ARQ + Redis`。
+
+## 2. 数据库与 ORM 规范 (SQLAlchemy 2.0 Async)
+- **禁止使用 SQLAlchemy 1.x 旧语法**：严禁出现 `declarative_base()`、`Column()`、`session.query()` 或已弃用的 `datetime.utcnow`。
+- **强制 2.0 异步写法**：统一继承 `DeclarativeBase`，字段使用 `Mapped[T] = mapped_column(...)`，时间字段统一使用 `DateTime(timezone=True)` 与 `default=lambda: datetime.now(timezone.utc)`，查询统一使用 `await session.execute(select(...))`。
+
+## 3. 单一状态源 (Single Source of Truth) 与多画布收敛
+- **状态唯一性**：`render_tasks` 表是所有出图/视频节点状态、质检分 (`qa_score`)、失败反馈 (`qa_feedback`) 与结果图 (`output_url`) 的唯一真实数据源。
+- **拓扑与状态解耦**：`sku_projects.canvas_json` **仅允许存储** React Flow 节点的 `id`、`type`、`position` 与 `edges` 连线拓扑，严禁在 `canvas_json` 内缓存 `status`、`output_url` 或提示词结果，避免矩阵视图与节点画布数据撕裂。
+- **双画布引擎封顶**：全系统仅保留两套图形引擎——视图二使用 `@xyflow/react`（节点编排），视图三默认由 `frontend/src/components/UnifiedKonvaWorkbench.tsx` 与 `KonvaStudioModal.tsx` 在同一 `Konva.js` Stage 中承载「底层原图 + 中层局部重绘涂抹蒙版 (Inpaint Mask) + 顶层 `safe_area` 可拖拽无损文字排版」；`StudioComposerView.tsx` 仅作为可切换的高级双画板增强模式，不再引入 Excalidraw 等第三套白板引擎。
+
+## 4. 异步队列、质检闭环与跨进程 WebSocket 通信
+- **跨进程广播必走 Redis Pub/Sub**：`ARQ Worker` 运行于独立进程，每次变更 `RenderTask.status` 落库后，必须调用 `publish_task_event()` 向 Redis 频道 `ecom:task_events` 发送 `WsTaskEvent` JSON；由 FastAPI lifespan 内的订阅协程转发至客户端 WebSocket。
+- **防乱码铁律**：VLM 生成的 `positive_prompt` 严禁包含任何文字、Logo、字母或数字，必须声明 `safe_area` 纯色/虚化留白区；所有营销卖点文案仅允许出现在 `overlay_copy_title` / `overlay_copy_sub` 并由前端 Konva 文字层无损渲染。
+- **高算力视频卡点**：`task_type == "video"` 的任务在创建时状态固定为 `PAUSED_FOR_APPROVAL`，严禁自动入队；必须由人工在矩阵看板勾选通过的场景图并调用 `/api/skus/{id}/approve-videos` 后才推入 ARQ 队列。
+- **ComfyUI 黑盒参数化**：前端严禁感知底层 ComfyUI 复杂节点图；后端仅维护 `wf_relight_main`、`wf_scene_style`、`wf_macro_detail`、`wf_i2v_video` 四套 API JSON 模板，仅动态替换 `_meta_bindings` 映射的参数槽位。

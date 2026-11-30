@@ -1,0 +1,42 @@
+{
+  "name": "ecomflow-studio-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "smoke:ssr": "node scripts/ssr-smoke.mjs",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
+    "test:e2e:session": "node scripts/e2e-session-smoke.mjs",
+    "test:e2e:session:update": "node scripts/e2e-session-smoke.mjs --update"
+  },
+  "dependencies": {
+    "@tanstack/react-table": "^8.20.5",
+    "@xyflow/react": "^12.3.4",
+    "konva": "^9.3.18",
+    "lucide-react": "^0.460.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-konva": "^18.2.10",
+    "zustand": "^5.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.4.20",
+    "jsdom": "^26.1.0",
+    "pixelmatch": "^8.0.0",
+    "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
+    "typescript": "^5.6.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

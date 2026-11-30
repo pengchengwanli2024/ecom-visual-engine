@@ -1,0 +1,94 @@
+from functools import lru_cache
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: str = "development"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ecom_visual"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_pubsub_channel: str = "ecom:task_events"
+    metrics_token: str = ""
+    grafana_admin_password: str = ""
+    otel_exporter_otlp_endpoint: str = ""
+    cors_origins: str = (
+        "http://127.0.0.1:5173,http://127.0.0.1:4173,"
+        "http://127.0.0.1:8001,http://localhost:5173,http://localhost:8000"
+    )
+
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: str = "minioadmin"
+    s3_bucket_name: str = "ecom-assets"
+    s3_public_base_url: str = "http://localhost:9000/ecom-assets"
+    s3_signed_url_ttl_seconds: int = 3600
+    oauth_token_encryption_key: str = ""
+
+    vlm_provider: str = "gemini"
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_planner_model: str = "gpt-4o"
+    openai_qa_model: str = "gpt-4o-mini"
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com/v1"
+    deepseek_planner_model: str = "deepseek-chat"
+    deepseek_qa_model: str = "deepseek-chat"
+    local_vlm_api_key: str = "local"
+    local_vlm_base_url: str = "http://127.0.0.1:1234/v1"
+    local_vlm_model: str = "qwen3-1.7b"
+    local_vlm_planner_supports_images: bool = False
+    local_vlm_qa_model: str = "thinkingmachines/inkling-2-mini"
+    local_vlm_qa_enabled: bool = False
+    vlm_planner_model: str = "gemini-2.5-pro"
+    vlm_qa_model: str = "gemini-2.5-flash"
+
+    comfyui_mode: str = "local"
+    comfyui_base_url: str = "http://127.0.0.1:8188"
+    comfyui_video_mode: str = "serverless"
+    comfyui_video_serverless_url: str = ""
+    comfyui_video_api_key: str = ""
+    comfyui_serverless_url: str = ""
+    comfyui_api_key: str = ""
+    arq_max_jobs: int = 1
+    qa_pass_score: float = 7.5
+    qa_max_retries: int = 2
+    render_stale_heartbeat_seconds: int = 180
+    render_stale_pending_seconds: int = 600
+    render_image_timeout_seconds: int = 600
+    render_video_timeout_seconds: int = 1800
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.app_env.strip().lower() != "production":
+            return self
+        if not usable_secret(self.oauth_token_encryption_key):
+            raise ValueError(
+                "production requires OAUTH_TOKEN_ENCRYPTION_KEY"
+            )
+        if self.s3_access_key.strip().lower() in {"minioadmin", "admin"}:
+            raise ValueError("production must not use the default S3 access key")
+        if self.s3_secret_key.strip().lower() in {"minioadmin", "admin"}:
+            raise ValueError("production must not use the default S3 secret")
+        if not usable_secret(self.metrics_token):
+            raise ValueError("production requires METRICS_TOKEN")
+        if not usable_secret(self.grafana_admin_password):
+            raise ValueError("production requires GRAFANA_ADMIN_PASSWORD")
+        if not self.otel_exporter_otlp_endpoint.strip():
+            raise ValueError("production requires OTEL_EXPORTER_OTLP_ENDPOINT")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def usable_secret(value: str) -> bool:
+    """空值和示例占位符都视为未配置，避免拿假密钥去请求模型。"""
+    token = value.strip().lower()
+    if not token:
+        return False
+    return "your_" not in token and "changeme" not in token and not token.endswith("_here")

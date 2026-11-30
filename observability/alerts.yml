@@ -1,0 +1,58 @@
+groups:
+  - name: ecomflow-availability
+    rules:
+      - alert: EcomFlowApiDown
+        expr: up{job="ecomflow-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "EcomFlow API is unavailable"
+          description: "Prometheus has failed to scrape the EcomFlow API for more than two minutes."
+
+      - alert: EcomFlowDatabaseDown
+        expr: ecomflow_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "EcomFlow database check failed"
+          description: "The API cannot complete a PostgreSQL SELECT 1 probe."
+
+      - alert: EcomFlowRedisDown
+        expr: ecomflow_redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "EcomFlow Redis check failed"
+          description: "The API cannot reach Redis for queue and event delivery."
+
+      - alert: EcomFlowObjectStorageDown
+        expr: ecomflow_s3_up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EcomFlow object storage is unreachable"
+          description: "The configured S3 endpoint has been unreachable for more than two minutes."
+
+  - name: ecomflow-production-health
+    rules:
+      - alert: EcomFlowRenderFailures
+        expr: ecomflow_render_tasks{status="failed"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EcomFlow has failed render tasks"
+          description: "At least one render task has remained failed for five minutes."
+
+      - alert: EcomFlowWorkflowFailures
+        expr: ecomflow_workflow_runs{status="failed"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EcomFlow has failed workflow runs"
+          description: "At least one persisted workflow run is in FAILED state."
