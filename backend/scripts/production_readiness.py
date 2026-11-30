@@ -114,19 +114,31 @@ def main() -> int:
         errors.append("OTEL_EXPORTER_OTLP_ENDPOINT 未配置")
 
     network: dict[str, str] = {}
-    if not args.skip_network and urlparse(video_url).scheme == "https":
-        try:
-            response = httpx.get(
-                f"{video_url.rstrip('/')}/health",
-                headers={"Authorization": f"Bearer {values.get('COMFYUI_VIDEO_API_KEY') or ''}"},
-                timeout=8.0,
-            )
-            network["video"] = str(response.status_code)
-            if response.status_code >= 400:
-                errors.append(f"视频服务健康检查返回 {response.status_code}")
-        except Exception as exc:
-            network["video"] = f"error: {exc}"
-            errors.append(f"视频服务无法连接: {exc}")
+    if not args.skip_network:
+        checks = (
+            ("video", video_url, "COMFYUI_VIDEO_API_KEY", "视频服务"),
+            ("listing", listing_publisher, "LISTING_PUBLISHER_TOKEN", "上架网关"),
+            ("commerce_data", commerce_gateway, "COMMERCE_DATA_GATEWAY_TOKEN", "只读数据网关"),
+        )
+        for label, endpoint, token_key, display_name in checks:
+            parsed = urlparse(endpoint)
+            if parsed.scheme != "https" or not parsed.netloc:
+                continue
+            health_url = f"{parsed.scheme}://{parsed.netloc}/health"
+            try:
+                response = httpx.get(
+                    health_url,
+                    headers={"Authorization": f"Bearer {values.get(token_key) or ''}"},
+                    timeout=8.0,
+                )
+                network[label] = str(response.status_code)
+                if response.status_code >= 400:
+                    errors.append(
+                        f"{display_name}健康检查返回 {response.status_code}"
+                    )
+            except Exception as exc:
+                network[label] = f"error: {exc}"
+                errors.append(f"{display_name}无法连接: {exc}")
 
     report = {
         "ready": not errors,
