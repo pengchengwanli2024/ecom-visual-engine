@@ -18,7 +18,7 @@
     "@tanstack/react-table": "^8.20.5",
     "@xyflow/react": "^12.3.4",
     "konva": "^9.3.18",
-    "lucide-react": "^0.460.0",
+    "lucide-react": "^1.82.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-konva": "^18.2.10",
