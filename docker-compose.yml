@@ -150,6 +150,7 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
       - --web.enable-lifecycle
     ports:
       - "9090:9090"
@@ -215,14 +216,33 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  jaeger-storage-init:
+    image: alpine:3.20
+    profiles: ["observability"]
+    user: "0"
+    command: ["sh", "-c", "chown -R 10001:10001 /badger"]
+    volumes:
+      - jaeger_data:/badger
+    restart: "no"
+
   jaeger:
     image: jaegertracing/all-in-one:latest
     profiles: ["observability"]
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: "false"
+      BADGER_DIRECTORY_KEY: /badger/key
+      BADGER_DIRECTORY_VALUE: /badger/data
+      BADGER_SPAN_STORE_TTL: ${JAEGER_TRACE_TTL:-720h}
     ports:
       - "16686:16686"
       - "4318:4318"
+    volumes:
+      - jaeger_data:/badger
+    depends_on:
+      jaeger-storage-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
@@ -234,3 +254,4 @@ volumes:
   grafana_data:
   alertmanager_config:
   alertmanager_data:
+  jaeger_data:

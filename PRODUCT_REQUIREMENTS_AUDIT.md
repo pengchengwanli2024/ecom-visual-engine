@@ -238,7 +238,7 @@
 | Prometheus、Grafana 与告警规则 | ✅ | API target 为 up；6 条规则已加载且 health 为 ok；Prometheus 已发现 Alertmanager |
 | Alertmanager 通知消费 | ✅ | 隔离栈实测合成告警以 `POST /ecomflow-alerts` 投递到临时 Webhook，接收端返回 200；生产外部通知渠道仍需配置 |
 | 分布式追踪 | ✅ | API 请求在 Jaeger 中生成 `ecomflow-api` server span，OTLP HTTP 上报与查询链路实测通过 |
-| 长期监控存储 | 🔴 | Prometheus 当前为本地持久卷，Jaeger 使用内存存储；生产需接长期时序/追踪后端与保留策略 |
+| 长期监控存储 | 🟡 | Prometheus 持久卷默认保留 30 天；Jaeger 已切 Badger 持久卷并通过容器重启后 trace 查询 | 生产仍建议接远端时序/追踪存储与集中保留策略 |
 | 多实例安全 | ✅ | 双 API + 双 Worker 实测：API1 登录会话由 API2 读取成功，API2 变更通过 Redis 触发 API1 SSE `state_invalidate` | 生产扩缩容策略仍按正式部署流程配置 |
 | 生产依赖安全 | ✅ | `npm audit --omit=dev` 为 0 漏洞 |
 | 开发工具链依赖 | ✅ | 升级 Vite 8.4、Vitest 5.1 和 React 插件；完整 `npm audit` 为 0 漏洞并通过构建/测试/E2E |
@@ -306,6 +306,8 @@
   - Prometheus `/-/ready` 返回 ready，Alertmanager `/-/ready` 返回 OK，API target 为 up。
   - 合成告警经过 Prometheus/Alertmanager 数据模型后成功投递到测试 Webhook，通知消费链路通过。
   - API 请求在 Jaeger 生成 `GET /api/state` server span，OTLP HTTP 导出和 Jaeger 查询链路通过。
+  - Prometheus 持久卷显式保留 30 天（可配置）。
+  - Jaeger 使用 Badger 持久卷；生成 trace 后重启容器，仍可按原 trace ID 查询。
 - 工作流运行控制验收通过：
   - 相同 `Idempotency-Key` 首次返回 201，重试返回 200 和原运行 ID；
   - 心跳、最后节点与检查点经 PATCH 持久化并可重新读取；
