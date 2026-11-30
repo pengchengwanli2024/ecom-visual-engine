@@ -48,9 +48,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install --upgrade pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -r requirements.lock
+      - run: pip install -e ".[dev]" --no-deps
       - run: alembic upgrade head
       - run: pytest -q
+      - run: pip install pip-audit
+      - run: pip-audit --timeout 20 -r requirements.lock
 
   frontend:
     runs-on: ubuntu-latest
