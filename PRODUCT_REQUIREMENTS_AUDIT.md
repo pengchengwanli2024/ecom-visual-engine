@@ -442,6 +442,12 @@
   - API1 创建的会话和状态在 API2 返回 200；
   - API2 的品牌变更由 API1 的 SSE 客户端实时收到 `state_invalidate`；
   - 临时品牌测试后删除，容器测试栈已关闭。
+- 上线入口与 fail-closed 预检完成：
+  - `docker-compose.production.yml` 仅发布 Caddy 的 80/443，其他服务无公网端口；
+  - Caddyfile 通过官方 Caddy 2.8 `validate`；
+  - `production_readiness.py` 会拒绝开发 CORS、默认 S3 凭据、缺视频服务、
+    缺视觉 QA、非 HTTPS 公网地址和本地告警 Webhook；
+  - GitHub Actions 新增 `production-config` Job，Compose 与 Caddy 配置持续校验。
 - Playwright + 系统 Chrome 真实浏览器 E2E 已通过：
   - 登录、创建 SKU、10 格矩阵、节点画布和 Source Inspector；
   - 桌面矩阵、桌面节点画布和 390px 移动端矩阵截图；
