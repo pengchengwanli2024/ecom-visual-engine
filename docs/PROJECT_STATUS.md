@@ -799,3 +799,50 @@ AST OK
 112 passed, 1 skipped in 11.14s
 ecom-api / ecom-worker / llama-inkling 全 active
 `@
+
+---
+
+## 二十三、目标轮次 16（2026-12-01 04:10）：对象存储上线
+
+### 为什么最后用 SeaweedFS
+
+MinIO 走不通：
+
+| 尝试 | 结果 |
+|---|---|
+| `dl.min.io/server/.../minio` | HTTP 410（社区版停止分发） |
+| GitHub releases 二进制 | 404 |
+| `dl.min.io/aistor/.../minio` | 能下载，但运行时报 **No license is installed**，建桶被拒 |
+
+改用 **SeaweedFS 3.80**（单二进制、S3 兼容、无许可）。
+
+### 部署中踩的坑
+
+volume 默认监听 **8080**，与 llama-server 冲突 → 服务起来后立刻 panic。改成 8380 后正常。
+
+### 验证
+
+`@
+S3 根路径          200
+put_bytes          -> http://192.168.3.101:9000/ecom-assets/probe/hello.txt
+load_media_bytes   -> b'hello-ecomflow'
+公共读             200（内容正确）
+/api/ready         {"database":true,"redis":true,"object_storage":true}
+ecomflow_s3_up     1
+`@
+
+### 真实渲染验证
+
+开启后新的渲染产物直接写入 S3：
+
+`@
+output_url = http://192.168.3.101:9000/ecom-assets/renders/<hash>.png
+`@
+
+质检能直接读回该 URL 打分，公开访问返回 200 且图片内容正确（1024×1024 灰色围巾）。
+历史 `/media` 产物与新的 S3 产物并存，读取逻辑自动兼容。
+
+### 限制（README-storage.md 已写明）
+
+- 未配置 S3 认证，SeaweedFS 默认匿名可写，仅适合内网
+- 未做生命周期与备份策略
