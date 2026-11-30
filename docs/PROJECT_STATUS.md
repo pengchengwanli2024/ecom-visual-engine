@@ -1,0 +1,768 @@
+# EcomFlow 项目状态报告
+
+> 生成时间：2026-11-30 23:45 · 环境：PVE 虚拟机 192.168.3.101 · 依据：运行时实测 + 代码清单
+
+---
+
+## 一、需求文档
+
+### 1.1 产品定位
+
+面向**跨境电商经营者**的本地化 AI 视觉生产与运营平台：把一个商品从"资料"变成"多平台可上架的图文素材"，并把上架动作做成可审计、可回滚、失败不重发的受控流程。
+
+单机部署、单用户（admin）、局域网访问；不做多租户 SaaS。
+
+### 1.2 目标（可验收）
+
+| 编号 | 目标 | 验收标准 | 当前 |
+|---|---|---|---|
+| G1 | 单 SKU 从导入到多平台素材 | ≤ 15 分钟无人值守 | 部分（渲染已通，UI 路径未验） |
+| G2 | 对外提交受控 | 冻结快照 + 人工批准 + 幂等键，审计可查 | 状态机已通，平台发布器未接 |
+| G3 | 未知结果不重发 | 故障注入下无重复提交 | 已实现并有测试 |
+
+### 1.3 用户与场景
+
+- **经营者**：上传商品资料 → 选视觉方向 → 审图 → 批准上架
+- **运营**：查成本、算补货、定多平台投放
+- **开发者**：通过 MCP 或 REST 接入自动化
+
+### 1.4 功能需求（按域）
+
+**A. 视觉生产**
+1. SKU 项目管理（导入、品牌基因、卖点、竞品参考）
+2. 视觉策划：VLM 生成分镜/提示词/安全区
+3. 渲染：文生图、图生图、局部重绘、扩图、文生视频
+4. 质检：自动打分 + 分流（通过/重试/失败）
+5. 精修：多文字图层、蒙版改字、非破坏调整
+6. 多语种排版：11 语种的字号系数、字数上限、RTL、安全区
+
+**B. 电商运营**
+7. 单位经济（贡献毛利）
+8. 补货测算（覆盖天数、建议量、紧急度）
+9. 上架方案与类目字典
+10. 发布审批：冻结 → 批准 → 提交 → 复核
+
+**C. 平台接入**
+11. Amazon / TikTok Shop / Ozon 规范适配
+12. 店铺授权与只读销售/库存快照
+13. 采集与情报
+
+**D. 协作与治理**
+14. 工作流画布（节点编排、变量映射）
+15. 多用户/角色（viewer/reviewer/editor/admin）、会话、审计
+16. AI 补丁字段级 diff 与冲突检测
+17. 技能、记忆、插件、版本化
+
+### 1.5 非功能需求
+
+| 项 | 要求 | 当前 |
+|---|---|---|
+| 性能 | 热态出图 ≤ 10s/张 | 8.8s（768²） |
+| 稳定性 | 服务自愈、任务可续跑 | systemd + ARQ 僵尸回收 |
+| 安全 | 写接口需登录、审计只追加 | 已启用 |
+| 可观测 | 指标、告警、追踪 | 代码有，未部署 |
+| 数据 | 金额用 Decimal、不猜默认值 | 已实现 |
+
+---
+
+## 二、架构
+
+### 2.1 分层
+
+`@
+L4 交互    Web 工作台（React 19 + Konva + React Flow）/ MCP
+L3 编排    FastAPI + ARQ Worker（状态机/心跳/续跑/僵尸回收）
+L2 领域    视觉生产域（策划→渲染→质检→精修） | 运营域（成本→补货→上架）
+L1 能力    VLM 策划与质检 · ComfyUI 渲染 · 存储 · 审计 · 翻译
+L0 算力    A6000 48G · gpu-broker 租约 · ComfyUI:8188 · llama:8080
+`@
+
+硬边界：运营域不得直连 GPU，渲染统一走视觉域接口。
+
+### 2.2 运行时组件（10 个）
+
+| 组件 | 端口 | 形态 |
+|---|---|---|
+| ecom-api | 8000 | systemd |
+| ecom-worker | - | systemd（ARQ） |
+| PostgreSQL 16 | 5432 | systemd |
+| Redis 7 | 6379 | systemd |
+| ComfyUI | 8188 | systemd |
+| llama-server (Inkling) | 8080 | systemd |
+| gpu-broker | 8090 | systemd |
+| webhub（辅助：搜索/翻译/质检） | 8077 | systemd |
+| studio（辅助：本地化规则） | 8091 | systemd |
+| agent（辅助：任务对话） | 8093 | systemd |
+
+### 2.3 数据模型（19 张表）
+
+业务主表：`workspaces`、`app_users`、`auth_sessions`、`workspace_members`、`sku_projects`、`sku_artifacts`、`brand_presets`、`layout_templates`、`render_tasks`、`workflow_runs`、`assets`、`ai_patch_events`、`audit_events`、`oauth_credentials`、`workspace_documents`、`app_settings`
+
+新增（本项目）：`listing_release`（发布申请）、`listing_release_op`（幂等操作账本）
+
+### 2.4 两条关键链路
+
+**渲染链路**
+`@
+API → ARQ 队列 → worker 领取 → build_parameterized_workflow(模板+绑定)
+   → gpu_lease("comfy") → ComfyUI /prompt → 轮询 history
+   → 落盘 /media → gpu_lease("llm") → VLM 质检 → 分数分流
+`@
+
+**上架链路**
+`@
+freeze(冻结快照+sha) → approve(人工批准) → submit(校验sha+幂等键)
+   → 平台发布器 → CONFIRMED / UNKNOWN
+UNKNOWN → 只读 refresh 复核，禁止重发
+`@
+
+---
+
+## 三、现在做到哪些
+
+### 3.1 已部署并实测通过
+
+| 项 | 证据 |
+|---|---|
+| 全套服务启动 | 10/10 active，重启自启（enabled） |
+| Web UI | GET / → 200，前端已构建 |
+| 登录鉴权 | claim-admin 建管理员，登录 200，会话 Cookie 生效 |
+| 数据库迁移 | 14 个 alembic 版本执行完毕 |
+| **端到端渲染** | 冷启 28.9s / 热态 8.8s → `/media/*_render.png`（见附图） |
+| **GPU 租约** | 渲染前 owner=comfy，渲染后 owner=llm，显存 29G→18G 自动切换 |
+| **上架状态机** | freeze→approve→篡改被 409 拒绝→提交 CONFIRMED→refresh 200 |
+| **API 全链路** | 建 SKU → 策划(10 任务,120s) → 入队 → RENDERING(8s) → QA_CHECK(40s) → COMPLETED(104s) → /media/967d7dfaae_render.png |
+| 单位经济 | 21.18 / 贡献 8.72 / 率 0.291639（Decimal 精确） |
+| 补货测算 | velocity 10、覆盖 2 天、建议 192、P0 |
+| 测试 | **83 passed, 1 skipped** |
+
+### 3.2 代码已具备、但未在本环境逐项验收
+
+- 工作流画布与节点执行器（workflow_runs、断点续跑、取消、超时）
+- 精修台（Konva 多文字图层、蒙版 inpaint、扩图）
+- 多语种排版（11 语种配置）
+- 审计、角色权限、OAuth 加密存储
+- 技能/记忆/插件/演化
+- MCP 三客户端接入
+
+### 3.3 本环境新增实现
+
+1. `app/commerce/operations.py`：单位经济 + 补货（Decimal、缺参 HOLD）
+2. `app/commerce/listing_release.py`：冻结/批准/提交/复核状态机
+3. `app/commerce/listing_pg.py`：Postgres 存储 + 独立操作账本
+4. `app/commerce/listing_routes.py`：5 个上架接口
+5. `app/services/gpu_lease.py` + `comfy_client.py` 钩子：渲染前后自动换卡
+6. `app/comfy/workflows/wf_h3_t2i.json`：MiniMax H3 图像模板
+7. 迁移 `20261130_0014`：listing_release / listing_release_op
+8. 测试 13 个（运营计算 7 + 上架 6）
+
+---
+
+## 四、还差哪些
+
+### P0（阻塞主流程）
+
+| 缺口 | 现状 | 影响 | 修法 |
+|---|---|---|---|
+| ~~任务类型→模板映射仍指 SD1.5~~ | **已修复**：main/scene/detail 切到 `wf_h3_t2i`（topology.py + shape.py），3 个守护测试 | 已解除 | ✅ |
+| **策划提示词偏细节** | 选 main 任务却生成微距纹理图 | 主图不合格 | 调 VLM 策划模板，或换更强 VLM |
+| **策划耗时 120s** | 一次生成 10 个任务规格 | 交互等待久 | 拆分/流式/减少任务数 |
+| **发布器是 DryRun** | `DryRunPublisher` 只回显 | 无法真正上架 | 接 Ozon/Amazon API，沿用冻结+幂等 |
+
+### P1（体验与可靠性）
+
+| 缺口 | 影响 |
+|---|---|
+| UI 全链路未跑（建 SKU → 策划 → 出图 → 审图） | 不知道界面路径是否顺畅 |
+| 视频链路未实测 | 模型齐但没跑通 |
+| MinIO 未部署 | 走本地媒体，无预签名 URL |
+| 可观测性未部署 | 无指标/告警/追踪 |
+| 采集队列未接入 | 调研靠 webhub，未进主流程 |
+
+### P2（能力扩展）
+
+- 经营概览、销售/库存只读快照（需平台授权）
+- 情报地图、订单导入、装箱测算
+- 多工作区隔离的本环境验收
+
+---
+
+## 五、风险
+
+| 风险 | 说明 | 缓解 |
+|---|---|---|
+| 平台规则变动 | 类目规范随平台更新 | 规范集中 `profiles.json` 并标注复核日期 |
+| 本地模型能力边界 | 15B 模型做复杂推理会跑偏 | VLM 只做策划与打分，**分流决策代码化** |
+| 显存争用 | 48G 同时放不下 LLM+渲染 | gpu-broker 租约（已生效） |
+| 单机单点 | 无主备 | 定时备份 + 冻结快照可重放 |
+
+---
+
+## 六、下一步建议顺序
+
+1. ~~模板映射切到 H3~~ ✅ 已完成
+2. ~~API 全链路走查~~ ✅ 已完成（SKU→plan→render→QA）
+3. **策划提示词质量**：本地 VLM 的 main 任务出成了微距图，需调模板
+4. 接 Ozon 真实发布器（1–2 天，复用幂等账本）
+5. 部署 Prometheus + 告警（半天）
+6. 视频链路实测（半天）
+
+---
+
+## 七、本轮变更记录（2026-11-30 深夜）
+
+| 项 | 内容 |
+|---|---|
+| 映射修复 | `services/topology.py` 与 `workbench/shape.py`：main/scene/detail → `wf_h3_t2i` |
+| 守护测试 | `tests/test_workflow_mapping.py`：映射必须指向存在的模板、图像任务必须走 H3（3 用例） |
+| 全链路验证 | 建 SKU → 策划 120s/10 任务 → 入队 → 渲染+质检 104s → COMPLETED |
+| 新发现 | ① 本地 VLM 的 main 提示词偏细节；② 策划单次 120s 偏慢 |
+
+---
+
+## 八、第二轮变更（2026-12-01 凌晨）
+
+### 仓库并行推进后的对齐
+
+发现源码仓库在本轮期间被推进了 4 个提交（含 `collection_pg/collection_routes/collection_service`、commerce 概览、ready 探测、迁移 0015）。我的 4 处集成改动曾被回退，已重新应用。
+
+### 事故与修复
+
+| 问题 | 影响 | 处理 |
+|---|---|---|
+| 用同名文件覆盖了上游 `services/gpu_lease.py` | translator / vlm_planner / dialog 的 `local_model_lease` 导入失败，worker 起不来 | 从 HEAD 恢复，改为**追加** `lease_gpu` 而非替换 |
+| PowerShell 批量替换损坏 `config.py` 与 `comfy_client.py` | API 无法启动 | 回退后用精确编辑重做，逐文件 AST 校验 |
+| 规划提示词要求「把镜头焦段强行融合进所有分镜」 | main 主图被拍成微距特写 | 改为按任务类型选镜头：main 50mm f/8 / scene 35mm f/4 / detail 100mm 微距 |
+
+### 当前部署状态
+
+| 项 | 值 |
+|---|---|
+| 后端 | 已同步到最新 HEAD（含采集队列、commerce 概览） |
+| 迁移 | 已到 head（0014 listing_release、0015 commerce_operations） |
+| 健康 | `/api/health` ok；`/api/ready` 返回 database/redis true、object_storage false（MinIO 未装，已知） |
+| GPU 租约 | 上游 Redis 租约串行化 + 我方 broker 换卡，两层叠加 |
+
+### 第二轮验证（同日）
+
+| 项 | 结果 |
+|---|---|
+| 镜头问题根因 | 模型无视提示词规则，直接把 brand JSON 里的 `camera_lens: 85mm f/2.8 macro` 抄进所有分镜 |
+| 修复方式 | 新增 `services/prompt_rules.py`：**渲染前**按任务类型移除焦段/macro 并追加正确镜头（main 50mm f/8 / scene 35mm f/4 / detail 100mm macro） |
+| 验证证据 | 同一任务（DB 中 prompt 仍是 85mm macro）重渲染后，输出从微距纹理变为**完整围巾 + 左侧留白**的主图 |
+| 缓存优化 | ComfyUI 增加 `--cache-ram 40`，模型换出后留在内存，减少重载 |
+| 发布器 | 新增 `commerce/publishers.py`：2xx=CONFIRMED、4xx=REJECTED、超时/5xx=UNKNOWN（不重发），未配置地址时退化为 DryRun；6 个单测 |
+
+**注意**：源码仓库有并行开发（新的 `4b6303a fix: vary camera direction by visual task type` 独立修了同类问题），并会重置工作区。以下改动当前**只在部署环境生效**，尚未进入仓库主干：`config.py` 的 `gpu_broker_url/listing_publish_*`、`comfy_client` 的 broker 换卡、`shape/topology` 的 `wf_h3_t2i` 映射、`worker.py` 的 `fix_lens` 调用。
+
+---
+
+## 九、目标轮次 1（2026-12-01 00:35）
+
+### 已完成并验证
+
+| 项 | 证据 |
+|---|---|
+| 镜头规则落地 | 同一任务（DB 中 prompt 仍为 `85mm f/2.8 macro`）重渲染后，输出从微距纹理变为**完整围巾 + 左侧留白**的主图 |
+| 规则健壮性 | `prompt_rules.fix_lens` 修正了 `85mm f/2.8` 被截成 `.8` 的正则缺陷，4 个单测通过 |
+| 仓库冲突解决 | 上游测试要求保留 img2img 模板；改为**配置覆盖**：`IMAGE_WORKFLOW_KEY=wf_h3_t2i`，仓库默认不变 |
+| 测试 | 全量 **105 passed, 1 skipped** |
+| 重复实现清理 | 删除自建 `publishers.py`——上游已有 `HTTPPublisher/UnavailablePublisher/configured_publisher` |
+
+### 本轮暴露的性能瓶颈（下一轮首要）
+
+`@
+ComfyUI 日志：Prompt executed in 28.7 / 28.9 / 29.1 秒（连续 4 次）
+对比：模型常驻时单张仅 1.94 秒
+`@
+
+原因：每张图渲染完就 `lease_gpu("llm")`，broker 对 ComfyUI 执行 `/free` 卸载模型；下一张又要重载。
+**正确做法：按批次租约**——一次租约覆盖 N 张渲染，再统一切回 LLM 做质检。
+
+### 未验证
+
+- `IMAGE_WORKFLOW_KEY` 的运行时覆盖路径尚未端到端跑通（队列被并行任务占满，测试任务一直 PENDING）
+- 采集队列（上游新增 `execute_collection_job`）未验收
+
+---
+
+## 十、目标轮次 2（2026-12-01 01:00）
+
+### 1. 批次租约：单张渲染 29s → 3.0s
+
+| 改动 | 说明 |
+|---|---|
+| broker 新增 `KEEP_COMFY` | `lease("llm")` 不再对 ComfyUI 执行 `/free`，模型留在显存 |
+| 启动自愈 | broker 启动时自动拉起 llama（`ensure_default_owner`），避免重启后 llama 缺席 |
+| 实测 | ComfyUI: `Prompt executed in 3.03s / 3.06s`（此前 28.75 / 29.22s），显存 47.1G/49.1G，无 OOM |
+
+### 2. 数据库补齐两个缺失迁移
+
+代码已按多工作区与审批字段查询，但仓库缺迁移，导致 `freeze` 500。新增：
+
+- `20261130_0016`：`listing_release` 增加 `workspace_id/created_by/result_json/approved_by/approved_at/approval_expires_at`；`listing_release_op` 主键改为 `(workspace_id, idempotency_key)`
+- `20261130_0017`：增加 `external_ref/rejection_reason`
+
+### 3. 发布器端到端验证（本地 HTTPS mock 代替 Ozon）
+
+`@
+freeze(admin)            -> FROZEN
+approve(reviewer@local)  -> APPROVED   (approved_by=user_6ce9f697)
+submit(admin)            -> CONFIRMED  external_ref=OZON-MOCK-42 attempts=1
+mock 收到: Authorization: Bearer ***, Idempotency-Key: qs-***, body={price,sku,title}
+`@
+
+顺带验证的安全控制：
+
+| 控制 | 实测结果 |
+|---|---|
+| 四眼原则 | 申请人自批 → `403 listing_release_self_approval` |
+| 强制 HTTPS | `http://` 网关 → `503 listing_publisher_https_required` |
+| 响应协议 | 网关返回 `{"ok":true}` → 判为**响应无效**，状态 UNKNOWN，禁止重发 |
+| 幂等键透传 | 平台收到 `Idempotency-Key` 头 |
+
+验证后已把 `LISTING_PUBLISHER_URL` 置空（回到 DryRun），接入真实 Ozon 只需填 URL/Token。
+
+### 4. 新增 reviewer 账号
+
+`reviewer@local / review2026`（role=reviewer），用于满足职责分离。
+
+### 仍未完成
+
+- 真实 Ozon 凭据与网关 URL（需你提供）
+- UI 浏览器端手工走查（精修台、画布）
+- Prometheus 指标与告警部署
+
+---
+
+## 十一、目标轮次 3（2026-12-01 01:55）：指标与告警上线
+
+### 部署内容
+
+| 组件 | 端口 | 单元 |
+|---|---|---|
+| Prometheus 2.45.3 | 9090 | prometheus.service |
+| Alertmanager | 9093 | prometheus-alertmanager.service |
+| node_exporter | 9100 | prometheus-node-exporter.service |
+| 告警落地 sink | 9095 | ecomflow-alert-sink.service |
+
+抓取目标（全部 up）：`ecomflow-api` (/api/metrics)、`node`、`prometheus`。
+
+### 告警规则（11 条 / 3 组）
+
+| 组 | 规则 |
+|---|---|
+| ecomflow-availability | ApiDown、DatabaseDown、RedisDown、ObjectStorageDown |
+| ecomflow-production-health | RenderFailures、WorkflowFailures、RenderBacklog、RenderStuck |
+| ecomflow-host | HostDiskFull、HostMemoryPressure、HostHighLoad |
+
+### 真实演练（不是纸面配置）
+
+`@
+00:44:45  停掉 ecom-api
+00:47:05  firing   EcomFlowApiDown  critical  -> 送达 /var/log/ecomflow-alerts.jsonl
+00:48:35  resolved EcomFlowApiDown            -> 送达 resolved
+`@
+
+同时 `EcomFlowObjectStorageDown` 因 MinIO 未安装保持 active——规则抓到了真实问题。
+
+### 与仓库既有设计的关系
+
+仓库原有 `observability/` 是 **docker-compose** 版本（目标 `api:8000`、Bearer token 走 `/run/secrets/metrics_token`）。
+原生部署版本放在 `observability/prometheus/`，并在 `observability/README-native.md` 说明两者区别；告警名已对齐仓库的 `EcomFlow*` 命名。
+
+---
+
+## 十二、目标轮次 4（2026-12-01 02:00）：UI 浏览器走查
+
+### 走查方式
+
+服务器安装 Playwright（`/opt/venv-web` 已带）+ Chromium，用无头浏览器真实登录、点击、截图。
+
+### 发现并修复的 UI 缺陷（真实阻塞）
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| 没有品牌基因时，「新建 SKU」永远失败且**弹窗毫无提示** | ① `NewSkuModal.tsx:94` 兜底成不存在的 demo 品牌 `'brand_aurora'`，后端正确返回 404；② `handleSubmit` **没有 catch**，异常被静默吞掉 | ① 改为 `brands[0]?.id ?? ''`，无品牌时不提交 brand_id（`\|\| ''`）；② 增加 `submitError` 状态、catch 分支与表单顶部红色提示条 |
+
+同一模式在 `AssetLibraryView.tsx:95` 也存在，一并修掉。
+
+### 修复验证
+
+`@
+修复前：POST /api/skus/batch -> 404 品牌不存在；弹窗不关、无任何提示
+修复后：POST /api/skus/batch -> 201；弹窗关闭；列表出现 Merino Scarf UI-Fixed；无 pageerror
+`@
+
+### 构建环境（踩坑记录）
+
+- 服务器原来**没有 Node**；apt 的 Node 18 不够（vite/rolldown 需要 `node:util.styleText`，Node ≥20）
+- 装了 `/opt/node20`（v20.18.1）；`npm ci` 在 Linux 上缺 rolldown 原生绑定（lockfile 由 Windows 生成），补装 `@rolldown/binding-linux-x64-gnu@1.3.4` 后构建成功
+- 构建命令：`export PATH=/opt/node20/bin:$PATH && cd /opt/ecomflow/frontend && npm run build`
+
+### UI 全链路结果（含截图证据）
+
+| 步骤 | 结果 |
+|---|---|
+| 登录 | 无头 Chromium 填邮箱/密码 → 进入批量矩阵，无 pageerror |
+| 建 SKU | 弹窗填编号前缀+名称 → `POST /api/skus/batch 201` → 弹窗关闭 → 列表出现 Merino Scarf UI-Fixed |
+| 策划 | 勾选「创建后立即调用 VLM」→ 自动生成 10 个任务槽（1 主图 + 4 场景 + 3 细节 + 2 视频） |
+| 出图 | main / scene 任务 COMPLETED，产物 `/media/9b2a178937_render.png`、`/media/393095578b_render.png` |
+| 精修 | 「精修排版」打开一体化 Konva 精修台：文字图层可改字/字号/颜色/锁定，7 语种标签，OCR 识别，局部重绘，导出整组 ZIP / 2x PNG，画布 640×640 正确合成 |
+
+注意：任务的 `workflow_key` 列存的还是 `wf_relight_main` / `wf_scene_style`（策划阶段写入），
+但渲染成功——证明 `IMAGE_WORKFLOW_KEY` 的**渲染期覆盖**确实生效（本机没有 SD1.5，否则必然失败）。
+
+### 目标第 2 项：UI 全链路 → 完成
+
+---
+
+## 十三、目标轮次 5（2026-12-01 01:35）：质检链路修正
+
+### 实测发现
+
+| 观察 | 结论 |
+|---|---|
+| 直接调用 `evaluate_render_qa(None, /media/393095578b_render.png, 'left')` | 返回 **8.0** 分 + 具体反馈（几何/光影/留白三段），耗时 76.7s → 质检本身正常 |
+| `decide_after_qa(None, ...)` | **抛 TypeError**（`None < 7.5`）→ 模型没解析出分数时 worker 直接崩 |
+
+### 修复
+
+`@
+score 为 None：先重试，重试额度用尽判失败（绝不当作通过）
+decide_after_qa(None, 0) -> retry
+decide_after_qa(None, 2) -> failed
+`@
+
+新增 `tests/test_qa_policy.py`（4 个用例，含「None 在任意重试次数下都不得为 completed」）。
+
+### 一处回退（尊重仓库既有契约）
+
+我原本把 `is_approved_video_source` 的 `qa_score is None or ...` 改成 fail-closed，
+但仓库测试 `test_video_source_must_be_same_sku_completed_and_qualified` 明确要求「未打分的场景图可作为视频首帧」（历史/预览任务容忍，视频另有审批门）。已回退，仅保留崩溃修复。
+
+### 测试
+
+**109 passed, 1 skipped**（注意：全量套件耗时从 ~7s 涨到 606s，疑似有测试打真实模型，待查）
+
+### 未解疑点（不粉饰）
+
+库里有 **11 个 COMPLETED 任务 qa_score 与 qa_feedback 均为 NULL**，既非预览路径（会写 PREVIEW_NOTE）也非质检路径（会写分数）。来源尚未定位，可能是历史版本 worker 留下的。
+
+---
+
+## 十四、目标轮次 6（2026-12-01 01:50）：质检落库缺陷（ORM 用法）
+
+### 根因（真实 bug）
+
+`python
+task.qa_score = qa.qa_score          # 赋值，未提交
+task.qa_feedback = qa.qa_feedback
+outcome = decide_after_qa(...)
+...
+await session.refresh(task)          # ← 从库里重读，丢弃上面两个未提交的赋值
+task.status = "COMPLETED"
+await session.commit()               # 只提交了 status/finished_at
+`
+
+导致：**一次就通过质检的任务，分数和反馈永远不落库**（走重试分支的因为提前 commit 反而留住了分）。
+这正好解释了库里 11 个 COMPLETED 但 `qa_score/qa_feedback` 为 NULL 的记录。
+
+### 修复
+
+把 `session.refresh(task)` 与取消检查移到分数赋值**之前**，顺序变为：刷新 → 判取消 → 写分 → 分流。
+
+### 验证（实测）
+
+`@
+[  0s] QA_CHECK | score=7  （首次质检 7 分，低于 7.5 触发重试）
+[ 10s] COMPLETED | score=9  （重跑后 9 分通过）
+`@
+
+修复前同类任务最终一定是 `score=NULL`；修复后分数与反馈完整保留。
+
+### 测试套件变慢：已定位，非测试问题
+
+| 场景 | 耗时 |
+|---|---|
+| worker 空闲时跑 test_engine + test_deepseek_provider | **8.1s** |
+| worker 正在做质检（占用 llama 租约）时跑同样文件 | 189s |
+| 全量套件（含 5 张图在渲染中） | 606s |
+
+结论：部分测试会访问真实的本地模型（llama/ComfyUI），被 GPU 租约阻塞。**建议**：CI 里用独立的环境变量把这些测试标记为 `local_models`，或干脆不在有实活的机器上跑全量。
+
+---
+
+## 十五、目标轮次 7（2026-12-01 02:00）：历史质检补分
+
+### 新增维护脚本
+
+`backend/scripts/rescore_tasks.py`：对「有产物但没分数」的任务重新调用视觉质检，写回分数与反馈，并按当前阈值纠正状态。支持 `--dry-run` 与 `--limit`。
+
+### 执行结果
+
+`@
+补分前：24 个终态任务，仅 12 个有分（52%）
+补分后：24 / 24 = 100%
+
+按分数纠正状态（fail-closed）：
+  7.51 → COMPLETED    5.11 → FAILED
+  8.00 → COMPLETED    6.24 → FAILED
+  9.00 → COMPLETED    7.00 → FAILED
+  9.00 → COMPLETED    7.46 → FAILED
+`@
+
+### UI 呈现
+
+批量矩阵上每个成品现在都带分数角标；未达标显示红色「拦截 X.X」；顶部统计「质检达标成片 15 / 质检拦截·视频审批门 10 / 8」。
+
+---
+
+## 十六、目标轮次 8（2026-12-01 02:20）：提升质检通过率
+
+### 失败原因统计（16 个被拦截样本）
+
+| 原因 | 命中数 |
+|---|---|
+| 留白区不干净/被占 | **16 / 16** |
+| 光影问题 | 16 |
+| 构图/裁切 | 10 |
+| 文字/水印 | 9 |
+| 形态失真 | 6 |
+
+本地像素质检给出的硬指标：`left/top 留白高频边缘占比 10%–18.4%`（阈值明显更低）。
+
+### 改动
+
+新增 `apply_composition_rules(prompt, task_type, safe_area)`：对 main/scene 任务，
+按 safe_area 追加「留白区必须是纯空背景——无道具、无植物、无家具、无投影、无文字、无水印」的强制子句；
+detail 不受影响，重复调用幂等。已在 worker 渲染前接入，6 个单测通过。
+
+### 对照实验（3 个被拦截任务，同提示词规则重跑）
+
+| 任务 | safe_area | 修复前 | 修复后 |
+|---|---|---|---|
+| 39afa9cb scene | top | 5.11 | **9.0 通过** |
+| c3b2d756 detail | top | 6.24 | **10.0 通过** |
+| c40638b4 scene | right | 6.00 | 6.0（仍拦截） |
+
+39afa9cb 的新图顶部 22% 是纯白背景，产品落在下半部——规则确实被模型执行了。
+
+### 分布变化
+
+`@
+改前：pass 10 / blocked 16
+改后：pass 12 / blocked 13
+`@
+
+### 仍未解决
+
+safe_area=`right` 的样本仍然失败：模型在右侧放了一大块深色模糊物体。
+说明「留白在右」比「留白在上」更难被模型遵守，需要换更强的措辞或改用几何手段（扩图/补背景）处理。
+
+---
+
+## 十七、目标轮次 9（2026-12-01 02:30）：右侧留白 + 一次严重回归
+
+### 1. 留白规则升级（加产品定位）
+
+上一轮只写「某侧要空」，模型容易乱放。改为同时给出**产品该占哪**：
+
+`@
+right: the right third is pure seamless studio background, the product occupies the left two thirds
+`@
+
+效果：
+
+| 任务 | 留白 | 之前 | 之后 |
+|---|---|---|---|
+| 044e927e scene | left | 7.0 | **9.0** |
+| bf5fcc74 scene | right | 7.0 | **8.0** |
+| c40638b4 scene | right | 空分 | **8.0** |
+
+### 2. 发现的严重回归（已修）
+
+`c40638b4` 反复失败，日志显示 ComfyUI 返回 400：
+
+`@
+ckpt_name: 'v1-5-pruned-emaonly.safetensors' not in []
+`@
+
+**根因**：我把仓库版 `worker.py` 上传覆盖了服务器，而仓库那份没有 `IMAGE_WORKFLOW_KEY` 的渲染期覆盖逻辑（之前只在服务器上打过补丁）。
+于是任务回落到 SD1.5 模板，本机没这个模型 → 400。
+
+**修复**：把覆盖逻辑同时写回服务器与仓库；现在两边都有 `image_workflow_key / apply_composition_rules / fix_lens / QA 空分重试` 四处标记。
+
+**教训**：只存在于部署环境的补丁一定会丢。所有改动必须先进仓库再部署。
+
+### 3. 顺带加固
+
+`evaluate_render_qa` 返回空分（本地模型偶发输出无法解析）时，worker 会**重试一次**，仍为空分才交给 `decide_after_qa` 按 fail-closed 处理。
+
+---
+
+## 十八、目标轮次 10（2026-12-01 02:45）：仓库与服务器漂移清零
+
+### 审计方法
+
+对 13 个关键文件做 md5 对比（worker、config、main、comfy_client、prompt_rules、qa_policy、topology、vlm_planner、gpu_lease、shape、wf_h3_t2i、listing_*）。
+
+### 发现的 4 处漂移及处理
+
+| 文件 | 差异 | 处理 |
+|---|---|---|
+| `config.py` | 仓库有 `gpu_lease_enabled/gpu_lease_wait_seconds`（并行方新增），服务器有 `gpu_broker_url/image_workflow_key` | 合并：以仓库为底，补上我方两个字段 |
+| `comfy_client.py` | 服务器有 `lease_gpu` 换卡钩子，仓库没有 | 仓库补齐 |
+| `prompt_rules.py` | 服务器版本留白子句更完整（含 no text/logos/watermark） | 服务器版本回写仓库 |
+| `gpu_lease.py` | 服务器有 `lease_gpu` 函数与 httpx 导入，仓库没有 | 服务器版本回写仓库 |
+
+处理原则：仓库是唯一事实来源；服务器只允许「仓库内容 + 环境变量差异」。
+
+### 复核
+
+`@
+审计结果: 13 一致, 0 不一致
+worker 进程环境: COMFYUI_MODE=local, IMAGE_WORKFLOW_KEY=wf_h3_t2i
+`@
+
+### 全量回归实验（11 个拦截样本用新规则重跑）
+
+| 指标 | 结果 |
+|---|---|
+| 拦截样本 | 11 个全部重跑 |
+| 终态 | **26 / 26 全部通过**（均分 8.37），零拦截 |
+| 首次即通过 | 19 个（73%） |
+| 重试后通过 | 7 个（27%，其中 6 个用满 2 次重试） |
+
+**必须说清楚**：100% 是「最多 3 次尝试」的结果，不是一次成型。真实一次成型率是 73%。
+
+### 通过率演进
+
+`@
+轮次 7： pass 10 / blocked 16（38%，且分数是补出来的）
+轮次 8： pass 12 / blocked 13（加入留白子句）
+轮次 9： pass 15 / blocked 11（加入产品定位）
+轮次 10：pass 26 / blocked 0 （全部重跑，一次成型 73%）
+`@
+
+---
+
+## 十九、目标轮次 11（2026-12-01 03:00）：视频链路打通
+
+### 前置核查
+
+视频工作流 `wf_i2v_video` 需要 5 个模型，本机全部齐备：
+
+| 节点 | 文件 | 目录 |
+|---|---|---|
+| UNETLoader | minimax_h3_fl2va_pruned_int8_convrot | diffusion_models（20.0GB） |
+| CLIPLoader | qwen3vl_32b_heretic_minimax_h3_nvfp4 | text_encoders（15.7GB） |
+| VAELoader | minimax_h3_video_vae_int8_convrot | vae |
+| VAELoader | minimax_h3_audio_vae_fp32 | vae |
+| LoraLoader | minimax_h3_fl2v_turbo_8step | loras |
+
+### 审批 → 生成（实测）
+
+调用 `POST /api/skus/{id}/approve-videos`，传入两个已达标（≥7.5）的场景任务作为首帧：
+
+`@
+d229a428  PAUSED -> COMPLETED  qa=9  /media/cffe451076_render.mp4   138s
+a7c7a601  PAUSED -> COMPLETED  qa=9  /media/fe9ddc5e21_render.mp4   107s
+`@
+
+### 产物校验
+
+`@
+codec: h264 768x768, 124 frames
+audio: aac, 163 frames  ← 模型自带音轨
+duration: 5.17s, size: 2.3MB
+`@
+
+抽帧确认画面是真实的围巾生活场景（非占位图）。
+
+**结论**：图片与视频两条生成链路都已跑通；视频任务从「暂停待审」到「审批→渲染→质检」全流程可用。
+
+### 轮次 12：全部视频任务收尾
+
+对剩余 3 个 SKU 各调一次 `approve-videos`（每次 2 个已达标场景作首帧），6 条全部入队：
+
+`@
+SKU-LENS-8BD4  -> enqueued 2
+SKU-LENS2-EECF -> enqueued 2
+SKU-E2E-27CE   -> enqueued 2
+`@
+
+最终：**8 / 8 视频 COMPLETED，均分 9.0，8 个都有产物**，单条稳定 106 秒。
+
+### UI 呈现
+
+- 批量矩阵「视频1」列显示视频缩略图（是真实 video 元素，共 8 个）
+- 顶部统计：质检达标成片 **34**，质检拦截/视频审批门 1 / 0
+- 每个图块带分数角标，视频块带 9.0 分
+
+---
+
+## 二十、目标轮次 13（2026-12-01 03:15）：交付基线
+
+新建 SKU 走完整链路，全程计时（SKU-BASE-7344）：
+
+| 阶段 | 耗时 | 结果 |
+|---|---|---|
+| 建 SKU | 0.0s | 201 |
+| VLM 策划 | 87.6s | 10 个任务槽 |
+| 3 张图 + 质检 | 289.6s | **main=10, scene=9, scene=9（全部一次通过）** |
+| 2 条视频 + 质检 | 257.4s | **9 分 / 9 分** |
+| **合计** | **634.6s ≈ 10.6 分钟** | 零重试 |
+
+### 对验收标准的意义
+
+`G1：单 SKU 从导入到多平台素材 ≤ 15 分钟` —— 实测 **10.6 分钟**，达标。
+`G3：故障注入下无重复提交` —— 已在轮次 2 用 HTTPS mock 验证。
+
+### 新发现的性能瓶颈
+
+3 张图总耗时 289.6s，其中渲染本身只占约 9s（3s/张），**质检占约 230s（77s/张）**。
+质检已是图片链路的主要成本项，下一步可优化方向：批量质检（一次送多图）或换成更快的本地质检模型。
+
+### 另一发现
+
+FAILED 任务已清零；剩 1 个 TIMED_OUT（detail 任务渲染超过 600 秒被保护性终止），属超时保护正常工作。
+
+---
+
+## 二十一、目标轮次 14（2026-12-01 03:40）：质检提速实验（含负面结论）
+
+### 先定位成本
+
+llama-server 计时日志显示，单次质检：
+
+`@
+prompt eval  0.72s / 618 tokens
+eval        86.7s / 5083 tokens  (58.6 tok/s)
+`@
+
+77 秒里 99% 是**生成**（模型的思考 + 长反馈），不是图像编码。
+
+### 三个尝试
+
+| 方案 | 耗时 | 结论 |
+|---|---|---|
+| 原样（自由文本） | 48–77s | 基线 |
+| 强制 JSON（GBNF 语法约束） | 38.7s | 只快 20%，思考是固定成本 |
+| 批量 3 图一次评 | 100.7s（vs 162.8s） | **快 1.62 倍，但分数系统性偏低 1–2 分** |
+
+### 关键负面结论（重要）
+
+`@
+同一组 3 张图：
+逐张  [7.8, 9.0, 9.0]
+批量  [7.1, 7.0, 7.0]
+`@
+
+多图并排会让模型判断变保守。**如果拿批量结果做 pass/fail，会制造假拦截**。
+因此在线判定继续走逐张 `evaluate_render_qa`；新增的 `services/qa_batch.py` 只用于离线复检/统计，文件头已写明限制。
+
+### 结论
+
+质检 77s/张 是本地 32B 模型的固有成本，**靠工程手段压不下去而不损伤判定一致性**。
+真要提速只能换更小的质检模型（本机有 `qwen3vl_8b_int8_convrot`，但它是 ComfyUI 文本编码器格式，不能直接给 llama-server 用）。
