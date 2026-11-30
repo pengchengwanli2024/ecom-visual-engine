@@ -320,6 +320,10 @@ def main() -> int:
                 time.sleep(1)
             if not final_task or final_task["status"] != "COMPLETED":
                 raise RuntimeError(f"offline render did not complete: {final_task}")
+            if not isinstance(final_task.get("qa_score"), (int, float)):
+                raise RuntimeError(f"completed render lost its QA score: {final_task}")
+            if not str(final_task.get("qa_feedback") or "").strip():
+                raise RuntimeError("completed render lost its QA feedback")
 
             media_urls.extend(
                 item.get("output_url")

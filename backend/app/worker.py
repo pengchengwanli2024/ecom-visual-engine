@@ -540,6 +540,11 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                 ),
                 aspect_ratio=str(task.prompt_payload.get("aspect_ratio") or ""),
             )
+            # 先刷新再写分数：refresh 会从库里重读并丢弃未提交的赋值，
+            # 顺序反了会导致 COMPLETED 任务的 qa_score/qa_feedback 永远是 NULL。
+            await session.refresh(task)
+            if task.status == "CANCELLED" or task.cancel_requested_at:
+                return
             task.qa_score = qa.qa_score
             task.qa_feedback = qa.qa_feedback
             outcome = decide_after_qa(
@@ -573,9 +578,6 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                     task.id,
                     _job_id=render_job_id(task),
                 )
-                return
-            await session.refresh(task)
-            if task.status == "CANCELLED" or task.cancel_requested_at:
                 return
             task.status = "COMPLETED" if outcome == "completed" else "FAILED"
             task.finished_at = utc_now()

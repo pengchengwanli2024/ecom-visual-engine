@@ -112,6 +112,8 @@ ecom-visual-engine/
   [`docs/COMMERCE_INTEGRATIONS.md`](./docs/COMMERCE_INTEGRATIONS.md)。
 - 渲染前按任务类型确定性校正镜头：主图 50mm、场景 35mm、细节 100mm 微距，
   不再依赖模型自觉遵守品牌镜头描述；未知 QA 分数绝不判为通过，而是重试或失败关闭。
+- QA 完成后先同步数据库状态再写分数，避免 refresh 丢弃分数；真实主图完成态现会保留
+  `qa_score` 和非空反馈供看板、审批与导出使用。
 - 新建 SKU 不再默认引用不存在的品牌 ID；批量建档和普通建档的失败会直接显示具体错误。
 - Python 生产依赖使用跨 Linux 容器的完整锁文件；CI 从锁文件安装并执行 `pip-audit`，
   同时启用 Dependabot 与 CodeQL 持续检查。
