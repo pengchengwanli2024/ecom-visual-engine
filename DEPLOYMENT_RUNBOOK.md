@@ -41,19 +41,17 @@ OAuth Fernet、指标和 Grafana 密钥，并列出仍需人工提供的域名�
 ## 启动前校验
 
 ```powershell
-$env:ENV_FILE=".env.production"
-.\backend\.venv\Scripts\python.exe .\backend\scripts\production_readiness.py
+.\backend\.venv\Scripts\python.exe .\backend\scripts\deploy_production.py --check-only
 ```
 
 预检必须全部通过后才可启动：
 
 ```powershell
-$env:ENV_FILE=".env.production"
-docker compose --env-file .env.production `
-  -f docker-compose.yml `
-  -f docker-compose.production.yml `
-  --profile observability up -d --build
+.\backend\.venv\Scripts\python.exe .\backend\scripts\deploy_production.py
 ```
+
+部署脚本会先执行生产预检和 Compose 配置校验，再启动完整栈，并以
+`APP_PUBLIC_URL/` 与 `/api/ready` 均返回 200 作为启动成功条件。
 
 ## 上线验收
 

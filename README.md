@@ -220,11 +220,8 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml `
 
 ```powershell
 .\backend\.venv\Scripts\python.exe .\backend\scripts\prepare_production_env.py
-.\backend\.venv\Scripts\python.exe .\backend\scripts\production_readiness.py `
-  --env-file .env.production
-docker compose --env-file .env.production `
-  -f docker-compose.yml -f docker-compose.production.yml `
-  --profile observability up -d --build
+.\backend\.venv\Scripts\python.exe .\backend\scripts\deploy_production.py --check-only
+.\backend\.venv\Scripts\python.exe .\backend\scripts\deploy_production.py
 ```
 
 上线预检会拒绝开发 CORS、默认对象存储凭据、缺失视频服务器、缺失语义视觉 QA、
