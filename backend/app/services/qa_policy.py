@@ -17,17 +17,24 @@ def is_approved_video_source(
     if not output_url:
         return False
     threshold = get_settings().qa_pass_score if pass_score is None else pass_score
+    # 仓库既有契约：历史/预览任务可能没有分数，允许作为视频首帧（视频另有审批门）
     return qa_score is None or qa_score >= threshold
 
 
 def decide_after_qa(
-    score: float,
+    score: float | None,
     retry_count: int,
     *,
     pass_score: float,
     max_retries: int,
 ) -> str:
-    """质检分流：低于通过线且仍有重试额度则换种子重跑，否则完成或失败。"""
+    """质检分流：低于通过线且仍有重试额度则换种子重跑，否则完成或失败。
+
+    score 为 None 表示质检没给出可用分数（模型输出无法解析、调用失败等）。
+    未知分数绝不能当作通过：先重试，重试额度用尽后判失败。
+    """
+    if score is None:
+        return "retry" if retry_count < max_retries else "failed"
     if score < pass_score and retry_count < max_retries:
         return "retry"
     if score >= pass_score:

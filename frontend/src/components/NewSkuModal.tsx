@@ -91,7 +91,7 @@ export function NewSkuModal() {
   const [variantSpec, setVariantSpec] = useState('');
   const [variantColorName, setVariantColorName] = useState('曜石黑');
   const [variantColorHex, setVariantColorHex] = useState('#1E2026');
-  const [brandId, setBrandId] = useState(brands[0]?.id || 'brand_aurora');
+  const [brandId, setBrandId] = useState(brands[0]?.id ?? '');
   const [sellingPointsText, setSellingPointsText] = useState(
     '航空级铝合金机身, 极简哑光质感, 精准人体工学设计'
   );
@@ -106,6 +106,7 @@ export function NewSkuModal() {
   const [uploadedFiles, setUploadedFiles] = useState<Array<{ name: string; dataUrl: string }>>([]);
   const [autoPlan, setAutoPlan] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [activeRecipe, setActiveRecipe] = useState('');
 
   useEffect(() => {
@@ -175,7 +176,7 @@ export function NewSkuModal() {
       if (uploadedFiles.length > 1) {
         const items = uploadedFiles.map((f, idx) => ({
           sku_code: `${skuCode}-${idx + 1}`,
-          brand_id: brandId || brands[0]?.id,
+          brand_id: (brandId || brands[0]?.id) || '',
           product_name: f.name.replace(/\.[^.]+$/, '') || `${productName} ${idx + 1}`,
           model_number: modelNumber.trim() ? `${modelNumber.trim()}-${idx + 1}` : undefined,
           variants: initialVariants,
@@ -194,7 +195,7 @@ export function NewSkuModal() {
           [
             {
               sku_code: skuCode.trim() || `SKU-${Date.now().toString().slice(-4)}`,
-              brand_id: brandId || brands[0]?.id,
+              brand_id: (brandId || brands[0]?.id) || '',
               product_name: productName.trim() || '跨境新品测试 SKU',
               model_number: modelNumber.trim() || undefined,
               variants: initialVariants,
@@ -213,6 +214,8 @@ export function NewSkuModal() {
           autoPlan
         );
       }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : '创建失败，请重试');
     } finally {
       setSubmitting(false);
     }
@@ -244,6 +247,11 @@ export function NewSkuModal() {
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+          {submitError && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {submitError}
+            </div>
+          )}
           <div>
             <div className="mb-2 flex items-end justify-between">
               <div>

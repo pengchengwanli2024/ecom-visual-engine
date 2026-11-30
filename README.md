@@ -110,6 +110,9 @@ ecom-visual-engine/
 - 新增“经营概览”：销售与库存来自不可变授权快照，缺数据或过期时 HOLD；采集任务支持
   ARQ 租约、取消、显式重试和中断 UNKNOWN，不创建虚拟订单或库存。外部网关契约见
   [`docs/COMMERCE_INTEGRATIONS.md`](./docs/COMMERCE_INTEGRATIONS.md)。
+- 渲染前按任务类型确定性校正镜头：主图 50mm、场景 35mm、细节 100mm 微距，
+  不再依赖模型自觉遵守品牌镜头描述；未知 QA 分数绝不判为通过，而是重试或失败关闭。
+- 新建 SKU 不再默认引用不存在的品牌 ID；批量建档和普通建档的失败会直接显示具体错误。
 - Python 生产依赖使用跨 Linux 容器的完整锁文件；CI 从锁文件安装并执行 `pip-audit`，
   同时启用 Dependabot 与 CodeQL 持续检查。
 

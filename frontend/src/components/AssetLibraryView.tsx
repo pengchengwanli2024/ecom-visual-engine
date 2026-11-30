@@ -92,7 +92,7 @@ export function AssetLibraryView() {
   const [targetSkuId, setTargetSkuId] = useState(selectedSkuId || skus[0]?.id || '');
   const [newSkuCode, setNewSkuCode] = useState(`SKU-${Date.now().toString().slice(-4)}`);
   const [newProductName, setNewProductName] = useState('');
-  const [newBrandId, setNewBrandId] = useState(brands[0]?.id || 'brand_aurora');
+  const [newBrandId, setNewBrandId] = useState(brands[0]?.id ?? '');
   const [importing, setImporting] = useState(false);
 
   const activeReport: ResearchReport | null = useMemo(() => {
