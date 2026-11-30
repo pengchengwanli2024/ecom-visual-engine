@@ -39,23 +39,16 @@ def fix_lens(prompt: str, task_type: str | None) -> str:
 
 
 # 留白区必须真的空出来：质检会统计留白区的高频边缘占比，画面里塞了物体直接扣分。
+# 只写"某侧要空"模型容易乱放，必须同时给出**产品该占哪**，模型才稳定遵守。
+_EMPTY = (
+    "pure seamless studio background — no props, no plants, no furniture, "
+    "no fabric, no shadows cast by objects"
+)
 EMPTY_ZONE_CLAUSE = {
-    "left": (
-        "the entire left third of the frame is pure empty background — "
-        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
-    ),
-    "right": (
-        "the entire right third of the frame is pure empty background — "
-        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
-    ),
-    "top": (
-        "the entire top third of the frame is pure empty background — "
-        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
-    ),
-    "bottom": (
-        "the entire bottom third of the frame is pure empty background — "
-        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
-    ),
+    "left": f"the left third of the frame is {_EMPTY}, the product occupies the right two thirds",
+    "right": f"the right third of the frame is {_EMPTY}, the product occupies the left two thirds",
+    "top": f"the top third of the frame is {_EMPTY}, the product occupies the bottom two thirds",
+    "bottom": f"the bottom third of the frame is {_EMPTY}, the product occupies the top two thirds",
 }
 
 
@@ -74,7 +67,8 @@ def apply_composition_rules(
     clause = EMPTY_ZONE_CLAUSE.get(area)
     if not clause:
         return prompt
-    if "pure empty background" in prompt:
+    # 幂等标记：已经加过就不再重复追加
+    if _EMPTY in prompt:
         return prompt
     return f"{prompt.rstrip(' ,;.')}, {clause}"
 

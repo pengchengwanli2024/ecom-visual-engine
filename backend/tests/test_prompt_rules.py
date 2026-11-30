@@ -30,15 +30,21 @@ def test_empty_prompt_passthrough():
     assert fix_lens(None, "main") is None
 
 
-def test_main_left_safe_area_forces_empty_zone():
+def test_main_left_safe_area_forces_empty_zone_and_placement():
     out = apply_composition_rules("hero shot of scarf", "main", "left")
-    assert "pure empty background" in out
-    assert "left third" in out
+    assert "left third" in out and "pure seamless studio background" in out
+    assert "right two thirds" in out
 
 
-def test_scene_top_safe_area():
-    out = apply_composition_rules("scarf on a chair", "scene", "top")
-    assert "top third" in out
+def test_right_safe_area_names_product_placement():
+    out = apply_composition_rules("scarf on a chair", "scene", "right")
+    assert "right third" in out
+    assert "left two thirds" in out
+
+
+def test_top_safe_area():
+    out = apply_composition_rules("scarf", "scene", "top")
+    assert "top third" in out and "bottom two thirds" in out
 
 
 def test_detail_is_untouched():
@@ -60,4 +66,4 @@ def test_idempotent():
 def test_combined_with_lens_fix():
     src = "hero shot, 85mm f/2.8 macro"
     out = apply_composition_rules(fix_lens(src, "main"), "main", "left")
-    assert "85mm" not in out and "50mm" in out and "pure empty background" in out
+    assert "85mm" not in out and "50mm" in out and "pure seamless studio background" in out
