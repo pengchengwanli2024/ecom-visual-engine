@@ -68,3 +68,16 @@ jobs:
       - run: npm audit --audit-level=low
       - run: npm test
       - run: npm run build
+
+  production-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --env-file .env.production.example -f docker-compose.yml -f docker-compose.production.yml --profile observability config >/dev/null
+      - run: >-
+          docker run --rm
+          -e APP_DOMAIN=example.com
+          -e ACME_EMAIL=ops@example.com
+          -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2.8-alpine
+          caddy validate --config /etc/caddy/Caddyfile

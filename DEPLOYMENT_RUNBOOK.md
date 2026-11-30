@@ -1,0 +1,59 @@
+# EcomFlow Studio 上线运行手册
+
+## 必需输入
+
+| 配置 | 说明 |
+|---|---|
+| `APP_DOMAIN` | 指向服务器公网 IP 的正式域名 |
+| `ACME_EMAIL` | Let's Encrypt 通知邮箱 |
+| `COMFYUI_VIDEO_SERVERLESS_URL` | 视频 Serverless 服务地址 |
+| `COMFYUI_VIDEO_API_KEY` | 视频服务密钥 |
+| `DEEPSEEK_API_KEY` | Planner、对话和翻译密钥 |
+| `S3_*` | 生产对象存储，禁止使用默认 MinIO 凭据 |
+| `OAUTH_TOKEN_ENCRYPTION_KEY` | Fernet 密钥 |
+| `METRICS_TOKEN` | `/api/metrics` 抓取令牌 |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana 管理员密码 |
+| `ALERT_WEBHOOK_URL` | 外部告警接收地址 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP 追踪出口 |
+
+## DNS 与证书
+
+1. 为 `APP_DOMAIN` 添加 A/AAAA 记录，指向生产服务器。
+2. 放行 TCP 80、TCP 443 和 UDP 443。
+3. 使用 `docker-compose.production.yml` 启动 Caddy；Caddy 自动申请并续期证书。
+4. 前端、API、PostgreSQL、Redis、MinIO 不直接暴露公网端口。
+
+## 启动前校验
+
+```powershell
+$env:ENV_FILE=".env.production"
+.\backend\.venv\Scripts\python.exe .\backend\scripts\production_readiness.py
+```
+
+预检必须全部通过后才可启动：
+
+```powershell
+docker compose --env-file .env.production `
+  -f docker-compose.yml `
+  -f docker-compose.production.yml `
+  --profile observability up -d --build
+```
+
+## 上线验收
+
+1. `https://${APP_DOMAIN}/` 返回 200，证书链有效。
+2. `https://${APP_DOMAIN}/api/ready` 的数据库、Redis、对象存储均为 true。
+3. 使用真实 SKU 完成图片链路和本地视觉 QA。
+4. 使用视频服务 URL/Key 放行一条真实视频，确认服务器成片、进度、导出和重试。
+5. 触发一次外部告警测试，确认 Webhook 收到通知。
+6. 重启 API、Worker、Jaeger，确认会话、任务和追踪数据仍存在。
+7. 执行备份并在隔离数据库恢复；媒体 SHA-256 清单必须一致。
+
+## 不可直接上线的情况
+
+- `APP_ENV` 不是 `production`。
+- 仍使用 `minioadmin` 或空密钥。
+- 视频 Serverless 未配置或健康检查失败。
+- CORS 仍包含开发地址。
+- 证书域名与 `APP_DOMAIN` 不一致。
+- 告警 Webhook 或远端监控存储未配置。

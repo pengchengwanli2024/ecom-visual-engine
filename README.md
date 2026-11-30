@@ -196,4 +196,18 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml `
 # Grafana: http://localhost:3001
 ```
 
-生产环境应替换 `.local/certs` 为正式证书，并设置强随机 `METRICS_TOKEN`、`GRAFANA_ADMIN_PASSWORD`、MinIO 凭据和 `OAUTH_TOKEN_ENCRYPTION_KEY`。
+正式上线使用 [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) 和
+`docker-compose.production.yml`。Caddy 自动申请续期证书，生产栈只暴露
+80/443；数据库、Redis、MinIO、API、Prometheus、Grafana、Jaeger 均不直接暴露公网。
+
+```powershell
+Copy-Item .env.production.example .env.production
+.\backend\.venv\Scripts\python.exe .\backend\scripts\production_readiness.py `
+  --env-file .env.production
+docker compose --env-file .env.production `
+  -f docker-compose.yml -f docker-compose.production.yml `
+  --profile observability up -d --build
+```
+
+上线预检会拒绝开发 CORS、默认对象存储凭据、缺失视频服务器、缺失语义视觉 QA、
+非 HTTPS 公网地址、本地告警 Webhook 和缺失生产密钥。
