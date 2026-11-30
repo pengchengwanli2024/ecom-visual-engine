@@ -1,0 +1,12 @@
+[Unit]
+Description=EcomFlow alert sink (writes Alertmanager webhooks to /var/log/ecomflow-alerts.jsonl)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/ecomflow/backend/.venv/bin/python /opt/ecomflow/observability/alert_sink.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
