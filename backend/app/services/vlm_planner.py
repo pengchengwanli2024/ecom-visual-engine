@@ -9,6 +9,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from app.config import get_settings, usable_secret
 from app.schemas import MarketplaceProfile, QACheckResult, SkuVisualPlan, TaskSpec
+from app.services.gpu_lease import local_model_lease
 from app.services.ozon_product_image import (
     OZON_PLANNER_RULES,
     OZON_PROFILE,
@@ -98,25 +99,26 @@ async def _compatible_json(
     materialized_images = (
         await _materialize_compatible_images(image_urls) if supports_images else []
     )
-    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-        payload: dict[str, Any] = {
-            "model": model,
-            "temperature": 0.2,
-            "messages": build_openai_messages(
-                system,
-                text,
-                materialized_images,
-            ),
-        }
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
-        resp = await client.post(
-            f"{base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=payload,
-        )
-        resp.raise_for_status()
-        return str(resp.json()["choices"][0]["message"]["content"])
+    async with local_model_lease(base_url, timeout_seconds):
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            payload: dict[str, Any] = {
+                "model": model,
+                "temperature": 0.2,
+                "messages": build_openai_messages(
+                    system,
+                    text,
+                    materialized_images,
+                ),
+            }
+            if json_mode:
+                payload["response_format"] = {"type": "json_object"}
+            resp = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+            )
+            resp.raise_for_status()
+            return str(resp.json()["choices"][0]["message"]["content"])
 
 
 async def _materialize_compatible_images(image_urls: list[str]) -> list[str]:

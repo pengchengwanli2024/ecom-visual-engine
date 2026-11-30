@@ -11,6 +11,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from app.config import get_settings
+from app.services.gpu_lease import gpu_lease
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -205,63 +206,64 @@ class ComfyUIClient:
         *,
         persist: bool = True,
     ) -> str:
-        client_id = str(uuid.uuid4())
-        http, owns = self._borrow(30.0)
-        try:
-            resp = await http.post(
-                f"{self.base_url}/prompt",
-                json={"prompt": workflow_payload, "client_id": client_id},
-            )
-            resp.raise_for_status()
-            prompt_id = resp.json()["prompt_id"]
-            deadline = time.monotonic() + timeout_seconds
-            while True:
-                hist_resp = await http.get(f"{self.base_url}/history/{prompt_id}")
-                hist_resp.raise_for_status()
-                history = hist_resp.json()
-                if prompt_id in history:
-                    record = history[prompt_id]
-                    outputs = record.get("outputs", {})
-                    for node_out in outputs.values():
-                        for media_key in ("images", "gifs", "videos"):
-                            items = node_out.get(media_key, [])
-                            if items:
-                                filename = items[0]["filename"]
-                                subfolder = items[0].get("subfolder", "")
-                                view = (
-                                    f"{self.base_url}/view?filename={filename}"
-                                    f"&subfolder={subfolder}&type=output"
-                                )
-                                return await _maybe_persist(view, persist)
-                    status = record.get("status")
-                    status = status if isinstance(status, dict) else {}
-                    if str(status.get("status_str") or "").lower() in {
-                        "error",
-                        "failed",
-                    }:
-                        message = "未知执行错误"
-                        for event in status.get("messages") or []:
-                            if (
-                                isinstance(event, list)
-                                and len(event) == 2
-                                and event[0] == "execution_error"
-                                and isinstance(event[1], dict)
-                            ):
-                                message = str(
-                                    event[1].get("exception_message")
-                                    or event[1].get("message")
-                                    or message
-                                )
-                                break
-                        raise RuntimeError(f"ComfyUI 执行失败: {message}")
-                    if status.get("completed"):
-                        raise RuntimeError("ComfyUI 已完成但没有返回媒体输出")
-                if time.monotonic() >= deadline:
-                    break
-                await asyncio.sleep(2)
-        finally:
-            if owns:
-                await http.aclose()
+        async with gpu_lease("comfy", max(900, timeout_seconds + 120)):
+            client_id = str(uuid.uuid4())
+            http, owns = self._borrow(30.0)
+            try:
+                resp = await http.post(
+                    f"{self.base_url}/prompt",
+                    json={"prompt": workflow_payload, "client_id": client_id},
+                )
+                resp.raise_for_status()
+                prompt_id = resp.json()["prompt_id"]
+                deadline = time.monotonic() + timeout_seconds
+                while True:
+                    hist_resp = await http.get(f"{self.base_url}/history/{prompt_id}")
+                    hist_resp.raise_for_status()
+                    history = hist_resp.json()
+                    if prompt_id in history:
+                        record = history[prompt_id]
+                        outputs = record.get("outputs", {})
+                        for node_out in outputs.values():
+                            for media_key in ("images", "gifs", "videos"):
+                                items = node_out.get(media_key, [])
+                                if items:
+                                    filename = items[0]["filename"]
+                                    subfolder = items[0].get("subfolder", "")
+                                    view = (
+                                        f"{self.base_url}/view?filename={filename}"
+                                        f"&subfolder={subfolder}&type=output"
+                                    )
+                                    return await _maybe_persist(view, persist)
+                        status = record.get("status")
+                        status = status if isinstance(status, dict) else {}
+                        if str(status.get("status_str") or "").lower() in {
+                            "error",
+                            "failed",
+                        }:
+                            message = "未知执行错误"
+                            for event in status.get("messages") or []:
+                                if (
+                                    isinstance(event, list)
+                                    and len(event) == 2
+                                    and event[0] == "execution_error"
+                                    and isinstance(event[1], dict)
+                                ):
+                                    message = str(
+                                        event[1].get("exception_message")
+                                        or event[1].get("message")
+                                        or message
+                                    )
+                                    break
+                            raise RuntimeError(f"ComfyUI 执行失败: {message}")
+                        if status.get("completed"):
+                            raise RuntimeError("ComfyUI 已完成但没有返回媒体输出")
+                    if time.monotonic() >= deadline:
+                        break
+                    await asyncio.sleep(2)
+            finally:
+                if owns:
+                    await http.aclose()
         raise TimeoutError(f"ComfyUI 任务超时 ({timeout_seconds}s)")
 
 

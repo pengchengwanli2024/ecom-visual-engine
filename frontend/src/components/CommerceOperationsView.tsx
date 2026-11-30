@@ -4,6 +4,7 @@ import {
   Calculator,
   CheckCircle2,
   CircleDollarSign,
+  FileCheck2,
   Loader2,
   PackageSearch,
   ShieldCheck,
@@ -14,8 +15,9 @@ import {
   type RestockResult,
   type UnitEconomicsResult,
 } from '../api/client';
+import { ListingReleasePanel } from './ListingReleasePanel';
 
-type CommerceTab = 'economics' | 'restock';
+type CommerceTab = 'economics' | 'restock' | 'listing';
 
 const FIELD_LABELS: Record<string, string> = {
   currency: '结算币种',
@@ -518,7 +520,7 @@ export function CommerceOperationsView() {
               经营测算
             </h1>
             <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-              用可复核的输入支持定价与补货决策；缺证据时暂停，不替经营者猜测。
+              从可复核测算到冻结上架与独立批准；缺证据或结果未知时暂停，不替经营者猜测。
             </p>
           </div>
           <div
@@ -554,11 +556,27 @@ export function CommerceOperationsView() {
               <PackageSearch className="h-3.5 w-3.5" aria-hidden="true" />
               补货测算
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'listing'}
+              onClick={() => setTab('listing')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+                tab === 'listing'
+                  ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
+                  : 'text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+              上架审批
+            </button>
           </div>
         </div>
       </div>
       <div className="mx-auto flex w-full max-w-[1480px] flex-1 flex-col p-4 sm:p-6">
-        {tab === 'economics' ? <EconomicsPanel /> : <RestockPanel />}
+        {tab === 'economics' && <EconomicsPanel />}
+        {tab === 'restock' && <RestockPanel />}
+        {tab === 'listing' && <ListingReleasePanel />}
       </div>
     </div>
   );

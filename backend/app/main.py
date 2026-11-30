@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
+from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.routes import router as commerce_router
 from app.database import AsyncSessionLocal, engine, get_db_session
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
@@ -143,8 +144,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="EcomFlow Studio API", version="0.2.0", lifespan=lifespan)
 configure_telemetry("ecomflow-api", fastapi_app=app)
 app.include_router(workbench_router)
-app.include_router(router)
 app.include_router(commerce_router)
+app.include_router(commerce_listing_router)
+app.include_router(router)
 
 
 @app.middleware("http")

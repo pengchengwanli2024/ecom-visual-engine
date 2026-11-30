@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from app.config import get_settings, usable_secret
+from app.services.gpu_lease import local_model_lease
 from app.workbench.shape import agent_reply, architect_turn, checkup, spec_from_prompt, standard_matrix_spec
 
 LOCAL_NOTE = "本机回复：模型服务不可用或未配置，下面按当前画布整理。"
@@ -150,22 +151,23 @@ async def _openai_json(system: str, user: str) -> str:
             else settings.openai_qa_model
         )
     )
-    async with httpx.AsyncClient(timeout=40.0) as client:
-        response = await client.post(
-            f"{base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "model": model,
-                "temperature": 0.2,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            },
-        )
-        response.raise_for_status()
-        return str(response.json()["choices"][0]["message"]["content"])
+    async with local_model_lease(base_url, 40.0):
+        async with httpx.AsyncClient(timeout=40.0) as client:
+            response = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": model,
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                },
+            )
+            response.raise_for_status()
+            return str(response.json()["choices"][0]["message"]["content"])
 
 
 async def _gemini_json(system: str, user: str) -> str:

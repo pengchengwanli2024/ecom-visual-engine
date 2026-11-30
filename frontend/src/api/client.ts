@@ -217,3 +217,115 @@ export function calculateRestockPlan(payload: RestockPayload) {
     body: JSON.stringify(payload),
   });
 }
+
+export type ListingReleaseStatus =
+  | 'FROZEN'
+  | 'APPROVED'
+  | 'SUBMITTING'
+  | 'CONFIRMED'
+  | 'SIMULATED'
+  | 'UNKNOWN'
+  | 'REJECTED';
+
+export interface ListingRelease {
+  id: string;
+  workspace_id: string;
+  platform: string;
+  store_ref: string;
+  market: string;
+  status: ListingReleaseStatus;
+  frozen: Record<string, unknown>;
+  preview_sha256: string;
+  freeze_key: string;
+  created_by: string;
+  note: string;
+  attempts: number;
+  approved_by: string | null;
+  approved_at: string | null;
+  approval_expires_at: string | null;
+  rejection_reason: string;
+  external_ref: string;
+  result: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  external_submission: boolean;
+  marketplace_writes: boolean;
+}
+
+export interface ListingReleaseList {
+  items: ListingRelease[];
+  count: number;
+  publisher_mode: 'external' | 'simulated' | 'unavailable';
+  external_execution_allowed: boolean;
+}
+
+export function fetchListingReleases() {
+  return request<ListingReleaseList>('/api/commerce/listing');
+}
+
+export function freezeListingRelease(payload: {
+  platform: string;
+  store_ref: string;
+  market: string;
+  draft: Record<string, unknown>;
+  idempotency_key: string;
+  note?: string;
+}) {
+  return request<ListingRelease>('/api/commerce/listing/freeze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveListingRelease(
+  releaseId: string,
+  payload: { expected_sha: string; idempotency_key: string; note?: string }
+) {
+  return request<ListingRelease>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function rejectListingRelease(
+  releaseId: string,
+  payload: { expected_sha: string; idempotency_key: string; reason: string }
+) {
+  return request<ListingRelease>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/reject`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function submitListingRelease(
+  releaseId: string,
+  payload: {
+    expected_sha: string;
+    payload: Record<string, unknown>;
+    idempotency_key: string;
+  }
+) {
+  return request<ListingRelease>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/submit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function refreshListingRelease(releaseId: string) {
+  return request<ListingRelease>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/refresh`
+  );
+}

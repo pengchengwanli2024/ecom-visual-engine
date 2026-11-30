@@ -1,0 +1,106 @@
+"""Cross-process GPU work serialization backed by Redis.
+
+The broker is a distributed lease, not a scheduler that can unload a model.
+Local VLM and ComfyUI calls therefore acquire the same lease so they do not
+overlap. If Redis is unavailable, development falls back to a process-local
+lock; production fails closed.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+from urllib.parse import urlparse
+
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+
+from app.config import get_settings
+
+logger = logging.getLogger(__name__)
+LOCK_KEY = "ecom:gpu:lease"
+RELEASE_SCRIPT = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+end
+return 0
+"""
+_local_lock = asyncio.Lock()
+
+
+class GpuLeaseTimeout(TimeoutError):
+    pass
+
+
+@asynccontextmanager
+async def gpu_lease(owner: str, ttl_seconds: int = 1800) -> AsyncIterator[None]:
+    settings = get_settings()
+    if not settings.gpu_lease_enabled:
+        yield
+        return
+    token = f"{owner}:{uuid.uuid4().hex}"
+    client = Redis.from_url(settings.redis_url, decode_responses=True)
+    acquired = False
+    try:
+        try:
+            deadline = time.monotonic() + settings.gpu_lease_wait_seconds
+            while time.monotonic() < deadline:
+                acquired = bool(
+                    await client.set(
+                        LOCK_KEY,
+                        token,
+                        nx=True,
+                        px=max(1, ttl_seconds) * 1000,
+                    )
+                )
+                if acquired:
+                    break
+                await asyncio.sleep(0.2)
+            if not acquired:
+                raise GpuLeaseTimeout(
+                    f"GPU 租约等待超时 ({settings.gpu_lease_wait_seconds}s)"
+                )
+        except (OSError, ConnectionError, RedisError) as exc:
+            if settings.app_env.strip().lower() == "production":
+                raise RuntimeError("GPU lease backend unavailable") from exc
+            logger.warning(
+                "GPU lease Redis unavailable; using process-local lock: %s",
+                exc,
+            )
+            try:
+                await asyncio.wait_for(
+                    _local_lock.acquire(),
+                    timeout=settings.gpu_lease_wait_seconds,
+                )
+            except TimeoutError as timeout_exc:
+                raise GpuLeaseTimeout("本地 GPU 租约等待超时") from timeout_exc
+            try:
+                yield
+            finally:
+                _local_lock.release()
+            return
+        yield
+    finally:
+        if acquired:
+            try:
+                await client.eval(RELEASE_SCRIPT, 1, LOCK_KEY, token)
+            finally:
+                await client.aclose()
+        else:
+            await client.aclose()
+
+
+@asynccontextmanager
+async def local_model_lease(
+    base_url: str, timeout_seconds: float = 180.0
+) -> AsyncIterator[None]:
+    """Serialize only calls to a model server running on this host."""
+    host = (urlparse(base_url).hostname or "").lower()
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        yield
+        return
+    async with gpu_lease("llm", max(600, int(timeout_seconds) + 120)):
+        yield

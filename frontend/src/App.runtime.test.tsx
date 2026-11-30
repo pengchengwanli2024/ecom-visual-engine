@@ -343,6 +343,48 @@ describe('workbench runtime', () => {
           }
           return jsonResponse([]);
         }
+        if (url.includes('/api/commerce/listing')) {
+          if (url.endsWith('/freeze') && init?.method === 'POST') {
+            const body = JSON.parse(String(init.body)) as {
+              platform: string;
+              store_ref: string;
+              market: string;
+              draft: Record<string, unknown>;
+              idempotency_key: string;
+              note: string;
+            };
+            return jsonResponse({
+              id: 'release-runtime',
+              workspace_id: 'workspace-runtime',
+              platform: body.platform,
+              store_ref: body.store_ref,
+              market: body.market,
+              status: 'FROZEN',
+              frozen: body.draft,
+              preview_sha256: 'a'.repeat(64),
+              freeze_key: body.idempotency_key,
+              created_by: 'user-runtime',
+              note: body.note,
+              attempts: 0,
+              approved_by: null,
+              approved_at: null,
+              approval_expires_at: null,
+              rejection_reason: '',
+              external_ref: '',
+              result: {},
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              external_submission: false,
+              marketplace_writes: false,
+            });
+          }
+          return jsonResponse({
+            items: [],
+            count: 0,
+            publisher_mode: 'simulated',
+            external_execution_allowed: false,
+          });
+        }
         if (url.includes('/api/commerce/unit-economics')) {
           return jsonResponse({
             model: 'explicit_unit_contribution',
@@ -1028,5 +1070,69 @@ describe('workbench runtime', () => {
       purchase_cost: 8,
       commission_rate: 0.15,
     });
+  });
+
+  it('freezes a listing draft with an auditable idempotency key', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('经营测算')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('上架审批')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await waitForText('创建上架申请');
+
+    const price = container.querySelector<HTMLInputElement>('input[aria-label="上架售价"]');
+    expect(price).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+      )?.set?.call(price, '29.9');
+      price?.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      findButton('冻结上架草稿')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/commerce/listing/freeze') &&
+          init?.method === 'POST'
+      );
+    expect(call).toBeTruthy();
+    const body = JSON.parse(String(call?.[1]?.body)) as {
+      draft: Record<string, unknown>;
+      idempotency_key: string;
+    };
+    expect(body.draft).toMatchObject({
+      schema: 'listing-draft-v1',
+      sku: 'RUNTIME-01',
+      price: 29.9,
+    });
+    expect(body.idempotency_key).toMatch(/^freeze:/);
   });
 });

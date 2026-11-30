@@ -141,6 +141,22 @@ try {
     fullPage: true,
   });
 
+  const commerceNavigation = mainNavigation.getByRole("button", {
+    name: "经营测算",
+  });
+  await commerceNavigation.focus();
+  await commerceNavigation.press("Enter");
+  await page.getByText("贡献毛利测算", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: "补货测算" }).click();
+  await page.getByText("库存覆盖与补货测算", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: "上架审批" }).click();
+  await page.getByText("创建上架申请", { exact: true }).waitFor();
+  await page.getByLabel("上架售价").waitFor();
+  await page.screenshot({
+    path: path.join(outputDir, "commerce-current.png"),
+    fullPage: true,
+  });
+
   const unnamedControls = await page.evaluate(() => {
     const visible = (element) =>
       element instanceof HTMLElement &&

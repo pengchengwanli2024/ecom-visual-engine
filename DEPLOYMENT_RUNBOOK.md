@@ -9,6 +9,9 @@
 | `COMFYUI_VIDEO_SERVERLESS_URL` | 视频 Serverless 服务地址 |
 | `COMFYUI_VIDEO_API_KEY` | 视频服务密钥 |
 | `DEEPSEEK_API_KEY` | Planner、对话和翻译密钥 |
+| `LISTING_PUBLISHER_URL` | 只接受冻结 JSON 与幂等键的 HTTPS 上架提交网关 |
+| `LISTING_PUBLISHER_TOKEN` | 上架提交网关鉴权令牌 |
+| `GPU_LEASE_ENABLED` | Redis GPU 分布式租约开关，生产必须为 `true` |
 | `S3_*` | 生产对象存储，禁止使用默认 MinIO 凭据 |
 | `OAUTH_TOKEN_ENCRYPTION_KEY` | Fernet 密钥 |
 | `METRICS_TOKEN` | `/api/metrics` 抓取令牌 |

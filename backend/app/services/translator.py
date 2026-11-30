@@ -1,6 +1,7 @@
 from typing import Literal
 
 from app.config import get_settings, usable_secret
+from app.services.gpu_lease import local_model_lease
 
 settings = get_settings()
 Locale = Literal["zh", "en", "ja", "de", "fr", "ar", "ru"]
@@ -182,22 +183,23 @@ async def _vlm_translate(title: str, sub: str, lang: Locale) -> tuple[str, str]:
                 else settings.openai_qa_model
             )
         )
-        async with httpx.AsyncClient(timeout=40.0) as client:
-            resp = await client.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model,
-                    "temperature": 0.2,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": instruction},
-                        {"role": "user", "content": user},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            raw = resp.json()["choices"][0]["message"]["content"]
+        async with local_model_lease(base_url, 40.0):
+            async with httpx.AsyncClient(timeout=40.0) as client:
+                resp = await client.post(
+                    f"{base_url.rstrip('/')}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": model,
+                        "temperature": 0.2,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": instruction},
+                            {"role": "user", "content": user},
+                        ],
+                    },
+                )
+                resp.raise_for_status()
+                raw = resp.json()["choices"][0]["message"]["content"]
     else:
         from google import genai
         from google.genai import types

@@ -1,0 +1,245 @@
+"""Authenticated listing release endpoints."""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.commerce.listing_pg import PgStore
+from app.commerce.listing_release import (
+    DryRunPublisher,
+    HTTPPublisher,
+    ListingReleaseService,
+    ReleaseError,
+    UnavailablePublisher,
+    configured_publisher,
+)
+from app.database import get_db_session
+
+router = APIRouter(prefix="/api/commerce/listing", tags=["commerce-listing"])
+
+_STATUS = {
+    "listing_release_not_found": 404,
+    "listing_release_idempotency_conflict": 409,
+    "listing_release_integrity_failed": 409,
+    "listing_release_state_invalid": 409,
+    "listing_release_conflict": 409,
+    "listing_release_unknown_requires_refresh": 409,
+    "listing_release_self_approval": 403,
+    "listing_release_approval_expired": 409,
+    "listing_release_result_persist_failed": 503,
+    "listing_publisher_not_configured": 503,
+    "listing_publisher_https_required": 503,
+    "invalid_idempotency_key": 400,
+    "invalid_draft": 400,
+    "invalid_note": 400,
+    "invalid_platform": 400,
+    "invalid_store_ref": 400,
+    "invalid_market": 400,
+    "listing_draft_too_large": 413,
+    "listing_release_invalid_page": 400,
+    "listing_release_rejection_reason_required": 400,
+    "workspace_required": 400,
+    "actor_required": 400,
+}
+
+
+class FreezeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: str = Field(min_length=1, max_length=32)
+    store_ref: str = Field(min_length=1, max_length=120)
+    market: str = Field(min_length=2, max_length=16)
+    draft: dict[str, Any]
+    idempotency_key: str = Field(min_length=1, max_length=160)
+    note: str = Field(default="", max_length=2000)
+
+
+class ApproveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_sha: str = Field(pattern=r"^[a-f0-9]{64}$")
+    idempotency_key: str = Field(min_length=1, max_length=160)
+    note: str = Field(default="", max_length=2000)
+
+
+class RejectBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_sha: str = Field(pattern=r"^[a-f0-9]{64}$")
+    idempotency_key: str = Field(min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class SubmitBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_sha: str = Field(pattern=r"^[a-f0-9]{64}$")
+    payload: dict[str, Any]
+    idempotency_key: str = Field(min_length=1, max_length=160)
+
+
+def _fail(exc: ReleaseError) -> HTTPException:
+    code = str(exc)
+    return HTTPException(status_code=_STATUS.get(code, 400), detail=code)
+
+
+def _principal(request: Request) -> tuple[str, str]:
+    user = getattr(request.state, "workbench_user", None) or {}
+    workspace_id = str(getattr(request.state, "workspace_id", "") or "")
+    user_id = str(user.get("id") or "")
+    if not workspace_id or not user_id:
+        raise HTTPException(status_code=401, detail="authentication_required")
+    return workspace_id, user_id
+
+
+def _service(session: AsyncSession, *, for_submit: bool = False) -> ListingReleaseService:
+    publisher = configured_publisher() if for_submit else DryRunPublisher()
+    return ListingReleaseService(PgStore(session), publisher)
+
+
+def _publisher_mode() -> str:
+    try:
+        publisher = configured_publisher()
+    except ReleaseError:
+        return "unavailable"
+    if isinstance(publisher, HTTPPublisher):
+        return "external"
+    if isinstance(publisher, UnavailablePublisher):
+        return "unavailable"
+    return "simulated"
+
+
+@router.get("")
+async def list_releases(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, _ = _principal(request)
+    try:
+        items = await _service(session).list(workspace_id, limit)
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    publisher_mode = _publisher_mode()
+    return {
+        "items": [item.public() for item in items],
+        "count": len(items),
+        "publisher_mode": publisher_mode,
+        "external_execution_allowed": publisher_mode == "external",
+    }
+
+
+@router.post("/freeze")
+async def freeze(
+    body: FreezeBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, user_id = _principal(request)
+    try:
+        release = await _service(session).freeze(
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            platform=body.platform,
+            store_ref=body.store_ref,
+            market=body.market,
+            draft=body.draft,
+            idempotency_key=body.idempotency_key,
+            note=body.note,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+@router.post("/{release_id}/approve")
+async def approve(
+    release_id: str,
+    body: ApproveBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, user_id = _principal(request)
+    try:
+        release = await _service(session).approve(
+            workspace_id,
+            release_id,
+            actor_id=user_id,
+            expected_sha=body.expected_sha,
+            idempotency_key=body.idempotency_key,
+            note=body.note,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+@router.post("/{release_id}/reject")
+async def reject(
+    release_id: str,
+    body: RejectBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, user_id = _principal(request)
+    try:
+        release = await _service(session).reject(
+            workspace_id,
+            release_id,
+            actor_id=user_id,
+            expected_sha=body.expected_sha,
+            idempotency_key=body.idempotency_key,
+            reason=body.reason,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+@router.post("/{release_id}/submit")
+async def submit(
+    release_id: str,
+    body: SubmitBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, user_id = _principal(request)
+    try:
+        release = await _service(session, for_submit=True).submit(
+            workspace_id,
+            release_id,
+            actor_id=user_id,
+            expected_sha=body.expected_sha,
+            payload=body.payload,
+            idempotency_key=body.idempotency_key,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+@router.get("/{release_id}")
+async def get_release(
+    release_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, _ = _principal(request)
+    try:
+        release = await _service(session).refresh(workspace_id, release_id)
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+@router.get("/{release_id}/refresh")
+async def refresh(
+    release_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Read-only reconciliation endpoint; never resubmits an UNKNOWN result."""
+    return await get_release(release_id, request, session)

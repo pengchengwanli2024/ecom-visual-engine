@@ -21,6 +21,8 @@ PUBLIC_WRITE_PATHS = {
 
 VIEWER_WRITE_PATHS = {
     "/api/translate",
+    "/api/commerce/unit-economics",
+    "/api/commerce/restock-plan",
 }
 
 VIEWER_WRITE_PREFIXES = (
@@ -46,6 +48,10 @@ ADMIN_WRITE_PREFIXES = (
 REVIEWER_WRITE_PREFIXES = (
     "/api/collab/comments",
 )
+REVIEWER_WRITE_SUFFIXES = (
+    "/approve",
+    "/reject",
+)
 
 
 def required_write_role(method: str, path: str) -> Role | None:
@@ -56,6 +62,10 @@ def required_write_role(method: str, path: str) -> Role | None:
         return None
     if path in VIEWER_WRITE_PATHS or path.startswith(VIEWER_WRITE_PREFIXES):
         return "viewer"
+    if path.startswith("/api/commerce/listing/") and path.endswith(
+        REVIEWER_WRITE_SUFFIXES
+    ):
+        return "reviewer"
     if path.startswith(ADMIN_WRITE_PREFIXES):
         return "admin"
     if path.startswith(REVIEWER_WRITE_PREFIXES):

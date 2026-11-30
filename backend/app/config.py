@@ -47,11 +47,16 @@ class Settings(BaseSettings):
 
     comfyui_mode: str = "local"
     comfyui_base_url: str = "http://127.0.0.1:8188"
+    gpu_lease_enabled: bool = True
+    gpu_lease_wait_seconds: int = 600
     comfyui_video_mode: str = "serverless"
     comfyui_video_serverless_url: str = ""
     comfyui_video_api_key: str = ""
     comfyui_serverless_url: str = ""
     comfyui_api_key: str = ""
+    listing_publisher_url: str = ""
+    listing_publisher_token: str = ""
+    listing_publisher_timeout_seconds: float = 30
     arq_max_jobs: int = 1
     qa_pass_score: float = 7.5
     qa_max_retries: int = 2
@@ -78,6 +83,12 @@ class Settings(BaseSettings):
             raise ValueError("production requires GRAFANA_ADMIN_PASSWORD")
         if not self.otel_exporter_otlp_endpoint.strip():
             raise ValueError("production requires OTEL_EXPORTER_OTLP_ENDPOINT")
+        if not self.listing_publisher_url.strip().startswith("https://"):
+            raise ValueError("production requires LISTING_PUBLISHER_URL")
+        if not usable_secret(self.listing_publisher_token):
+            raise ValueError("production requires LISTING_PUBLISHER_TOKEN")
+        if not self.gpu_lease_enabled:
+            raise ValueError("production requires GPU_LEASE_ENABLED=true")
         return self
 
 

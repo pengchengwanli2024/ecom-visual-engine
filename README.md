@@ -102,6 +102,11 @@ ecom-visual-engine/
 - 前端工具链升级到 Vite 8 / Vitest 5，完整 `npm audit` 为 0；Chrome E2E 已覆盖矩阵、节点画布、资源库、Konva 精修台和移动端截图基线。
 - 新增“经营测算”工作台：贡献毛利与库存补货使用 Decimal 精度，缺参数返回 `HOLD + missing`，
   零销量不推断补货；结果明确标注不会写入平台。接口拒绝字符串数值、布尔值、未知字段和越界费率。
+- 新增“上架审批”工作台：草稿按工作区冻结 SHA-256，申请人不能自批，批准 24 小时有效；
+  提交前再次核对冻结内容，幂等键同键异内容拒绝，UNKNOWN 只允许复核。未配置 HTTPS
+  上架网关时生产环境返回 503，开发环境只返回明确的本地模拟结果。
+- 本地 ComfyUI、LM Studio Planner、视觉 QA、对话和翻译共享 Redis GPU 租约，避免并发争用；
+  两个并发任务实测最大同时进入数为 1，租约下的真实 ComfyUI img2img 成片通过。
 - Python 生产依赖使用跨 Linux 容器的完整锁文件；CI 从锁文件安装并执行 `pip-audit`，
   同时启用 Dependabot 与 CodeQL 持续检查。
 
@@ -179,6 +184,8 @@ cd backend
 .\.venv\Scripts\python.exe scripts\sse_runtime_acceptance.py
 .\.venv\Scripts\python.exe scripts\large_batch_performance_acceptance.py
 .\.venv\Scripts\python.exe scripts\oauth_storage_acceptance.py
+.\.venv\Scripts\python.exe scripts\listing_release_acceptance.py
+.\.venv\Scripts\python.exe scripts\gpu_lease_acceptance.py
 ```
 
 数据库与媒体备份/恢复：

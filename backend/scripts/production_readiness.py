@@ -94,6 +94,14 @@ def main() -> int:
     if not _present(values, "COMFYUI_VIDEO_API_KEY"):
         errors.append("COMFYUI_VIDEO_API_KEY 未配置")
 
+    listing_publisher = str(values.get("LISTING_PUBLISHER_URL") or "").strip()
+    if urlparse(listing_publisher).scheme != "https":
+        errors.append("LISTING_PUBLISHER_URL 必须是 HTTPS 上架提交网关")
+    if not _present(values, "LISTING_PUBLISHER_TOKEN"):
+        errors.append("LISTING_PUBLISHER_TOKEN 未配置")
+    if str(values.get("GPU_LEASE_ENABLED") or "").lower() != "true":
+        errors.append("GPU_LEASE_ENABLED 必须为 true，避免本地模型与渲染争用显存")
+
     alert_url = str(values.get("ALERT_WEBHOOK_URL") or "").strip()
     if urlparse(alert_url).scheme != "https" or "host.docker.internal" in alert_url:
         errors.append("ALERT_WEBHOOK_URL 必须是外部 HTTPS 地址")

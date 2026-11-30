@@ -108,9 +108,9 @@ def test_api_models_reject_unknown_and_coerced_fields():
         raise AssertionError("boolean stock counts must be rejected")
 
 
-def test_commerce_calculation_endpoints_are_editor_operations():
-    assert required_write_role("POST", "/api/commerce/unit-economics") == "editor"
-    assert required_write_role("POST", "/api/commerce/restock-plan") == "editor"
+def test_commerce_calculation_endpoints_are_viewer_operations():
+    assert required_write_role("POST", "/api/commerce/unit-economics") == "viewer"
+    assert required_write_role("POST", "/api/commerce/restock-plan") == "viewer"
 
 
 def test_public_schema_does_not_invite_defaults():

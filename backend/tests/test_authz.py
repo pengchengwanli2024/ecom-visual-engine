@@ -11,6 +11,16 @@ def test_write_role_policy_covers_content_and_admin_operations() -> None:
     assert required_write_role("PATCH", "/api/engine/config") == "admin"
     assert required_write_role("POST", "/api/collab/comments") == "reviewer"
     assert required_write_role("POST", "/api/collab/presence") == "viewer"
+    assert required_write_role("POST", "/api/commerce/unit-economics") == "viewer"
+    assert required_write_role("POST", "/api/commerce/listing/freeze") == "editor"
+    assert (
+        required_write_role("POST", "/api/commerce/listing/release-1/approve")
+        == "reviewer"
+    )
+    assert (
+        required_write_role("POST", "/api/commerce/listing/release-1/reject")
+        == "reviewer"
+    )
 
 
 def test_role_rank_allows_only_required_or_higher() -> None:

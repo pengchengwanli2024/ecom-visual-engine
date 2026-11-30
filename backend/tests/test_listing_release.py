@@ -1,0 +1,276 @@
+import asyncio
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from app.commerce.listing_release import (
+    DryRunPublisher,
+    ListingReleaseService,
+    MemoryStore,
+    PublishResult,
+    ReleaseError,
+    STATUS_APPROVED,
+    STATUS_CONFIRMED,
+    STATUS_FROZEN,
+    STATUS_SIMULATED,
+    STATUS_SUBMITTING,
+    STATUS_UNKNOWN,
+    digest,
+    utc_now,
+)
+
+DRAFT = {"sku": "SKU-1", "title": "Wool scarf", "price": 19.9}
+WORKSPACE = "workspace-1"
+CREATOR = "editor-1"
+APPROVER = "reviewer-1"
+OPERATOR = "editor-2"
+
+
+def make(publisher=None):
+    return ListingReleaseService(MemoryStore(), publisher or DryRunPublisher())
+
+
+async def frozen(svc):
+    return await svc.freeze(
+        workspace_id=WORKSPACE,
+        actor_id=CREATOR,
+        platform="amazon",
+        store_ref="store-1",
+        market="DE",
+        draft=DRAFT,
+        idempotency_key="freeze-1",
+    )
+
+
+def test_freeze_approve_simulate_happy_path():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        assert release.status == STATUS_FROZEN
+        assert release.preview_sha256 == digest(DRAFT)
+        approved = await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="approve-1",
+        )
+        assert approved.status == STATUS_APPROVED
+        done = await svc.submit(
+            WORKSPACE,
+            release.id,
+            actor_id=OPERATOR,
+            expected_sha=release.preview_sha256,
+            payload=DRAFT,
+            idempotency_key="submit-1",
+        )
+        assert done.status == STATUS_SIMULATED
+        assert done.public()["marketplace_writes"] is False
+
+    asyncio.run(flow())
+
+
+def test_self_approval_is_rejected():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        with pytest.raises(ReleaseError, match="self_approval"):
+            await svc.approve(
+                WORKSPACE,
+                release.id,
+                actor_id=CREATOR,
+                expected_sha=release.preview_sha256,
+                idempotency_key="self",
+            )
+
+    asyncio.run(flow())
+
+
+def test_workspace_scope_hides_release():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        with pytest.raises(ReleaseError, match="not_found"):
+            await svc.refresh("workspace-2", release.id)
+
+    asyncio.run(flow())
+
+
+def test_submit_payload_mismatch_rejected():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="a2",
+        )
+        with pytest.raises(ReleaseError, match="integrity"):
+            await svc.submit(
+                WORKSPACE,
+                release.id,
+                actor_id=OPERATOR,
+                expected_sha=release.preview_sha256,
+                payload={**DRAFT, "price": 0.1},
+                idempotency_key="a3",
+            )
+
+    asyncio.run(flow())
+
+
+def test_idempotency_conflict_on_different_content():
+    svc = make()
+
+    async def flow():
+        await frozen(svc)
+        with pytest.raises(ReleaseError, match="conflict"):
+            await svc.freeze(
+                workspace_id=WORKSPACE,
+                actor_id=CREATOR,
+                platform="amazon",
+                store_ref="store-1",
+                market="DE",
+                draft={**DRAFT, "price": 9.9},
+                idempotency_key="freeze-1",
+            )
+
+    asyncio.run(flow())
+
+
+def test_idempotent_replay_returns_same_release():
+    svc = make()
+
+    async def flow():
+        first = await frozen(svc)
+        second = await frozen(svc)
+        assert first.id == second.id
+
+    asyncio.run(flow())
+
+
+class UnknownPublisher:
+    async def publish(self, payload, *, idempotency_key):
+        raise TimeoutError("network")
+
+
+class ConfirmedPublisher:
+    def __init__(self):
+        self.calls = 0
+
+    async def publish(self, payload, *, idempotency_key):
+        self.calls += 1
+        return PublishResult(STATUS_CONFIRMED, external_ref="job-1")
+
+
+def test_unknown_blocks_resubmit_and_refresh_is_read_only():
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="u2",
+        )
+        result = await svc.submit(
+            WORKSPACE,
+            release.id,
+            actor_id=OPERATOR,
+            expected_sha=release.preview_sha256,
+            payload=DRAFT,
+            idempotency_key="u3",
+        )
+        assert result.status == STATUS_UNKNOWN
+        with pytest.raises(ReleaseError, match="unknown"):
+            await svc.submit(
+                WORKSPACE,
+                release.id,
+                actor_id=OPERATOR,
+                expected_sha=release.preview_sha256,
+                payload=DRAFT,
+                idempotency_key="u4",
+            )
+        assert (await svc.refresh(WORKSPACE, release.id)).status == STATUS_UNKNOWN
+
+    asyncio.run(flow())
+
+
+def test_submitting_row_is_surfaced_as_unknown_after_interruption():
+    release = replace(
+        asyncio.run(frozen(make())),
+        status=STATUS_SUBMITTING,
+    )
+    assert release.public()["status"] == STATUS_UNKNOWN
+    assert release.public()["result"]["automatic_retry"] is False
+
+
+def test_expired_approval_cannot_submit():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        approved = await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="expired-approval",
+        )
+        approved.approval_expires_at = utc_now() - timedelta(seconds=1)
+        with pytest.raises(ReleaseError, match="expired"):
+            await svc.submit(
+                WORKSPACE,
+                release.id,
+                actor_id=OPERATOR,
+                expected_sha=release.preview_sha256,
+                payload=DRAFT,
+                idempotency_key="expired-submit",
+            )
+
+    asyncio.run(flow())
+
+
+def test_cannot_submit_before_approve():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        with pytest.raises(ReleaseError, match="state"):
+            await svc.submit(
+                WORKSPACE,
+                release.id,
+                actor_id=OPERATOR,
+                expected_sha=release.preview_sha256,
+                payload=DRAFT,
+                idempotency_key="s2",
+            )
+
+    asyncio.run(flow())
+
+
+def test_same_operational_key_can_be_used_in_another_workspace():
+    svc = make()
+
+    async def flow():
+        first = await frozen(svc)
+        second = await svc.freeze(
+            workspace_id="workspace-2",
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="freeze-1",
+        )
+        assert first.id != second.id
+
+    asyncio.run(flow())
