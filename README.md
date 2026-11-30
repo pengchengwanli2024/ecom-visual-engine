@@ -219,7 +219,7 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml `
 80/443；数据库、Redis、MinIO、API、Prometheus、Grafana、Jaeger 均不直接暴露公网。
 
 ```powershell
-Copy-Item .env.production.example .env.production
+.\backend\.venv\Scripts\python.exe .\backend\scripts\prepare_production_env.py
 .\backend\.venv\Scripts\python.exe .\backend\scripts\production_readiness.py `
   --env-file .env.production
 docker compose --env-file .env.production `

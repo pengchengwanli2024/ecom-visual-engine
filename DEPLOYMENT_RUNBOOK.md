@@ -28,6 +28,16 @@
 3. 使用 `docker-compose.production.yml` 启动 Caddy；Caddy 自动申请并续期证书。
 4. 前端、API、PostgreSQL、Redis、MinIO 不直接暴露公网端口。
 
+## 生成生产环境文件
+
+```powershell
+.\backend\.venv\Scripts\python.exe .\backend\scripts\prepare_production_env.py
+```
+
+脚本会从 `.env.production.example` 创建 `.env.production`，自动生成
+OAuth Fernet、指标和 Grafana 密钥，并列出仍需人工提供的域名、云存储、
+视频服务和电商网关字段。不会覆盖已有文件，确需重建时显式使用 `--force`。
+
 ## 启动前校验
 
 ```powershell
