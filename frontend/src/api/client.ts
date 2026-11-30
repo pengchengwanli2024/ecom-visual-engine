@@ -146,3 +146,74 @@ export async function downloadSkuZip(skuId: string, filename: string): Promise<v
   link.click();
   URL.revokeObjectURL(href);
 }
+
+export interface UnitEconomicsPayload {
+  currency?: string;
+  price?: number;
+  purchase_cost?: number;
+  domestic_shipping?: number;
+  packaging?: number;
+  fulfillment_cost?: number;
+  electronic_fee?: number;
+  commission_rate?: number;
+  payment_rate?: number;
+  return_rate?: number;
+  ad_rate?: number;
+}
+
+export interface UnitEconomicsResult {
+  model: string;
+  status: 'HOLD' | 'CALCULATED';
+  data_source: string;
+  review_required: boolean;
+  marketplace_writes: false;
+  missing: string[];
+  assumptions?: string[];
+  currency?: string;
+  price?: number;
+  cost_breakdown?: Record<string, number>;
+  total_cost?: number;
+  contribution?: number | null;
+  contribution_rate?: number | null;
+}
+
+export interface RestockPayload {
+  available?: number;
+  sold_units?: number;
+  window_days?: number;
+  lead_time_days?: number;
+  safety_days?: number;
+  pack_size?: number;
+}
+
+export interface RestockResult {
+  model: string;
+  status: 'HOLD' | 'CALCULATED';
+  data_source: string;
+  review_required: boolean;
+  marketplace_writes: false;
+  missing: string[];
+  assumptions?: string[];
+  velocity?: number | null;
+  days_of_cover?: number | null;
+  target_units?: number | null;
+  suggested_qty?: number | null;
+  urgency?: 'P0' | 'P1' | 'P2' | null;
+  reason?: string;
+}
+
+export function calculateUnitEconomics(payload: UnitEconomicsPayload) {
+  return request<UnitEconomicsResult>('/api/commerce/unit-economics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function calculateRestockPlan(payload: RestockPayload) {
+  return request<RestockResult>('/api/commerce/restock-plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

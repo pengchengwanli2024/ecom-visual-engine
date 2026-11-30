@@ -29,6 +29,11 @@ const AssetLibraryView = lazy(() =>
     default: module.AssetLibraryView,
   }))
 );
+const CommerceOperationsView = lazy(() =>
+  import('./components/CommerceOperationsView').then((module) => ({
+    default: module.CommerceOperationsView,
+  }))
+);
 const SettingsAdminView = lazy(() =>
   import('./components/SettingsAdminView').then((module) => ({
     default: module.SettingsAdminView,
@@ -163,6 +168,7 @@ export default function App() {
               {activeView === 'studio' && <StudioComposerView />}
               {activeView === 'brands' && <BrandLibraryView />}
               {activeView === 'assets' && <AssetLibraryView />}
+              {activeView === 'commerce' && <CommerceOperationsView />}
               {activeView === 'settings' && <SettingsAdminView />}
             </Suspense>
           </ViewErrorBoundary>

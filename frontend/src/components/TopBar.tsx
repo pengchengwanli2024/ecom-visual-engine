@@ -10,6 +10,7 @@ const NAV_ITEMS: Array<{ id: WorkbenchView; label: string }> = [
   { id: 'studio', label: '精修排版' },
   { id: 'brands', label: '品牌基因' },
   { id: 'assets', label: '调研素材' },
+  { id: 'commerce', label: '经营测算' },
 ];
 
 export function TopBar({
@@ -74,7 +75,7 @@ export function TopBar({
         )}
       </div>
 
-      {/* Zone 2: 5 Clean Core Workflow Links */}
+      {/* Zone 2: Core Workflow Links */}
       <nav
         aria-label="主工作台视图"
         className="order-3 flex w-full items-center gap-4 overflow-x-auto border-t border-white/[0.05] sm:order-none sm:w-auto sm:gap-7 sm:border-0"

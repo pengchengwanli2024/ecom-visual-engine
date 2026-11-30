@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Blocks,
   Brain,
+  Calculator,
   CornerDownLeft,
   Cpu,
   FolderOpen,
@@ -131,6 +132,15 @@ export function CommandPaletteModal({
         keywords: 'assets research 调研 竞品 素材 提图',
         icon: FolderOpen,
         run: () => navGo('assets'),
+      },
+      {
+        id: 'view_commerce',
+        group: '工作台视图',
+        label: '经营测算与补货决策',
+        subtitle: '贡献毛利、费率拆解与库存覆盖测算',
+        keywords: 'commerce profit margin restock 经营 毛利 补货 库存',
+        icon: Calculator,
+        run: () => navGo('commerce'),
       },
       {
         id: 'view_settings',

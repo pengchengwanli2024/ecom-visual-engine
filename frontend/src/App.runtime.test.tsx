@@ -343,6 +343,22 @@ describe('workbench runtime', () => {
           }
           return jsonResponse([]);
         }
+        if (url.includes('/api/commerce/unit-economics')) {
+          return jsonResponse({
+            model: 'explicit_unit_contribution',
+            status: 'CALCULATED',
+            data_source: 'caller_input',
+            review_required: true,
+            marketplace_writes: false,
+            missing: [],
+            currency: 'EUR',
+            price: 29.9,
+            total_cost: 21.18,
+            contribution: 8.72,
+            contribution_rate: 0.291639,
+            assumptions: ['所有金额使用调用方声明的币种，不做汇率换算。'],
+          });
+        }
         if (url.includes('/api/state')) return jsonResponse(fixture());
         if (url.includes('/api/auth/me')) {
           return jsonResponse({
@@ -940,6 +956,77 @@ describe('workbench runtime', () => {
     expect(useWorkbenchStore.getState().notice).toEqual({
       type: 'error',
       text: '品牌更新被拒绝',
+    });
+  });
+
+  it('opens the commerce view and calculates unit economics without platform writes', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('经营测算')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    await waitForText('贡献毛利测算');
+
+    const input = (id: string) =>
+      container.querySelector<HTMLInputElement>(`#${id}`);
+    await act(async () => {
+      const nativeValueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+      )?.set;
+      const setInput = (id: string, value: string) => {
+        const element = input(id);
+        if (!element) throw new Error(`missing input ${id}`);
+        nativeValueSetter?.call(element, value);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setInput('commerce-price', '29.9');
+      setInput('commerce-purchase', '8');
+      setInput('commerce-shipping', '1.5');
+      setInput('commerce-packaging', '0.4');
+      setInput('commerce-fulfillment', '2');
+      setInput('commerce-electronic', '0.3');
+      setInput('commerce-commission_rate', '0.15');
+      setInput('commerce-payment_rate', '0.02');
+      setInput('commerce-return_rate', '0.03');
+      setInput('commerce-ad_rate', '0.1');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      findButton('计算贡献毛利')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    await waitForText('EUR 21.18');
+    await waitForText('EUR 8.72');
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.find(([input]) =>
+        String(input).includes('/api/commerce/unit-economics')
+      );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      currency: 'EUR',
+      price: 29.9,
+      purchase_cost: 8,
+      commission_rate: 0.15,
     });
   });
 });
