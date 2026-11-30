@@ -151,6 +151,8 @@ try {
   await page.getByText("库存覆盖与补货测算", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "上架审批" }).click();
   await page.getByText("创建上架申请", { exact: true }).waitFor();
+  await page.getByText("最近申请", { exact: true }).waitFor();
+  await page.getByText(/当前为本地模拟|生产提交网关未配置/).waitFor();
   await page.getByLabel("上架售价").waitFor();
   await page.screenshot({
     path: path.join(outputDir, "commerce-current.png"),
