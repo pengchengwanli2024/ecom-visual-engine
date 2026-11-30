@@ -38,6 +38,14 @@ settings = get_settings()
 RENDER_CONTROL_POLL_SECONDS = 5.0
 
 
+async def _evaluate_render_qa_with_retry(**kwargs: Any):
+    qa = await evaluate_render_qa(**kwargs)
+    if qa.qa_score is None:
+        logger.warning("QA 返回空分，重试一次")
+        qa = await evaluate_render_qa(**kwargs)
+    return qa
+
+
 async def _project_sku_status(
     session,
     sku: SkuProject | None,
@@ -538,7 +546,7 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                     output_url=output_url,
                 ),
             )
-            qa = await evaluate_render_qa(
+            qa = await _evaluate_render_qa_with_retry(
                 source_image_url=source_img,
                 generated_image_url=output_url,
                 safe_area=task.prompt_payload.get("safe_area", "none"),
