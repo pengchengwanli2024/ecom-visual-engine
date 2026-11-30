@@ -26,7 +26,7 @@ from app.services.storage import load_binary_ref, load_media_bytes, store_bytes
 from app.services.task_control import render_job_id
 from app.services.topology import WORKFLOW_MAP, build_default_canvas_topology
 from app.services.vlm_planner import evaluate_render_qa, generate_sku_visual_plan
-from app.services.prompt_rules import fix_lens
+from app.services.prompt_rules import apply_composition_rules, fix_lens
 from app.services.ozon_product_image import (
     dimensions_for_ratio,
     profile_to_meta,
@@ -414,7 +414,14 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
             workflow = resolve_workflow_json(
                 workflow_key,
                 image_path=staged,
-                prompt=fix_lens(task.prompt_payload.get("positive_prompt", ""), task.task_type),
+                prompt=apply_composition_rules(
+                    fix_lens(
+                        task.prompt_payload.get("positive_prompt", ""),
+                        task.task_type,
+                    ),
+                    task.task_type,
+                    task.prompt_payload.get("safe_area"),
+                ),
                 negative_prompt=neg_prompt,
                 seed=seed,
                 moodboard_path=moodboard,

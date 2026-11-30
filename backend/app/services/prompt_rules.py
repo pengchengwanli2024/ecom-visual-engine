@@ -38,6 +38,47 @@ def fix_lens(prompt: str, task_type: str | None) -> str:
     return f"{cleaned}, {lens}" if cleaned else lens
 
 
+# 留白区必须真的空出来：质检会统计留白区的高频边缘占比，画面里塞了物体直接扣分。
+EMPTY_ZONE_CLAUSE = {
+    "left": (
+        "the entire left third of the frame is pure empty background — "
+        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
+    ),
+    "right": (
+        "the entire right third of the frame is pure empty background — "
+        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
+    ),
+    "top": (
+        "the entire top third of the frame is pure empty background — "
+        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
+    ),
+    "bottom": (
+        "the entire bottom third of the frame is pure empty background — "
+        "no props, no plants, no furniture, no fabric, no shadows cast by objects"
+    ),
+}
+
+
+def apply_composition_rules(
+    prompt: str,
+    task_type: str | None,
+    safe_area: str | None,
+) -> str:
+    """主图/场景强制留白区为空；细节图不受影响。"""
+    if not isinstance(prompt, str) or not prompt.strip():
+        return prompt
+    key = (task_type or "main").strip().lower()
+    if key not in ("main", "scene"):
+        return prompt
+    area = (safe_area or "").strip().lower()
+    clause = EMPTY_ZONE_CLAUSE.get(area)
+    if not clause:
+        return prompt
+    if "pure empty background" in prompt:
+        return prompt
+    return f"{prompt.rstrip(' ,;.')}, {clause}"
+
+
 def apply_to_payload(payload: dict[str, Any], task_type: str | None) -> dict[str, Any]:
     """就地修正 prompt_payload 里的正向提示词。"""
     if isinstance(payload, dict) and payload.get("positive_prompt"):

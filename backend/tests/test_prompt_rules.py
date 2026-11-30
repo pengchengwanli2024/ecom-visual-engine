@@ -1,9 +1,11 @@
-from app.services.prompt_rules import fix_lens
+from app.services.prompt_rules import apply_composition_rules, fix_lens
 
 
 def test_main_drops_macro_and_adds_hero_lens():
-    src = ("Commercial hero product photograph of scarf, 85mm f/2.8 macro, "
-           "clean blurred negative space")
+    src = (
+        "Commercial hero product photograph of scarf, 85mm f/2.8 macro, "
+        "clean blurred negative space"
+    )
     out = fix_lens(src, "main")
     assert "85mm" not in out
     assert "macro" not in out.lower()
@@ -26,3 +28,36 @@ def test_scene_uses_35mm():
 def test_empty_prompt_passthrough():
     assert fix_lens("", "main") == ""
     assert fix_lens(None, "main") is None
+
+
+def test_main_left_safe_area_forces_empty_zone():
+    out = apply_composition_rules("hero shot of scarf", "main", "left")
+    assert "pure empty background" in out
+    assert "left third" in out
+
+
+def test_scene_top_safe_area():
+    out = apply_composition_rules("scarf on a chair", "scene", "top")
+    assert "top third" in out
+
+
+def test_detail_is_untouched():
+    src = "macro detail of wool texture"
+    assert apply_composition_rules(src, "detail", "left") == src
+
+
+def test_unknown_safe_area_is_untouched():
+    src = "hero shot"
+    assert apply_composition_rules(src, "main", "none") == src
+
+
+def test_idempotent():
+    once = apply_composition_rules("hero", "main", "left")
+    twice = apply_composition_rules(once, "main", "left")
+    assert once == twice
+
+
+def test_combined_with_lens_fix():
+    src = "hero shot, 85mm f/2.8 macro"
+    out = apply_composition_rules(fix_lens(src, "main"), "main", "left")
+    assert "85mm" not in out and "50mm" in out and "pure empty background" in out
