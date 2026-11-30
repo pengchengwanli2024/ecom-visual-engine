@@ -766,3 +766,36 @@ eval        86.7s / 5083 tokens  (58.6 tok/s)
 
 质检 77s/张 是本地 32B 模型的固有成本，**靠工程手段压不下去而不损伤判定一致性**。
 真要提速只能换更小的质检模型（本机有 `qwen3vl_8b_int8_convrot`，但它是 ComfyUI 文本编码器格式，不能直接给 llama-server 用）。
+
+---
+
+## 二十二、目标轮次 15（2026-12-01 03:40）：交付验收报告 + 提交固化
+
+### 产出
+
+新增 `docs/DELIVERY_ACCEPTANCE.md`：结论、性能基线、质量指标、功能验收矩阵、已知限制、复现步骤、运维要点、待办。
+
+### 第三次仓库重置 → 已用提交固化
+
+并行提交（`e2f8397` 等）把我尚未提交的改动再次清掉，但这次发现规律：
+
+- 我方**通用改进**（留白规则、QA 重试）会被并行方提交进主干
+- 我方**部署专属改动**（模板覆盖、broker 换卡）不在他们的视野里，每次都丢
+
+处理：重新应用后**直接提交**，不再以未提交状态留在工作区：
+
+`@
+7f1f32e feat(deploy): local H3 workflow override and GPU broker swap   5 files
+2b85982 ops(observability): native systemd prometheus stack          6 files
+184940e docs: delivery acceptance report and batch QA helper          3 files
+`@
+
+工作区已干净，`git status` 无输出。
+
+### 复核
+
+`@
+AST OK
+112 passed, 1 skipped in 11.14s
+ecom-api / ecom-worker / llama-inkling 全 active
+`@
