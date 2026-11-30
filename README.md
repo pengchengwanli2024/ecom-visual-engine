@@ -195,6 +195,8 @@ cd backend
 .\.venv\Scripts\python.exe scripts\listing_release_acceptance.py
 .\.venv\Scripts\python.exe scripts\gpu_lease_acceptance.py
 .\.venv\Scripts\python.exe scripts\commerce_collection_acceptance.py
+.\.venv\Scripts\python.exe scripts\rescore_tasks.py
+# 历史补分确认后加 --apply；默认排除旧视频预览
 ```
 
 数据库与媒体备份/恢复：
