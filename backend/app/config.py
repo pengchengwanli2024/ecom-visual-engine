@@ -40,8 +40,8 @@ class Settings(BaseSettings):
     local_vlm_base_url: str = "http://127.0.0.1:1234/v1"
     local_vlm_model: str = "qwen3-1.7b"
     local_vlm_planner_supports_images: bool = False
-    local_vlm_qa_model: str = "thinkingmachines/inkling-2-mini"
-    local_vlm_qa_enabled: bool = False
+    local_vlm_qa_model: str = "qwen2.5-vl-3b-instruct"
+    local_vlm_qa_enabled: bool = True
     vlm_planner_model: str = "gemini-2.5-pro"
     vlm_qa_model: str = "gemini-2.5-flash"
 

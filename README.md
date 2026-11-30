@@ -126,8 +126,9 @@ ComfyUI 使用 `.local/ComfyUI` 隔离环境，模型和生成结果不会写入
 - 视频：本机只保留人工审批与首帧校验，实际渲染改为服务器执行；配置
   `COMFYUI_VIDEO_SERVERLESS_URL` 和 `COMFYUI_VIDEO_API_KEY` 后启用。
   未配置时视频放行接口返回 503，不会误占用本机 GPU。
-- 本地视觉：LM Studio `thinkingmachines/inkling-2-mini` 已通过真实商品图识别；
-  可切换快速 `qwen3-1.7b`，并保留确定性 10 格兜底。
+- 本地视觉：LM Studio `qwen2.5-vl-3b-instruct` 对货源/成片拼接图做语义 QA，
+  完整加载约 4 秒、单次评分约 1 秒；结果再与真实像素检查按 35% / 65% 校准。
+  本地 Planner 可使用快速 `qwen3-1.7b`，并保留确定性 10 格兜底。
 - 本机 `E:\大模型相关\大模型` 中的 Qwen3-VL/MiniMax 编码器已复制到
   `.local/ComfyUI/models/text_encoders`，供后续兼容的服务器或本地实验使用；
   当前图片生产不依赖它。

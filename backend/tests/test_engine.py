@@ -40,6 +40,7 @@ from app.services.topology import build_default_canvas_topology
 from app.services.translator import offline_translate
 from app.services.vlm_planner import (
     _local_pixel_qa,
+    _parse_local_qa_response,
     build_offline_visual_plan,
     build_openai_messages,
     _materialize_compatible_images,
@@ -255,6 +256,18 @@ def test_local_pixel_qa_uses_actual_images() -> None:
     assert matching.geometry_fidelity > empty.geometry_fidelity
     assert wrong_ratio.geometry_fidelity <= 2.5
     assert "本地像素质检" in matching.qa_feedback
+
+
+def test_local_visual_qa_parser_accepts_fenced_mixed_case_json() -> None:
+    result = _parse_local_qa_response(
+        '```json\n{"geometry_fidelity":4,"lighting_BLEND":2,'
+        '"safe_area_cleanliness":3,"qa_feedback":"结构和留白良好"}\n```'
+    )
+
+    assert result.geometry_fidelity == 4
+    assert result.lighting_blend == 2
+    assert result.safe_area_cleanliness == 3
+    assert result.qa_score == 9
 
 
 def test_video_source_must_be_same_sku_completed_and_qualified() -> None:

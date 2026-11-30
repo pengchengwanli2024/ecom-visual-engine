@@ -147,6 +147,14 @@ def _use_local() -> bool:
     )
 
 
+def _use_local_qa() -> bool:
+    return (
+        bool(settings.local_vlm_qa_enabled)
+        and bool(settings.local_vlm_base_url.strip())
+        and bool(settings.local_vlm_qa_model.strip())
+    )
+
+
 def _use_deepseek() -> bool:
     return (
         settings.vlm_provider.lower() == "deepseek"
@@ -552,6 +560,16 @@ async def evaluate_render_qa(
     if aspect_ratio:
         prompt += f"\n要求输出比例：{aspect_ratio}。"
     images = [url for url in (source_image_url, generated_image_url) if url]
+    if _use_local_qa():
+        try:
+            return await _local_visual_qa(
+                source_image_url,
+                generated_image_url,
+                safe_area,
+                aspect_ratio,
+            )
+        except Exception:
+            pass
     if _use_local():
         if not settings.local_vlm_qa_enabled:
             return await _local_pixel_qa(
@@ -618,9 +636,117 @@ async def _load_qa_image(url: str | None) -> Image.Image | None:
     if not loaded or not loaded[1].startswith("image/"):
         return None
     try:
-        return Image.open(BytesIO(loaded[0])).convert("RGB")
+        image = Image.open(BytesIO(loaded[0]))
+        if image.mode in {"RGBA", "LA"}:
+            rgba = image.convert("RGBA")
+            background = Image.new("RGBA", rgba.size, "white")
+            return Image.alpha_composite(background, rgba).convert("RGB")
+        return image.convert("RGB")
     except Exception:
         return None
+
+
+def _parse_local_qa_response(raw: str) -> QACheckResult:
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("视觉模型没有返回 JSON")
+    data = json.loads(text[start : end + 1])
+    normalized = {str(key).strip().lower(): value for key, value in data.items()}
+    return QACheckResult(
+        geometry_fidelity=float(normalized.get("geometry_fidelity", 0)),
+        lighting_blend=float(normalized.get("lighting_blend", 0)),
+        safe_area_cleanliness=float(
+            normalized.get(
+                "safe_area_cleanliness",
+                normalized.get("safe_area_clean", normalized.get("cleanliness", 0)),
+            )
+        ),
+        qa_feedback=str(
+            normalized.get("qa_feedback")
+            or normalized.get("feedback")
+            or "本地视觉模型已评分"
+        )[:1000],
+    )
+
+
+async def _local_visual_qa(
+    source_image_url: str | None,
+    generated_image_url: str,
+    safe_area: str,
+    aspect_ratio: str = "",
+) -> QACheckResult:
+    source = await _load_qa_image(source_image_url)
+    output = await _load_qa_image(generated_image_url)
+    if output is None:
+        raise ValueError("生成图片无法读取")
+    panel_size = 384
+    comparison = Image.new("RGB", (panel_size * 2, panel_size), "white")
+    for index, image in enumerate((source or output, output)):
+        copy = image.copy()
+        copy.thumbnail((panel_size - 12, panel_size - 12), Image.Resampling.LANCZOS)
+        x = index * panel_size + (panel_size - copy.width) // 2
+        y = (panel_size - copy.height) // 2
+        comparison.paste(copy, (x, y))
+    buffer = BytesIO()
+    comparison.save(buffer, format="JPEG", quality=86)
+    image_url = (
+        "data:image/jpeg;base64,"
+        + base64.b64encode(buffer.getvalue()).decode("ascii")
+    )
+    instruction = (
+        "This image is a side-by-side comparison. LEFT is the source product; "
+        "RIGHT is the generated result. Compare the product identity and composition. "
+        f"The required clean safe area is {safe_area}."
+    )
+    if aspect_ratio:
+        instruction += f" Expected aspect ratio: {aspect_ratio}."
+    instruction += (
+        " Return strict JSON only using exactly these keys: "
+        '{"geometry_fidelity":0-4,"lighting_blend":0-3,'
+        '"safe_area_cleanliness":0-3,"qa_feedback":"short Chinese feedback"}.'
+    )
+    raw = await _compatible_json(
+        base_url=settings.local_vlm_base_url,
+        api_key=settings.local_vlm_api_key or "local",
+        model=settings.local_vlm_qa_model,
+        system="You are a strict ecommerce product-image QA inspector.",
+        text=instruction,
+        image_urls=[image_url],
+        supports_images=True,
+        json_mode=False,
+        timeout_seconds=30.0,
+    )
+    visual = _parse_local_qa_response(raw)
+    pixel = await _local_pixel_qa(
+        source_image_url,
+        generated_image_url,
+        safe_area,
+        aspect_ratio,
+    )
+    return QACheckResult(
+        geometry_fidelity=round(
+            pixel.geometry_fidelity * 0.65 + visual.geometry_fidelity * 0.35,
+            2,
+        ),
+        lighting_blend=round(
+            pixel.lighting_blend * 0.65 + visual.lighting_blend * 0.35,
+            2,
+        ),
+        safe_area_cleanliness=round(
+            pixel.safe_area_cleanliness * 0.65
+            + visual.safe_area_cleanliness * 0.35,
+            2,
+        ),
+        qa_feedback=(
+            f"本地视觉模型：{visual.qa_feedback}；"
+            f"像素校准：{pixel.qa_feedback}"
+        )[:1400],
+    )
 
 
 def _edge_map(image: Image.Image) -> Image.Image:

@@ -75,7 +75,7 @@
 | PostgreSQL | ✅ | SKU、任务、品牌、模板、资产、运行记录、工作区、成员、用户、会话和工作区配置 | 需要继续规范数据迁移与备份策略 |
 | Redis + ARQ | ✅ | 任务队列、跨进程事件；工作流和 Render 任务均有取消、超时、心跳、原子领取、队列代次和 Worker 崩溃恢复 | 外部渲染服务自身不支持取消时，远端 Job 可能继续消耗算力但结果会被丢弃 |
 | ComfyUI 本地/Serverless 适配 | 🟡 | 图片走本机 ComfyUI 0.46；视频走 Serverless，未配置时返回 503 | 需要视频服务器 URL/API Key 后做服务器成片验收 |
-| DeepSeek/Gemini/OpenAI VLM | 🟡 | DeepSeek Planner、节点对话和翻译已用真实 Key 验收；本地模型与确定性方案可回退 | DeepSeek 文本端点不能做真实视觉 QA；Gemini/OpenAI 视觉端点未配置 |
+| DeepSeek + 本地视觉 VLM | ✅ | DeepSeek Planner/对话/翻译真实通过；Qwen2.5-VL-3B 完成真实双图语义 QA；确定性方案可回退 | Gemini/OpenAI 作为可选云端替代 |
 | MinIO/S3 持久化 | ✅ | 私有桶、短期签名 URL、服务端内部读取和 ZIP 打包均已实跑 | 生产需移除默认凭据并配置 TLS |
 | 实时进度 | ✅ | Redis Pub/Sub + SSE/WS；任务状态使用 `task_patch` 直接合并，API 和其他变更通过 Redis 广播 `state_invalidate` 后按 SKU 定向刷新 | 已不再广播完整工作台状态 |
 | 草稿/发布版本 | ✅ | `published_canvas_json`、版本号、恢复草稿；运行记录绑定 `workflow_version` | 尚无协同编辑锁与发布审批流 |
@@ -162,12 +162,12 @@
 | 自动生成初始拓扑 | ✅ | 13 节点基础工作流 |
 | 图片任务进入 ARQ | ✅ | 临时 SKU 主图完成 |
 | 视频默认人工审批 | ✅ | 两个视频保持 `PAUSED_FOR_APPROVAL` |
-| 三维质检和重试 | 🟡 | 无视觉模型时执行真实像素结构、曝光与留白检查；DeepSeek 不冒充看图；重试链路已验收 | 真实语义视觉评分仍需视觉模型 |
+| 三维质检和重试 | ✅ | Qwen2.5-VL-3B 语义评分与像素质检双轨校准；低于阈值换 seed 重试；模型失败自动回退像素 QA |
 | QA 低于阈值换 seed 重试 | ✅ | 最多 2 次 |
 | 状态实时推送 | ✅ | Redis Pub/Sub |
 | 真实 ComfyUI 图片成片 | ✅ | 本机真实 img2img 输出 PNG；临时 SKU 从上传、策划、发布、ARQ、ComfyUI、像素质检到 ZIP 导出通过 | 可继续提升生成模型质量 |
 | 真实 ComfyUI 视频成片 | 🟡 | 视频已拆到 Serverless 执行，首帧审批和同 SKU 校验保留 | 等待视频服务器 URL/API Key；本机不再执行视频推理 |
-| 真实模型视觉质量 | 🟡 | DeepSeek 策划/对话/翻译真实通过；图片与像素质检真实运行 | 语义视觉 QA 仍需视觉模型 |
+| 真实模型视觉质量 | ✅ | DeepSeek 策划真实通过；Qwen2.5-VL-3B 双图 QA 约 0.7–1 秒并返回合法 4+3+3 评分 |
 | 视频首帧人工批准 | ✅ | API 强制校验同 SKU、完成状态、有效输出 |
 
 ## 8. Konva 精修与导出
@@ -248,7 +248,7 @@
 
 - 前端生产构建通过。
 - 前端 29 项测试通过。
-- 后端 69 项测试通过。
+- 后端 71 项测试通过。
 - PostgreSQL Alembic 当前版本为 `20261130_0013 (head)`。
 - Docker 镜像构建通过：前端 76.5 MB、API/Worker 各 475 MB。
 - 隔离 Docker 栈实际启动并通过：
@@ -412,9 +412,11 @@
   - `qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors` 从 `E:\大模型相关` 复制到 ComfyUI；
   - 本地 Qwen3-VL 编码器可通过 MiniMax `CLIPLoader` 加载，但当前不参与本地图片生产。
 - 本地视觉 Provider 验收通过：
-  - Inkling 识别真实商品图为手摇咖啡磨豆机、金属主体和黑色；
-  - 本地 Planner 使用 `qwen3-1.7b`，约十余秒完成 10 格任务；
-  - 本地视觉 QA 保留为可选开关，批量图片默认使用确定性的真实像素质检。
+  - Qwen2.5-VL-3B Q4 模型完整加载约 4.4 秒；
+  - 货源/成片拼接图 QA 约 0.7–1 秒；
+  - 3B 严格评分与像素质检按 35% / 65% 校准，真实样片得到 7.66 分并保留双向反馈；
+  - ARQ 临时 SKU 完整流程使用本地语义 QA 后主图完成；
+  - 本地模型超时或输出异常时自动回退确定性质检。
 - DeepSeek 真实接口验收通过：
   - 临时 SKU 返回精确 `1+4+3+2` 任务矩阵；
   - 节点对话返回 `source=vlm` 和可应用的结构化补丁；

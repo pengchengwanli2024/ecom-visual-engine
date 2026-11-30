@@ -15,12 +15,19 @@ $ComfyPython = Join-Path $ComfyRoot ".venv\Scripts\python.exe"
 $LmStudioCli = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
 $BackendEnv = Join-Path $Backend ".env"
 $VlmProvider = ""
+$LocalQaEnabled = $false
 if (Test-Path $BackendEnv) {
     $providerLine = Get-Content $BackendEnv |
         Where-Object { $_ -match "^VLM_PROVIDER=" } |
         Select-Object -First 1
     if ($providerLine) {
         $VlmProvider = ($providerLine -split "=", 2)[1].Trim().ToLowerInvariant()
+    }
+    $qaLine = Get-Content $BackendEnv |
+        Where-Object { $_ -match "^LOCAL_VLM_QA_ENABLED=" } |
+        Select-Object -First 1
+    if ($qaLine) {
+        $LocalQaEnabled = ($qaLine -split "=", 2)[1].Trim().ToLowerInvariant() -eq "true"
     }
 }
 
@@ -138,7 +145,7 @@ if (Test-Comfy) {
     Write-Warning "ComfyUI runtime was not found at $ComfyRoot. Image and video rendering will be unavailable."
 }
 
-if ($VlmProvider -eq "local") {
+if ($VlmProvider -eq "local" -or $LocalQaEnabled) {
     if (Test-Http "http://127.0.0.1:1234/v1/models") {
         Write-Host "LM Studio local VLM server already healthy on 1234"
     } elseif (Test-Path $LmStudioCli) {
@@ -149,7 +156,7 @@ if ($VlmProvider -eq "local") {
             Write-Warning "LM Studio started but the local VLM API did not become ready."
         }
     } else {
-        Write-Warning "VLM_PROVIDER=local but LM Studio CLI was not found."
+        Write-Warning "Local VLM or local QA is enabled, but LM Studio CLI was not found."
     }
 }
 
