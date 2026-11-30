@@ -34,6 +34,25 @@ def test_production_rejects_missing_or_default_secrets() -> None:
             s3_secret_key="minioadmin",
         )
 
+    with pytest.raises(ValueError, match="default S3 access key"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+            s3_access_key="CHANGE_ME",
+            s3_secret_key="strong-secret",
+        )
+
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            database_url="postgresql+asyncpg://u:CHANGE_ME@db/app",
+            oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+            s3_access_key="strong-access",
+            s3_secret_key="strong-secret",
+        )
+
     with pytest.raises(ValueError, match="METRICS_TOKEN"):
         Settings(
             _env_file=None,

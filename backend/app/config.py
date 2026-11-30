@@ -76,10 +76,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires OAUTH_TOKEN_ENCRYPTION_KEY"
             )
-        if self.s3_access_key.strip().lower() in {"minioadmin", "admin"}:
+        if (
+            not usable_secret(self.s3_access_key)
+            or self.s3_access_key.strip().lower() in {"minioadmin", "admin"}
+        ):
             raise ValueError("production must not use the default S3 access key")
-        if self.s3_secret_key.strip().lower() in {"minioadmin", "admin"}:
+        if (
+            not usable_secret(self.s3_secret_key)
+            or self.s3_secret_key.strip().lower() in {"minioadmin", "admin"}
+        ):
             raise ValueError("production must not use the default S3 secret")
+        if "change_me" in self.database_url.lower():
+            raise ValueError("production DATABASE_URL still contains a placeholder")
         if not usable_secret(self.metrics_token):
             raise ValueError("production requires METRICS_TOKEN")
         if not usable_secret(self.grafana_admin_password):
@@ -109,4 +117,9 @@ def usable_secret(value: str) -> bool:
     token = value.strip().lower()
     if not token:
         return False
-    return "your_" not in token and "changeme" not in token and not token.endswith("_here")
+    return (
+        "your_" not in token
+        and "changeme" not in token
+        and "change_me" not in token
+        and not token.endswith("_here")
+    )

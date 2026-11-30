@@ -48,9 +48,14 @@ def main() -> int:
     parsed_public = urlparse(public_url)
     if not _public_host(domain):
         errors.append("APP_DOMAIN 必须是正式公网域名")
+    if domain.lower().endswith((".example.com", ".example.org", ".example.net")):
+        errors.append("APP_DOMAIN 仍是示例域名")
     if parsed_public.scheme != "https" or parsed_public.hostname != domain:
         errors.append("APP_PUBLIC_URL 必须是与 APP_DOMAIN 一致的 HTTPS 地址")
-    if "@" not in str(values.get("ACME_EMAIL") or ""):
+    acme_email = str(values.get("ACME_EMAIL") or "").strip()
+    if "@" not in acme_email or acme_email.lower().endswith(
+        (".example.com", ".example.org", ".example.net")
+    ):
         errors.append("ACME_EMAIL 未配置")
 
     for key in (
@@ -64,8 +69,15 @@ def main() -> int:
 
     s3_key = str(values.get("S3_ACCESS_KEY") or "").lower()
     s3_secret = str(values.get("S3_SECRET_KEY") or "").lower()
-    if s3_key in {"", "minioadmin", "admin"} or s3_secret in {"", "minioadmin", "admin"}:
+    if (
+        not _present(values, "S3_ACCESS_KEY")
+        or not _present(values, "S3_SECRET_KEY")
+        or s3_key in {"minioadmin", "admin"}
+        or s3_secret in {"minioadmin", "admin"}
+    ):
         errors.append("对象存储仍使用空值或默认凭据")
+    if "change_me" in str(values.get("DATABASE_URL") or "").lower():
+        errors.append("DATABASE_URL 仍包含 CHANGE_ME 占位符")
 
     origins = [
         item.strip()
