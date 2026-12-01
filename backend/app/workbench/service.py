@@ -172,6 +172,22 @@ def infer_asset_role(
             "confidence": 0.65,
             "reason": "页面正文出现货源信号：" + "、".join(source_hits[:3]),
         }
+    if re.search(r'"minimum(?:OrderQuantity|_order_quantity)"\s*:', html, re.I):
+        return {
+            "role": "source",
+            "confidence": 0.72,
+            "reason": "页面结构化数据包含最小起订量",
+        }
+    if (
+        re.search(r'"@type"\s*:\s*"Product"', html, re.I)
+        or re.search(r'<meta\b[^>]*property=["\']og:type["\'][^>]*content=["\']product["\']', html, re.I)
+        or re.search(r'<meta\b[^>]*content=["\']product["\'][^>]*property=["\']og:type["\']', html, re.I)
+    ):
+        return {
+            "role": "competitor",
+            "confidence": 0.62,
+            "reason": "页面包含结构化商品/OpenGraph Product 信号",
+        }
     return {
         "role": "unknown",
         "confidence": 0.0,
@@ -1904,9 +1920,11 @@ async def extract_media(urls: list[str]) -> dict:
                             if part.strip()
                         )
                     for src in sources:
-                        if src.startswith("data:") or src in seen_media:
+                        if src.startswith("data:"):
                             continue
                         absolute = urljoin(url, src)
+                        if absolute in seen_media:
+                            continue
                         try:
                             assert_public_http_url(absolute)
                         except ValueError:
@@ -1915,7 +1933,7 @@ async def extract_media(urls: list[str]) -> dict:
                             re.search(r"\.(mp4|webm|m3u8)(\?|$)", absolute, re.I)
                         )
                         kind = "video" if is_video else "image"
-                        seen_media.add(src)
+                        seen_media.add(absolute)
                         items.append(
                             {
                                 "id": hashlib.sha256(absolute.encode()).hexdigest()[:12],

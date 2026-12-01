@@ -31,3 +31,21 @@ def test_ambiguous_url_stays_unknown():
     result = infer_asset_role("https://brand.test/about")
     assert result["role"] == "unknown"
     assert result["confidence"] == 0
+
+
+def test_structured_product_page_suggests_competitor():
+    result = infer_asset_role(
+        "https://unknown-brand.test/about",
+        html='<script type="application/ld+json">{"@type":"Product"}</script>',
+    )
+    assert result["role"] == "competitor"
+    assert "Product" in result["reason"]
+
+
+def test_structured_minimum_order_suggests_source():
+    result = infer_asset_role(
+        "https://unknown-brand.test/about",
+        html='{"minimumOrderQuantity": 100}',
+    )
+    assert result["role"] == "source"
+    assert "最小起订量" in result["reason"]

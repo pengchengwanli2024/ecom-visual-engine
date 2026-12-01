@@ -118,6 +118,8 @@ ecom-visual-engine/
   [`docs/COMMERCE_INTEGRATIONS.md`](./docs/COMMERCE_INTEGRATIONS.md)。
 - 链接提图会按域名、URL 结构和页面货源信号建议“货源/竞品/待确认”，并在导入前逐链接
   人工确认；自动归档不再用“第一张是货源、其余是竞品”的顺序猜测。
+- 通用品牌站可通过 JSON-LD/OpenGraph Product 识别为竞品，通过最小起订量识别为货源；
+  同一媒体经不同 HTML 属性重复出现时只保留一次。
 - 渲染前按任务类型确定性校正镜头：主图 50mm、场景 35mm、细节 100mm 微距，
   不再依赖模型自觉遵守品牌镜头描述；未知 QA 分数绝不判为通过，而是重试或失败关闭。
 - 主图和场景按 Inspector 的 `safe_area` 强制留出整块纯背景区域，避免道具或阴影
