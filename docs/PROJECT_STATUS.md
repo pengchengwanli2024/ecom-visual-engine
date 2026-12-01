@@ -1021,3 +1021,49 @@ ecom-api active，/api/ready 全 true
 
 **结论**：部署保持最后一版已知可用代码；仓库中较新的 Ozon 改造待其自洽后再同步。
 这比「为了对齐仓库而在最后一轮破坏可运行系统」更符合交付要求。
+
+---
+
+## 二十七、同步外部开发成果（2026-12-01 15:45）
+
+外部开发方报告「角色识别」能力已上线（提交 17dfaae，后端 141 / 前端 33 测试）。核对结果：
+
+| 声明 | 实测 |
+|---|---|
+| 最新提交 17dfaae | 该提交存在，但后面还有 5 个（最新 21fc0f5）；主干工作区有未提交的画布改动 |
+| 已部署可用 | **未部署到本机**：前端产物无「链接角色识别」字样、后端无 `infer_asset_role` |
+| 后端 141 测试 | 部署后实测 **145 passed, 1 skipped**（后续提交又加了用例） |
+| 前端 33 测试 | 部署后实测 **11 文件 / 39 用例** |
+
+### 处理
+
+1. 发现并修复：`20261130_0016` / `0017` 两个迁移**只存在于服务器**，仓库缺失 → 已补入并提交（`ec974dc`）。否则克隆仓库重建数据库会失败。
+2. 把仓库 HEAD 的 `backend/{app,tests,alembic,scripts}` 与 `frontend/src` 同步到服务器（同步前整包备份到 `/root/predeploy-*.tgz`）。
+3. 首次解包后 2 个测试因缺 `scripts/` 模块无法收集，补传后恢复；另有 1 个测试依赖 `.env.production.example` 的新字段，同步后通过。
+
+### 同步后验证
+
+`@
+后端  145 passed, 1 skipped
+前端  11 文件 / 39 用例通过
+构建  dist/index-Dx2lx_2R.js
+就绪  database / redis / object_storage 全 true
+补丁  image_workflow_key、lease_gpu、OzonSellerPublisher 均仍在
+`@
+
+### 角色推断实测（10 个用例，直接调 `infer_asset_role`）
+
+`@
+detail.1688.com/offer/...        -> source     0.96
+www.alibaba.com/product-detail   -> source     0.96
+www.amazon.com/dp/...            -> competitor 0.92
+www.ozon.ru/product/...          -> competitor 0.92
+www.wildberries.ru/catalog/...   -> competitor 0.92
+example.com/wholesale/scarf      -> source     0.82
+example.com/product/1/reviews    -> competitor 0.68
+shop.example.com/collections/... -> competitor 0.68
+example.com/random-page          -> unknown    0.00（提示人工确认）
+正文含 minimum order / OEM       -> source     0.65
+`@
+
+与「自动建议 + 人工确认」的设计一致：证据不足时给 unknown 而不是硬猜。
