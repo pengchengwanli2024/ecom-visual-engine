@@ -946,3 +946,39 @@ SKU 下拉 7 个选项
 `@
 
 这是第 3 项从「只有 API」到「运营可完整操作」的关键一步，四眼原则在界面上真实生效。
+
+---
+
+## 二十五、目标轮次 19（2026-12-01 15:00）：备份与恢复演练
+
+单机无备份是验收报告里列出的风险，这轮补上并做了恢复演练。
+
+### 备份内容（一次 178MB / 5.7 秒）
+
+`@
+ecom_visual.dump   129K   PG 自定义格式
+uploads.tgz        165M   本地媒体 97 个文件
+seaweed.tgz         13M   对象存储数据
+env.backup         1.1K   配置（权限 600）
+MANIFEST.txt              清单与恢复提示
+`@
+
+脚本自带校验：`pg_restore --list` 与 `tar tzf` 任一失败即退出；默认保留 7 份自动轮转。
+
+### 定时
+
+`ecomflow-backup.timer`：每天 03:30（带 5 分钟随机延迟，Persistent=true 补跑漏掉的）。
+已确认 `systemctl list-timers` 显示下次触发时间，手动 `systemctl start` 也成功。
+
+### 恢复演练（关键）
+
+`@
+从最近备份 pg_restore 到临时库 ecom_visual_restore：
+  skus=6  tasks=50  releases=11
+抽样: SKU-BASE-7344 | Merino Wool Scarf Baseline
+      UIFIX | Merino Scarf UI-Fixed
+媒体包抽样: uploads/1f79f4b531_render.png ...
+演练后已 dropdb 清理
+`@
+
+结论：备份不只是「跑过一次」，而是**验证过能还原**。

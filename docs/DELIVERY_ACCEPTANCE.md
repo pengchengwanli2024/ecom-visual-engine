@@ -76,6 +76,7 @@
 | Ozon 直连 | mock Seller API | import→poll→CONFIRMED/REJECTED，拒绝原因落库 |
 | 告警 | 停 API 2 分钟 | firing→resolved 均送达 |
 | 指标 | Prometheus 抓取 | 3 target up |
+| 备份 | 每日 03:30 + 手动 | 178MB/次，pg_restore 校验通过，恢复演练还原 6 SKU/50 任务 |
 
 ---
 
@@ -87,7 +88,7 @@
 | 质检 77s/张 | 本地 32B 模型固有成本；批量方案分数偏低 1–2 分不可用 | 大批量场景慢 |
 | 一次成型率 73% | 27% 需重试（最多 2 次） | 平均耗时上升 |
 | MinIO 未部署 | 走本地媒体，ready 中 object_storage=false | 无预签名 URL |
-| 单机单点 | 无主备、无 GPU 冗余 | 硬件故障即停服 |
+| 单机单点 | 有每日备份（已演练恢复），但无主备、无 GPU 冗余 | 硬件故障仍有停机窗口 |
 | AI 感 | 部分细节被质检标合成感明显 | 高端品牌需人工精修 |
 
 ---
