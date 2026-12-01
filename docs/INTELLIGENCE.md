@@ -48,11 +48,37 @@
 | POST | `/api/intel/reports` | 生成并归档一份日报 |
 | GET | `/api/intel/reports/{id}` | 单份日报（含 Markdown） |
 | GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
-| GET | `/api/agent/tools` | 工具目录（6 个工具，只读） |
-| POST | `/api/agent/tools/{name}` | 调用一个工具 |
+| GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
+| GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
+| POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
+| POST | `/api/mcp` | **真 MCP 端点**（JSON-RPC 2.0，见 3.1） |
 
-写接口最小角色：`/api/intel/*` 的 POST 是 **editor**；`/api/agent/tools/*` 由工具自带的
-`required_role` 决定（路径层只要求 viewer，否则 viewer 级工具会被中间件抬成 editor）。
+写接口最小角色：`/api/intel/*` 的 POST 是 **editor**；`/api/agent/tools/*` 与 `/api/mcp`
+由工具自带的 `required_role` 决定（路径层只要求 viewer，否则 viewer 级工具会被中间件抬成 editor）。
+
+### 3.1 MCP 接入（替代原来的"只握手"桩）
+
+`POST /api/mcp` 实现了 MCP 客户端需要的最小子集：`initialize`、`ping`、`tools/list`、
+`tools/call`、`notifications/*`。传输是"一问一答的 HTTP JSON"（streamable HTTP 去掉 SSE 推送）。
+
+```bash
+TOKEN=<登录后的会话 token>
+curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+# => {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},
+#               "serverInfo":{"name":"ecomflow-studio", ...}}}
+
+curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"commerce.unit_economics","arguments":{"currency":"EUR","price":29.9,"purchase_cost":8}}}'
+```
+
+约定：
+
+- **必须登录**：匿名 401（工具面不做匿名开放）。
+- 工具级失败（参数错、角色不足、业务异常）返回 `result.isError=true` 而不是 JSON-RPC error，
+  这样客户端能拿到可读原因；未知工具返回 `-32602`，未知方法返回 `-32601`。
+- 每次 `tools/call` 写一条审计，**拒绝也写**（谁试图调用了什么）。
+- 通知（`notifications/initialized`）返回 202 无正文。
 
 ---
 
@@ -122,7 +148,7 @@ curl -s localhost:8000/api/ready
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 238 passed
+.venv/Scripts/python.exe -m pytest tests -q            # 262 passed（含 MCP 17、效果回流 7）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 48 passed / build ok
 ```
@@ -195,6 +221,10 @@ SMOKE OK
 | 单工作区窗口 | 快照按工作区聚合，跨工作区对比未做 |
 | 任务回看 7 天 | 最近 7 天 + 所有进行中任务，更早的历史不进快照（避免全表扫） |
 | 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
+| 效果回流只看重试 | 只统计 `apply` 重试过的任务；人工在矩阵里点的重试不进入回收率 |
+| MCP 无推送 | 只做请求/响应，没有 SSE 流；需要服务端主动通知时要补 |
+| 旧连接器探测未升级 | 设置页那条 `conn_mcp_local` 仍只做一次 JSON-RPC 握手的探活（`status<500` 即算通），
+不代表契约通过；真正的 MCP 调用走 `/api/mcp` |
 | 生产未验证 | 已在一次性 PostgreSQL 16 + uvicorn 上验证迁移、接口与冒烟；线上首跑仍要按第 7 节走一遍（真实数据量、真实会话） |
 
 ---

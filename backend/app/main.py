@@ -25,7 +25,7 @@ from app.config import get_settings
 from app.commerce.collection_routes import router as commerce_collection_router
 from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.routes import router as commerce_router
-from app.agent.router import router as agent_router
+from app.agent.router import mcp_router, router as agent_router
 from app.database import AsyncSessionLocal, engine, get_db_session
 from app.intel.routes import router as intel_router
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
@@ -162,6 +162,7 @@ app.include_router(commerce_listing_router)
 app.include_router(commerce_collection_router)
 app.include_router(intel_router)
 app.include_router(agent_router)
+app.include_router(mcp_router)
 app.include_router(router)
 
 

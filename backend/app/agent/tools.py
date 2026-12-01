@@ -126,6 +126,25 @@ async def _intel_brief(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _intel_effect(payload: dict[str, Any]) -> dict[str, Any]:
+    """Recovery rate of past advice; read-only and workspace-scoped."""
+    try:
+        from app.database import AsyncSessionLocal
+        from app.intel.collect import effect_report
+    except (ImportError, AttributeError):
+        return {"status": "not_ready", "reason": "intel_module_not_available"}
+
+    from app.workbench.workspaces import current_workspace_id
+
+    days = int(payload.get("days") or 7)
+    async with AsyncSessionLocal() as session:
+        return await effect_report(
+            session,
+            workspace_id=current_workspace_id(),
+            days=days,
+        )
+
+
 def _app_version() -> str:
     try:
         from importlib.metadata import version
@@ -239,6 +258,29 @@ _V1_TOOLS: tuple[AgentTool, ...] = (
         required_role="viewer",
         readonly=True,
         handler=_intel_brief,
+    ),
+    AgentTool(
+        name="intel.effect",
+        title="建议效果",
+        description=(
+            "过去 N 天每次执行建议后的回收率（按规则聚合）：多少被重试的任务重新达标。"
+            "只读，用来判断哪条建议值得继续信。"
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90,
+                    "description": "回看窗口（天），默认 7。",
+                }
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_intel_effect,
     ),
     AgentTool(
         name="system.health",

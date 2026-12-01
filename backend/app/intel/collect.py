@@ -12,7 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.intel import actions, advisor
+from app.intel import actions, advisor, effect
 from app.intel.brief import render_markdown
 from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot
 from app.models import (
@@ -203,6 +203,9 @@ async def apply_suggestion(
         metadata_json={
             "action": action_type,
             "params": action.get("params") or {},
+            # Keep the ids that were actually re-queued: the effect report judges
+            # those, not the ones the advice merely suggested.
+            "retried_ids": list(result.get("retried") or []),
             "retried": len(result.get("retried") or []),
             "skipped": len(result.get("skipped") or []),
         },
@@ -216,6 +219,63 @@ async def apply_suggestion(
         "result": result,
         "audit_id": audit.id,
     }
+
+
+async def effect_report(
+    session: AsyncSession,
+    *,
+    workspace_id: str,
+    days: int = 7,
+    limit: int = 200,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Recovery rate of past `apply` calls, judged by the tasks they retried."""
+    now = aware(now) or datetime.now(timezone.utc)
+    since = now - timedelta(days=days)
+    threshold = float(get_settings().qa_pass_score)
+
+    audit_rows = (
+        await session.execute(
+            select(AuditEvent)
+            .where(
+                AuditEvent.workspace_id == workspace_id,
+                AuditEvent.action == "INTEL_APPLY",
+                AuditEvent.created_at >= since,
+            )
+            .order_by(AuditEvent.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+
+    applies: list[dict[str, Any]] = []
+    task_ids: list[str] = []
+    for row in audit_rows:
+        meta = row.metadata_json or {}
+        ids = list(meta.get("retried_ids") or (meta.get("params") or {}).get("task_ids") or [])
+        applies.append({
+            "id": row.id,
+            "suggestion_id": row.target,
+            "rule": str(row.target or "").split(":", 1)[0] or "unknown",
+            "applied_at": row.created_at.isoformat() if row.created_at else None,
+            "task_ids": ids,
+        })
+        task_ids.extend(str(tid) for tid in ids)
+
+    tasks_by_id: dict[str, dict[str, Any]] = {}
+    unique_ids = sorted(set(task_ids))
+    if unique_ids:
+        rows = (
+            await session.execute(
+                select(RenderTask)
+                .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+                .where(RenderTask.id.in_(unique_ids), SkuProject.workspace_id == workspace_id)
+            )
+        ).scalars()
+        tasks_by_id = {task.id: {"status": task.status, "qa_score": task.qa_score} for task in rows}
+
+    return effect.summarize_effect(
+        applies, tasks_by_id, threshold=threshold, days=days, now=now
+    )
 
 
 def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:

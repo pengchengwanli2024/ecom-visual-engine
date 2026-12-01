@@ -15,7 +15,10 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from app.agent import mcp
 
 from app.agent.tools import (
     AgentTool,
@@ -178,3 +181,31 @@ async def call_agent_tool(name: str, request: Request) -> dict[str, Any]:
         # `invoke_tool` already wrote a richer row (tool name, ok, duration) than
         # the generic request audit; tell the middleware not to duplicate it.
         request.state.audit_written = True
+
+
+# --------------------------------------------------------------------------- MCP
+# A real Model Context Protocol endpoint: an MCP client can point at
+# `POST /api/mcp` and discover/call the same tools through JSON-RPC 2.0.
+mcp_router = APIRouter(tags=["mcp"])
+
+
+@mcp_router.post("/api/mcp")
+async def mcp_endpoint(request: Request) -> Response:
+    try:
+        message = await request.json()
+    except Exception:
+        return JSONResponse(mcp.parse_error("body must be a JSON-RPC object"), status_code=400)
+
+    body, status = await mcp.dispatch(
+        message,
+        role=current_workspace_role(),
+        workspace_id=current_workspace_id(),
+        audit=_audit_safely,
+    )
+    # Handshake and notification traffic is not a business action; tool calls are
+    # audited by `_audit_safely` above. Either way the middleware must not add a
+    # second generic row for the same request.
+    request.state.audit_written = True
+    if body is None:
+        return Response(status_code=status)
+    return JSONResponse(body, status_code=status)

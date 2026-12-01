@@ -1,0 +1,100 @@
+"""Did the advice actually help?
+
+Every `apply` writes an audit row listing the tasks it retried. This module turns
+those rows plus the current task table into a recovery rate per suggestion and
+per rule, so rules that never pay off can be retired instead of trusted forever.
+
+Pure functions only: the adapter in `collect` feeds them rows.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+RECOVERED = "recovered"
+FAILED = "failed"
+IN_FLIGHT = "in_flight"
+UNKNOWN = "unknown"
+
+ACTIVE_STATUSES = {"PENDING", "RENDERING", "QA_CHECK", "PAUSED_FOR_APPROVAL"}
+FAILED_STATUSES = {"FAILED", "TIMED_OUT"}
+
+
+def classify(task: dict[str, Any] | None, threshold: float) -> str:
+    """One retried task, judged by what it looks like now."""
+    if task is None:
+        return UNKNOWN
+    status = str(task.get("status") or "")
+    score = task.get("qa_score")
+    if status == "COMPLETED" and score is not None and float(score) >= threshold:
+        return RECOVERED
+    if status == "COMPLETED":
+        # Completed but still under the line: the retry did not fix it.
+        return FAILED
+    if status in FAILED_STATUSES or status == "CANCELLED":
+        return FAILED
+    if status in ACTIVE_STATUSES:
+        return IN_FLIGHT
+    return UNKNOWN
+
+
+def _rate(recovered: int, judged: int) -> float | None:
+    if judged <= 0:
+        return None
+    return round(recovered / judged, 4)
+
+
+def _empty_bucket() -> dict[str, int]:
+    return {RECOVERED: 0, FAILED: 0, IN_FLIGHT: 0, UNKNOWN: 0, "tasks": 0}
+
+
+def _finish(bucket: dict[str, int]) -> dict[str, Any]:
+    judged = bucket[RECOVERED] + bucket[FAILED]
+    return {**bucket, "recovery_rate": _rate(bucket[RECOVERED], judged)}
+
+
+def summarize_effect(
+    applies: list[dict[str, Any]],
+    tasks_by_id: dict[str, dict[str, Any]],
+    *,
+    threshold: float,
+    days: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    now = now or datetime.now(timezone.utc)
+    totals = _empty_bucket()
+    by_rule: dict[str, dict[str, int]] = {}
+    rows: list[dict[str, Any]] = []
+
+    for apply_row in applies:
+        task_ids = [str(tid) for tid in (apply_row.get("task_ids") or [])]
+        bucket = _empty_bucket()
+        for task_id in task_ids:
+            outcome = classify(tasks_by_id.get(task_id), threshold)
+            bucket[outcome] += 1
+            bucket["tasks"] += 1
+            totals[outcome] += 1
+            totals["tasks"] += 1
+        rule = str(apply_row.get("rule") or "unknown")
+        rule_bucket = by_rule.setdefault(rule, _empty_bucket())
+        for key, value in bucket.items():
+            rule_bucket[key] = rule_bucket.get(key, 0) + value
+        rows.append({
+            "id": apply_row.get("id"),
+            "suggestion_id": apply_row.get("suggestion_id"),
+            "rule": rule,
+            "applied_at": apply_row.get("applied_at"),
+            **_finish(bucket),
+        })
+
+    return {
+        "generated_at": now.isoformat(),
+        "window_days": days,
+        "threshold": threshold,
+        "totals": {**_finish(totals), "applies": len(rows)},
+        "by_rule": {
+            rule: {**_finish(bucket), "applies": sum(1 for r in rows if r["rule"] == rule)}
+            for rule, bucket in sorted(by_rule.items())
+        },
+        "applies": rows,
+    }

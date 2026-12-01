@@ -95,6 +95,21 @@ async def apply_suggestion(
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
 
 
+@router.get("/effect")
+async def get_effect(
+    days: int = Query(default=7, ge=1, le=90),
+    limit: int = Query(default=100, ge=1, le=500),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """过去 N 天内每次 `apply` 的回收率（按规则聚合），用来淘汰无效建议。"""
+    return await collect.effect_report(
+        session,
+        workspace_id=current_workspace_id(),
+        days=days,
+        limit=limit,
+    )
+
+
 @router.get("/reports")
 async def list_reports(
     limit: int = Query(default=20, ge=1, le=100),
