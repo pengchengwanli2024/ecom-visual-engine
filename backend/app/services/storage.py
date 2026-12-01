@@ -172,6 +172,26 @@ async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[byt
     return content, mime, filename
 
 
+
+async def load_object_bytes(
+    key: str, *, max_bytes: int = 200_000_000
+) -> tuple[bytes, str] | None:
+    """按对象键读取对象存储内容（内部使用，前端不直接访问存储）。"""
+    # s3_public_base_url 形如 http://host:9000/bucket，key 里已含 bucket，
+    # 因此只取 origin 再拼 key，避免出现 bucket 前缀重复。
+    # 对象存储只监听本机，取对象必须走 endpoint（127.0.0.1），不能用公网基址。
+    origin = urlparse(settings.s3_endpoint_url or settings.s3_public_base_url)
+    bucket = urlparse(settings.s3_public_base_url).path.strip("/")
+    # 代理路径里的 key 不含 bucket（URL 改写时被剥掉），这里补回来。
+    prefix = f"{bucket}/" if bucket and not key.lstrip("/").startswith(f"{bucket}/") else ""
+    target = f"{origin.scheme}://{origin.netloc}/{prefix}{key.lstrip('/')}"
+    loaded = await load_binary_ref(target, max_bytes=max_bytes)
+    if loaded is None:
+        return None
+    content, mime, _ = loaded
+    return content, mime
+
+
 async def sign_media_ref(url: str) -> str:
     """Return a short-lived presigned URL for a managed S3 object."""
     if not url or "X-Amz-Signature=" in url or not url.startswith(("http://", "https://")):

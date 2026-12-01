@@ -4,7 +4,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from arq.connections import ArqRedis, RedisSettings, create_pool
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -152,6 +161,33 @@ app.include_router(commerce_collection_router)
 app.include_router(router)
 
 
+
+async def _rewrite_media_urls(response, base_url: str):
+    """把对象存储绝对地址改写成同源代理路径，让媒体请求带上会话 Cookie。
+
+    call_next 返回的是流式响应，没有 .body，必须消费 body_iterator 再重建。
+    """
+    if not base_url:
+        return response
+    ctype = str(response.headers.get("content-type", ""))
+    if "json" not in ctype:
+        return response
+    prefix = base_url.rstrip("/").encode() + b"/"
+    chunks = []
+    async for chunk in response.body_iterator:  # type: ignore[attr-defined]
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    if prefix in body:
+        body = body.replace(prefix, b"/api/media/raw/")
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "transfer-encoding", "content-encoding"}
+    }
+    headers["content-length"] = str(len(body))
+    return Response(content=body, status_code=response.status_code, headers=headers, media_type=response.media_type)
+
+
 @app.middleware("http")
 async def enforce_workbench_access(request, call_next):
     """Authenticate API/media access and resolve the active workspace membership."""
@@ -217,6 +253,9 @@ async def enforce_workbench_access(request, call_next):
     )
     try:
         response = await call_next(request)
+        response = await _rewrite_media_urls(
+            response, getattr(settings, "s3_public_base_url", "")
+        )
         if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
             workspace_id = getattr(request.state, "workspace_id", None)
             actor = getattr(request.state, "workbench_user", None)

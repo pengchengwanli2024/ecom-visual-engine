@@ -215,6 +215,55 @@ async def retry_task(
     return {"task_id": task.id, "status": task.status}
 
 
+@router.get("/api/media/raw/{key:path}")
+async def media_raw(key: str, request: Request, session: AsyncSession = Depends(get_db_session)):
+    """同源媒体代理：浏览器带 Cookie 访问，按工作区校验归属后再取对象。
+
+    对象存储不再对局域网直开，避免「拿到 URL 就能读任意租户成品图」。
+    """
+    # 响应改写可能保留 S3 预签名查询串，按对象键处理时只取路径部分。
+    key = key.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+    if not key or ".." in key.split("/"):
+        raise HTTPException(status_code=400, detail="非法对象路径")
+    workspace_id = str(getattr(request.state, "workspace_id", "") or "")
+    if not workspace_id:
+        raise HTTPException(status_code=401, detail="请先登录")
+    suffix = "%" + key
+
+    owned = await session.scalar(
+        select(RenderTask.id)
+        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+        .where(
+            SkuProject.workspace_id == workspace_id,
+            RenderTask.output_url.like(suffix),
+        )
+        .limit(1)
+    )
+    if owned is None:
+        owned = await session.scalar(
+            select(SkuArtifact.id)
+            .where(
+                SkuArtifact.workspace_id == workspace_id,
+                SkuArtifact.url.like(suffix),
+            )
+            .limit(1)
+        )
+    if owned is None:
+        raise HTTPException(status_code=404, detail="对象不存在")
+
+    from app.services.storage import load_object_bytes
+
+    loaded = await load_object_bytes(key)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="对象不可读")
+    content, content_type = loaded
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
 @router.patch("/api/tasks/{task_id}/copy")
 async def update_overlay_copy(
     task_id: str,
