@@ -1205,7 +1205,7 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await act(async () => {
-      findButton('冻结上架草稿')?.click();
+      findButton('freeze')?.click();
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
@@ -1226,6 +1226,7 @@ describe('workbench runtime', () => {
       sku: 'RUNTIME-01',
       price: 29.9,
     });
+    expect(body.draft.offer_id).toBeUndefined();
     expect(body.idempotency_key).toMatch(/^freeze:/);
   });
 
@@ -1314,8 +1315,37 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
     await waitForText('上架发布');
-    await waitForText('冻结快照（生成 sha256）');
+    await waitForText('freeze');
     expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+    const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+    const select = dialog.querySelector('select');
+    expect(select).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+        select,
+        'sku-runtime'
+      );
+      select?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      findButton('freeze')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const call = vi
+      .mocked(fetch)
+      .mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/commerce/listing/freeze') &&
+          init?.method === 'POST'
+      );
+    expect(call).toBeTruthy();
+    const body = JSON.parse(String(call?.[1]?.body)) as {
+      draft: Record<string, unknown>;
+    };
+    expect(body.draft.sku).toBe('RUNTIME-01');
+    expect(body.draft.offer_id).toBeUndefined();
+    expect(String(body.draft.offer_id ?? '')).not.toBe(body.draft.sku);
   });
 
   it('does not show first-time admin claim after the backend is initialized', async () => {

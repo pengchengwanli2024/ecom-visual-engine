@@ -1,48 +1,28 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  Clock3,
-  FileLock2,
-  Loader2,
-  RefreshCw,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
+import { Check, FileLock2, Loader2, RefreshCw, Send, X } from 'lucide-react';
 import {
   approveListingRelease,
+  capabilityGateRows,
+  catalogueFootnote,
   fetchListingReleases,
+  fetchOperatingContract,
   freezeListingRelease,
+  identityColumnEntries,
+  identitiesForRelease,
+  listingDisplayBadge,
+  listingUnknownNotes,
+  outcomeRaw,
   refreshListingRelease,
   rejectListingRelease,
   submitListingRelease,
+  writeAllowed,
   type ListingRelease,
   type ListingReleaseList,
-  type ListingReleaseStatus,
+  type OperatingContractCatalogue,
 } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 
-const STATUS_LABELS: Record<ListingReleaseStatus, string> = {
-  FROZEN: '已冻结，待批准',
-  APPROVED: '已批准，待提交',
-  SUBMITTING: '提交结果待确认',
-  CONFIRMED: '平台已确认',
-  SIMULATED: '本地模拟完成',
-  UNKNOWN: '结果未知，仅可复核',
-  REJECTED: '已驳回',
-};
-
-const STATUS_TONES: Record<ListingReleaseStatus, string> = {
-  FROZEN: 'border-[#60A5FA]/25 bg-[#60A5FA]/10 text-[#BFDBFE]',
-  APPROVED: 'border-[#E5A93C]/25 bg-[#E5A93C]/10 text-[#FCD34D]',
-  SUBMITTING: 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]',
-  CONFIRMED: 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]',
-  SIMULATED: 'border-[#A78BFA]/25 bg-[#A78BFA]/10 text-[#DDD6FE]',
-  UNKNOWN: 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]',
-  REJECTED: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
-};
+const BADGE_TONE = 'border-white/[0.12] bg-white/[0.04] text-[#D1D5DB]';
 
 function actionKey(action: string): string {
   const suffix =
@@ -56,12 +36,12 @@ function shortSha(value: string): string {
   return value ? `${value.slice(0, 10)}…${value.slice(-6)}` : '—';
 }
 
-function releaseSku(release: ListingRelease): string {
-  return String(release.frozen.sku || release.frozen.offer_id || '未命名 SKU');
-}
-
-function releaseTitle(release: ListingRelease): string {
-  return String(release.frozen.title || release.frozen.name || releaseSku(release));
+function noticeText(
+  release: ListingRelease,
+  catalogue: OperatingContractCatalogue | null
+): string {
+  const badge = listingDisplayBadge(release.status, catalogue);
+  return badge ? `${release.id} ${badge}` : release.id;
 }
 
 export function ListingReleasePanel() {
@@ -85,6 +65,7 @@ export function ListingReleasePanel() {
   const [note, setNote] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [catalogue, setCatalogue] = useState<OperatingContractCatalogue | null>(null);
 
   const sku = useMemo(
     () => skus.find((item) => item.id === skuId) || skus[0] || null,
@@ -112,6 +93,7 @@ export function ListingReleasePanel() {
 
   useEffect(() => {
     void load(false);
+    void fetchOperatingContract().then(setCatalogue);
     // Initial load only; subsequent actions refresh explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -133,7 +115,7 @@ export function ListingReleasePanel() {
       await load(true);
       setNotice?.({
         type: 'info',
-        text: `${releaseSku(result)}：${STATUS_LABELS[result.status]}`,
+        text: noticeText(result, catalogue),
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '操作失败');
@@ -153,6 +135,7 @@ export function ListingReleasePanel() {
       setError('请填写大于 0 的售价');
       return;
     }
+    // unclassified sku only. offer_id must not be copied from sku_code.
     const draft = {
       schema: 'listing-draft-v1',
       sku: sku.sku_code,
@@ -222,6 +205,7 @@ export function ListingReleasePanel() {
 
   const refresh = () => {
     if (!selected) return;
+    // Local refresh is not read_success. The gate stays whatever the payload says.
     void run('refresh', () => refreshListingRelease(selected.id));
   };
 
@@ -248,7 +232,7 @@ export function ListingReleasePanel() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">商品 SKU</span>
+              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">unclassified_sku</span>
               <select
                 value={sku?.id || ''}
                 onChange={(event) => setSkuId(event.target.value)}
@@ -361,20 +345,15 @@ export function ListingReleasePanel() {
             </label>
           </div>
 
-          {data?.publisher_mode === 'ozon' && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]">
-              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              已配置 Ozon Seller 直连。提交仍会先校验冻结哈希与人工批准，未知结果不会重发。
-            </div>
+          {data?.publisher_mode && (
+            <p className="mt-4 font-mono text-[11px] text-[#9CA3AF]">
+              publisher_mode={data.publisher_mode}
+            </p>
           )}
-          {data?.publisher_mode !== 'external' &&
-            data?.publisher_mode !== 'ozon' && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#A78BFA]/20 bg-[#A78BFA]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#DDD6FE]">
-              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {data?.publisher_mode === 'unavailable'
-                ? '生产提交网关未配置，提交会返回 503，不会自动改走模拟。'
-                : '当前为本地模拟：冻结、批准、幂等与未知态完整可用，但不会写入真实平台。'}
-            </div>
+          {data && (
+            <p className="mt-1 font-mono text-[11px] text-[#9CA3AF]">
+              external_execution_allowed={String(data.external_execution_allowed)}
+            </p>
           )}
 
           <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-4">
@@ -389,7 +368,7 @@ export function ListingReleasePanel() {
               ) : (
                 <FileLock2 className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              冻结上架草稿
+              freeze
             </button>
           </div>
         </form>
@@ -416,7 +395,7 @@ export function ListingReleasePanel() {
                 className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              刷新
+              reload
             </button>
           </div>
           <div className="max-h-64 overflow-auto p-2">
@@ -441,19 +420,13 @@ export function ListingReleasePanel() {
                   }`}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[11px] font-medium text-[#E5E7EB]">
-                      {releaseSku(release)} · {releaseTitle(release)}
-                    </span>
+                    <IdentityColumns release={release} />
                     <span className="mt-0.5 block text-[10px] text-[#6B7280]">
                       {release.platform.toUpperCase()} · {release.market} ·{' '}
                       {new Date(release.created_at).toLocaleString('zh-CN')}
                     </span>
                   </span>
-                  <span
-                    className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] ${STATUS_TONES[release.status]}`}
-                  >
-                    {STATUS_LABELS[release.status]}
-                  </span>
+                  <StatusBadge status={release.status} catalogue={catalogue} />
                 </button>
               ))
             )}
@@ -463,53 +436,64 @@ export function ListingReleasePanel() {
 
       <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">审批与提交</h2>
+          <h2 className="text-sm font-semibold text-[#F3F4F6]">listing_popup</h2>
         </div>
+        <CatalogueNote catalogue={catalogue} />
         {!selected ? (
           <div className="mt-4 flex min-h-72 items-center justify-center rounded-xl border border-dashed border-white/[0.08] px-6 text-center text-[11px] leading-6 text-[#596273]">
-            选择或创建一份申请后，在这里完成独立批准、拒绝、提交和未知态复核。
+            wizard_steps=freeze,approve,submit,refresh
           </div>
         ) : (
           <div className="mt-4 space-y-4">
             <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="text-sm font-semibold text-[#F3F4F6]">
-                    {releaseSku(selected)} · {releaseTitle(selected)}
-                  </p>
+                  <IdentityColumns release={selected} />
                   <p className="mt-1 text-[10px] text-[#6B7280]">
                     {selected.platform.toUpperCase()} / {selected.store_ref} /{' '}
                     {selected.market}
                   </p>
                 </div>
-                <span
-                  className={`rounded-md border px-2 py-1 text-[10px] ${STATUS_TONES[selected.status]}`}
-                >
-                  {STATUS_LABELS[selected.status]}
-                </span>
+                <StatusBadge status={selected.status} catalogue={catalogue} />
               </div>
+              <CapabilityGates contract={selected.contract} />
+              <p className="mt-3 font-mono text-[10px] text-[#9CA3AF]">
+                marketplace_writes={String(selected.marketplace_writes)}
+              </p>
+              <p className="mt-1 font-mono text-[10px] text-[#9CA3AF]">
+                external_ref={selected.external_ref}
+              </p>
+              {outcomeRaw(selected.result) && (
+                <p className="mt-1 font-mono text-[10px] text-[#9CA3AF]">
+                  outcome={outcomeRaw(selected.result)}
+                </p>
+              )}
+              {listingUnknownNotes(selected.status, catalogue).map((line) => (
+                <p key={line} className="mt-1 font-mono text-[10px] text-[#D1D5DB]">
+                  {line}
+                </p>
+              ))}
               <dl className="mt-4 grid grid-cols-2 gap-2 text-[10px]">
                 <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">冻结哈希</dt>
+                  <dt className="text-[#6B7280]">preview_sha256</dt>
                   <dd className="mt-1 font-mono-tabular text-[#D1D5DB]">
                     {shortSha(selected.preview_sha256)}
                   </dd>
                 </div>
                 <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">提交尝试</dt>
+                  <dt className="text-[#6B7280]">attempts</dt>
                   <dd className="mt-1 font-mono-tabular text-[#D1D5DB]">
-                    {selected.attempts} 次
+                    {selected.attempts}
                   </dd>
                 </div>
                 <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">批准人</dt>
+                  <dt className="text-[#6B7280]">approved_by</dt>
                   <dd className="mt-1 truncate text-[#D1D5DB]">
-                    {selected.approved_by || '尚未批准'}
+                    {selected.approved_by || ''}
                   </dd>
                 </div>
                 <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">批准有效期</dt>
+                  <dt className="text-[#6B7280]">approval_expires_at</dt>
                   <dd className="mt-1 text-[#D1D5DB]">
                     {selected.approval_expires_at
                       ? new Date(selected.approval_expires_at).toLocaleString('zh-CN')
@@ -519,7 +503,7 @@ export function ListingReleasePanel() {
               </dl>
               <details className="mt-3 rounded-lg border border-white/[0.06] px-3 py-2">
                 <summary className="cursor-pointer text-[10px] text-[#9CA3AF]">
-                  查看冻结内容
+                  pre_listing_value=frozen_draft
                 </summary>
                 <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-[10px] leading-5 text-[#7C8496]">
                   {JSON.stringify(selected.frozen, null, 2)}
@@ -527,28 +511,20 @@ export function ListingReleasePanel() {
               </details>
               {selected.note && (
                 <p className="mt-3 text-[11px] leading-5 text-[#9CA3AF]">
-                  备注：{selected.note}
+                  note={selected.note}
                 </p>
               )}
               {selected.rejection_reason && (
                 <p className="mt-3 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] text-[#FCA5A5]">
-                  驳回原因：{selected.rejection_reason}
+                  rejection_reason={selected.rejection_reason}
                 </p>
-              )}
-              {selected.status === 'UNKNOWN' && (
-                <div className="mt-3 flex gap-2 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] leading-5 text-[#FCA5A5]">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  平台结果未知。请先查询原申请或平台任务，系统禁止用新幂等键自动重发。
-                </div>
               )}
             </div>
 
             {selected.status === 'FROZEN' && (
               <div className="space-y-2.5">
                 <label className="block">
-                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
-                    批准备注
-                  </span>
+                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">note</span>
                   <textarea
                     value={reviewNote}
                     onChange={(event) => setReviewNote(event.target.value)}
@@ -569,7 +545,7 @@ export function ListingReleasePanel() {
                     ) : (
                       <Check className="h-3.5 w-3.5" />
                     )}
-                    {isCreator ? '申请人不可自批' : '独立批准'}
+                    approve
                   </button>
                   <button
                     type="button"
@@ -578,11 +554,11 @@ export function ListingReleasePanel() {
                     className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#EF4444]/30 px-3 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/10 disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
-                    驳回
+                    reject
                   </button>
                 </div>
                 <input
-                  aria-label="驳回原因"
+                  aria-label="rejection_reason"
                   value={rejectReason}
                   onChange={(event) => setRejectReason(event.target.value)}
                   placeholder="驳回时必须填写原因"
@@ -592,7 +568,7 @@ export function ListingReleasePanel() {
             )}
 
             <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
-              {selected.status === 'APPROVED' && (
+              {selected.status === 'APPROVED' && writeAllowed(selected.contract) === true && (
                 <button
                   type="button"
                   onClick={submit}
@@ -604,7 +580,7 @@ export function ListingReleasePanel() {
                   ) : (
                     <Send className="h-3.5 w-3.5" />
                   )}
-                  提交冻结内容
+                  submit
                 </button>
               )}
               <button
@@ -616,14 +592,76 @@ export function ListingReleasePanel() {
                 {busy === 'refresh' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Clock3 className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                只读复核
+                refresh
               </button>
             </div>
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function StatusBadge({
+  status,
+  catalogue,
+}: {
+  status: string;
+  catalogue: OperatingContractCatalogue | null;
+}) {
+  const text = listingDisplayBadge(status, catalogue);
+  if (!text) return null;
+  return (
+    <span
+      data-testid="listing-status-badge"
+      className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] ${BADGE_TONE}`}
+    >
+      {text}
+    </span>
+  );
+}
+
+function IdentityColumns({ release }: { release: ListingRelease }) {
+  const entries = identityColumnEntries(identitiesForRelease(release));
+  return (
+    <span className="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-[10px] text-[#D1D5DB]">
+      {entries.map((entry) => (
+        <span key={entry.key} data-testid={`identity-${entry.key}`}>
+          {entry.key}={entry.value}
+        </span>
+      ))}
+      <span data-testid="identity-candidate_is_platform_sku">
+        candidate_is_platform_sku=false
+      </span>
+    </span>
+  );
+}
+
+function CapabilityGates({ contract }: { contract: unknown }) {
+  return (
+    <div className="mt-3 grid gap-1">
+      {capabilityGateRows(contract).map((row) => (
+        <p
+          key={row.gate}
+          data-testid={`gate-${row.gate}`}
+          className="font-mono text-[10px] text-[#D1D5DB]"
+        >
+          {row.gate}={row.value}
+          {row.error ? ` ${row.error}` : ''}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function CatalogueNote({ catalogue }: { catalogue: OperatingContractCatalogue | null }) {
+  return (
+    <div className="mt-3 space-y-0.5 font-mono text-[10px] text-[#6B7280]">
+      {catalogueFootnote(catalogue).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
     </div>
   );
 }
