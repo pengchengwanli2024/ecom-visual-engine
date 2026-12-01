@@ -73,6 +73,100 @@ def _group_failed(tasks: list[dict[str, Any]], now: datetime, window_hours: floa
     return grouped
 
 
+MAX_STOCK_SUGGESTIONS = 5
+STOCK_STATE_ORDER = {"OUT_OF_STOCK": 0, "LOW_COVER": 1, "INCOMPLETE": 2}
+
+
+def _commerce_suggestions(overview: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """经营域：库存与销售快照。没有数据就明说没接，不编造库存。
+
+    Nothing here is auto-executable: purchasing and changing platform stock are
+    business decisions, not maintenance.
+    """
+    if not overview:
+        return []
+    status = str(overview.get("status") or "")
+    if status == "HOLD":
+        missing = overview.get("missing") or []
+        if missing:
+            return [_suggestion(
+                suggestion_id="commerce_not_connected",
+                rule="commerce_not_connected",
+                severity="low",
+                title="经营数据未接入",
+                detail=(
+                    "尚未取得授权店铺的销售/库存快照（缺 "
+                    + "、".join(missing)
+                    + "），因此无法给出库存与覆盖天数建议。"
+                    "在「经营测算 / 采集」里发起一次采集后这里会出现库存建议。"
+                ),
+                evidence={"missing": missing},
+                action=None,
+                impact="没有快照就不要猜库存，避免误补货",
+            )]
+        return [_suggestion(
+            suggestion_id="commerce_snapshot_stale",
+            rule="commerce_snapshot_stale",
+            severity="medium",
+            title="销售/库存快照已过期",
+            detail="最近一次快照超过 24 小时，覆盖天数与净销售已不可信；请重新发起采集。",
+            evidence={"stale": True},
+            action=None,
+            impact="过期数据会让补货判断失真",
+        )]
+
+    items: list[dict[str, Any]] = []
+    candidates = [item for item in (overview.get("items") or []) if item.get("stock_state") in STOCK_STATE_ORDER]
+    candidates.sort(key=lambda item: (
+        STOCK_STATE_ORDER.get(str(item.get("stock_state")), 9),
+        item.get("days_of_cover") if item.get("days_of_cover") is not None else 10**6,
+        str(item.get("sku")),
+    ))
+    for item in candidates[:MAX_STOCK_SUGGESTIONS]:
+        sku = str(item.get("sku"))
+        state = str(item.get("stock_state"))
+        cover = item.get("days_of_cover")
+        if state == "OUT_OF_STOCK":
+            items.append(_suggestion(
+                suggestion_id=f"stock_out:{sku}",
+                rule="stock_out",
+                severity="high",
+                title=f"{sku} 已缺货",
+                detail="库存为 0，但仍有销量记录；需要人工决定补货量，系统不会自动改平台库存。",
+                evidence={"sku": sku, "available": item.get("available"),
+                          "velocity_per_day": item.get("velocity_per_day")},
+                action=None,
+                impact="持续缺货会掉排名并丢失销量",
+            ))
+        elif state == "LOW_COVER":
+            items.append(_suggestion(
+                suggestion_id=f"low_cover:{sku}",
+                rule="low_cover",
+                severity="medium",
+                title=f"{sku} 库存仅够 {cover} 天",
+                detail=(
+                    f"按观察期销量外推，可覆盖天数 {cover} 天低于 7 天；"
+                    "是否需要补货要结合交期和资金，系统只提示不代采。"
+                ),
+                evidence={"sku": sku, "days_of_cover": cover, "available": item.get("available"),
+                          "velocity_per_day": item.get("velocity_per_day")},
+                action=None,
+                impact="交期长时可能来不及补货",
+            ))
+        else:  # INCOMPLETE
+            items.append(_suggestion(
+                suggestion_id=f"inventory_incomplete:{sku}",
+                rule="inventory_incomplete",
+                severity="low",
+                title=f"{sku} 的销售或库存数据缺失",
+                detail="这个 SKU 只在销售或只在库存快照里出现，覆盖天数无法计算；补一次采集可补齐。",
+                evidence={"sku": sku},
+                action=None,
+                impact="数据不全会让经营概览保持 HOLD",
+            ))
+    return items
+
+
 def apply_effect_penalty(
     items: list[dict[str, Any]],
     rule_stats: dict[str, dict[str, Any]] | None,
@@ -120,6 +214,7 @@ def build_suggestions(
     window_hours: float,
     max_items: int = 50,
     rule_stats: dict[str, dict[str, Any]] | None = None,
+    commerce: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     now = aware(now) or datetime.now(timezone.utc)
     items: list[dict[str, Any]] = []
@@ -328,6 +423,7 @@ def build_suggestions(
             impact="重试成功才会更新销售/库存快照",
         ))
 
+    items.extend(_commerce_suggestions(commerce))
     apply_effect_penalty(items, rule_stats)
     items.sort(key=lambda item: (SEVERITY_RANK.get(item["severity"], 9), item["rule"], item["id"]))
     return items[:max_items]

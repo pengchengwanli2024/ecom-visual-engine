@@ -19,6 +19,7 @@ from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot, build_tren
 from app.models import (
     AuditEvent,
     CollectionJob,
+    CommerceSnapshot,
     IntelReport,
     ListingRelease,
     RenderTask,
@@ -78,6 +79,71 @@ def _release_row(release: ListingRelease) -> dict[str, Any]:
         "updated_at": release.updated_at,
         "approved_at": release.approved_at,
     }
+
+
+def _snapshot_object(row: CommerceSnapshot):
+    """Rebuild the pure `Snapshot` the overview builder expects from a DB row."""
+    import json as _json
+
+    from app.commerce.collection_service import Snapshot
+
+    payload = _json.loads(row.payload_json or "{}")
+    return Snapshot(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        platform=row.platform,
+        store_ref=row.store_ref,
+        kind=row.kind,
+        observed_at=row.observed_at,
+        source_ref=row.source_ref or "",
+        source_sha256=row.source_sha256,
+        payload=payload,
+        created_by=row.created_by,
+    )
+
+
+async def load_commerce_overview(
+    session: AsyncSession,
+    workspace_id: str,
+    *,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Latest sales/inventory snapshot pair for the workspace, or None if unreadable."""
+    from app.commerce.collection_service import build_operating_overview
+
+    rows = (
+        await session.execute(
+            select(CommerceSnapshot)
+            .where(CommerceSnapshot.workspace_id == workspace_id)
+            .order_by(CommerceSnapshot.observed_at.desc())
+            .limit(50)
+        )
+    ).scalars().all()
+    if not rows:
+        return build_operating_overview(None, None, now=now)
+    try:
+        sales_row = next((row for row in rows if row.kind == "sales"), None)
+        if sales_row is not None:
+            inventory_row = next(
+                (
+                    row for row in rows
+                    if row.kind == "inventory"
+                    and row.platform == sales_row.platform
+                    and row.store_ref == sales_row.store_ref
+                ),
+                None,
+            )
+        else:
+            inventory_row = next((row for row in rows if row.kind == "inventory"), None)
+        return build_operating_overview(
+            _snapshot_object(sales_row) if sales_row else None,
+            _snapshot_object(inventory_row) if inventory_row else None,
+            now=now,
+        )
+    except Exception:
+        # A corrupt snapshot payload must not break the whole brief.
+        logger.exception("commerce overview unavailable")
+        return None
 
 
 def _collection_row(job: CollectionJob) -> dict[str, Any]:
@@ -172,6 +238,12 @@ async def build_brief(
         window_hours=window_hours,
     )
     snapshot["trend"] = build_trend(snapshot, previous)
+    try:
+        commerce = await load_commerce_overview(session, workspace_id, now=now)
+    except Exception:  # commerce is enrichment; a bad snapshot must not break the brief
+        logger.exception("commerce overview unavailable")
+        commerce = None
+    snapshot["commerce"] = _commerce_summary(commerce)
     snapshot["workspace_id"] = workspace_id
     # Advice quality feedback: a rule that keeps getting applied and keeps
     # recovering nothing loses priority. Enrichment only — never break the brief.
@@ -190,6 +262,7 @@ async def build_brief(
         threshold=threshold,
         window_hours=window_hours,
         rule_stats=stats,
+        commerce=commerce,
     )
     return snapshot
 
@@ -303,6 +376,24 @@ async def effect_report(
     return effect.summarize_effect(
         applies, tasks_by_id, threshold=threshold, days=days, now=now
     )
+
+
+def _commerce_summary(overview: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep the brief payload small: counts and headline numbers, not every SKU."""
+    if overview is None:
+        return None
+    items = overview.get("items") or []
+    return {
+        "status": overview.get("status"),
+        "missing": overview.get("missing") or [],
+        "stale": bool(overview.get("stale")),
+        "currency": overview.get("currency"),
+        "totals": overview.get("totals"),
+        "out_of_stock": sum(1 for item in items if item.get("stock_state") == "OUT_OF_STOCK"),
+        "low_cover": sum(1 for item in items if item.get("stock_state") == "LOW_COVER"),
+        "incomplete": sum(1 for item in items if item.get("stock_state") == "INCOMPLETE"),
+        "healthy": sum(1 for item in items if item.get("stock_state") == "HEALTHY"),
+    }
 
 
 def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:

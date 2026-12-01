@@ -45,6 +45,32 @@ def _trend_line(trend: dict[str, Any]) -> str | None:
     )
 
 
+def _commerce_lines(commerce: dict[str, Any] | None) -> list[str]:
+    if not commerce:
+        return []
+    lines = ["## 经营", ""]
+    status = commerce.get("status")
+    if status == "HOLD":
+        missing = commerce.get("missing") or []
+        if missing:
+            lines.append(f"- 未接入经营数据（缺 {'、'.join(missing)}），不下库存结论")
+        else:
+            lines.append("- 销售/库存快照已过期（超过 24 小时），覆盖天数不可信")
+        return lines
+    totals = commerce.get("totals") or {}
+    lines.append(
+        f"- 净销售 {totals.get('net_revenue', '—')} {commerce.get('currency') or ''}"
+        f" · 订单 {_fmt_num(totals.get('orders'))} · 件数 {_fmt_num(totals.get('units'))}".rstrip()
+    )
+    lines.append(
+        f"- 库存：缺货 {_fmt_num(commerce.get('out_of_stock'))} · "
+        f"低覆盖 {_fmt_num(commerce.get('low_cover'))} · "
+        f"数据不全 {_fmt_num(commerce.get('incomplete'))} · "
+        f"健康 {_fmt_num(commerce.get('healthy'))}"
+    )
+    return lines
+
+
 def render_markdown(brief: dict[str, Any]) -> str:
     throughput = brief.get("throughput") or {}
     quality = brief.get("quality") or {}
@@ -94,6 +120,9 @@ def render_markdown(brief: dict[str, Any]) -> str:
     lines.append(f"- 无货源图的 SKU：{_fmt_num(gaps.get('skus_without_source_images'))}")
     lines.append(f"- 完成但没有分数的任务：{_fmt_num(gaps.get('tasks_without_score'))}")
     lines.append("")
+    lines.extend(_commerce_lines(brief.get("commerce")))
+    if lines[-1] != "":
+        lines.append("")
     lines.append(f"## 今日建议（{len(suggestions)}）")
     lines.append("")
     if not suggestions:

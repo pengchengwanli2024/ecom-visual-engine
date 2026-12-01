@@ -96,6 +96,11 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 | `unknown_release` | 上架回执 UNKNOWN | 人工 | 结果不确定只允许只读复核，重发会造成重复商品 |
 | `collection_stalled` | 采集租约过期仍 RUNNING | **无动作**（信息） | 任务还是 RUNNING，采集服务不接受重试；守护进程每分钟会把它标记为 UNKNOWN |
 | `collection_retry` | 采集已 FAILED/UNKNOWN 且未用满次数 | retry_collection（一键） | 终态才能 `retry_of`；幂等键由 job id 派生，重复点不会重复请求 |
+| `commerce_not_connected` | 没有销售/库存快照 | 无（说明性） | 缺数据就不给库存结论，避免误补货 |
+| `commerce_snapshot_stale` | 快照超过 24 小时 | 无（去采集面板） | 过期快照的覆盖天数不可信 |
+| `stock_out` | 库存 0 但有销量 | 无（人工决策） | 补货量与资金是业务决策，系统不代采、不改平台库存 |
+| `low_cover` | 覆盖天数 < 7 天 | 无（人工决策） | 同上；提示里给出覆盖天数与日销 |
+| `inventory_incomplete` | 只在销售或只在库存里出现 | 无（补采集） | 数据不全会让经营概览保持 HOLD |
 
 排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
 
@@ -229,7 +234,7 @@ POST /api/intel/reports/…/push -> skipped / intel_digest_webhook_not_configure
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 300 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6、采集 9）
+.venv/Scripts/python.exe -m pytest tests -q            # 308 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6、采集 9、经营 8）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 55 passed / build ok
 ```
@@ -342,7 +347,25 @@ PASS  original job is untouched / second click reuses the retry job
 COLLECTION DRILL OK
 ```
 
-### 8.6 冒烟发现并修掉的真实缺陷
+### 8.6 经营域演练（`backend/scripts/intel_commerce_drill.py`）
+
+把真实销售/库存快照写进库，看简报会不会据此给库存建议：
+
+```
+PASS  no data is reported as not connected          -> commerce_not_connected（HOLD）
+PASS  commerce block is READY                        -> 净销售 1189.00，缺货 1，低覆盖 1
+PASS  out-of-stock becomes a high suggestion         -> SKU-A 已缺货（high，无动作）
+PASS  low cover becomes a medium suggestion          -> SKU-B 库存仅够 3.0 天（medium，无动作）
+PASS  advice never auto-executes purchasing
+PASS  stale snapshot is flagged                      -> commerce_snapshot_stale
+PASS  ...and no stock claim is made from stale data   -> 只剩"过期"这一条
+PASS  commerce block stays HOLD
+COMMERCE DRILL OK
+```
+
+要点：**没有快照时只说"没接入"，绝不用默认库存编造覆盖天数**；快照过期时撤掉库存结论而不是继续用旧数。
+
+### 8.7 冒烟发现并修掉的真实缺陷
 
 | 缺陷 | 后果 | 修法 |
 |---|---|---|
@@ -364,6 +387,8 @@ COLLECTION DRILL OK
 | 任务回看 7 天 | 最近 7 天 + 所有进行中任务，更早的历史不进快照（避免全表扫） |
 | 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
 | 效果回流只看重试 | 只统计 `apply` 重试过的任务；人工在矩阵里点的重试不进入回收率 |
+| 经营建议依赖快照 | 没有销售/库存快照（`COMMERCE_DATA_GATEWAY_URL` 未配置）时只有一条"未接入"，不产生库存结论 |
+| 经营建议只看库存 | 毛利/定价建议需要成本参数，目前仍未持久化，故不做 |
 | MCP 无推送 | 只做请求/响应，没有 SSE 流；需要服务端主动通知时要补 |
 | 推送是全局单通道 | `INTEL_DIGEST_WEBHOOK` 一个环境变量，所有工作区共用；按工作区配渠道要另做 |
 | 推送不做重试 | 自动投递只试一次（避免重复早报）；需要更强送达保证时应接队列而不是内联发送 |
