@@ -108,6 +108,11 @@ import { WorkflowArchitectModal } from './WorkflowArchitectModal';
 import { WorkflowTraceList } from './WorkflowTraceList';
 import { topologicalWorkflowOrder } from '../utils/workflowGraph';
 import {
+  handlesAreCompatible,
+  insertableModulesForEdge,
+  insertionHandles,
+} from '../utils/edgeInsertion';
+import {
   formatWorkflowDuration,
   formatWorkflowTimestamp,
   workflowLastNodeId,
@@ -337,6 +342,13 @@ function NodeCanvasInner() {
   const selectedEdge = useMemo(
     () => edges.find((e) => e.id === selectedEdgeId) ?? null,
     [edges, selectedEdgeId]
+  );
+  const insertableModules = useMemo(
+    () =>
+      selectedEdge
+        ? insertableModulesForEdge(selectedEdge, nodeModules)
+        : [],
+    [nodeModules, selectedEdge]
   );
 
   const inspectorTask = useMemo(() => {
@@ -1798,7 +1810,10 @@ function NodeCanvasInner() {
   const isValidConnection = useCallback((connection: Connection | Edge) => {
     if (!connection.source || !connection.target) return false;
     if (connection.source === connection.target) return false;
-    return true;
+    return handlesAreCompatible(
+      connection.sourceHandle,
+      connection.targetHandle,
+    );
   }, []);
 
   const onConnect = useCallback(
@@ -2002,6 +2017,108 @@ function NodeCanvasInner() {
       serializeCanvasSnapshot,
       setNotice,
       fitView,
+    ]
+  );
+
+  const handleInsertModuleOnEdge = useCallback(
+    async (edgeId: string, moduleKey: string) => {
+      if (!activeSku) return;
+      const currentNodes = getNodes();
+      const currentEdges = getEdges();
+      const edge = currentEdges.find((item) => item.id === edgeId);
+      const module = nodeModules.find((item) => item.key === moduleKey);
+      if (!edge || !module) return;
+      const ports = insertionHandles(module.nodeType, edge);
+      const sourceNode = currentNodes.find((node) => node.id === edge.source);
+      const targetNode = currentNodes.find((node) => node.id === edge.target);
+      if (!ports || !sourceNode || !targetNode) {
+        setNotice({
+          type: 'error',
+          text: '该节点无法保持当前连线的输入输出类型',
+        });
+        return;
+      }
+
+      const previousNodes = getNodes();
+      const previousEdges = getEdges();
+      takeSnapshot();
+      const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const newNodeId = `${module.nodeType.replace('Node', '')}_${activeSku.id}_${uid}`;
+      const newNode: Node<CustomNodeData> = attachNodeCallbacks({
+        id: newNodeId,
+        type: module.nodeType,
+        position: {
+          x: Math.round((sourceNode.position.x + targetNode.position.x) / 2),
+          y: Math.round((sourceNode.position.y + targetNode.position.y) / 2),
+        },
+        data: {
+          skuId: activeSku.id,
+          label: module.name,
+          badge: module.badge,
+          accentColor: module.accentColor,
+          moduleKey: module.key,
+          ...(module.defaultData || {}),
+        },
+      });
+      const edgeData = {
+        type: edge.type || 'smoothstep',
+        style: edge.style,
+        label: edge.label,
+        animated: Boolean(edge.animated),
+        data: edge.data,
+      };
+      const nextEdges: Edge[] = [
+        ...currentEdges.filter((item) => item.id !== edge.id),
+        {
+          ...edgeData,
+          id: `e_${edge.source}_${newNodeId}_insert`,
+          source: edge.source,
+          sourceHandle: edge.sourceHandle,
+          target: newNodeId,
+          targetHandle: ports.inputHandle,
+        },
+        {
+          ...edgeData,
+          id: `e_${newNodeId}_${edge.target}_insert`,
+          source: newNodeId,
+          sourceHandle: ports.outputHandle,
+          target: edge.target,
+          targetHandle: edge.targetHandle,
+        },
+      ];
+      const nextNodes = [...currentNodes, newNode];
+      rfSetNodes(nextNodes);
+      rfSetEdges(nextEdges);
+      setSelectedNodeId(newNodeId);
+      setSelectedEdgeId(null);
+      try {
+        await saveCanvasJson(
+          activeSku.id,
+          serializeCanvasSnapshot(activeSku.id, nextNodes, nextEdges)
+        );
+        setNotice({
+          type: 'info',
+          text: `已在连线中插入「${module.name}」并重新连接两端`,
+        });
+      } catch {
+        rfSetNodes(previousNodes);
+        rfSetEdges(previousEdges);
+        setSelectedNodeId(null);
+        setSelectedEdgeId(edgeId);
+      }
+    },
+    [
+      activeSku,
+      attachNodeCallbacks,
+      getEdges,
+      getNodes,
+      nodeModules,
+      rfSetEdges,
+      rfSetNodes,
+      saveCanvasJson,
+      serializeCanvasSnapshot,
+      setNotice,
+      takeSnapshot,
     ]
   );
 
@@ -3497,6 +3614,8 @@ function NodeCanvasInner() {
           onUpdateEdge={handleUpdateEdge}
           onReverseEdge={handleReverseEdge}
           onDeleteEdge={handleDeleteEdge}
+          insertableModules={insertableModules}
+          onInsertNodeOnEdge={handleInsertModuleOnEdge}
         />
       )}
 

@@ -56,6 +56,7 @@
 - [x] Render Inspector 提供 Prompt、安全区、主副标题字段映射开关。
 - [x] Planner 必须消费上游 Source 和 Brand 契约，否则返回明确错误。
 - [x] Render 必须消费 Planner `plan` 契约，并映射提示词、留白和文案后再入队。
+- [x] 连线 Inspector 可按上下游端口类型筛选兼容节点，并在边中插入后自动重连。
 
 ### M4 AI 画布补丁 - 已完成
 

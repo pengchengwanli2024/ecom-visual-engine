@@ -37,6 +37,7 @@ import type {
   CopyStyleKey,
   AIPatchEvent,
   MarketplaceProfile,
+  NodeModuleDefinition,
   OAuthProviderId,
   RenderTask,
   SafeAreaPosition,
@@ -131,6 +132,8 @@ interface CanvasInspectorPanelProps {
   ) => void;
   onReverseEdge: (edgeId: string) => void;
   onDeleteEdge: (edgeId: string) => void;
+  insertableModules: NodeModuleDefinition[];
+  onInsertNodeOnEdge: (edgeId: string, moduleKey: string) => Promise<void>;
 }
 
 export function CanvasInspectorPanel({
@@ -151,6 +154,8 @@ export function CanvasInspectorPanel({
   onUpdateEdge,
   onReverseEdge,
   onDeleteEdge,
+  insertableModules,
+  onInsertNodeOnEdge,
 }: CanvasInspectorPanelProps) {
   const {
     brands,
@@ -208,6 +213,25 @@ export function CanvasInspectorPanel({
     'source' | 'competitor' | null
   >(null);
   const [planningFromInspector, setPlanningFromInspector] = useState(false);
+  const [insertModuleKey, setInsertModuleKey] = useState('');
+  const [insertingNode, setInsertingNode] = useState(false);
+  const insertableModuleKeys = insertableModules
+    .map((module) => module.key)
+    .join('|');
+
+  useEffect(() => {
+    setInsertModuleKey('');
+    setInsertingNode(false);
+  }, [selectedEdge?.id]);
+
+  useEffect(() => {
+    if (
+      insertModuleKey &&
+      !insertableModuleKeys.split('|').includes(insertModuleKey)
+    ) {
+      setInsertModuleKey('');
+    }
+  }, [insertModuleKey, insertableModuleKeys]);
 
   useEffect(() => {
     if (!selectedNode?.id) {
@@ -398,6 +422,57 @@ export function CanvasInspectorPanel({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#38BDF8]/20 bg-[#38BDF8]/[0.04] p-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#BAE6FD]">
+              <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
+              在连线中插入节点
+            </div>
+            {insertableModules.length > 0 ? (
+              <>
+                <select
+                  aria-label="选择插入连线的节点"
+                  value={insertModuleKey}
+                  onChange={(event) => setInsertModuleKey(event.target.value)}
+                  className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-[11px] text-[#F3F4F6]"
+                >
+                  <option value="">选择兼容节点…</option>
+                  {insertableModules.map((module) => (
+                    <option key={module.key} value={module.key}>
+                      {module.name} · {module.subtitle}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!insertModuleKey || insertingNode}
+                  onClick={async () => {
+                    setInsertingNode(true);
+                    try {
+                      await onInsertNodeOnEdge(
+                        selectedEdge.id,
+                        insertModuleKey
+                      );
+                    } finally {
+                      setInsertingNode(false);
+                    }
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-2 text-[11px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/15 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {insertingNode ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  拆分连线并插入
+                </button>
+              </>
+            ) : (
+              <p className="text-[10px] leading-5 text-[#6B7280]">
+                当前连线两端没有同类型直通节点；仍可拖拽节点后手动重新连线。
+              </p>
+            )}
           </div>
 
           <div>
