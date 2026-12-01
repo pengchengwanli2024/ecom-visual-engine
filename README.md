@@ -75,6 +75,8 @@ ecom-visual-engine/
 - 所有写接口已启用匿名拦截和 viewer/reviewer/editor/admin 分级权限；匿名写请求返回 401，低权限请求返回 403，并加入 8 小时会话 TTL。
 - 读写 API、媒体、SSE 与 WebSocket 均要求有效会话；登录同时写入 HttpOnly 会话 Cookie，供图片和事件流使用。
 - 登录会话以哈希令牌保存到 PostgreSQL，支持跨 API 实例和立即吊销；API 重启后有效 Cookie 会话可以恢复。
+- 登录接口通过 Redis 对“邮箱哈希 + 客户端 IP”和独立 IP 双重限流，默认 15 分钟
+  内失败 5 次后返回 429；有效登录会清空计数，错误账号与密码统一提示以避免枚举。
 - 登录弹窗会主动同步 `/api/auth/me`，不再把已完成初始化的系统误显示为“首次认领管理员”；
   用户名/密码错误直接显示在弹窗内。忘记管理员密码可在本机运行
   `backend/.venv/Scripts/python.exe backend/scripts/reset_admin_password.py`，

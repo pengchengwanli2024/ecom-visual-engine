@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     metrics_token: str = ""
     grafana_admin_password: str = ""
     otel_exporter_otlp_endpoint: str = ""
+    login_rate_limit_attempts: int = 5
+    login_rate_limit_window_seconds: int = 900
     cors_origins: str = (
         "http://127.0.0.1:5173,http://127.0.0.1:4173,"
         "http://127.0.0.1:8001,http://localhost:5173,http://localhost:8000"

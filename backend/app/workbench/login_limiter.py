@@ -1,0 +1,138 @@
+"""Redis-backed login throttling with a bounded process-local fallback."""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from collections import defaultdict
+from collections.abc import Callable
+
+from fastapi import Request
+from redis.exceptions import RedisError
+
+
+_INCREMENT_SCRIPT = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return count
+"""
+
+
+def login_rate_keys(request: Request, email: str) -> tuple[str, str, str]:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    client_ip = (
+        forwarded.rsplit(",", 1)[-1].strip()
+        or (request.client.host if request.client else "")
+        or "unknown"
+    )
+    normalized_email = email.strip().lower()
+    identity = hashlib.sha256(
+        f"{client_ip}:{normalized_email}".encode("utf-8")
+    ).hexdigest()
+    ip_digest = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    return (
+        client_ip,
+        f"ecom:auth:login:identity:{identity}",
+        f"ecom:auth:login:ip:{ip_digest}",
+    )
+
+
+class LoginRateLimiter:
+    def __init__(
+        self,
+        attempts: int = 5,
+        window_seconds: int = 900,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.attempts = max(1, attempts)
+        self.window_seconds = max(1, window_seconds)
+        self._clock = clock
+        self._fallback: dict[str, list[float]] = defaultdict(list)
+
+    def _prune(self, key: str) -> list[float]:
+        cutoff = self._clock() - self.window_seconds
+        values = [value for value in self._fallback[key] if value > cutoff]
+        if values:
+            self._fallback[key] = values
+        else:
+            self._fallback.pop(key, None)
+        return values
+
+    @staticmethod
+    async def _redis_count(redis_client, key: str) -> int | None:
+        if redis_client is None:
+            return None
+        try:
+            return int(await redis_client.get(key) or 0)
+        except (OSError, RedisError):
+            return None
+
+    async def check(
+        self, redis_client, identity_key: str, ip_key: str
+    ) -> tuple[bool, int]:
+        retry_after = 0
+        for key in (identity_key, ip_key):
+            count = await self._redis_count(redis_client, key)
+            if count is None:
+                values = self._prune(key)
+                blocked = len(values) >= self.attempts
+                if blocked and values:
+                    retry_after = max(
+                        retry_after,
+                        max(
+                            1,
+                            int(
+                                values[0]
+                                + self.window_seconds
+                                - self._clock()
+                            ),
+                        ),
+                    )
+            else:
+                blocked = count >= self.attempts
+                if blocked:
+                    try:
+                        ttl = await redis_client.ttl(key)
+                        ttl_seconds = int(ttl or -1)
+                        retry_after = max(
+                            retry_after,
+                            ttl_seconds if ttl_seconds > 0 else self.window_seconds,
+                        )
+                    except (OSError, RedisError):
+                        retry_after = max(retry_after, self.window_seconds)
+            if blocked:
+                return True, max(1, retry_after)
+        return False, 0
+
+    async def record_failure(
+        self, redis_client, identity_key: str, ip_key: str
+    ) -> None:
+        for key in (identity_key, ip_key):
+            if redis_client is not None:
+                try:
+                    await redis_client.eval(
+                        _INCREMENT_SCRIPT,
+                        1,
+                        key,
+                        self.window_seconds,
+                    )
+                    continue
+                except (OSError, RedisError):
+                    pass
+            now = self._clock()
+            self._prune(key)
+            self._fallback[key].append(now)
+
+    async def clear(
+        self, redis_client, identity_key: str, ip_key: str
+    ) -> None:
+        for key in (identity_key, ip_key):
+            self._fallback.pop(key, None)
+            if redis_client is not None:
+                try:
+                    await redis_client.delete(key)
+                except (OSError, RedisError):
+                    pass

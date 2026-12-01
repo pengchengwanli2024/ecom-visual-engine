@@ -1135,5 +1135,9 @@ JSON-LD / OG Product    -> competitor
 纳入 ORM 元数据并补齐外键，`alembic check` 现返回
 `No new upgrade operations detected`。CI 已增加该检查，阻止后续结构漂移。
 
-当前本地全量测试：后端 **149 passed**，前端 **39 passed**；TypeScript 与 Vite
+当前本地全量测试：后端 **152 passed**，前端 **39 passed**；TypeScript 与 Vite
 生产构建通过。
+
+登录接口同时增加 Redis/IP 双限流：独立测试 IP 连续 5 次失败后第 6 次返回
+`429 / Retry-After: 900`；成功登录会清零计数。不存在账号与错误密码统一提示，
+避免账号枚举。Redis 不可用时使用进程内窗口兜底，全部行为均有单测覆盖。

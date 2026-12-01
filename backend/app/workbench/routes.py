@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db_session
 from app.models import AuditEvent, WorkspaceMember
 from app.services.storage import sign_media_refs
@@ -44,6 +45,10 @@ from app.workbench.oauth_flow import (
     sync_provider,
 )
 from app.workbench.presence import touch
+from app.workbench.login_limiter import (
+    LoginRateLimiter,
+    login_rate_keys,
+)
 from app.workbench.patch_history import (
     list_ai_patch_events,
     record_ai_patch_event,
@@ -123,6 +128,11 @@ from app.workbench.workflow_runs import (
 )
 
 router = APIRouter()
+settings = get_settings()
+login_rate_limiter = LoginRateLimiter(
+    attempts=settings.login_rate_limit_attempts,
+    window_seconds=settings.login_rate_limit_window_seconds,
+)
 
 _SECRET_KEYS = {"client_secret", "secret", "password", "token", "access_token", "refresh_token"}
 
@@ -1326,9 +1336,29 @@ async def login(
     document = load()
     email = str(body.get("email") or "").strip().lower()
     password = str(body.get("password") or "")
+    _, identity_key, ip_key = login_rate_keys(request, email)
+    redis_client = getattr(request.app.state, "arq_pool", None)
+    blocked, retry_after = await login_rate_limiter.check(
+        redis_client,
+        identity_key,
+        ip_key,
+    )
+    if blocked:
+        return JSONResponse(
+            {
+                "error": (
+                    f"登录尝试过于频繁，请在 {retry_after} 秒后重试"
+                )
+            },
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
     user = next((item for item in document["users"] if item["email"].lower() == email), None)
     if not user:
-        return _fail(401, "没有这个账号")
+        await login_rate_limiter.record_failure(
+            redis_client, identity_key, ip_key
+        )
+        return _fail(401, "邮箱或密码不正确")
     if user.get("status") == "disabled":
         return _fail(403, "该账号已停用")
     stored = document["password_hashes"].get(user["id"])
@@ -1337,7 +1367,10 @@ async def login(
             return _fail(400, "首次登录请设置至少 6 位密码")
         set_password(document, user["id"], password)
     elif not verify_password(password, stored):
-        return _fail(401, "密码不正确")
+        await login_rate_limiter.record_failure(
+            redis_client, identity_key, ip_key
+        )
+        return _fail(401, "邮箱或密码不正确")
     await ensure_workspace_member(
         session,
         DEFAULT_WORKSPACE_ID,
@@ -1347,6 +1380,7 @@ async def login(
     await session.commit()
     token = await issue_session(session, user["id"])
     save(document)
+    await login_rate_limiter.clear(redis_client, identity_key, ip_key)
     response = JSONResponse(
         {"token": token, "user": public_user(user, document["password_hashes"])}
     )

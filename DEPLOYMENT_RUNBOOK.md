@@ -78,6 +78,10 @@ OAuth Fernet、指标和 Grafana 密钥，并列出仍需人工提供的域名�
 
 脚本要求新密码至少 8 位，并会吊销该管理员已有的全部会话。
 
+登录防暴力尝试默认限制为同一邮箱/IP 在 15 分钟内失败 5 次。生产入口必须保持
+Caddy 为唯一反向代理，让 `X-Forwarded-For` 最后一跳携带真实客户端 IP；
+`LOGIN_RATE_LIMIT_ATTEMPTS` 和 `LOGIN_RATE_LIMIT_WINDOW_SECONDS` 可调整阈值。
+
 ## 不可直接上线的情况
 
 - `APP_ENV` 不是 `production`。
