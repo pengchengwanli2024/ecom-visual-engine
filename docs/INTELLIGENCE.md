@@ -91,6 +91,18 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"commerce.unit_economics","arguments":{"currency":"EUR","price":29.9,"purchase_cost":8}}}'
 ```
 
+**互操作性已验证**（2026-12-02，官方 `mcp` Python SDK 2.3.0 的 streamable-http 客户端）：
+
+```
+initialize -> ecomflow-studio 0.1.0 2025-06-18
+tools -> ['commerce.unit_economics', 'commerce.restock_plan', 'commerce.input_schema',
+          'listing.preflight', 'intel.brief', 'intel.effect', 'system.health']
+unit_economics is_error: False
+intel.brief is_error: False | text_len: 5288
+bad args is_error: True  | invalid_arguments: $.price: below_minimum
+MCP CLIENT OK
+```
+
 约定：
 
 - **必须登录**：匿名 401（工具面不做匿名开放）。
@@ -357,7 +369,11 @@ DRILL OK
 - 建议 7 条：1 条高优先级（unknown_release）、5 条缺货源图（**标题带 SKU 编码**，不再重名）、
   1 条经营未接入；
 - **执行效果**：4 个重试任务、回收 0、回收率「—」（4 个仍在进行中，不计入分母）；
-- **经营卡**：经营数据未接入（未配置数据网关）。
+- **经营卡**：经营数据未接入（未配置数据网关）；
+- **成本档案区**：6 个 SKU 显示「未填」，录价后立刻出现毛利率与毛利建议（后端 + 面板均已上线）。
+
+下半屏（[intel-cost-2026-12-02.png](intel-cost-2026-12-02.png)）：执行效果 4 个重试任务 / 回收 0 / 回收率 0.0%、
+经营未接入、成本档案 7 个 SKU 全部「未填」、运营日报可推送。
 
 同一次走查还手跑了部署环境的日报 cron：删除旧报告后执行
 `generate_daily_intel_reports`，写回 1 份 `created_by=system`、24 小时、1500 字符的报告，
