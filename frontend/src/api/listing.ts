@@ -89,35 +89,3 @@ export function submitRelease(
 export function refreshRelease(id: string): Promise<ListingRelease> {
   return request<ListingRelease>("/api/commerce/listing/" + id + "/refresh");
 }
-
-type DraftSource = {
-  sku_code: string;
-  product_name: string;
-  tasks?: Array<{
-    task_type: string;
-    output_url?: string | null;
-    slot_index: number;
-  }>;
-};
-
-export function draftFromSku(sku: DraftSource, price: number): Record<string, unknown> {
-  const images = (sku.tasks ?? [])
-    .filter((t) => (t.task_type === "main" || t.task_type === "scene") && t.output_url)
-    .sort((a, b) => a.slot_index - b.slot_index)
-    .slice(0, 6)
-    .map((t) => {
-      const value = t.output_url as string;
-      return /^https?:\/\//i.test(value)
-        ? value
-        : new URL(value, window.location.origin).toString();
-    });
-  return {
-    offer_id: sku.sku_code,
-    sku: sku.sku_code,
-    title: sku.product_name,
-    name: sku.product_name,
-    price,
-    currency: "RUB",
-    images,
-  };
-}
