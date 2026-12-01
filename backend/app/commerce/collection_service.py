@@ -13,6 +13,17 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.commerce.operating_contract import (
+    CONTRACT_VERSION,
+    attention_view,
+    capability,
+    collection_explicit_retry_allowed,
+    failed_read_keeps_snapshot,
+    gate_error_codes,
+    listing_new_key_resend_allowed,
+    notification_visibility,
+    source_version_record,
+)
 from app.config import get_settings
 
 JOB_QUEUED = "QUEUED"
@@ -206,6 +217,31 @@ class CollectionJob:
             value["error_code"] = "collection_worker_interrupted"
         value["automatic_retry"] = False
         value["marketplace_writes"] = False
+        value["attention"] = attention_view(None)
+        flags = capability(
+            configured=False,
+            authorized=False,
+            read_success=value["status"] == JOB_SUCCEEDED,
+            write_allowed=False,
+            message_delivered=False,
+        )
+        value["contract"] = {
+            "version": CONTRACT_VERSION,
+            "unknown_actions": {
+                "collection_explicit_retry_allowed": collection_explicit_retry_allowed(
+                    JOB_UNKNOWN
+                ),
+                "listing_new_key_resend_allowed": listing_new_key_resend_allowed(
+                    JOB_UNKNOWN, new_idempotency_key=True
+                ),
+            },
+            "explicit_retry_creates_new_job": True,
+            "capability": flags,
+            "gate_errors": gate_error_codes(flags),
+            "notification": notification_visibility(
+                failure_visible=value["status"] in {JOB_FAILED, JOB_UNKNOWN}
+            ),
+        }
         return value
 
 
@@ -224,7 +260,14 @@ class Snapshot:
     created_at: datetime = field(default_factory=utc_now)
 
     def public(self) -> dict[str, Any]:
-        return asdict(self)
+        value = asdict(self)
+        value["row_identity_kind"] = "platform_sku"
+        value["source_version"] = source_version_record(
+            self.source_ref,
+            self.source_sha256,
+            self.observed_at,
+        )
+        return value
 
 
 @dataclass(frozen=True)
@@ -496,7 +539,7 @@ class CollectionService:
             return existing
         if retry_of:
             original = await self._job(workspace_id, retry_of)
-            if original.status not in {JOB_FAILED, JOB_UNKNOWN, JOB_CANCELLED}:
+            if not collection_explicit_retry_allowed(original.status):
                 raise CollectionError("collection_retry_state_invalid")
             if (
                 original.platform != platform
@@ -595,6 +638,41 @@ class CollectionService:
     async def claim(self, job_id: str) -> CollectionJob | None:
         return await self.store.claim_job(job_id, self.lease_seconds)
 
+    async def _keep_snapshot_on_failed_read(
+        self,
+        job: CollectionJob,
+        *,
+        status: str,
+        error_code: str,
+        stage: str,
+    ) -> CollectionJob:
+        """读失败只改任务状态。已有快照原样留下，不写新快照。
+
+        这是快照保护。证据翻页失败由 ``failed_page_keeps_evidence`` 单独处理，
+        不会走到这里。
+        """
+        previous = await self.store.latest_snapshot(
+            job.workspace_id, job.platform, job.store_ref, job.kind
+        )
+        kept = failed_read_keeps_snapshot(previous, read_ok=False)
+        updated = replace(
+            job,
+            status=status,
+            error_code=error_code,
+            progress={"percent": 0, "stage": stage},
+            result={
+                "snapshot_protection": kept["code"],
+                "snapshot_overwrite": kept["overwrite"],
+                "snapshot_id": previous.id if previous is not None else "",
+            },
+        )
+        await self.store.update_job(
+            updated,
+            expected_statuses={JOB_RUNNING},
+            expected_cancel=False,
+        )
+        return updated
+
     async def execute_claimed(self, job: CollectionJob) -> CollectionJob:
         if job.status != JOB_RUNNING:
             raise CollectionError("collection_job_not_claimed")
@@ -621,34 +699,19 @@ class CollectionService:
                 "commerce_data_gateway_not_configured",
                 "commerce_data_gateway_https_required",
             }
-            updated = replace(
+            return await self._keep_snapshot_on_failed_read(
                 job,
                 status=JOB_FAILED if before_dispatch else JOB_UNKNOWN,
                 error_code=code,
-                progress={
-                    "percent": 0,
-                    "stage": "not_dispatched" if before_dispatch else "outcome_unknown",
-                },
+                stage="not_dispatched" if before_dispatch else "outcome_unknown",
             )
-            await self.store.update_job(
-                updated,
-                expected_statuses={JOB_RUNNING},
-                expected_cancel=False,
-            )
-            return updated
         except Exception:
-            updated = replace(
+            return await self._keep_snapshot_on_failed_read(
                 job,
                 status=JOB_UNKNOWN,
                 error_code="collection_outcome_unknown",
-                progress={"percent": 0, "stage": "outcome_unknown"},
+                stage="outcome_unknown",
             )
-            await self.store.update_job(
-                updated,
-                expected_statuses={JOB_RUNNING},
-                expected_cancel=False,
-            )
-            return updated
 
         current = await self.store.get_job(job.workspace_id, job.id)
         if current and current.cancel_requested_at:
@@ -718,14 +781,18 @@ def build_operating_overview(
         for observed in observations
     )
     if missing or stale:
-        return {
-            "status": "HOLD",
-            "missing": missing,
-            "stale": stale,
-            "marketplace_writes": False,
-            "review_required": True,
-            "data_source": "authorized_store_snapshots",
-        }
+        return _annotate_overview(
+            {
+                "status": "HOLD",
+                "missing": missing,
+                "stale": stale,
+                "marketplace_writes": False,
+                "review_required": True,
+                "data_source": "authorized_store_snapshots",
+            },
+            sales,
+            inventory,
+        )
     assert sales is not None and inventory is not None
     sales_rows = {row["sku"]: row for row in sales.payload["rows"]}
     inventory_rows = {row["sku"]: row for row in inventory.payload["rows"]}
@@ -771,9 +838,10 @@ def build_operating_overview(
                     float(cover.quantize(Decimal("0.01"))) if cover is not None else None
                 ),
                 "stock_state": state,
+                "identity_kind": "platform_sku",
             }
         )
-    return {
+    report = {
         "status": "READY",
         "missing": [],
         "stale": False,
@@ -801,3 +869,55 @@ def build_operating_overview(
             "低于 7 天覆盖仅用于提示复核，不自动采购或修改平台库存。",
         ],
     }
+    return _annotate_overview(report, sales, inventory)
+
+
+def _annotate_overview(
+    report: dict[str, Any],
+    sales: Snapshot | None,
+    inventory: Snapshot | None,
+) -> dict[str, Any]:
+    """快照标签不是授权记录。读成功只在概览 READY 时为真。"""
+    sources: dict[str, Any] = {}
+    extra: list[str] = []
+    for name, snap in (("sales", sales), ("inventory", inventory)):
+        if snap is None:
+            continue
+        record = source_version_record(
+            snap.source_ref, snap.source_sha256, snap.observed_at
+        )
+        sources[name] = record
+        if record["status"] == "HOLD":
+            extra.extend(f"{name}_{item}" for item in record["missing"])
+    if extra:
+        report = {
+            **report,
+            "status": "HOLD",
+            "missing": [*report.get("missing", []), *extra],
+            "marketplace_writes": False,
+            "review_required": True,
+        }
+    flags = capability(
+        configured=False,
+        authorized=False,
+        read_success=report["status"] == "READY",
+        write_allowed=False,
+        message_delivered=False,
+    )
+    report["contract"] = {
+        "version": CONTRACT_VERSION,
+        "row_identity_kind": "platform_sku",
+        "sources": sources,
+        "authorization_record": False,
+        "capability": flags,
+        "gate_errors": gate_error_codes(flags),
+        "protections": {
+            "snapshot": "read_failed_snapshot_kept",
+            "evidence_page": "pagination_failed_evidence_kept",
+        },
+        "notification": notification_visibility(
+            failure_visible=report["status"] == "HOLD"
+        ),
+        "automatic_resend": False,
+    }
+    return report

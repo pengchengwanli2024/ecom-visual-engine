@@ -1,0 +1,124 @@
+{
+  "schema": "ecomflow-operating-contract-rules-v1",
+  "candidate_ne_platform_and_offers_not_synthesized": {
+    "candidate_sku": "CAND-1",
+    "offers": [
+      {"offer_id": "OFFER-A", "status": "imported"},
+      {"offer_id": "OFFER-B", "status": "imported"}
+    ],
+    "expect": {
+      "confirmed": false,
+      "platform_sku": "",
+      "candidate_is_platform_sku": false,
+      "code": "offer_ids_not_synthesized_to_confirmed"
+    }
+  },
+  "offer_id_copied_from_sku_code": {
+    "drafts": [
+      {
+        "offer_id": "CAND-1",
+        "sku": "CAND-1",
+        "sku_code": "CAND-1"
+      },
+      {
+        "listing_prep": {
+          "offer_id": "CAND-1",
+          "sku_code": "CAND-1"
+        }
+      },
+      {
+        "offer_id": "OFFER-OK",
+        "sku": "CAND-1",
+        "listing_prep": {
+          "offer_id": "CAND-1",
+          "candidate": {"candidate_sku": "CAND-1"}
+        }
+      }
+    ],
+    "expect_code": "offer_id_copied_from_candidate_sku"
+  },
+  "imported_rows_missing_offer_id_are_not_confirmed": {
+    "offers": [
+      {"offer_id": "OFFER-A", "status": "imported"},
+      {"status": "imported", "product_id": 9}
+    ],
+    "expect": {
+      "confirmed": false,
+      "platform_sku": "",
+      "candidate_is_platform_sku": false,
+      "code": "offer_ids_not_synthesized_to_confirmed"
+    }
+  },
+  "read_acknowledged_not_resolved": {
+    "actions": ["read", "acknowledge"],
+    "expect_resolved": false,
+    "expect_read_equals_resolved": false,
+    "expect_acknowledged_equals_resolved": false
+  },
+  "five_gate_error_codes": {
+    "capability": {
+      "configured": false,
+      "authorized": false,
+      "read_success": false,
+      "write_allowed": false,
+      "message_delivered": false
+    },
+    "expect_codes": [
+      "gate_not_configured",
+      "gate_not_authorized",
+      "gate_read_unsuccessful",
+      "gate_write_not_allowed",
+      "gate_message_not_delivered"
+    ],
+    "forbidden_shared_code": "failed"
+  },
+  "pagination_failure_keeps_evidence": {
+    "existing": [
+      {"source_id": "lab-report", "statement": "kept"}
+    ],
+    "page": {
+      "ok": false,
+      "pagination_failed": true,
+      "items": [{"source_id": "replacement"}]
+    },
+    "expect_code": "pagination_failed_evidence_kept",
+    "expect_protection": "evidence_page",
+    "expect_source_ids": ["lab-report"]
+  },
+  "failed_read_keeps_snapshot": {
+    "previous": {
+      "id": "snap-1",
+      "kind": "sales",
+      "payload": {"rows": [{"sku": "kept"}]}
+    },
+    "read_ok": false,
+    "expect_code": "read_failed_snapshot_kept",
+    "expect_protection": "snapshot",
+    "expect_snapshot_id": "snap-1",
+    "expect_overwrite": false
+  },
+  "pending_verification_hold": {
+    "fixture": "listing_prep_rights_pending.json",
+    "expect_status": "HOLD",
+    "expect_write_allowed": false,
+    "expect_pending_verification_holds": true,
+    "expect_pending_verification_blocks_write_allowed": true
+  },
+  "notification_not_delivered_is_kf2": {
+    "failure_visible": true,
+    "expect": {
+      "owner": "KF-2",
+      "adapter_implemented": false,
+      "failure_visible": true,
+      "notification_reachable": false,
+      "message_delivered": false,
+      "rule": "failure_visible_ne_notification_reachable"
+    }
+  },
+  "collection_retry_ne_listing_resend": {
+    "status": "UNKNOWN",
+    "new_idempotency_key": true,
+    "expect_collection_explicit_retry": true,
+    "expect_listing_new_key_resend": false
+  }
+}

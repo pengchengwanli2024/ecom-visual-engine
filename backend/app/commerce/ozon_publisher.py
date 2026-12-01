@@ -5,11 +5,13 @@
 流程：
   POST {base}/v3/product/import      -> {"result": {"task_id": N}}
   POST {base}/v1/product/import/info -> {"result": {"items":[{offer_id,status,errors}]}}
-  status=imported -> CONFIRMED；status=failed -> REJECTED；
+  单个 offer_id 且 status=imported -> CONFIRMED；status=failed -> REJECTED；
+  多个不同 offer_id 即使全部 imported 也不合成 CONFIRMED；
   轮询超时 / 5xx / 网络错误 -> UNKNOWN（绝不猜成功，也绝不自动重发）
 
 安全约束：
-- 只有明确 imported 才算 CONFIRMED；
+- 只有单个 offer_id 且明确 imported 才算 CONFIRMED；
+- 不同 offer_id 全部 imported 时不合成 CONFIRMED，也不合成平台 SKU；
 - 任何拿不准的情况一律 UNKNOWN，交给上层只读复核；
 - 生产环境必须 https（开发环境允许 http 以便本地联调）。
 """
@@ -30,6 +32,7 @@ from app.commerce.listing_release import (
     STATUS_REJECTED,
     STATUS_UNKNOWN,
 )
+from app.commerce.operating_contract import import_offers_confirmation
 from app.config import get_settings
 
 
@@ -229,7 +232,12 @@ class OzonSellerPublisher:
                 last = _safe_json(info)
                 items = ((last.get("result") or {}).get("items") or [])
                 statuses = {str(it.get("status") or "").lower() for it in items}
-                if statuses and statuses <= {"imported"}:
+                decision = import_offers_confirmation(items)
+                if decision["code"] == "offer_ids_not_synthesized_to_confirmed":
+                    detail = dict(last)
+                    detail["contract_code"] = decision["code"]
+                    return PublishResult(STATUS_UNKNOWN, str(task_id), detail)
+                if decision["confirmed"]:
                     return PublishResult(STATUS_CONFIRMED, str(task_id), last)
                 if "failed" in statuses:
                     return PublishResult(STATUS_REJECTED, str(task_id), last)
