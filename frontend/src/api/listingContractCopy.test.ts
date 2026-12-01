@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   capabilityFlags,
@@ -174,31 +171,30 @@ describe('operating contract display helpers', () => {
   });
 });
 
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(ts|tsx)$/.test(entry.name) ? [path] : [];
-  });
-}
+const frontendSources = import.meta.glob('../**/*.{ts,tsx}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
 
 describe('offer_id is not copied from sku_code', () => {
   it('removes draftFromSku and keeps that assignment out of the frontend sources', () => {
-    const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-    const listing = readFileSync(join(srcRoot, 'api/listing.ts'), 'utf8');
-    expect(listing).not.toContain('draftFromSku');
-    expect(listing).not.toContain('offer_id');
+    const listing = Object.entries(frontendSources).find(([file]) =>
+      file.endsWith('/listing.ts')
+    );
+    expect(listing).toBeTruthy();
+    const listingText = listing?.[1] ?? '';
+    expect(listingText).not.toContain('draftFromSku');
+    expect(listingText).not.toContain('offer_id');
 
-    const catalogueDocumentation =
-      'assignment: "offer_id = sku.sku_code"';
+    const catalogueDocumentation = 'assignment: "offer_id = sku.sku_code"';
     const assignment = /offer_id\s*[:=][^\n;]*sku_code/;
-    const hits = sourceFiles(srcRoot).flatMap((file) => {
-      const lines = readFileSync(file, 'utf8').split('\n');
-      return lines.flatMap((line, index) => {
+    const hits = Object.entries(frontendSources).flatMap(([file, text]) =>
+      text.split('\n').flatMap((line, index) => {
         if (!assignment.test(line) || line.includes(catalogueDocumentation)) return [];
         return [`${file}:${index + 1}: ${line.trim()}`];
-      });
-    });
+      })
+    );
     expect(hits).toEqual([]);
   });
 });
