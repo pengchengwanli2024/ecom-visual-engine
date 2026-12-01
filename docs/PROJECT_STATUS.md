@@ -846,3 +846,58 @@ output_url = http://192.168.3.101:9000/ecom-assets/renders/<hash>.png
 
 - 未配置 S3 认证，SeaweedFS 默认匿名可写，仅适合内网
 - 未做生命周期与备份策略
+
+---
+
+## 二十四、目标轮次 17（2026-12-01 14:50）：Ozon 直连发布器
+
+### 背景
+
+等不到中间网关凭据，改为直接对接 **Ozon Seller API**（用卖家账号的 Client-Id + Api-Key），不再依赖第三方网关。
+
+### 实现
+
+`backend/app/commerce/ozon_publisher.py`：
+
+`@
+POST {base}/v3/product/import      -> {"result":{"task_id":N}}
+POST {base}/v1/product/import/info -> {"result":{"items":[{offer_id,status,errors}]}}
+status=imported -> CONFIRMED
+status=failed   -> REJECTED（错误码存进 rejection_reason）
+超时/5xx/网络错 -> UNKNOWN（不猜成功、不自动重发）
+`@
+
+配置：`LISTING_OZON_CLIENT_ID` / `LISTING_OZON_API_KEY` / `LISTING_OZON_BASE_URL`（默认官方地址）。
+填了凭据即自动启用，无需网关；生产环境强制 https。
+
+### 验证（本地 mock Ozon 服务，走真实 API 链路）
+
+`@
+freeze(admin)           -> FROZEN
+approve(reviewer)       -> APPROVED
+submit(admin)           -> CONFIRMED  external_ref=99
+mock 收到: Client-Id=test-client, Api-Key 已设置,
+           {"items":[{"offer_id":"SCARF-01","name":"Wool scarf","price":"19.9","currency_code":"RUB"}]}
+`@
+
+失败路径：
+
+`@
+mock 返回 status=failed + errors=[{code:price_too_low}]
+submit -> REJECTED，数据库中 rejection_reason = price_too_low
+`@
+
+### 顺带修的问题
+
+平台拒绝时 `rejection_reason` 一直是空的（detail 只进了 result_json）。
+新增 `_summarize_rejection`：从平台响应里提取错误码写进该列，运营在列表能直接看到「为什么被拒」。
+
+### 测试
+
+`tests/test_ozon_publisher.py` 7 个用例：imported→CONFIRMED、failed→REJECTED、400→REJECTED、503→UNKNOWN、网络错→UNKNOWN、缺 offer_id、缺凭据。
+
+全量 `119 passed, 1 skipped`。
+
+### 说明
+
+验证完已清空测试凭据并停掉 mock，当前 `configured_publisher()` 仍返回 DryRun——不会误把本地模拟当成真实上架。

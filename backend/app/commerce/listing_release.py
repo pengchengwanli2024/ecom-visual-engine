@@ -208,6 +208,33 @@ class PublishResult:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
+def _summarize_rejection(detail: dict[str, Any]) -> str:
+    """把平台返回的拒绝详情压成一行可读文本（最多 500 字）。"""
+    if not isinstance(detail, dict):
+        return str(detail)[:500]
+    parts: list[str] = []
+    status_code = detail.get("status_code")
+    if status_code:
+        parts.append(f"HTTP {status_code}")
+    # 网关模式下响应在 detail["body"]；直连 Ozon 时 detail 本身就是响应体
+    candidates = [detail]
+    if isinstance(detail.get("body"), dict):
+        candidates.append(detail["body"])
+    for body in candidates:
+        items = ((body.get("result") or {}).get("items") or [])
+        for item in items:
+            for err in item.get("errors") or []:
+                code = err.get("code") or err.get("message") or ""
+                if code:
+                    parts.append(str(code))
+        for key in ("message", "error", "detail"):
+            if body.get(key) and not isinstance(body[key], dict):
+                parts.append(str(body[key]))
+    if not parts and detail.get("error"):
+        parts.append(str(detail["error"]))
+    return "; ".join(parts)[:500] or "platform_rejected_without_reason"
+
+
 class Publisher(Protocol):
     async def publish(
         self, payload: dict[str, Any], *, idempotency_key: str
@@ -286,6 +313,12 @@ def configured_publisher() -> Publisher:
             str(getattr(settings, "listing_publisher_token", "") or "").strip(),
             float(getattr(settings, "listing_publisher_timeout_seconds", 30)),
         )
+    # 没有网关时，看是否配了 Ozon 卖家凭据（直连官方 API）
+    from app.commerce.ozon_publisher import ozon_publisher_from_settings
+
+    ozon = ozon_publisher_from_settings()
+    if ozon is not None:
+        return ozon
     if settings.app_env == "production":
         return UnavailablePublisher()
     return DryRunPublisher()
@@ -547,6 +580,12 @@ class ListingReleaseService:
             status=result_status,
             external_ref=external_ref,
             result=detail,
+            # 平台拒绝时把原因摘要存下来，运营在列表里能直接看到为什么被拒
+            rejection_reason=(
+                _summarize_rejection(detail)
+                if result_status == STATUS_REJECTED
+                else ""
+            ),
         )
         if not await self.store.update(final, expected_status=STATUS_SUBMITTING):
             # The persisted SUBMITTING row becomes UNKNOWN on read and remains

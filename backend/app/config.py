@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     listing_publisher_url: str = ""
     listing_publisher_token: str = ""
     listing_publisher_timeout_seconds: float = 30
+    # 直连 Ozon Seller API（不走中间网关）：填 Client-Id / Api-Key 即启用
+    listing_ozon_client_id: str = ""
+    listing_ozon_api_key: str = ""
+    listing_ozon_base_url: str = "https://api-seller.ozon.ru"
+    listing_ozon_currency: str = "RUB"
     commerce_data_gateway_url: str = ""
     commerce_data_gateway_token: str = ""
     commerce_data_gateway_timeout_seconds: float = 45

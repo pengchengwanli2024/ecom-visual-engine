@@ -1,0 +1,171 @@
+"""直连 Ozon Seller API 的上架发布器。
+
+不需要中间网关：用卖家账号的 Client-Id + Api-Key 直接调官方接口。
+
+流程：
+  POST {base}/v3/product/import      -> {"result": {"task_id": N}}
+  POST {base}/v1/product/import/info -> {"result": {"items":[{offer_id,status,errors}]}}
+  status=imported -> CONFIRMED；status=failed -> REJECTED；
+  轮询超时 / 5xx / 网络错误 -> UNKNOWN（绝不猜成功，也绝不自动重发）
+
+安全约束：
+- 只有明确 imported 才算 CONFIRMED；
+- 任何拿不准的情况一律 UNKNOWN，交给上层只读复核；
+- 生产环境必须 https（开发环境允许 http 以便本地联调）。
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from app.commerce.listing_release import (
+    PublishResult,
+    ReleaseError,
+    STATUS_CONFIRMED,
+    STATUS_REJECTED,
+    STATUS_UNKNOWN,
+)
+from app.config import get_settings
+
+
+class OzonSellerPublisher:
+    """Ozon Seller API 直连发布器。"""
+
+    def __init__(
+        self,
+        client_id: str,
+        api_key: str,
+        base_url: str = "https://api-seller.ozon.ru",
+        *,
+        currency: str = "RUB",
+        timeout_seconds: float = 30.0,
+        poll_interval: float = 2.0,
+        poll_timeout: float = 60.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        base = base_url.rstrip("/")
+        if not client_id or not api_key:
+            raise ReleaseError("listing_ozon_credentials_missing")
+        if not base.startswith("https://") and get_settings().app_env == "production":
+            raise ReleaseError("listing_publisher_https_required")
+        self.client_id = client_id
+        self.api_key = api_key
+        self.base_url = base
+        self.currency = currency
+        self.timeout_seconds = timeout_seconds
+        self.poll_interval = poll_interval
+        self.poll_timeout = poll_timeout
+        self._client = client
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Client-Id": self.client_id,
+            "Api-Key": self.api_key,
+            "Content-Type": "application/json",
+        }
+
+    def _item(self, payload: dict[str, Any]) -> dict[str, Any]:
+        offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
+        if not offer_id:
+            raise ReleaseError("listing_ozon_offer_id_missing")
+        name = str(payload.get("name") or payload.get("title") or offer_id)[:500]
+        price = payload.get("price")
+        item: dict[str, Any] = {
+            "offer_id": offer_id,
+            "name": name,
+            "price": str(price if price is not None else ""),
+            "currency_code": str(payload.get("currency") or self.currency),
+        }
+        images = payload.get("images")
+        if isinstance(images, list) and images:
+            item["images"] = [str(u) for u in images][:15]
+        if payload.get("description"):
+            item["description"] = str(payload["description"])[:6000]
+        return item
+
+    async def publish(
+        self, payload: dict[str, Any], *, idempotency_key: str
+    ) -> PublishResult:
+        owns = self._client is None
+        client = self._client or httpx.AsyncClient(timeout=self.timeout_seconds)
+        try:
+            body = {"items": [self._item(payload)]}
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/v3/product/import",
+                    json=body,
+                    headers=self._headers(),
+                )
+            except Exception as exc:  # 网络/超时：未知
+                return PublishResult(STATUS_UNKNOWN, "", {"error": str(exc)[:200]})
+
+            if 400 <= resp.status_code < 500:
+                return PublishResult(
+                    STATUS_REJECTED, "", {"status_code": resp.status_code,
+                                          "body": _safe_json(resp)}
+                )
+            if resp.status_code >= 500:
+                return PublishResult(STATUS_UNKNOWN, "",
+                                     {"status_code": resp.status_code})
+            data = _safe_json(resp)
+            task_id = ((data.get("result") or {}).get("task_id"))
+            if not task_id:
+                return PublishResult(STATUS_UNKNOWN, "", {"body": data})
+
+            deadline = time.monotonic() + self.poll_timeout
+            last: dict[str, Any] = {}
+            while time.monotonic() < deadline:
+                await asyncio.sleep(self.poll_interval)
+                try:
+                    info = await client.post(
+                        f"{self.base_url}/v1/product/import/info",
+                        json={"task_id": task_id},
+                        headers=self._headers(),
+                    )
+                except Exception as exc:
+                    return PublishResult(STATUS_UNKNOWN, str(task_id),
+                                         {"error": str(exc)[:200]})
+                if info.status_code >= 500:
+                    return PublishResult(STATUS_UNKNOWN, str(task_id),
+                                         {"status_code": info.status_code})
+                last = _safe_json(info)
+                items = ((last.get("result") or {}).get("items") or [])
+                statuses = {str(it.get("status") or "").lower() for it in items}
+                if statuses and statuses <= {"imported"}:
+                    return PublishResult(STATUS_CONFIRMED, str(task_id), last)
+                if "failed" in statuses:
+                    return PublishResult(STATUS_REJECTED, str(task_id), last)
+                if not statuses:
+                    return PublishResult(STATUS_UNKNOWN, str(task_id), last)
+            return PublishResult(STATUS_UNKNOWN, str(task_id),
+                                 {"poll_timeout": True, "last": last})
+        finally:
+            if owns:
+                await client.aclose()
+
+
+def _safe_json(resp: httpx.Response) -> dict[str, Any]:
+    try:
+        data = resp.json()
+        return data if isinstance(data, dict) else {"raw": data}
+    except Exception:
+        return {"raw": resp.text[:500]}
+
+
+def ozon_publisher_from_settings() -> OzonSellerPublisher | None:
+    settings = get_settings()
+    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
+    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
+    if not client_id or not api_key:
+        return None
+    return OzonSellerPublisher(
+        client_id,
+        api_key,
+        str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru"),
+        currency=str(getattr(settings, "listing_ozon_currency", "RUB") or "RUB"),
+        timeout_seconds=float(getattr(settings, "listing_publisher_timeout_seconds", 30)),
+    )
