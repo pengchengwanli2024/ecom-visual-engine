@@ -75,6 +75,10 @@ ecom-visual-engine/
 - 所有写接口已启用匿名拦截和 viewer/reviewer/editor/admin 分级权限；匿名写请求返回 401，低权限请求返回 403，并加入 8 小时会话 TTL。
 - 读写 API、媒体、SSE 与 WebSocket 均要求有效会话；登录同时写入 HttpOnly 会话 Cookie，供图片和事件流使用。
 - 登录会话以哈希令牌保存到 PostgreSQL，支持跨 API 实例和立即吊销；API 重启后有效 Cookie 会话可以恢复。
+- 登录弹窗会主动同步 `/api/auth/me`，不再把已完成初始化的系统误显示为“首次认领管理员”；
+  用户名/密码错误直接显示在弹窗内。忘记管理员密码可在本机运行
+  `backend/.venv/Scripts/python.exe backend/scripts/reset_admin_password.py`，
+  交互设置新密码并吊销该管理员旧会话。
 - 第三方 OAuth 访问令牌使用 Fernet 加密后按工作区保存；生产模式缺少 `OAUTH_TOKEN_ENCRYPTION_KEY` 或仍使用默认 S3 凭据时会拒绝启动。
 - 新增工作区与成员关系：SKU、任务、品牌、资产、模板、运行记录和界面配置按工作区隔离；顶栏可切换工作区，管理员可在设置中新建工作区。
 - Docker Compose 已包含生产前端 Nginx 服务，API 不再使用 `--reload`，CORS 改为环境变量白名单；新增一次性 Alembic 迁移服务，API 与 Worker 会在迁移成功后启动。

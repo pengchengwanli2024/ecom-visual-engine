@@ -282,6 +282,7 @@ describe('workbench runtime', () => {
   let variablePayloadValid: boolean;
   let aiPatchActions: string[];
   let lastStartWorkflowBody: Record<string, unknown> | null;
+  let authAdminClaimed: boolean;
 
   beforeEach(() => {
     nodeExecutionDelayMs = 0;
@@ -289,6 +290,7 @@ describe('workbench runtime', () => {
     variablePayloadValid = false;
     aiPatchActions = [];
     lastStartWorkflowBody = null;
+    authAdminClaimed = false;
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -456,7 +458,7 @@ describe('workbench runtime', () => {
         if (url.includes('/api/auth/me')) {
           return jsonResponse({
             user: null,
-            adminClaimed: false,
+            adminClaimed: authAdminClaimed,
             workspaces: [],
             currentWorkspaceId: null,
           });
@@ -1286,5 +1288,33 @@ describe('workbench runtime', () => {
     await waitForText('上架发布');
     await waitForText('冻结快照（生成 sha256）');
     expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+  });
+
+  it('does not show first-time admin claim after the backend is initialized', async () => {
+    authAdminClaimed = true;
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const accountButton = container.querySelector(
+      'button[aria-label="账号与权限"]'
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      accountButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await waitForText('账号与会话');
+    expect(container.textContent).not.toContain('首次安全初始化');
+    expect(container.textContent).toContain('登录 / 切换成员账号');
   });
 });

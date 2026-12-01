@@ -914,6 +914,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         }
       );
       if (res.status === 401) {
+        const hadSession = Boolean(get().authToken || get().currentUser);
         writeWorkspaceCookie(null);
         set({
           loading: false,
@@ -922,8 +923,14 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
           currentWorkspaceId: null,
           workspaces: [],
           isAuthModalOpen: true,
-          notice: { type: 'error', text: '登录会话已失效，请重新登录' },
+          notice: {
+            type: 'error',
+            text: hadSession
+              ? '登录会话已失效，请重新登录'
+              : '请登录后继续',
+          },
         });
+        await get().fetchAuthMe();
         return;
       }
       if (res.status === 403 && get().currentWorkspaceId) {

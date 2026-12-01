@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound, LogIn, LogOut, ShieldCheck, X } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { InfoTip } from './InfoTip';
@@ -10,6 +10,11 @@ const ROLE_LABEL: Record<string, string> = {
   viewer: '只读访客',
 };
 
+function rememberedEmail(): string {
+  if (typeof localStorage === 'undefined') return '';
+  return localStorage.getItem('ecomflow-auth-email') || '';
+}
+
 export function AuthAccountModal() {
   const {
     isAuthModalOpen,
@@ -20,20 +25,39 @@ export function AuthAccountModal() {
     loginUser,
     claimAdminPassword,
     logoutUser,
+    fetchAuthMe,
   } = useWorkbenchStore();
 
-  const [email, setEmail] = useState(currentUser?.email || users[0]?.email || '');
+  const [email, setEmail] = useState(
+    () => currentUser?.email || users[0]?.email || rememberedEmail()
+  );
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isAuthModalOpen) {
+      setError('');
+      void fetchAuthMe();
+    }
+  }, [fetchAuthMe, isAuthModalOpen]);
 
   if (!isAuthModalOpen) return null;
 
   const handleLogin = async () => {
     if (!email.trim() || !password) return;
     setBusy(true);
+    setError('');
     try {
       const ok = await loginUser(email.trim(), password);
-      if (ok) setPassword('');
+      if (ok) {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('ecomflow-auth-email', email.trim());
+        }
+        setPassword('');
+      } else {
+        setError(useWorkbenchStore.getState().notice?.text || '登录失败');
+      }
     } finally {
       setBusy(false);
     }
@@ -42,9 +66,11 @@ export function AuthAccountModal() {
   const handleClaim = async () => {
     if (password.length < 6) return;
     setBusy(true);
+    setError('');
     try {
       const ok = await claimAdminPassword(password, email.trim() || undefined);
       if (ok) setPassword('');
+      else setError(useWorkbenchStore.getState().notice?.text || '初始化失败');
     } finally {
       setBusy(false);
     }
@@ -65,7 +91,7 @@ export function AuthAccountModal() {
             <span className="text-sm font-semibold text-[#F3F4F6]">账号与会话</span>
             <InfoTip
               title="安全会话机制"
-              content="密码在服务端采用 scrypt 加盐哈希校验，会话令牌仅保存在内存并通过 Bearer 请求头鉴权。未设置密码的新成员首次登录将自动设定密码。"
+              content="密码在服务端采用 PBKDF2 加盐哈希校验；会话令牌的哈希保存在 PostgreSQL，并通过 HttpOnly Cookie 或 Bearer 请求头鉴权。"
             />
           </div>
           <button
@@ -106,6 +132,15 @@ export function AuthAccountModal() {
             </div>
           )}
 
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2.5 text-[11px] leading-5 text-[#FCA5A5]"
+            >
+              {error}
+            </div>
+          )}
+
           {!adminClaimed && (
             <div className="rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/10 p-3">
               <div className="flex items-center gap-1.5 font-medium text-[#FDE68A]">
@@ -114,7 +149,10 @@ export function AuthAccountModal() {
               </div>
               <div className="mt-2 flex gap-2">
                 <input
+                  id="claim-admin-password"
                   type="password"
+                  autoComplete="new-password"
+                  aria-label="设置管理员密码"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="设置 6 位以上管理员密码"
@@ -134,11 +172,16 @@ export function AuthAccountModal() {
 
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">
+              <label
+                htmlFor="login-email"
+                className="mb-1 block text-[11px] text-[#9CA3AF]"
+              >
                 选择或输入成员邮箱
               </label>
               <input
+                id="login-email"
                 type="email"
+                autoComplete="username"
                 list="workspace-user-emails"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -155,9 +198,16 @@ export function AuthAccountModal() {
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">密码</label>
+              <label
+                htmlFor="login-password"
+                className="mb-1 block text-[11px] text-[#9CA3AF]"
+              >
+                密码
+              </label>
               <input
+                id="login-password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 onKeyDown={(e) => {

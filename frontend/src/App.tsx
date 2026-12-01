@@ -86,6 +86,7 @@ export default function App() {
     setNewSkuModalOpen,
     setCollabDrawerOpen,
     setAuthModalOpen,
+    fetchAuthMe,
     authToken,
     currentWorkspaceId,
   } = useWorkbenchStore();
@@ -93,10 +94,17 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   useEffect(() => {
+    void fetchAuthMe();
     void fetchState();
     const disconnect = connectEvents();
     return () => disconnect();
-  }, [authToken, connectEvents, currentWorkspaceId, fetchState]);
+  }, [
+    authToken,
+    connectEvents,
+    currentWorkspaceId,
+    fetchAuthMe,
+    fetchState,
+  ]);
 
   useEffect(() => {
     if (!notice || notice.type === 'error') return;

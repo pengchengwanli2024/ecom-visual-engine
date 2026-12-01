@@ -1,0 +1,75 @@
+"""Reset one administrator password locally and revoke existing sessions."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import os
+
+from sqlalchemy import select, update
+
+from app.database import AsyncSessionLocal
+from app.models import AppSetting, AppUser, AuthSession, utc_now
+from app.workbench.extras import _hash_password
+
+
+def read_password() -> str:
+    value = os.environ.get("ECOMFLOW_NEW_ADMIN_PASSWORD", "")
+    if value:
+        return value
+    first = getpass.getpass("New admin password (min 8 chars): ")
+    second = getpass.getpass("Repeat new admin password: ")
+    if first != second:
+        raise SystemExit("passwords do not match")
+    return first
+
+
+async def reset(email: str | None) -> str:
+    password = read_password()
+    if len(password) < 8:
+        raise SystemExit("password must contain at least 8 characters")
+    async with AsyncSessionLocal() as session:
+        users = list((await session.execute(select(AppUser))).scalars())
+        if email:
+            user = next(
+                (item for item in users if item.email.lower() == email.lower()),
+                None,
+            )
+        else:
+            user = next(
+                (item for item in users if item.role == "admin"),
+                None,
+            )
+        if user is None:
+            raise SystemExit("administrator account not found")
+        user.password_hash = _hash_password(password)
+        user.status = "active"
+        setting = await session.get(AppSetting, "adminClaimed")
+        if setting is None:
+            session.add(AppSetting(key="adminClaimed", value=True, updated_at=utc_now()))
+        else:
+            setting.value = True
+            setting.updated_at = utc_now()
+        await session.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=utc_now())
+        )
+        await session.commit()
+        return user.email
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--email")
+    args = parser.parse_args()
+    email = asyncio.run(reset(args.email))
+    print(f"administrator password reset: {email}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
