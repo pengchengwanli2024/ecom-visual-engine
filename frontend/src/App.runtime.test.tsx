@@ -283,6 +283,7 @@ describe('workbench runtime', () => {
   let aiPatchActions: string[];
   let lastStartWorkflowBody: Record<string, unknown> | null;
   let authAdminClaimed: boolean;
+  let authProbeDelayMs: number;
 
   beforeEach(() => {
     nodeExecutionDelayMs = 0;
@@ -291,6 +292,7 @@ describe('workbench runtime', () => {
     aiPatchActions = [];
     lastStartWorkflowBody = null;
     authAdminClaimed = false;
+    authProbeDelayMs = 0;
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -456,6 +458,11 @@ describe('workbench runtime', () => {
         }
         if (url.includes('/api/state')) return jsonResponse(fixture());
         if (url.includes('/api/auth/me')) {
+          if (authProbeDelayMs > 0) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, authProbeDelayMs)
+            );
+          }
           return jsonResponse({
             user: null,
             adminClaimed: authAdminClaimed,
@@ -1316,5 +1323,34 @@ describe('workbench runtime', () => {
     await waitForText('账号与会话');
     expect(container.textContent).not.toContain('首次安全初始化');
     expect(container.textContent).toContain('登录 / 切换成员账号');
+  });
+
+  it('shows auth in progress instead of a false first-time claim while loading', async () => {
+    useWorkbenchStore.setState({
+      authReady: false,
+      authError: null,
+      adminClaimed: false,
+      currentUser: null,
+      isAuthModalOpen: true,
+    });
+    authAdminClaimed = true;
+    authProbeDelayMs = 120;
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(container.textContent).toContain('正在核对登录状态');
+    expect(container.textContent).not.toContain('首次安全初始化');
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (container.textContent?.includes('管理员已完成初始化')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(container.textContent).toContain('管理员已完成初始化');
+    expect(container.textContent).not.toContain('首次安全初始化');
   });
 });

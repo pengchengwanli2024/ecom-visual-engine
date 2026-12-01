@@ -22,6 +22,8 @@ export function AuthAccountModal() {
     currentUser,
     users,
     adminClaimed,
+    authReady,
+    authError,
     loginUser,
     claimAdminPassword,
     logoutUser,
@@ -141,7 +143,26 @@ export function AuthAccountModal() {
             </div>
           )}
 
-          {!adminClaimed && (
+          {!authReady && (
+            <div className="rounded-lg border border-white/[0.08] bg-white/[0.035] px-3 py-2.5 text-[11px] leading-5 text-[#9CA3AF]">
+              正在核对登录状态…
+            </div>
+          )}
+
+          {authReady && authError && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2.5 text-[11px] leading-5 text-[#FCA5A5]">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={() => void fetchAuthMe()}
+                className="shrink-0 rounded border border-[#EF4444]/40 px-2 py-1 text-[11px] hover:bg-[#EF4444]/10"
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          {authReady && !adminClaimed && (
             <div className="rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/10 p-3">
               <div className="flex items-center gap-1.5 font-medium text-[#FDE68A]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
@@ -170,7 +191,7 @@ export function AuthAccountModal() {
             </div>
           )}
 
-          {adminClaimed && !currentUser && (
+          {authReady && adminClaimed && !currentUser && (
             <div className="rounded-lg border border-white/[0.08] bg-white/[0.035] px-3 py-2.5 text-[11px] leading-5 text-[#9CA3AF]">
               管理员已完成初始化。请输入已有账号密码登录；如密码遗失，请由本机管理员运行
               `reset_admin_password.py` 重置。

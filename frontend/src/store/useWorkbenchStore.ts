@@ -150,6 +150,8 @@ interface WorkbenchStore {
 
   currentUser: WorkspaceUser | null;
   authToken: string | null;
+  authReady: boolean;
+  authError: string | null;
   clientId: string;
   currentWorkspaceId: string | null;
   workspaces: WorkspaceSummary[];
@@ -794,6 +796,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
 
   currentUser: null,
   authToken: null,
+  authReady: false,
+  authError: null,
   clientId: CLIENT_SESSION_ID,
   currentWorkspaceId: readWorkspaceCookie(),
   workspaces: [],
@@ -3128,11 +3132,17 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
 
   fetchAuthMe: async () => {
     try {
+      set({ authError: null });
       const res = await fetch('/api/auth/me', {
         headers: buildAuthHeaders(get().authToken, false),
       });
       if (!res.ok) {
-        set({ currentUser: null, authToken: null });
+        set({
+          currentUser: null,
+          authToken: null,
+          authReady: true,
+          authError: '无法确认当前登录状态，请检查认证服务',
+        });
         return;
       }
       const data = (await res.json()) as {
@@ -3150,9 +3160,14 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
           : state.workspaces,
         currentWorkspaceId:
           data.currentWorkspaceId || state.currentWorkspaceId || null,
+        authReady: true,
+        authError: null,
       }));
     } catch {
-      // ignore non-fatal auth probe error
+      set({
+        authReady: true,
+        authError: '认证服务暂时不可用，请稍后重试',
+      });
     }
   },
 
@@ -3168,6 +3183,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       set({
         authToken: data.token,
         currentUser: data.user,
+        authReady: true,
+        authError: null,
         adminClaimed: true,
         isAuthModalOpen: false,
         notice: { type: 'info', text: '已完成管理员密码认领并登录' },
@@ -3198,6 +3215,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       set({
         authToken: data.token,
         currentUser: data.user,
+        authReady: true,
+        authError: null,
         isAuthModalOpen: false,
         notice: { type: 'info', text: `已登录为 ${data.user.name}` },
       });
@@ -3225,6 +3244,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     set({
       authToken: null,
       currentUser: null,
+      authReady: true,
+      authError: null,
       currentWorkspaceId: null,
       workspaces: [],
       brands: [],
