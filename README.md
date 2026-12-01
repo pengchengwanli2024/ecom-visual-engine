@@ -157,6 +157,8 @@ docker compose up --build -d
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1
+# 默认只停止 API、Worker、Vite；可加 -IncludeComfyUI -IncludeInfrastructure
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop-local.ps1
 ```
 
 本机脚本会同时启动 PostgreSQL、Redis、ComfyUI、API、ARQ Worker 和 Vite；
