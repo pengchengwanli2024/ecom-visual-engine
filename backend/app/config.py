@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str = ""
     login_rate_limit_attempts: int = 5
     login_rate_limit_window_seconds: int = 900
+    # 只有部署在会覆盖 X-Forwarded-For 的反向代理之后才应打开；
+    # 直连暴露时打开它等于让客户端自定义限流桶。
+    trust_forwarded_for: bool = False
     cors_origins: str = (
         "http://127.0.0.1:5173,http://127.0.0.1:4173,"
         "http://127.0.0.1:8001,http://localhost:5173,http://localhost:8000"

@@ -1336,7 +1336,9 @@ async def login(
     document = load()
     email = str(body.get("email") or "").strip().lower()
     password = str(body.get("password") or "")
-    _, identity_key, ip_key = login_rate_keys(request, email)
+    _, identity_key, ip_key = login_rate_keys(
+        request, email, trust_forwarded_for=settings.trust_forwarded_for
+    )
     redis_client = getattr(request.app.state, "arq_pool", None)
     blocked, retry_after = await login_rate_limiter.check(
         redis_client,

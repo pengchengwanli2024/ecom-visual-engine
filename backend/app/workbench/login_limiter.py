@@ -20,20 +20,34 @@ return count
 """
 
 
-def login_rate_keys(request: Request, email: str) -> tuple[str, str, str]:
+def client_ip(request: Request, *, trust_forwarded_for: bool = False) -> str:
+    """真实对端地址。
+
+    默认**忽略** X-Forwarded-For：直连部署时任何客户端都能伪造它，
+    换一个值就换一个限流桶，等于没有限流。只有部署在会覆盖该头的
+    反向代理之后，才把 TRUST_FORWARDED_FOR 打开。
+    """
+    peer = (request.client.host if request.client else "") or "unknown"
+    if not trust_forwarded_for:
+        return peer
     forwarded = request.headers.get("x-forwarded-for", "")
-    client_ip = (
-        forwarded.rsplit(",", 1)[-1].strip()
-        or (request.client.host if request.client else "")
-        or "unknown"
-    )
+    return forwarded.rsplit(",", 1)[-1].strip() or peer
+
+
+def login_rate_keys(
+    request: Request,
+    email: str,
+    *,
+    trust_forwarded_for: bool = False,
+) -> tuple[str, str, str]:
+    address = client_ip(request, trust_forwarded_for=trust_forwarded_for)
     normalized_email = email.strip().lower()
     identity = hashlib.sha256(
-        f"{client_ip}:{normalized_email}".encode("utf-8")
+        f"{address}:{normalized_email}".encode("utf-8")
     ).hexdigest()
-    ip_digest = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    ip_digest = hashlib.sha256(address.encode("utf-8")).hexdigest()
     return (
-        client_ip,
+        address,
         f"ecom:auth:login:identity:{identity}",
         f"ecom:auth:login:ip:{ip_digest}",
     )

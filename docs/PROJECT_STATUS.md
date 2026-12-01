@@ -1432,3 +1432,44 @@ sink 记录：17:19:55 firing / 17:20:25 resolved
 
 服务器实际的规则文件是 `/etc/prometheus/rules/ecomflow.yml`，而仓库里是 `observability/prometheus/ecomflow.rules.yml`，
 两者内容已经不同步。已用服务器版本覆盖仓库副本（4 组 / 14 条规则），保持单一事实来源。
+
+---
+
+## 三十六、登录限流可被绕过（2026-12-01 19:55）
+
+### 发现
+
+登录限流按 `X-Forwarded-For` 计算 IP，而 uvicorn **默认开启 `proxy-headers`** 且信任来自本机 127.0.0.1 的该头，
+直接把客户端可控的值写进了 `request.client`。
+
+实测（修复前）：
+
+`@
+不带该头：401 ×5 -> 429（第 6 次被拦）
+每次换一个该头：401 ×12 -> 全程无 429（完全绕过）
+`@
+
+即暴力破解保护对任何能设置请求头的客户端无效。
+
+### 修复（两层）
+
+| 层 | 改动 | 作用 |
+|---|---|---|
+| uvicorn | `--no-proxy-headers` | 直连部署时不再采信该头，`request.client` 恢复为真实对端 |
+| 应用 | `trust_forwarded_for`（默认 false） | 即使前面有代理，也要显式开启才采信；开启时仍取最后一跳 |
+
+同时把此前只存在于服务器的 `ecom-api.service` 纳入仓库（含 `--no-proxy-headers` 与说明），
+并修正 `docker-compose.yml` 的启动命令。
+
+### 修复后实测
+
+`@
+每次换一个该头：401 ×5 -> 429,429,429（第 6 次起被拦）
+限流键归属：sha256(127.0.0.1) —— 真实对端
+清空键后 admin 登录：200
+`@
+
+### 测试
+
+新增 `test_login_limiter_keys.py`（4 个用例：默认忽略该头、轮换该头不换桶、显式信任时采信、缺失 client 兜底），
+并更新原有「采信最后一跳」用例为显式信任。本地 **171 passed**，服务器 **170 passed, 1 skipped**。
