@@ -46,6 +46,24 @@ async def _evaluate_render_qa_with_retry(**kwargs: Any):
     return qa
 
 
+def failure_feedback(
+    feedback: str | None,
+    *,
+    score: float | None,
+    pass_score: float,
+    has_source_image: bool,
+) -> str:
+    """失败任务的反馈要能直接指导下一步：差多少分、是否缺货源图。"""
+    notes: list[str] = []
+    if score is not None:
+        gap = pass_score - score
+        notes.append(f"总评 {score:.2f}，低于通过线 {pass_score:.2f}（差 {max(0.0, gap):.2f}）")
+    if not has_source_image:
+        notes.append("该 SKU 未提供货源图，几何保真度无法校验；补图后重试可复检")
+    parts = [part for part in (feedback, *notes) if part]
+    return " ｜ ".join(parts)
+
+
 async def _project_sku_status(
     session,
     sku: SkuProject | None,
@@ -603,6 +621,13 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                     _job_id=render_job_id(task),
                 )
                 return
+            if outcome == "failed":
+                task.qa_feedback = failure_feedback(
+                    task.qa_feedback,
+                    score=qa.qa_score,
+                    pass_score=settings.qa_pass_score,
+                    has_source_image=bool(source_img),
+                )
             task.status = "COMPLETED" if outcome == "completed" else "FAILED"
             task.finished_at = utc_now()
             await session.commit()
