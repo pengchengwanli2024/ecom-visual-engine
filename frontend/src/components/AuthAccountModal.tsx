@@ -170,6 +170,13 @@ export function AuthAccountModal() {
             </div>
           )}
 
+          {adminClaimed && !currentUser && (
+            <div className="rounded-lg border border-white/[0.08] bg-white/[0.035] px-3 py-2.5 text-[11px] leading-5 text-[#9CA3AF]">
+              管理员已完成初始化。请输入已有账号密码登录；如密码遗失，请由本机管理员运行
+              `reset_admin_password.py` 重置。
+            </div>
+          )}
+
           <div className="space-y-3">
             <div>
               <label
