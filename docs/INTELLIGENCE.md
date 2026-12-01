@@ -323,6 +323,20 @@ DRILL OK
 注意统计口径：`tasks` 是「每次 apply 判定一次」，同一个任务重试 5 次就算 5 条判定，
 所以 5 次 apply × 2 个任务 = 10 条结论；这样回收率反映的是「尝试的成功率」，不是「任务的存活率」。
 
+### 8.4.1 线上浏览器走查（2026-12-01 23:12）
+
+用服务器上的 Playwright + Chromium 登录部署实例，点进「运营智能」并截图
+（[intel-panel-2026-12-01.png](intel-panel-2026-12-01.png)）：
+
+- 数字卡：完成 48 / 失败 4 / 进行中 0；通过率 92.3%，均分 8.49，低于阈值 3；
+- 趋势行：完成 ▲+48、失败 ▲+4、通过率与均分「—」（上一窗口无样本）；
+- 风险条：上架结果未知 1、长期冻结 0、采集中断 0、缺货源图 SKU 5、未评分任务 0；
+- 建议 9 条：1 条高优先级（unknown_release）、其余中优先级（缺货源图 / 失败重试 / 经营未接入）。
+
+同一次走查还手跑了部署环境的日报 cron：删除旧报告后执行
+`generate_daily_intel_reports`，写回 1 份 `created_by=system`、24 小时、1500 字符的报告，
+`delivery={status: skipped, reason: intel_digest_webhook_not_configured}`——无人值守链路是通的。
+
 ### 8.5 采集建议演练（`backend/scripts/intel_collection_drill.py`）
 
 第一次实现时我以为「卡住的 RUNNING 任务」可以直接重试，演练立刻推翻了它：
