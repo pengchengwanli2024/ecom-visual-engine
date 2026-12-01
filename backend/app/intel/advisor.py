@@ -274,11 +274,15 @@ def build_suggestions(
         sku_id = str(sku.get("id"))
         if task_counts.get(sku_id, 0) == 0 or (sku.get("source_images") or []):
             continue
+        # Two SKUs may share a product name; carry the code so the title is unique.
+        name = str(sku.get("product_name") or sku_id)
+        code = str(sku.get("sku_code") or "").strip()
+        label = f"{name}（{code}）" if code and code != name else name
         items.append(_suggestion(
             suggestion_id=f"missing_source_images:{sku_id}",
             rule="missing_source_images",
             severity="medium",
-            title=f"{sku.get('product_name') or sku_id} 没有货源图",
+            title=f"{label} 没有货源图",
             detail=(
                 "没有货源图时几何保真度只能给中性分，评分天花板约 7.48，会长期卡在通过线下方；"
                 "补图后重试可复检，这不是渲染质量问题。"

@@ -49,6 +49,7 @@
 | GET | `/api/intel/reports/{id}` | 单份日报（含 Markdown） |
 | GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
 | GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
+| GET | `/api/intel/readiness` | 哪些能力被缺配置挡住、缺哪个环境变量、补上后能做什么 |
 | POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
 | GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
@@ -56,6 +57,22 @@
 
 写接口最小角色：`/api/intel/*` 的 POST 是 **editor**；`/api/agent/tools/*` 与 `/api/mcp`
 由工具自带的 `required_role` 决定（路径层只要求 viewer，否则 viewer 级工具会被中间件抬成 editor）。
+
+### 3.0 配置就绪（把"阻塞"变成产品里能看见的东西）
+
+`GET /api/intel/readiness` 返回三块能力的状态：**真实上架**、**日报推送**、**经营数据**。
+被挡住时不是一句"未配置"，而是逐条给出：
+
+```json
+{"blocked":[{"id":"listing_publish","title":"真实上架（Ozon 直连或网关）",
+  "env":["LISTING_OZON_CLIENT_ID","LISTING_OZON_API_KEY","LISTING_PUBLISHER_URL","LISTING_PUBLISHER_TOKEN"],
+  "effect":"上架停在本地模拟（SIMULATED），不会产生任何真实平台回执",
+  "blocked_effect":"第 3 项交付目标无法闭环",
+  "unlocks":"提交会拿到平台真实回执（CONFIRMED / REJECTED / UNKNOWN）"}]}
+```
+
+判定规则：一项能力只要**任意一组**变量齐全就算就绪（Ozon 直连或网关二选一）；
+空白字符串不算配置；适配层把大写环境变量映射到小写设置字段，改动只在 `app/intel/readiness.py` 一处。
 
 ### 3.1 MCP 接入（替代原来的"只握手"桩）
 

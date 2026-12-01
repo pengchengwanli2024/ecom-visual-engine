@@ -78,6 +78,19 @@ def test_missing_source_images_explains_the_score_ceiling():
     assert "7.48" in item["detail"]
 
 
+def test_missing_source_images_title_carries_the_sku_code():
+    items = suggest(
+        [task(id="a", sku_id="sku1"), task(id="b", sku_id="sku2")],
+        skus=[
+            {"id": "sku1", "sku_code": "SCARF-01", "product_name": "围巾", "source_images": []},
+            {"id": "sku2", "sku_code": "SCARF-02", "product_name": "围巾", "source_images": []},
+        ],
+    )
+    titles = [item["title"] for item in items if item["rule"] == "missing_source_images"]
+    assert titles == ["围巾（SCARF-01） 没有货源图", "围巾（SCARF-02） 没有货源图"]
+    assert len(set(titles)) == 2
+
+
 def test_stalled_queue_is_high_severity_and_manual():
     items = suggest([
         task(id="p", status="PENDING", qa_score=None, created_at=NOW - timedelta(minutes=45),

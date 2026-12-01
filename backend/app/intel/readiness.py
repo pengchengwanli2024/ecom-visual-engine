@@ -1,0 +1,81 @@
+"""Configuration readiness: which capabilities are blocked, and by which env vars.
+
+Every blocked item names the exact variables to fill and what becomes possible
+afterwards. This exists because the honest answer to "why can't the platform do X"
+should be visible in the product, not only in a handoff document.
+"""
+from __future__ import annotations
+
+from typing import Any, Iterable, Mapping
+
+# Each capability is satisfied when *any* of its groups is fully configured.
+CAPABILITIES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "listing_publish",
+        "title": "真实上架（Ozon 直连或网关）",
+        "any_of": (
+            ("LISTING_OZON_CLIENT_ID", "LISTING_OZON_API_KEY"),
+            ("LISTING_PUBLISHER_URL", "LISTING_PUBLISHER_TOKEN"),
+        ),
+        "unlocks": "提交会拿到平台真实回执（CONFIRMED / REJECTED / UNKNOWN）",
+        "blocked": "上架停在本地模拟（SIMULATED），不会产生任何真实平台回执",
+        "blocked_effect": "第 3 项交付目标无法闭环",
+    },
+    {
+        "id": "digest_delivery",
+        "title": "日报推送",
+        "any_of": (("INTEL_DIGEST_WEBHOOK",),),
+        "unlocks": "每天 08:00 生成日报后自动推送；面板上的重发也可用",
+        "blocked": "日报只落库，投递结果是 skipped",
+        "blocked_effect": "无人值守闭环缺最后一跳",
+    },
+    {
+        "id": "commerce_data",
+        "title": "经营数据（销售 / 库存快照）",
+        "any_of": (("COMMERCE_DATA_GATEWAY_URL", "COMMERCE_DATA_GATEWAY_TOKEN"),),
+        "unlocks": "采集真实快照后产生缺货 / 低覆盖建议与净销售统计",
+        "blocked": "经营域只有「未接入」提示，库存建议无法产生",
+        "blocked_effect": "经营智能停在占位",
+    },
+)
+
+
+def _filled(values: Mapping[str, Any], name: str) -> bool:
+    return bool(str(values.get(name) or "").strip())
+
+
+def evaluate(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Pure evaluation over a name -> value mapping (tests never touch settings)."""
+    configured: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for capability in CAPABILITIES:
+        groups: Iterable[tuple[str, ...]] = capability["any_of"]
+        satisfied = next((group for group in groups if all(_filled(values, name) for name in group)), None)
+        if satisfied is not None:
+            configured.append({
+                "id": capability["id"],
+                "title": capability["title"],
+                "configured_by": list(satisfied),
+            })
+            continue
+        blocked.append({
+            "id": capability["id"],
+            "title": capability["title"],
+            "env": [name for group in groups for name in group],
+            "effect": capability["blocked"],
+            "blocked_effect": capability["blocked_effect"],
+            "unlocks": capability["unlocks"],
+        })
+    return {
+        "configured": configured,
+        "blocked": blocked,
+        "blocked_count": len(blocked),
+        "configured_count": len(configured),
+    }
+
+
+def evaluate_settings(settings: Any) -> dict[str, Any]:
+    """Adapter for pydantic settings: env names are upper-case, fields lower-case."""
+    names = {name for cap in CAPABILITIES for group in cap["any_of"] for name in group}
+    values = {name: getattr(settings, name.lower(), "") for name in sorted(names)}
+    return evaluate(values)

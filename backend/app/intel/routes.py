@@ -95,6 +95,15 @@ async def apply_suggestion(
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
 
 
+@router.get("/readiness")
+async def get_readiness() -> dict[str, Any]:
+    """哪些能力被缺配置挡住、缺哪个环境变量、补上之后能做什么。"""
+    from app.config import get_settings
+    from app.intel.readiness import evaluate_settings
+
+    return evaluate_settings(get_settings())
+
+
 @router.get("/effect")
 async def get_effect(
     days: int = Query(default=7, ge=1, le=90),
