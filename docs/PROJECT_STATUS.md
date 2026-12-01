@@ -1652,3 +1652,13 @@ RSS 129MB -> 130MB                            （修复前 194MB -> 312MB）
 
 - 代理每次请求都要查一次归属（两个 LIKE 查询），当前数据量下无感；大目录时应加对象键索引表。
 - 代理不做 Range 分片，视频拖动可能不如直连顺滑；如需优化可在代理里透传 Range。
+
+### 附带修复：对象存储探针的永久闩锁
+
+收窄监听后 `/api/ready` 一度报 `object_storage=false`、并触发 `EcomFlowObjectStorageDown`。
+
+根因不是存储不可用，而是探针的失败标记是**永久布尔闩锁**：一次瞬时失败之后，进程再也不重试，
+就绪检查长期误报。改为带 30 秒冷却的时间戳，恢复后自动转好。
+
+实测：重启后 `{"ready":true,"checks":{"database":true,"redis":true,"object_storage":true}}`，告警回到 0。
+

@@ -3,6 +3,7 @@ import logging
 import mimetypes
 import re
 import socket
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -16,25 +17,30 @@ settings = get_settings()
 
 MEDIA_ROOT = Path(__file__).resolve().parents[2] / "data" / "uploads"
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
-_object_storage_down = False
+_object_storage_down_at: float = 0.0
+_OBJECT_STORAGE_RETRY_SECONDS = 30.0
 
 
 def object_storage_reachable() -> bool:
     """MinIO 没启动时不要等 boto 的连接超时。进程内记住第一次失败。"""
-    global _object_storage_down
-    if _object_storage_down:
+    global _object_storage_down_at
+    now = time.monotonic()
+    # 失败后只冷却一段时间，不能永久闩锁：否则一次瞬时故障会让进程
+    # 一直以为对象存储不可用（就绪探针会长期报 false）。
+    if _object_storage_down_at and now - _object_storage_down_at < _OBJECT_STORAGE_RETRY_SECONDS:
         return False
     parsed = urlparse(settings.s3_endpoint_url)
     host = parsed.hostname
     if not host:
-        _object_storage_down = True
+        _object_storage_down_at = time.monotonic()
         return False
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
         with socket.create_connection((host, port), timeout=0.4):
+            _object_storage_down_at = 0.0
             return True
     except OSError:
-        _object_storage_down = True
+        _object_storage_down_at = now
         logger.info("object storage %s:%s unreachable, using local media", host, port)
         return False
 
@@ -279,14 +285,14 @@ def write_local_media(filename: str, content: bytes) -> str:
 
 
 async def store_bytes(filename: str, content: bytes, content_type: str) -> str:
-    global _object_storage_down
+    global _object_storage_down_at
     key = f"uploads/{uuid.uuid4().hex}_{safe_filename(filename)}"
     if not object_storage_reachable():
         return write_local_media(filename, content)
     try:
         return await put_bytes(key, content, content_type)
     except Exception as exc:
-        _object_storage_down = True
+        _object_storage_down_at = time.monotonic()
         logger.info("object storage unavailable, write local media: %s", exc)
         return write_local_media(filename, content)
 
@@ -301,12 +307,12 @@ async def persist_remote_asset(source_url: str, *, key_prefix: str = "renders") 
         ext = mimetypes.guess_extension(mime) or ".bin"
         filename = f"render{ext}"
     key = f"{key_prefix}/{uuid.uuid4().hex}{ext}"
-    global _object_storage_down
+    global _object_storage_down_at
     if not object_storage_reachable():
         return write_local_media(filename, content)
     try:
         return await put_bytes(key, content, mime)
     except Exception as exc:
-        _object_storage_down = True
+        _object_storage_down_at = time.monotonic()
         logger.info("object storage unavailable, write local media: %s", exc)
         return write_local_media(filename, content)
