@@ -606,6 +606,11 @@ interface WorkbenchStore {
   fetchAuthMe: () => Promise<void>;
   claimAdminPassword: (password: string, email?: string) => Promise<boolean>;
   loginUser: (email: string, password: string) => Promise<boolean>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string
+  ) => Promise<boolean>;
   logoutUser: () => Promise<void>;
   createWorkspaceUser: (input: {
     email: string;
@@ -3228,6 +3233,38 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         notice: {
           type: 'error',
           text: err instanceof Error ? err.message : '登录失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  changePassword: async (currentPassword, newPassword, confirmPassword) => {
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: buildAuthHeaders(get().authToken),
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '修改密码失败');
+      set((state) => ({
+        authToken: data.token || state.authToken,
+        currentUser: data.user || state.currentUser,
+        authReady: true,
+        authError: null,
+        notice: { type: 'info', text: '密码已更新，其他设备的登录会话已失效' },
+      }));
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '修改密码失败',
         },
       });
       return false;

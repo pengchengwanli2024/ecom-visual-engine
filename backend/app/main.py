@@ -26,6 +26,7 @@ from app.workbench.extras import load
 from app.workbench.sessions import (
     SESSION_COOKIE_NAME,
     WORKSPACE_COOKIE_NAME,
+    response_sets_session_cookie,
     set_session_cookie,
     user_for_token,
 )
@@ -229,7 +230,11 @@ async def enforce_workbench_access(request, call_next):
                         await audit_session.commit()
                 except Exception:
                     logger.exception("audit event write failed")
-        if token and request.cookies.get(SESSION_COOKIE_NAME) != token:
+        if (
+            token
+            and request.cookies.get(SESSION_COOKIE_NAME) != token
+            and not response_sets_session_cookie(response)
+        ):
             set_session_cookie(response, request, token)
         return response
     finally:

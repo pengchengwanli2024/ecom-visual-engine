@@ -13,7 +13,11 @@ import {
   getCopyStyleConfig,
 } from './constants/localization';
 import { useWorkbenchStore } from './store/useWorkbenchStore';
-import type { RenderTask, WorkbenchStatePayload } from './types/workbench';
+import type {
+  RenderTask,
+  WorkbenchStatePayload,
+  WorkspaceUser,
+} from './types/workbench';
 
 vi.mock('konva', () => ({ default: {} }));
 vi.mock('react-konva', () => ({
@@ -284,6 +288,10 @@ describe('workbench runtime', () => {
   let lastStartWorkflowBody: Record<string, unknown> | null;
   let authAdminClaimed: boolean;
   let authProbeDelayMs: number;
+  let authUser: WorkspaceUser | null;
+  let lastPasswordChange:
+    | { headers: Headers; body: Record<string, string> }
+    | null;
 
   beforeEach(() => {
     nodeExecutionDelayMs = 0;
@@ -293,6 +301,8 @@ describe('workbench runtime', () => {
     lastStartWorkflowBody = null;
     authAdminClaimed = false;
     authProbeDelayMs = 0;
+    authUser = null;
+    lastPasswordChange = null;
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -456,6 +466,17 @@ describe('workbench runtime', () => {
             assumptions: ['所有金额使用调用方声明的币种，不做汇率换算。'],
           });
         }
+        if (url.includes('/api/auth/change-password')) {
+          lastPasswordChange = {
+            headers: new Headers(init?.headers),
+            body: JSON.parse(String(init?.body)) as Record<string, string>,
+          };
+          return jsonResponse({
+            ok: true,
+            token: 'replacement-token',
+            user: authUser,
+          });
+        }
         if (url.includes('/api/state')) return jsonResponse(fixture());
         if (url.includes('/api/auth/me')) {
           if (authProbeDelayMs > 0) {
@@ -464,10 +485,10 @@ describe('workbench runtime', () => {
             );
           }
           return jsonResponse({
-            user: null,
+            user: authUser,
             adminClaimed: authAdminClaimed,
-            workspaces: [],
-            currentWorkspaceId: null,
+            workspaces: authUser ? fixture().workspaces : [],
+            currentWorkspaceId: authUser ? fixture().currentWorkspaceId : null,
           });
         }
         if (url.includes('/brand')) return jsonResponse(fixture().skus[0]);
@@ -1352,5 +1373,75 @@ describe('workbench runtime', () => {
     }
     expect(container.textContent).toContain('管理员已完成初始化');
     expect(container.textContent).not.toContain('首次安全初始化');
+  });
+
+  it('changes the signed-in user password with a JSON request', async () => {
+    authAdminClaimed = true;
+    authUser = {
+      id: 'user-runtime',
+      email: 'editor@runtime.local',
+      name: '运行编辑',
+      role: 'editor',
+      avatar_color: '#E5A93C',
+      status: 'active',
+      has_password: true,
+      created_at: new Date().toISOString(),
+    };
+    useWorkbenchStore.setState({
+      authReady: true,
+      authError: null,
+      adminClaimed: true,
+      currentUser: authUser,
+      isAuthModalOpen: true,
+    });
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const changeButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === '修改登录密码'
+    );
+    await act(async () => {
+      changeButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    const setPasswordInput = (label: string, value: string) => {
+      const element = container.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}"]`
+      );
+      if (!element) throw new Error(`missing password input ${label}`);
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+      )?.set?.call(element, value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => {
+      setPasswordInput('当前密码', 'old-password');
+      setPasswordInput('新密码', 'new-password');
+      setPasswordInput('确认新密码', 'new-password');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const saveButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === '保存新密码'
+    );
+    await act(async () => {
+      saveButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(lastPasswordChange?.headers.get('Content-Type')).toContain(
+      'application/json'
+    );
+    expect(lastPasswordChange?.body).toEqual({
+      current_password: 'old-password',
+      new_password: 'new-password',
+      confirm_password: 'new-password',
+    });
+    expect(container.textContent).toContain(
+      '密码已更新，其他设备的登录会话已失效'
+    );
   });
 });

@@ -65,6 +65,19 @@ OAuth Fernet、指标和 Grafana 密钥，并列出仍需人工提供的域名�
 6. 重启 API、Worker、Jaeger，确认会话、任务和追踪数据仍存在。
 7. 执行备份并在隔离数据库恢复；媒体 SHA-256 清单必须一致。
 
+## 账号凭据维护
+
+首次初始化管理员后，可在工作台“账号与会话”弹窗中自助修改密码。修改成功后，
+当前浏览器会获得新的会话，该账号在其他设备上的旧会话立即失效。
+
+仅在管理员遗失密码、无法进入工作台时使用本机应急脚本：
+
+```powershell
+.\backend\.venv\Scripts\python.exe .\backend\scripts\reset_admin_password.py
+```
+
+脚本要求新密码至少 8 位，并会吊销该管理员已有的全部会话。
+
 ## 不可直接上线的情况
 
 - `APP_ENV` 不是 `production`。

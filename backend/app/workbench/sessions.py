@@ -5,7 +5,7 @@ import hashlib
 import secrets
 
 from fastapi import Request, Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.workbench.extras import SESSION_TTL_SECONDS
@@ -72,6 +72,19 @@ async def revoke_session(session: AsyncSession, token: str | None) -> None:
         await session.commit()
 
 
+async def replace_user_sessions(session: AsyncSession, user_id: str) -> str:
+    """Revoke every session for a user and return one fresh replacement token."""
+    await session.execute(
+        update(AuthSession)
+        .where(
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=utc_now())
+    )
+    return await issue_session(session, user_id)
+
+
 def set_session_cookie(response: Response, request: Request, token: str) -> None:
     secure = request.url.scheme == "https" or (
         request.headers.get("x-forwarded-proto") or ""
@@ -89,3 +102,10 @@ def set_session_cookie(response: Response, request: Request, token: str) -> None
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+
+
+def response_sets_session_cookie(response: Response) -> bool:
+    return any(
+        header.strip().lower().startswith(f"{SESSION_COOKIE_NAME}=")
+        for header in response.headers.getlist("set-cookie")
+    )

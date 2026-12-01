@@ -79,6 +79,8 @@ ecom-visual-engine/
   用户名/密码错误直接显示在弹窗内。忘记管理员密码可在本机运行
   `backend/.venv/Scripts/python.exe backend/scripts/reset_admin_password.py`，
   交互设置新密码并吊销该管理员旧会话。
+- 登录后可在账号弹窗自助修改密码；旧密码校验通过后更新散列、轮换当前会话并吊销
+  该账号其他设备的登录会话，无需停机或命令行运维。
 - 第三方 OAuth 访问令牌使用 Fernet 加密后按工作区保存；生产模式缺少 `OAUTH_TOKEN_ENCRYPTION_KEY` 或仍使用默认 S3 凭据时会拒绝启动。
 - 新增工作区与成员关系：SKU、任务、品牌、资产、模板、运行记录和界面配置按工作区隔离；顶栏可切换工作区，管理员可在设置中新建工作区。
 - Docker Compose 已包含生产前端 Nginx 服务，API 不再使用 `--reload`，CORS 改为环境变量白名单；新增一次性 Alembic 迁移服务，API 与 Worker 会在迁移成功后启动。

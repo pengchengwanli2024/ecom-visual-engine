@@ -26,6 +26,7 @@ export function AuthAccountModal() {
     authError,
     loginUser,
     claimAdminPassword,
+    changePassword,
     logoutUser,
     fetchAuthMe,
   } = useWorkbenchStore();
@@ -34,12 +35,22 @@ export function AuthAccountModal() {
     () => currentUser?.email || users[0]?.email || rememberedEmail()
   );
   const [password, setPassword] = useState('');
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
   useEffect(() => {
     if (isAuthModalOpen) {
       setError('');
+      setSuccess('');
+      setShowPasswordForm(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
       void fetchAuthMe();
     }
   }, [fetchAuthMe, isAuthModalOpen]);
@@ -50,6 +61,7 @@ export function AuthAccountModal() {
     if (!email.trim() || !password) return;
     setBusy(true);
     setError('');
+    setSuccess('');
     try {
       const ok = await loginUser(email.trim(), password);
       if (ok) {
@@ -69,10 +81,42 @@ export function AuthAccountModal() {
     if (password.length < 6) return;
     setBusy(true);
     setError('');
+    setSuccess('');
     try {
       const ok = await claimAdminPassword(password, email.trim() || undefined);
       if (ok) setPassword('');
       else setError(useWorkbenchStore.getState().notice?.text || '初始化失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordChange = async () => {
+    if (
+      !currentPassword ||
+      newPassword.length < 8 ||
+      confirmPassword.length < 8
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const ok = await changePassword(
+        currentPassword,
+        newPassword,
+        confirmPassword
+      );
+      if (ok) {
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setShowPasswordForm(false);
+        setSuccess('密码已更新，其他设备的登录会话已失效');
+      } else {
+        setError(useWorkbenchStore.getState().notice?.text || '修改密码失败');
+      }
     } finally {
       setBusy(false);
     }
@@ -134,12 +178,102 @@ export function AuthAccountModal() {
             </div>
           )}
 
+          {currentUser && showPasswordForm && (
+            <div className="space-y-3 rounded-xl border border-[#E5A93C]/25 bg-[#E5A93C]/[0.06] p-3">
+              <div className="flex items-center gap-1.5 font-medium text-[#FDE68A]">
+                <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
+                修改登录密码
+              </div>
+              <input
+                type="password"
+                autoComplete="current-password"
+                aria-label="当前密码"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="输入当前密码"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                aria-label="新密码"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="新密码（至少 8 位）"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                aria-label="确认新密码"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handlePasswordChange();
+                }}
+                placeholder="再次输入新密码"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPasswordForm(false);
+                    setCurrentPassword('');
+                    setNewPassword('');
+                    setConfirmPassword('');
+                    setError('');
+                  }}
+                  className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-[11px] text-[#D1D5DB] hover:bg-white/[0.05]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    busy ||
+                    !currentPassword ||
+                    newPassword.length < 8 ||
+                    confirmPassword.length < 8
+                  }
+                  onClick={() => void handlePasswordChange()}
+                  className="rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                >
+                  保存新密码
+                </button>
+              </div>
+            </div>
+          )}
+
+          {currentUser && !showPasswordForm && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowPasswordForm(true);
+                setError('');
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] py-2 text-[11px] text-[#D1D5DB] hover:border-[#E5A93C]/40 hover:text-[#FDE68A]"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              修改登录密码
+            </button>
+          )}
+
           {error && (
             <div
               role="alert"
               className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2.5 text-[11px] leading-5 text-[#FCA5A5]"
             >
               {error}
+            </div>
+          )}
+
+          {success && (
+            <div
+              role="status"
+              className="rounded-lg border border-[#22C55E]/35 bg-[#22C55E]/10 px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]"
+            >
+              {success}
             </div>
           )}
 

@@ -99,6 +99,7 @@ from app.workbench.sessions import (
     WORKSPACE_COOKIE_NAME,
     clear_session_cookie,
     issue_session,
+    replace_user_sessions,
     revoke_session,
     set_session_cookie,
     user_for_token,
@@ -1348,6 +1349,48 @@ async def login(
     save(document)
     response = JSONResponse(
         {"token": token, "user": public_user(user, document["password_hashes"])}
+    )
+    set_session_cookie(response, request, token)
+    return response
+
+
+@router.post("/api/auth/change-password")
+async def change_password(
+    body: dict,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    user_id = current_user_id()
+    if not user_id:
+        return _fail(401, "请先登录")
+    document = load()
+    user = next(
+        (item for item in document["users"] if item["id"] == user_id),
+        None,
+    )
+    if not user:
+        return _fail(404, "账号不存在")
+    current_password = str(body.get("current_password") or "")
+    new_password = str(body.get("new_password") or "")
+    confirm_password = str(body.get("confirm_password") or "")
+    stored = document["password_hashes"].get(user_id)
+    if not stored or not verify_password(current_password, stored):
+        return _fail(401, "当前密码不正确")
+    if len(new_password) < 8:
+        return _fail(400, "新密码至少 8 位")
+    if confirm_password != new_password:
+        return _fail(400, "两次输入的新密码不一致")
+    if verify_password(new_password, stored):
+        return _fail(400, "新密码不能与当前密码相同")
+    set_password(document, user_id, new_password)
+    token = await replace_user_sessions(session, user_id)
+    save(document)
+    response = JSONResponse(
+        {
+            "ok": True,
+            "token": token,
+            "user": public_user(user, document["password_hashes"]),
+        }
     )
     set_session_cookie(response, request, token)
     return response

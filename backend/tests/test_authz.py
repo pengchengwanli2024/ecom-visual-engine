@@ -1,10 +1,16 @@
 from app.workbench.authz import required_write_role, role_allows
-from app.workbench.sessions import hash_session_token
+from starlette.responses import JSONResponse
+
+from app.workbench.sessions import (
+    hash_session_token,
+    response_sets_session_cookie,
+)
 
 
 def test_write_role_policy_covers_content_and_admin_operations() -> None:
     assert required_write_role("GET", "/api/state") is None
     assert required_write_role("POST", "/api/auth/login") is None
+    assert required_write_role("POST", "/api/auth/change-password") == "viewer"
     assert required_write_role("POST", "/api/skus/batch") == "editor"
     assert required_write_role("PATCH", "/api/tasks/task-1") == "editor"
     assert required_write_role("POST", "/api/users") == "admin"
@@ -39,3 +45,10 @@ def test_session_tokens_are_hashed_for_storage() -> None:
     assert digest != token
     assert len(digest) == 64
     assert digest == hash_session_token(token)
+
+
+def test_existing_session_cookie_response_is_not_overwritten() -> None:
+    response = JSONResponse({"ok": True})
+    assert not response_sets_session_cookie(response)
+    response.set_cookie("ecom_session", "replacement-token")
+    assert response_sets_session_cookie(response)
