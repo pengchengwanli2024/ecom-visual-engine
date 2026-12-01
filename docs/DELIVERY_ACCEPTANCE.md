@@ -18,7 +18,7 @@
 | 1 | 任务类型→模板映射切到本机 MiniMax H3 | ✅ 完成 | 配置覆盖 + 渲染期强制；9/9 关键文件与仓库 HEAD 一致（md5 比对） |
 | 2 | UI 全链路（建 SKU→策划→出图→质检→精修） | ✅ 完成 | 无头浏览器实操 + 截图；分数 100% 落库 |
 | 3 | 接通真实上架发布器（Ozon 优先） | ⛔ 仅缺凭据 | 状态机/四眼/幂等/拒绝原因 + **界面全链路** + **直连 Ozon Seller API** 均已验证 |
-| 4 | 部署指标与告警 | ✅ 完成 | 12 条规则 / 3 个 group；3 个 target 全 up；真实故障演练 firing→resolved 均送达 |
+| 4 | 部署指标与告警 | ✅ 完成 | 14 条规则 / 4 个 group；3 个 target 全 up；真实故障演练 firing→resolved 均送达 |
 
 ---
 
@@ -77,7 +77,7 @@
 | Ozon 直连 | mock Seller API | import→poll→CONFIRMED/REJECTED，拒绝原因落库 |
 | 告警 | 停 API 2 分钟 | firing→resolved 均送达 |
 | 指标 | Prometheus 抓取 | 3 target up |
-| 备份 | 每日 03:30 + 手动 | 203MB/次（dump 137K + 媒体 165M + 对象存储 38M），恢复演练还原 7 SKU / 60 任务 / 13 发布记录 / 12 视频 |
+| 备份 | 每日 03:30 + 手动 + **失败告警** | 203MB/次，恢复演练还原 7 SKU / 60 任务 / 13 发布记录 / 12 视频；超 26h 未成功触发 `EcomFlowBackupStale`（已演练 firing→resolved） |
 
 ---
 
@@ -135,7 +135,7 @@ systemctl start ecom-api
 | 服务 | `systemctl is-active` × 11 | 11 / 11 active |
 | 就绪 | `/api/ready` | database / redis / object_storage 全 true |
 | 后端测试 | `pytest tests/` | 165 passed, 1 skipped |
-| 告警规则 | Prometheus `/api/v1/rules` | 12 rules / 3 groups |
+| 告警规则 | Prometheus `/api/v1/rules` | 14 rules / 4 groups（含备份静默失败） |
 | 抓取目标 | Prometheus `/api/v1/targets` | ecomflow-api、node、prometheus 全 up |
 | 活跃告警 | Prometheus `/api/v1/alerts` | 0 |
 | 任务 | 直接查库 | COMPLETED=48、CANCELLED=11、TIMED_OUT=1，无 FAILED |
