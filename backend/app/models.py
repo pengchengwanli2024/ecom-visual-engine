@@ -294,6 +294,11 @@ class SkuArtifact(Base):
     url: Mapped[str] = mapped_column(String(500), nullable=False)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rights_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rights_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    media_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    evidence_class: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
