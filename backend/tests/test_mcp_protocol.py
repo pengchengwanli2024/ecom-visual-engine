@@ -175,3 +175,19 @@ def test_http_tools_call_round_trip(client):
     body = response.json()
     assert body["result"]["isError"] is False
     assert "unit_economics" in body["result"]["content"][0]["text"]
+
+def test_audit_records_carry_the_fields_the_writer_needs():
+    """Regression: MCP used to emit records without target/status_code, so the
+    writer raised KeyError and the call was never audited (found on the server)."""
+    AUDIT.clear()
+    run_rpc({"jsonrpc": "2.0", "id": 31, "method": "tools/call",
+             "params": {"name": "system.health", "arguments": {}}})
+    run_rpc({"jsonrpc": "2.0", "id": 32, "method": "tools/call",
+             "params": {"name": "system.health", "arguments": {}}}, role=None)
+    assert len(AUDIT) == 2
+    for record in AUDIT:
+        assert record["target"].startswith("/api/mcp:")
+        assert isinstance(record["status_code"], int)
+        assert isinstance(record["duration_ms"], int)
+        assert "tool" in record
+    assert [r["status_code"] for r in AUDIT] == [200, 403]

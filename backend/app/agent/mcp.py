@@ -15,6 +15,7 @@ import json
 from typing import Any, Awaitable, Callable
 
 import inspect
+import time
 
 from app.agent.tools import TOOLS, AgentTool, get_tool, validate_arguments
 from app.workbench.authz import role_allows
@@ -94,16 +95,31 @@ async def _run_tool(
     audit: AuditFn,
 ) -> dict[str, Any]:
     """Execute one tool and always answer with a `tools/call` result shape."""
+    started = time.perf_counter()
+    target = f"/api/mcp:{tool.name}"
+
+    def _record(ok: bool, status_code: int, error: str | None = None) -> dict[str, Any]:
+        record: dict[str, Any] = {
+            "tool": tool.name,
+            "target": target,
+            "ok": ok,
+            "status_code": status_code,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+        }
+        if error:
+            record["error"] = error
+        return record
+
     if not role_allows(role, tool.required_role):
         # Refusals are audited too: "who tried to call what" matters for a tool plane.
-        await audit({"tool": tool.name, "ok": False, "error": "forbidden"})
+        await audit(_record(False, 403, "forbidden"))
         return {
             "content": _text_content(f"forbidden: 需要 {tool.required_role} 角色"),
             "isError": True,
         }
     problems = validate_arguments(tool.input_schema, arguments)
     if problems:
-        await audit({"tool": tool.name, "ok": False, "error": "invalid_arguments"})
+        await audit(_record(False, 400, "invalid_arguments"))
         return {
             "content": _text_content("invalid_arguments: " + "; ".join(problems)),
             "isError": True,
@@ -114,12 +130,12 @@ async def _run_tool(
             result = await result
     except ValueError as exc:
         # Business input errors are the caller's fault and stay tool-level.
-        await audit({"tool": tool.name, "ok": False, "error": str(exc)})
+        await audit(_record(False, 400, str(exc)))
         return {"content": _text_content(f"tool_error: {exc}"), "isError": True}
     except Exception:
-        await audit({"tool": tool.name, "ok": False, "error": "internal"})
+        await audit(_record(False, 500, "internal"))
         return {"content": _text_content("tool_internal_error"), "isError": True}
-    await audit({"tool": tool.name, "ok": True})
+    await audit(_record(True, 200))
     return {"content": _text_content(result), "isError": False}
 
 

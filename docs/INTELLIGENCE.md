@@ -179,6 +179,35 @@ curl -s localhost:8000/api/ready
 
 回滚：`alembic downgrade 20261130_0017`，然后 `git revert` 本次提交。
 
+### 7.1 本次部署记录（2026-12-01 19:53，已上线）
+
+部署到 `192.168.3.101`（PVE 虚拟机），**没有改任何密码、没有重装**，用现有 `~/.ssh/pve_ed25519` 密钥登录。
+
+| 步骤 | 结果 |
+|---|---|
+| 备份 | `/root/predeploy-intel-.tgz`（5.3MB，含 backend/app、frontend/src、frontend/dist、迁移） |
+| 覆盖范围 | 只传 6 个后端文件（main/models/worker/config/authz）+ `intel/`、`agent/` 两个新目录 + 迁移 0018 + 6 个前端文件；上传前逐文件 `git diff --no-index` 确认与线上版本**只差本次新增行** |
+| 迁移 | `0017 → 0018` 成功，`intel_report` 建表 |
+| 重启 | ecom-api / ecom-worker active；worker 日志确认注册 6 个函数，含 `cron:generate_daily_intel_reports` |
+| 前端 | `/opt/node20` 下重建，产出 `OpsIntelPanel-DptLsbf3.js`（21.28 kB），首页与新 chunk 均 200 |
+| 就绪 | `/api/ready` → database / redis / object_storage 全 true |
+
+功能实测（真实数据，不是空库）：
+
+```
+GET  /api/intel/brief      -> 8 条建议；throughput completed=48 failed=4 pass_rate=0.9231 avg=8.49
+GET  /api/agent/tools      -> 7 个工具
+POST /api/mcp initialize   -> protocolVersion=2025-06-18, server=ecomflow-studio
+POST /api/mcp tools/call   -> intel.effect isError=false；system.health 200 且写审计
+GET  /api/intel/effect     -> totals.applies=0（还没人点过执行，符合预期）
+POST /api/intel/reports    -> 报告 b321d1be…（Markdown 1251 字符，含真实建议）
+POST /api/intel/reports/…/push -> skipped / intel_digest_webhook_not_configured（未配置即明说）
+匿名访问 intel / agent / mcp -> 全部 401
+```
+
+审计核验（线上库）：`/api/mcp:system.health 200`、`/api/mcp:commerce.unit_economics 400` 各一条，
+说明 MCP 调用与拒绝都留痕。演练用的临时 admin 已删除，`/tmp` 脚本已清理。
+
 ---
 
 ## 8. 验证
@@ -282,6 +311,7 @@ DRILL OK
 | `apply` 依赖请求上下文取工作区 | 从脚本/cron 调用时按默认工作区找任务 → 全部 skip | `apply` 内部显式 `set_workspace_context(workspace_id)` |
 | 无队列时仍把任务置 PENDING | 任务静默卡死 | `arq is None` 直接 503 `intel_action_unavailable` |
 | 审计双写（中间件 + 业务层） | 每次调用两行 | `request.state.audit_written` 抑制通用行 |
+| MCP 审计记录缺字段（`KeyError: 'target'`） | **只在部署后从日志里发现**：MCP 工具调用一条审计都没落库 | MCP 的审计记录补齐 target/status_code/duration_ms，写入器也改为取值兜底；加回归测试 |
 
 ---
 

@@ -53,12 +53,17 @@ async def _write_audit(record: dict[str, Any]) -> None:
                 actor_id=current_user_id(),
                 actor_role=current_workspace_role() or "viewer",
                 action=AUDIT_ACTION,
-                target=str(record["target"])[:500],
-                status_code=int(record["status_code"]),
+                # MCP calls audit through the same writer but carry slightly
+                # different fields; default instead of KeyError-ing away the row.
+                target=str(
+                    record.get("target") or f"/api/agent/tools/{record.get('tool', 'unknown')}"
+                )[:500],
+                status_code=int(record.get("status_code", 200)),
                 metadata_json={
-                    "tool": record["tool"],
-                    "ok": bool(record["ok"]),
-                    "duration_ms": int(record["duration_ms"]),
+                    "tool": record.get("tool"),
+                    "ok": bool(record.get("ok")),
+                    "duration_ms": int(record.get("duration_ms", 0)),
+                    **({"error": record["error"]} if record.get("error") else {}),
                 },
             )
         )
