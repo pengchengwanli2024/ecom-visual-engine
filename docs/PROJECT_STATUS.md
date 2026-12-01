@@ -1067,3 +1067,48 @@ example.com/random-page          -> unknown    0.00（提示人工确认）
 `@
 
 与「自动建议 + 人工确认」的设计一致：证据不足时给 unknown 而不是硬猜。
+
+---
+
+## 二十八、外部成果核对与角色判定修正（2026-12-01 16:10）
+
+### 核对：报告状态落后于远端
+
+| 报告 | 实际 |
+|---|---|
+| 远端 main = `ebb6418` | `origin/main` = **`eaf5c87`**（已包含你之后的提交与我补的迁移修复） |
+| Alembic `0015 (head)` | 仓库与部署均为 `20261130_0017 (head)` |
+| 后端 143 / 前端 34 | 部署实测 **148 passed** / **11 文件 39 用例** |
+
+### 核对属实的部分
+
+- 备份脱敏：`backup.sh` 只导出 `.env` 的**键名**，且先写临时目录再 `mv` 原子完成（比我原版本更安全）
+- JSON-LD / OpenGraph Product 识别已实现（`"@type":"Product"`、`og:type=product` 正则）
+- 结构化最小起订量（`minimumOrderQuantity`）识别已实现
+
+### 修正了一个实质 bug
+
+原实现顺序是「URL 货源词 → **URL 竞品词(return)** → 正文信号」，导致：
+
+`@
+https://factory.test/item/9527
+  + "Minimum order: 500 pieces. OEM/ODM available."
+  => competitor 0.68   ← 明确供应商页面被误判为竞品
+`@
+
+即「最小起订量 → 货源」这条只在 URL 不含零售词时成立，与报告描述不完全一致。
+
+**修复**：显式页面证据（正文起订量/批发/OEM、结构化 MOQ）优先于通用 URL 词；
+两者同时出现时返回 `unknown` 并说明「证据冲突，请人工确认」，不硬猜。
+
+复核：
+
+`@
+MOQ 文本 + /item/ URL   -> unknown 0.00（冲突，人工确认）
+MOQ 文本 + 干净 URL     -> source  0.65
+结构化 MOQ              -> source  0.72
+JSON-LD / OG Product    -> competitor
+无信号                  -> unknown 0.00
+`@
+
+新增 3 个回归测试；全量 **148 passed, 1 skipped**；已提交并推送（`eaf5c87`）。
