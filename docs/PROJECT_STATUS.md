@@ -1388,3 +1388,47 @@ POST /api/skus/{id}/approve-videos  -> 两个待审视频入队
 视频  12 个已完成，均分 9.00
 告警  0（渲染中的 EcomFlowRenderStuck 随完成自动消解）
 `@
+
+---
+
+## 三十五、备份静默失败的可见性（2026-12-01 19:25）
+
+上一轮修掉了「备份跑不了」和「备份恢复不了」，但那两个问题都是**我手工发现的**。
+如果定时任务再静默失败，仍然没人知道。这轮把监控补上。
+
+### 链路
+
+`@
+backup.sh 成功后写出指标
+  -> /var/lib/node_exporter/textfile/ecomflow_backup.prom
+  -> node_exporter textfile collector
+  -> Prometheus 抓取（job=node）
+  -> ecomflow-backup 规则组
+  -> Alertmanager -> 本地 sink（jsonl）
+`@
+
+指标：`ecomflow_backup_last_success_timestamp_seconds` / `_duration_seconds` / `_size_bytes`。
+
+### 规则
+
+| 告警 | 条件 | 级别 |
+|---|---|---|
+| `EcomFlowBackupStale` | `time() - last_success > 93600`（26h），持续 5m | critical |
+| `EcomFlowBackupMissing` | `absent(...)`，持续 30m | warning |
+
+### 实测演练
+
+`@
+写入 27.8 小时前的时间戳
+[  20s] EcomFlowBackupStale pending
+[ 320s] EcomFlowBackupStale FIRING（与 for: 5m 一致）
+运行真实备份 -> 指标刷新
+[  15s] 告警消解
+sink 记录：17:19:55 firing / 17:20:25 resolved
+  描述："最后一次成功备份距今 1d 3h 52m 5s（阈值 26h）"
+`@
+
+### 顺带对齐的一处配置漂移
+
+服务器实际的规则文件是 `/etc/prometheus/rules/ecomflow.yml`，而仓库里是 `observability/prometheus/ecomflow.rules.yml`，
+两者内容已经不同步。已用服务器版本覆盖仓库副本（4 组 / 14 条规则），保持单一事实来源。

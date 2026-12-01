@@ -47,3 +47,32 @@ sudo -u postgres psql -d ecom_visual_restore -c \
 2026-12-01 实测：还原出 6 SKU / 50 任务 / 11 发布记录，抽样数据正确，媒体包可读。
 
 **恢复到生产前务必停 ecom-api / ecom-worker**，否则会出现半写入状态。
+
+## 备份失败的可见性（告警）
+
+备份最危险的失败是**静默失败**：脚本报错、定时任务没跑、或权限问题导致恢复不可行，而没人知道。
+
+因此备份成功后会把指标写进 node_exporter 的 textfile collector：
+
+```
+/var/lib/node_exporter/textfile/ecomflow_backup.prom
+  ecomflow_backup_last_success_timestamp_seconds   # 上次成功时间（epoch）
+  ecomflow_backup_duration_seconds                 # 本次耗时
+  ecomflow_backup_size_bytes                       # 快照体积
+```
+
+需要 node_exporter 启用 collector：
+
+```bash
+install -d -o root -g prometheus -m 755 /var/lib/node_exporter/textfile
+sed -i 's#^ARGS=".*"#ARGS="--collector.textfile.directory=/var/lib/node_exporter/textfile"#' \
+  /etc/default/prometheus-node-exporter
+systemctl restart prometheus-node-exporter
+```
+
+对应告警（`ecomflow-backup` 组）：
+
+| 告警 | 表达式 | 含义 |
+|---|---|---|
+| `EcomFlowBackupStale` | `time() - last_success > 93600` | 超过 26 小时未成功（critical） |
+| `EcomFlowBackupMissing` | `absent(...)` | 指标缺失：collector 未启用或从未成功（warning） |

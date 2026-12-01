@@ -76,5 +76,23 @@ for old in "${OLD[@]}"; do
   rm -rf -- "$old"
 done
 
+
+# 7) 上报指标：备份成功时间 / 耗时 / 体积（node_exporter textfile collector）
+#    告警规则靠这个发现「备份静默失败」，不要依赖人工查看日志。
+TEXTFILE_DIR=${TEXTFILE_DIR:-/var/lib/node_exporter/textfile}
+if [ -d "$TEXTFILE_DIR" ] && [ -w "$TEXTFILE_DIR" ]; then
+  TMP="$TEXTFILE_DIR/ecomflow_backup.prom.tmp"
+  {
+    echo "# TYPE ecomflow_backup_last_success_timestamp_seconds gauge"
+    echo "ecomflow_backup_last_success_timestamp_seconds $(date +%s)"
+    echo "# TYPE ecomflow_backup_duration_seconds gauge"
+    echo "ecomflow_backup_duration_seconds $SECONDS"
+    echo "# TYPE ecomflow_backup_size_bytes gauge"
+    echo "ecomflow_backup_size_bytes $(du -sb "$FINAL" | cut -f1)"
+  } > "$TMP"
+  chmod 644 "$TMP"
+  mv "$TMP" "$TEXTFILE_DIR/ecomflow_backup.prom"
+  log "metrics written to $TEXTFILE_DIR/ecomflow_backup.prom"
+fi
 log "done: $FINAL ($(du -sh "$FINAL" | cut -f1))"
 echo "$FINAL"

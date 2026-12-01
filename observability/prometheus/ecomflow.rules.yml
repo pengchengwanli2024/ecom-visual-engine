@@ -113,3 +113,23 @@ groups:
           severity: warning
         annotations:
           summary: "Host load1 above 16 for 10 minutes"
+  - name: ecomflow-backup
+    rules:
+      - alert: EcomFlowBackupStale
+        expr: (time() - ecomflow_backup_last_success_timestamp_seconds) > 93600
+        for: 5m
+        labels:
+          severity: critical
+          component: backup
+        annotations:
+          summary: "备份已超过 26 小时未成功"
+          description: "最后一次成功备份距今 {{ $value | humanizeDuration }}（阈值 26h）。检查 ecomflow-backup.service。"
+      - alert: EcomFlowBackupMissing
+        expr: absent(ecomflow_backup_last_success_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+          component: backup
+        annotations:
+          summary: "备份指标缺失"
+          description: "node_exporter 未暴露备份成功时间，可能是 textfile collector 未启用或备份从未成功。"
