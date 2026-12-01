@@ -29,7 +29,32 @@ VALID = {
     "GPU_LEASE_ENABLED": "true",
     "ALERT_WEBHOOK_URL": "https://alerts.acme.test/ecomflow",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otlp.acme.test",
+    "TLS_MODE": "mounted",
+    "TLS_CERT_PATH": "/no-such-ecomflow-drill/fullchain.pem",
+    "TLS_KEY_PATH": "/no-such-ecomflow-drill/privkey.pem",
+    "TLS_CHAIN_PATH": "/no-such-ecomflow-drill/chain.pem",
+    "SECRET_CUSTODY_MODE": "file-mount",
+    "SECRET_CUSTODY_ROOT": "/no-such-ecomflow-custody",
+    "NOTIFY_CHANNEL_CANDIDATE": "feishu",
+    "NOTIFY_CHANNEL_CONFIRMATION": "pending",
+    "NOTIFY_TRANSPORT": "drill-file",
+    "RETENTION_BACKEND": "local-volume",
+    "PROMETHEUS_RETENTION": "30d",
 }
+
+
+def _assert_foundation_blocked(report: dict) -> None:
+    assert report["foundation_ready"] is False
+    assert report["ready"] is False
+    text = "\n".join(report["errors"])
+    assert "正式证书未验收" in text
+    assert "密钥托管未完成" in text
+    assert "通知渠道待确认" in text
+    assert "不是长期存储完成" in text
+    assert report["foundation"]["claims"]["production_hardened"] is False
+    assert report["foundation"]["claims"]["notifications_reachable"] is False
+    assert report["foundation"]["notifications"]["connected"] is False
+    assert report["foundation"]["retention"]["long_term_complete"] is False
 
 
 def _env_file(path: Path, overrides: dict[str, str | None] | None = None) -> Path:
@@ -46,7 +71,7 @@ def _env_file(path: Path, overrides: dict[str, str | None] | None = None) -> Pat
     return path
 
 
-def test_complete_production_configuration_passes_offline(
+def test_business_complete_configuration_stays_foundation_blocked(
     tmp_path, monkeypatch, capsys
 ):
     env_file = _env_file(tmp_path / "complete.env")
@@ -60,10 +85,14 @@ def test_complete_production_configuration_passes_offline(
             "--skip-network",
         ],
     )
-    assert production_readiness.main() == 0
-    report = json.loads(capsys.readouterr().out)
-    assert report["ready"] is True
-    assert report["errors"] == []
+    assert production_readiness.main() == 1
+    captured = capsys.readouterr().out
+    report = json.loads(captured)
+    assert report["business_ready"] is True
+    _assert_foundation_blocked(report)
+    assert "strong-s3-secret" not in captured
+    assert "strong-metrics" not in captured
+    assert "strong-listing" not in captured
 
 
 def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
@@ -83,6 +112,7 @@ def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
     )
     assert production_readiness.main() == 1
     report = json.loads(capsys.readouterr().out)
+    assert report["business_ready"] is False
     assert report["ready"] is False
     assert any("COMMERCE_DATA_GATEWAY_TOKEN" in item for item in report["errors"])
 
@@ -111,6 +141,8 @@ def test_direct_ozon_credentials_replace_listing_gateway(
             "--skip-network",
         ],
     )
-    assert production_readiness.main() == 0
+    assert production_readiness.main() == 1
     report = json.loads(capsys.readouterr().out)
-    assert report["ready"] is True
+    assert report["business_ready"] is True
+    assert not any("Ozon" in item or "上架" in item for item in report["errors"])
+    _assert_foundation_blocked(report)

@@ -26,6 +26,9 @@ services:
   frontend:
     ports: !reset []
 
+  # ACME issuance is not formal certificate acceptance.
+  # Development self-signed TLS stays in docker-compose.tls.yml.
+  # Operator-supplied certificates use docker-compose.tls-mounted.yml.
   caddy:
     image: caddy:2.8-alpine
     restart: unless-stopped

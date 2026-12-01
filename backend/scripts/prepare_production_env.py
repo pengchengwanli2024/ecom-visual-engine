@@ -36,6 +36,24 @@ def generate_secret(key: str) -> str:
     raise KeyError(key)
 
 
+def needs_foundation_operator(key: str, value: str) -> bool:
+    """Placeholders that still block KF-2a/2b/2c. Pending is not confirmation."""
+    lowered = value.strip().lower()
+    if key == "TLS_MODE" and lowered in {"", "dev-self-signed", "self-signed", "self_signed"}:
+        return True
+    if key in {"TLS_CERT_PATH", "TLS_KEY_PATH", "TLS_CHAIN_PATH", "SECRET_CUSTODY_ROOT"} and (
+        not lowered or lowered.startswith("/run/ecomflow/")
+    ):
+        return True
+    if key == "NOTIFY_CHANNEL_CONFIRMATION" and lowered in {"", "pending", "待确认"}:
+        return True
+    if key == "RETENTION_BACKEND" and lowered in {"", "local-volume", "local"}:
+        return True
+    if key == "RETENTION_OFFBOX_URI" and not lowered:
+        return True
+    return False
+
+
 def build_environment(template: str) -> tuple[str, list[str]]:
     remaining: list[str] = []
     output: list[str] = []
@@ -57,8 +75,10 @@ def build_environment(template: str) -> tuple[str, list[str]]:
             or ".example.net" in lowered
             or "host.docker.internal" in lowered
             or lowered in {"minioadmin", "admin"}
+            or needs_foundation_operator(key, value)
         ):
-            remaining.append(key)
+            if key not in remaining:
+                remaining.append(key)
         output.append(line)
     return "\n".join(output) + "\n", remaining
 

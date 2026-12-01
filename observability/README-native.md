@@ -24,8 +24,10 @@ Bearer token 走 `/run/secrets/metrics_token`）。两者不要混用。
 ## 告警去向
 
 Alertmanager 通过 webhook 投递到本机 sink，落盘 `/var/log/ecomflow-alerts.jsonl`
-（同时写 journald）。要做外部通知，把 `alertmanager.yml` 的 receiver 换成
-Slack / 邮件 / 企业微信即可。
+（同时写 journald）。这条本地记录的 `external_delivery` 为 false：sink 已配置
+不等于告警已经送到外部。通知渠道目前是待确认，Feishu 只是候选，没有接通。
+在确认渠道之前，不要把 receiver 换成真实 webhook。隔离演练使用
+`observability/alertmanager.drill.yml`，它仍然只指向本机。
 
 ## 已验证（2026-12-01）
 

@@ -70,7 +70,7 @@ ecom-visual-engine/
 - `scripts/start-local.ps1` 使用 PostgreSQL readiness、Redis `PING`、API `/api/health` 与 Vite HTTP 响应做协议级探测，避免把“端口打开”误判为服务健康。
 - 生产探针 `/api/ready` 会检查 PostgreSQL 和 Redis；`/api/metrics` 输出 Prometheus 指标，非本机抓取必须配置 `METRICS_TOKEN`。
 - `observability/alerts.yml` 提供 API、数据库、Redis、S3、渲染失败和工作流失败告警规则；Alertmanager Webhook 投递和 Jaeger 分布式追踪已实测，生产环境仍需配置正式通知渠道与长期存储。
-- Prometheus 持久卷默认保留 30 天；Jaeger 使用 Badger 持久卷，容器重启后 trace 仍可查询。保留期可通过 `PROMETHEUS_RETENTION` 和 `JAEGER_TRACE_TTL` 调整。
+- Prometheus 持久卷默认保留 30 天；Jaeger 使用 Badger 持久卷，容器重启后 trace 仍可查询。保留期可通过 `PROMETHEUS_RETENTION` 和 `JAEGER_TRACE_TTL` 调整。本地窗口变长仍然不是长期存储完成，异地后端还没有接入。
 - `vite preview` 已配置 API/媒体代理；FastAPI 在 `frontend/dist` 存在时也可单端口托管完整前端。示例图片改为构建期资源导入，不再引用开发路径 `/src/assets`。
 - 所有写接口已启用匿名拦截和 viewer/reviewer/editor/admin 分级权限；匿名写请求返回 401，低权限请求返回 403，并加入 8 小时会话 TTL。
 - 读写 API、媒体、SSE 与 WebSocket 均要求有效会话；登录同时写入 HttpOnly 会话 Cookie，供图片和事件流使用。
@@ -240,6 +240,8 @@ powershell.exe -File .\scripts\restore-local.ps1 -BackupDirectory .\.local\backu
 
 HTTPS 与监控栈：
 
+开发自签只用于本机联调。下面这条命令通过，也不等于正式证书验收。
+
 ```powershell
 powershell.exe -File .\scripts\generate-dev-cert.ps1
 docker compose -f docker-compose.yml -f docker-compose.tls.yml `
@@ -250,8 +252,10 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml `
 ```
 
 正式上线使用 [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) 和
-`docker-compose.production.yml`。Caddy 自动申请续期证书，生产栈只暴露
+`docker-compose.production.yml`。Caddy 的 ACME 配置只负责申请证书，生产栈只暴露
 80/443；数据库、Redis、MinIO、API、Prometheus、Grafana、Jaeger 均不直接暴露公网。
+已有正式证书时改用 `docker-compose.tls-mounted.yml`。证书、密钥托管、通知渠道和长期存储的隔离演练见
+[deploy/FOUNDATION.md](./deploy/FOUNDATION.md)。
 
 ```powershell
 .\backend\.venv\Scripts\python.exe .\backend\scripts\prepare_production_env.py

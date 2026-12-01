@@ -1,3 +1,6 @@
+# ACME configuration is not formal certificate acceptance.
+# Development self-signed TLS is docker-compose.tls.yml and is not this file.
+# Operator-supplied certificates use deploy/Caddyfile.mounted.
 {
 	email {$ACME_EMAIL}
 	admin off

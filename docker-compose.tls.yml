@@ -1,3 +1,5 @@
+# Development self-signed TLS only. These certificates are not formal acceptance.
+# Production mounted certificates use docker-compose.tls-mounted.yml.
 services:
   frontend:
     ports: !override

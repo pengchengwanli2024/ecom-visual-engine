@@ -14,7 +14,16 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(raw)
         except Exception:
             data = {"raw": raw[:2000]}
-        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "payload": data}
+        # Local capture only. external_delivery stays false: configuration of this
+        # sink is not delivery, and Feishu is not connected (channel 待确认).
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "sink": "local-file",
+            "label": "drill",
+            "external_delivery": False,
+            "channel_confirmation": "pending",
+            "payload": data,
+        }
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         for a in data.get("alerts", []):
