@@ -693,11 +693,17 @@ export interface ExtractedMediaItem {
   alt?: string;
   width_hint?: number;
   height_hint?: number;
+  role?: 'source' | 'competitor' | 'unknown';
+  role_confidence?: number;
+  role_reason?: string;
 }
 
 export interface ExtractedPageResult {
   source_url: string;
   page_title: string;
+  suggested_role?: 'source' | 'competitor' | 'unknown';
+  role_confidence?: number;
+  role_reason?: string;
   items: ExtractedMediaItem[];
   error?: string;
 }

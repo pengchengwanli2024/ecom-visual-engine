@@ -261,13 +261,23 @@ interface WorkbenchStore {
   extractMediaFromUrls: (urls: string[]) => Promise<ExtractedPageResult[]>;
   importExtractedMedia: (payload: {
     items: ExtractedMediaItem[];
-    mode: 'assets_only' | 'attach_source' | 'attach_competitor' | 'create_sku';
+    mode:
+      | 'assets_only'
+      | 'attach_source'
+      | 'attach_competitor'
+      | 'create_sku'
+      | 'auto_roles';
     skuId?: string;
     skuCode?: string;
     productName?: string;
     brandId?: string;
     sellingPoints?: string[];
-  }) => Promise<{ importedCount: number; skuId?: string } | null>;
+  }) => Promise<{
+    importedCount: number;
+    skuId?: string;
+    unresolvedCount?: number;
+    roleCounts?: Record<string, number>;
+  } | null>;
 
   createSkusBatch: (
     items: Array<{
@@ -2950,12 +2960,20 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
               ? `已导入 ${data.importedCount} 个素材并设为 SKU 货源图`
               : payload.mode === 'attach_competitor'
               ? `已导入 ${data.importedCount} 个素材并设为 SKU 竞品参考图`
+              : payload.mode === 'auto_roles'
+              ? `已导入 ${data.importedCount} 个素材：货源 ${
+                  data.roleCounts?.source ?? 0
+                }，竞品 ${data.roleCounts?.competitor ?? 0}，待确认 ${
+                  data.unresolvedCount ?? 0
+                }`
               : `已下载并入库 ${data.importedCount} 个素材至资产库`,
         },
       });
       return {
         importedCount: Number(data.importedCount || 0),
         skuId: data.sku?.id,
+        unresolvedCount: Number(data.unresolvedCount || 0),
+        roleCounts: data.roleCounts,
       };
     } catch (err) {
       set({

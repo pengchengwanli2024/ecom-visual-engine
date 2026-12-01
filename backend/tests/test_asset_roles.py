@@ -1,0 +1,33 @@
+from app.workbench.service import infer_asset_role
+
+
+def test_supplier_platform_is_source():
+    result = infer_asset_role("https://detail.1688.com/offer/123.html")
+    assert result["role"] == "source"
+    assert result["confidence"] >= 0.9
+
+
+def test_retail_product_platform_is_competitor():
+    result = infer_asset_role("https://www.amazon.de/dp/B012345")
+    assert result["role"] == "competitor"
+    assert "amazon" in result["reason"]
+
+
+def test_wholesale_url_signal_is_source():
+    result = infer_asset_role(
+        "https://example-manufacturer.test/wholesale/ceramic-cup",
+        title="Ceramic cup OEM factory",
+    )
+    assert result["role"] == "source"
+
+
+def test_product_path_without_domain_evidence_is_competitor_suggestion():
+    result = infer_asset_role("https://brand.test/products/ceramic-cup")
+    assert result["role"] == "competitor"
+    assert result["confidence"] < 0.8
+
+
+def test_ambiguous_url_stays_unknown():
+    result = infer_asset_role("https://brand.test/about")
+    assert result["role"] == "unknown"
+    assert result["confidence"] == 0

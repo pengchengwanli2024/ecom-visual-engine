@@ -44,6 +44,14 @@ const PLATFORM_OPTIONS = [
   'Temu / AliExpress + 竞品评测',
 ];
 
+type AssetRole = 'source' | 'competitor' | 'unknown';
+
+const ROLE_LABELS: Record<AssetRole, string> = {
+  source: '货源',
+  competitor: '竞品',
+  unknown: '待确认',
+};
+
 export function AssetLibraryView() {
   const {
     assets,
@@ -84,11 +92,16 @@ export function AssetLibraryView() {
   const [urlsInput, setUrlsInput] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractedPages, setExtractedPages] = useState<ExtractedPageResult[]>([]);
+  const [pageRoles, setPageRoles] = useState<Record<string, AssetRole>>({});
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
   const [selectedMediaIds, setSelectedMediaIds] = useState<Set<string>>(new Set());
   const [importMode, setImportMode] = useState<
-    'assets_only' | 'attach_competitor' | 'attach_source' | 'create_sku'
-  >('assets_only');
+    | 'assets_only'
+    | 'attach_competitor'
+    | 'attach_source'
+    | 'create_sku'
+    | 'auto_roles'
+  >('auto_roles');
   const [targetSkuId, setTargetSkuId] = useState(selectedSkuId || skus[0]?.id || '');
   const [newSkuCode, setNewSkuCode] = useState(`SKU-${Date.now().toString().slice(-4)}`);
   const [newProductName, setNewProductName] = useState('');
@@ -192,6 +205,14 @@ export function AssetLibraryView() {
     try {
       const pages = await extractMediaFromUrls(parsed);
       setExtractedPages(pages);
+      setPageRoles(
+        Object.fromEntries(
+          pages.map((page) => [
+            page.source_url,
+            page.suggested_role || 'unknown',
+          ])
+        )
+      );
       const firstBatch = pages
         .flatMap((p) => p.items)
         .slice(0, 6)
@@ -204,7 +225,15 @@ export function AssetLibraryView() {
 
   const handleImportSelected = async () => {
     const allItems = extractedPages.flatMap((p) => p.items);
-    const chosen = allItems.filter((item) => selectedMediaIds.has(item.id));
+    const chosen = allItems
+      .filter((item) => selectedMediaIds.has(item.id))
+      .map((item) => ({
+        ...item,
+        role:
+          pageRoles[item.source_page] ||
+          item.role ||
+          ('unknown' as AssetRole),
+      }));
     if (chosen.length === 0) {
       setNotice({ type: 'error', text: '请先勾选至少一个提取出的图片或视频' });
       return;
@@ -215,7 +244,9 @@ export function AssetLibraryView() {
         items: chosen,
         mode: importMode,
         skuId:
-          importMode === 'attach_source' || importMode === 'attach_competitor'
+          importMode === 'attach_source' ||
+          importMode === 'attach_competitor' ||
+          importMode === 'auto_roles'
             ? targetSkuId
             : undefined,
         skuCode: importMode === 'create_sku' ? newSkuCode : undefined,
@@ -852,6 +883,81 @@ export function AssetLibraryView() {
                   </div>
                 )}
 
+                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium text-[#E5E7EB]">
+                        链接角色识别
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-[#6B7280]">
+                        域名和页面信号只提供建议；导入前可逐个修正，系统不会把不确定链接强行归为货源。
+                      </p>
+                    </div>
+                    <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[10px] text-[#7C8496]">
+                      自动识别 + 人工确认
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {extractedPages.map((page, pageIndex) => {
+                      const role = pageRoles[page.source_url] || 'unknown';
+                      let host = page.source_url;
+                      try {
+                        host = new URL(page.source_url).hostname;
+                      } catch {
+                        // Keep the raw URL for invalid/error pages.
+                      }
+                      return (
+                        <div
+                          key={page.source_url}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.06] bg-[#0D1016] px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11px] font-medium text-[#D1D5DB]">
+                              {page.page_title || host}
+                            </p>
+                            <p className="mt-0.5 truncate font-mono-tabular text-[9px] text-[#5F6878]">
+                              {page.source_url}
+                            </p>
+                          </div>
+                          {page.role_reason && (
+                            <p className="max-w-72 text-[9px] leading-4 text-[#6B7280]">
+                              {page.role_reason}
+                              {page.role_confidence != null
+                                ? ` · ${Math.round(page.role_confidence * 100)}%`
+                                : ''}
+                            </p>
+                          )}
+                          <label className="sr-only" htmlFor={`page-role-${pageIndex}`}>
+                            标记 {host} 为货源或竞品
+                          </label>
+                          <select
+                            id={`page-role-${pageIndex}`}
+                            aria-label={`标记 ${host} 为货源或竞品`}
+                            value={role}
+                            onChange={(event) =>
+                              setPageRoles((current) => ({
+                                ...current,
+                                [page.source_url]: event.target.value as AssetRole,
+                              }))
+                            }
+                            className={`h-8 rounded-md border bg-[#090A0D] px-2 text-[10px] outline-none ${
+                              role === 'source'
+                                ? 'border-[#22C55E]/40 text-[#86EFAC]'
+                                : role === 'competitor'
+                                ? 'border-[#60A5FA]/40 text-[#BFDBFE]'
+                                : 'border-[#F59E0B]/40 text-[#FCD34D]'
+                            }`}
+                          >
+                            <option value="source">{ROLE_LABELS.source}</option>
+                            <option value="competitor">{ROLE_LABELS.competitor}</option>
+                            <option value="unknown">{ROLE_LABELS.unknown}</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Extracted Media Grid */}
                 {allExtractedItems.length > 0 && (
                   <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
@@ -948,10 +1054,14 @@ export function AssetLibraryView() {
                                 | 'attach_competitor'
                                 | 'attach_source'
                                 | 'create_sku'
+                                | 'auto_roles'
                             )
                           }
                           className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
                         >
+                          <option value="auto_roles">
+                            按已确认角色自动分货源/竞品并绑定指定 SKU
+                          </option>
                           <option value="assets_only">仅下载入库至全局素材资产库</option>
                           <option value="attach_competitor">
                             下载并绑定为指定 SKU 的竞品参考图
@@ -966,7 +1076,8 @@ export function AssetLibraryView() {
                       </div>
 
                       {(importMode === 'attach_source' ||
-                        importMode === 'attach_competitor') && (
+                        importMode === 'attach_competitor' ||
+                        importMode === 'auto_roles') && (
                         <div className="md:col-span-5">
                           <label className="mb-1 block text-[11px] text-[#7C8496]">
                             选择目标 SKU 工程
@@ -1000,7 +1111,7 @@ export function AssetLibraryView() {
                           </div>
                           <div className="md:col-span-3">
                             <label className="mb-1 block text-[11px] text-[#7C8496]">
-                              商品名称（首张作货源，次张作竞品）
+                              商品名称（按上方链接角色归档，至少需 1 张货源）
                             </label>
                             <input
                               type="text"

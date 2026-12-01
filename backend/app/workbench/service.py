@@ -8,7 +8,7 @@ import re
 import uuid
 from io import BytesIO
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from PIL import Image
@@ -82,6 +82,101 @@ _SRC = re.compile(
 _SRCSET = re.compile(r"""srcset\s*=\s*["']([^"']+)["']""", re.I)
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 settings = get_settings()
+
+_SUPPLIER_HOST_SUFFIXES = (
+    "1688.com",
+    "alibaba.com",
+    "aliexpress.com",
+    "made-in-china.com",
+    "globalsources.com",
+    "taobao.com",
+)
+_COMPETITOR_HOST_SUFFIXES = (
+    "amazon.",
+    "ozon.ru",
+    "wildberries.ru",
+    "temu.com",
+    "etsy.com",
+    "ebay.",
+    "shopify.com",
+)
+_SOURCE_URL_WORDS = (
+    "wholesale",
+    "supplier",
+    "factory",
+    "manufacturer",
+    "oem",
+    "odm",
+    "bulk",
+    "1688",
+    "批发",
+    "货源",
+    "工厂",
+)
+_COMPETITOR_URL_WORDS = (
+    "/product/",
+    "/products/",
+    "/item/",
+    "/dp/",
+    "/collections/",
+    "review",
+    "rating",
+)
+
+
+def infer_asset_role(
+    url: str,
+    *,
+    title: str = "",
+    html: str = "",
+) -> dict[str, Any]:
+    """Suggest source vs competitor without treating the guess as authoritative."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = f"{parsed.path}?{parsed.query}".lower()
+    text = f"{title}\n{html[:500_000]}".lower()
+    if any(host == suffix or host.endswith("." + suffix) for suffix in _SUPPLIER_HOST_SUFFIXES):
+        return {
+            "role": "source",
+            "confidence": 0.96,
+            "reason": f"{host} 是常见货源/批发平台域名",
+        }
+    if any(host == suffix.rstrip(".") or suffix in host for suffix in _COMPETITOR_HOST_SUFFIXES):
+        return {
+            "role": "competitor",
+            "confidence": 0.92,
+            "reason": f"{host} 是常见零售/竞品平台域名",
+        }
+    path_source_hits = [word for word in _SOURCE_URL_WORDS if word in path]
+    if path_source_hits:
+        return {
+            "role": "source",
+            "confidence": 0.82,
+            "reason": "URL 出现货源信号：" + "、".join(path_source_hits[:3]),
+        }
+    competitor_hits = [word for word in _COMPETITOR_URL_WORDS if word in path]
+    if competitor_hits:
+        return {
+            "role": "competitor",
+            "confidence": 0.68,
+            "reason": "URL 呈商品详情/零售结构：" + "、".join(competitor_hits[:3]),
+        }
+    source_hits = [
+        word
+        for word in ("minimum order", "min. order", "wholesale", "oem", "odm", "起订量", "批发")
+        if word in text
+    ]
+    if source_hits:
+        return {
+            "role": "source",
+            "confidence": 0.65,
+            "reason": "页面正文出现货源信号：" + "、".join(source_hits[:3]),
+        }
+    return {
+        "role": "unknown",
+        "confidence": 0.0,
+        "reason": "没有足够证据自动判断，请人工确认",
+    }
 
 
 class WorkbenchError(Exception):
@@ -1795,6 +1890,7 @@ async def extract_media(urls: list[str]) -> dict:
                 html = response.text[:1_500_000]
                 title_match = _TITLE.search(html)
                 title = re.sub(r"\s+", " ", title_match.group(1)).strip()[:120] if title_match else url
+                role = infer_asset_role(url, title=title, html=html)
                 items = []
                 seen_media: set[str] = set()
                 for tag_match in _TAG.finditer(html):
@@ -1827,13 +1923,25 @@ async def extract_media(urls: list[str]) -> dict:
                                 "media_type": kind,
                                 "source_page": url,
                                 "alt": "",
+                                "role": role["role"],
+                                "role_confidence": role["confidence"],
+                                "role_reason": role["reason"],
                             }
                         )
                         if len(items) >= 24:
                             break
                     if len(items) >= 24:
                         break
-                pages.append({"source_url": url, "page_title": title, "items": items})
+                pages.append(
+                    {
+                        "source_url": url,
+                        "page_title": title,
+                        "suggested_role": role["role"],
+                        "role_confidence": role["confidence"],
+                        "role_reason": role["reason"],
+                        "items": items,
+                    }
+                )
             except Exception as exc:
                 pages.append({"source_url": str(raw), "page_title": "", "items": [], "error": str(exc)})
     return {"pages": pages}
@@ -1842,7 +1950,11 @@ async def extract_media(urls: list[str]) -> dict:
 async def import_extracted(session: AsyncSession, body: dict) -> dict:
     items = body.get("items") if isinstance(body.get("items"), list) else []
     mode = str(body.get("mode") or "library")
-    saved: list[str] = []
+    saved_by_role: dict[str, list[str]] = {
+        "source": [],
+        "competitor": [],
+        "unknown": [],
+    }
     async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
         for item in items[:12]:
             raw = str(item.get("url") or "")
@@ -1854,9 +1966,24 @@ async def import_extracted(session: AsyncSession, body: dict) -> dict:
             if not mime.startswith("image/") and not mime.startswith("video/"):
                 continue
             stored = await store_bytes("import.bin", response.content, mime)
-            saved.append(stored)
+            role = str(item.get("role") or "").strip().lower()
+            if role == "supplier":
+                role = "source"
+            if role not in saved_by_role:
+                role = infer_asset_role(
+                    str(item.get("source_page") or url),
+                    title=str(item.get("alt") or ""),
+                )["role"]
+            saved_by_role[role].append(stored)
+    saved = [
+        *saved_by_role["source"],
+        *saved_by_role["competitor"],
+        *saved_by_role["unknown"],
+    ]
     sku_payload = None
     if mode == "create_sku" and saved:
+        if not saved_by_role["source"]:
+            raise ValueError("未识别到货源图，请先把对应链接确认成货源")
         created = await create_skus(
             session,
             [
@@ -1865,12 +1992,27 @@ async def import_extracted(session: AsyncSession, body: dict) -> dict:
                     "product_name": body.get("productName") or "调研导入新品",
                     "brand_id": body.get("brandId"),
                     "selling_points": body.get("sellingPoints") or [],
-                    "source_images": saved[:1],
-                    "competitor_images": saved[1:4],
+                    "source_images": saved_by_role["source"],
+                    "competitor_images": saved_by_role["competitor"],
                 }
             ],
         )
         sku_payload = created["created"][0]["sku"]
+    elif mode == "auto_roles" and body.get("skuId"):
+        sku = await _require_sku(session, str(body["skuId"]))
+        if saved_by_role["source"]:
+            sku.source_images = [
+                *(sku.source_images or []),
+                *saved_by_role["source"],
+            ]
+            flag_modified(sku, "source_images")
+        if saved_by_role["competitor"]:
+            sku.competitor_images = [
+                *(sku.competitor_images or []),
+                *saved_by_role["competitor"],
+            ]
+            flag_modified(sku, "competitor_images")
+        await session.commit()
     elif mode in {"attach_source", "attach_competitor"} and body.get("skuId"):
         sku = await _require_sku(session, str(body["skuId"]))
         if mode == "attach_source":
@@ -1880,16 +2022,25 @@ async def import_extracted(session: AsyncSession, body: dict) -> dict:
             sku.competitor_images = [*(sku.competitor_images or []), *saved]
             flag_modified(sku, "competitor_images")
         await session.commit()
-    for url in saved:
-        asset = Asset(
-            workspace_id=current_workspace_id(),
-            asset_type="source",
-            url=url,
-            tags=["imported"],
-        )
-        session.add(asset)
+    for role, urls in saved_by_role.items():
+        for url in urls:
+            tags = ["imported", role]
+            if role == "unknown":
+                tags.append("unclassified")
+            asset = Asset(
+                workspace_id=current_workspace_id(),
+                asset_type="competitor" if role == "competitor" else "source",
+                url=url,
+                tags=tags,
+            )
+            session.add(asset)
     await session.commit()
     document = load()
     _log(document, "导入外链素材", "sku", f"{len(saved)} 个文件")
     save(document)
-    return {"importedCount": len(saved), "sku": sku_payload}
+    return {
+        "importedCount": len(saved),
+        "roleCounts": {key: len(value) for key, value in saved_by_role.items()},
+        "unresolvedCount": len(saved_by_role["unknown"]),
+        "sku": sku_payload,
+    }
