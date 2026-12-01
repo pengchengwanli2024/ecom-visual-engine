@@ -156,10 +156,13 @@ docker compose up --build -d
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1
 ```
 
 本机脚本会同时启动 PostgreSQL、Redis、ComfyUI、API、ARQ Worker 和 Vite；
 ComfyUI 使用 `.local/ComfyUI` 隔离环境，模型和生成结果不会写入前端源码。
+`doctor-local.ps1` 为只读诊断，统一检查数据库、Redis、API readiness、Worker、
+前端、ComfyUI、LM Studio、Alembic head 和图片模型文件。
 
 当前本地媒体引擎：
 
