@@ -5,6 +5,7 @@ plain dictionaries so the decision rules stay testable without a database.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -26,7 +27,10 @@ from app.models import (
 )
 from app.workbench.workspaces import reset_workspace_context, set_workspace_context
 
+logger = logging.getLogger(__name__)
+
 TASK_LOOKBACK_DAYS = 7
+EFFECT_LOOKBACK_DAYS = 30
 MAX_TASKS = 5000
 MAX_SKUS = 2000
 MAX_RELEASES = 1000
@@ -155,6 +159,14 @@ async def build_brief(
         window_hours=window_hours,
     )
     snapshot["workspace_id"] = workspace_id
+    # Advice quality feedback: a rule that keeps getting applied and keeps
+    # recovering nothing loses priority. Enrichment only — never break the brief.
+    try:
+        recent = await effect_report(session, workspace_id=workspace_id, days=EFFECT_LOOKBACK_DAYS, now=now)
+        stats = effect.rule_stats(recent)
+    except Exception:  # pragma: no cover - advisory path, must not fail the read
+        logger.exception("effect stats unavailable; suggestions stay unpenalised")
+        stats = {}
     snapshot["suggestions"] = advisor.build_suggestions(
         tasks=rows["tasks"],
         skus=rows["skus"],
@@ -163,6 +175,7 @@ async def build_brief(
         now=now,
         threshold=threshold,
         window_hours=window_hours,
+        rule_stats=stats,
     )
     return snapshot
 

@@ -20,6 +20,12 @@ from app.intel.signals import (
 )
 
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+SEVERITY_DOWNGRADE = {"high": "medium", "medium": "low", "low": "low"}
+
+# A rule that was applied this many times without recovering a single task is
+# demoted instead of trusted: advice that never pays off trains operators to
+# ignore the panel.
+EFFECT_MIN_SAMPLES = 5
 
 # How close to the pass line a task must be before the gap is worth retrying.
 NEAR_MISS_GAP = 0.3
@@ -67,6 +73,42 @@ def _group_failed(tasks: list[dict[str, Any]], now: datetime, window_hours: floa
     return grouped
 
 
+def apply_effect_penalty(
+    items: list[dict[str, Any]],
+    rule_stats: dict[str, dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Demote rules that were applied often and recovered nothing.
+
+    Only measured rules are demoted (they have `applies` rows); manual advice has
+    no execution history and is left alone. Never upgrades: a rule can only lose
+    priority automatically, never gain it.
+    """
+    if not rule_stats:
+        return items
+    for item in items:
+        stats = rule_stats.get(str(item.get("rule"))) or {}
+        applies = int(stats.get("applies") or 0)
+        judged = int(stats.get("recovered") or 0) + int(stats.get("failed") or 0)
+        rate = stats.get("recovery_rate")
+        if applies < EFFECT_MIN_SAMPLES or judged <= 0:
+            continue
+        if rate is not None and float(rate) > 0:
+            continue
+        item["severity"] = SEVERITY_DOWNGRADE.get(item["severity"], item["severity"])
+        item["effect"] = {
+            "applies": applies,
+            "recovered": int(stats.get("recovered") or 0),
+            "judged": judged,
+            "recovery_rate": rate,
+            "downgraded": True,
+        }
+        item["detail"] = (
+            f"{item['detail']}（过去 {applies} 次执行、{judged} 个有结论的任务里 0 个回收，"
+            f"已自动降低优先级）"
+        )
+    return items
+
+
 def build_suggestions(
     *,
     tasks: list[dict[str, Any]],
@@ -77,6 +119,7 @@ def build_suggestions(
     threshold: float,
     window_hours: float,
     max_items: int = 50,
+    rule_stats: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     now = aware(now) or datetime.now(timezone.utc)
     items: list[dict[str, Any]] = []
@@ -242,5 +285,6 @@ def build_suggestions(
             impact="不处理会挡住后续销售/库存快照",
         ))
 
+    apply_effect_penalty(items, rule_stats)
     items.sort(key=lambda item: (SEVERITY_RANK.get(item["severity"], 9), item["rule"], item["id"]))
     return items[:max_items]

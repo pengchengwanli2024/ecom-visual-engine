@@ -160,3 +160,67 @@ def test_unknown_action_type_is_refused():
     with pytest.raises(actions.ActionError) as caught:
         actions.validate({"type": "publish_everything", "params": {}})
     assert caught.value.status == 409
+
+# ---------------------------------------------------------------- 效果降级
+def test_effect_penalty_needs_enough_samples():
+    from app.intel.advisor import apply_effect_penalty
+
+    items = [{"rule": "near_miss", "severity": "high", "id": "x", "detail": "d"}]
+    apply_effect_penalty(items, {"near_miss": {"applies": 4, "recovered": 0, "failed": 4,
+                                               "recovery_rate": 0.0}})
+    assert items[0]["severity"] == "high"
+    assert "effect" not in items[0]
+
+
+def test_effect_penalty_demotes_a_useless_rule():
+    from app.intel.advisor import apply_effect_penalty
+
+    items = [{"rule": "near_miss", "severity": "high", "id": "x", "detail": "可救"}]
+    apply_effect_penalty(items, {"near_miss": {"applies": 6, "recovered": 0, "failed": 5,
+                                               "recovery_rate": 0.0}})
+    assert items[0]["severity"] == "medium"
+    assert items[0]["effect"]["downgraded"] is True
+    assert "0 个回收" in items[0]["detail"]
+
+
+def test_effect_penalty_never_upgrades_and_keeps_working_rules():
+    from app.intel.advisor import apply_effect_penalty
+
+    items = [{"rule": "near_miss", "severity": "medium", "id": "x", "detail": "d"}]
+    apply_effect_penalty(items, {"near_miss": {"applies": 9, "recovered": 7, "failed": 2,
+                                               "recovery_rate": 0.7778}})
+    assert items[0]["severity"] == "medium"
+    assert "effect" not in items[0]
+
+
+def test_effect_penalty_skips_rules_without_verdicts():
+    from app.intel.advisor import apply_effect_penalty
+
+    items = [{"rule": "retry_failed", "severity": "high", "id": "x", "detail": "d"}]
+    apply_effect_penalty(items, {"retry_failed": {"applies": 8, "recovered": 0, "failed": 0,
+                                                  "recovery_rate": None}})
+    assert items[0]["severity"] == "high"
+
+
+def test_rule_stats_projection():
+    from app.intel.effect import rule_stats
+
+    report = {"by_rule": {"near_miss": {"applies": 3, "recovered": 2, "failed": 1,
+                                        "recovery_rate": 0.6667}}}
+    assert rule_stats(report)["near_miss"]["recovered"] == 2
+    assert rule_stats({}) == {}
+
+
+def test_build_suggestions_accepts_rule_stats():
+    from app.intel.advisor import build_suggestions
+
+    items = build_suggestions(
+        tasks=[task(id="t1", qa_score=7.48)],
+        skus=[], releases=[], collections=[],
+        now=NOW, threshold=7.5, window_hours=24,
+        rule_stats={"near_miss": {"applies": 6, "recovered": 0, "failed": 6,
+                                 "recovery_rate": 0.0}},
+    )
+    near = next(item for item in items if item["rule"] == "near_miss")
+    assert near["severity"] == "medium"
+    assert near["action"]["type"] == "retry_tasks"  # 降级但不删除动作

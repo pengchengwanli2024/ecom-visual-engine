@@ -98,6 +98,19 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 
 排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
 
+### 4.1 无效规则自动降级
+
+规则不是永久信任的。`build_brief` 每次都会把近 **30 天**的执行效果喂回规则引擎：
+
+- 同一规则**执行 ≥5 次**、且所有有结论的任务里**一次都没回收** → 该规则的建议**降一级**
+  （high→medium、medium→low），并在 `detail` 末尾写明「过去 N 次执行、M 个有结论的任务里 0 个回收，已自动降低优先级」；
+- **只降不升**：自动机制永远不会把规则提回来；
+- 一旦出现回收（回收率 > 0），降级立即解除——说明规则又有用了；
+- 降级只影响排序与视觉优先级，**动作仍然保留**（不因为历史差就把功能删掉）。
+
+实现：`advisor.apply_effect_penalty()` + `effect.rule_stats()`；效果数据取不到时
+（例如旧库还没有审计表）会 fail-soft：只记日志，建议保持原样，不会让简报整体失败。
+
 ---
 
 ## 5. 安全边界
@@ -172,7 +185,7 @@ curl -s localhost:8000/api/ready
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 276 passed（含 MCP 17、效果回流 7、推送 14）
+.venv/Scripts/python.exe -m pytest tests -q            # 282 passed（含 MCP 17、效果回流 7、推送 14、降级 6）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 48 passed / build ok
 ```
@@ -240,7 +253,25 @@ sink 收到: path=/hook  auth=Bearer sink-token  body_len=633
 payload.delivery.status = sent（已写回报告行）
 ```
 
-### 8.4 冒烟发现并修掉的真实缺陷
+### 8.4 规则降级演练（`backend/scripts/intel_effect_drill.py`）
+
+真库上把同一个失败任务重试 5 次、每次都失败，观察规则是否会被降级：
+
+```
+PASS  a fresh near-miss rule is high priority
+PASS  five applications recorded  [{applies: 5, recovered: 0, failed: 10, recovery_rate: 0.0}]
+PASS  useless rule is demoted to medium
+PASS  demotion explains itself  (... 过去 5 次执行、10 个有结论的任务里 0 个回收，已自动降低优先级)
+PASS  action is kept, only priority drops
+PASS  a recovery shows up in the effect report  [{recovered: 5, recovery_rate: 0.5}]
+PASS  a recovery restores priority  [high]
+DRILL OK
+```
+
+注意统计口径：`tasks` 是「每次 apply 判定一次」，同一个任务重试 5 次就算 5 条判定，
+所以 5 次 apply × 2 个任务 = 10 条结论；这样回收率反映的是「尝试的成功率」，不是「任务的存活率」。
+
+### 8.5 冒烟发现并修掉的真实缺陷
 
 | 缺陷 | 后果 | 修法 |
 |---|---|---|

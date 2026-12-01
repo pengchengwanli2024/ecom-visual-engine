@@ -53,6 +53,19 @@ def _finish(bucket: dict[str, int]) -> dict[str, Any]:
     return {**bucket, "recovery_rate": _rate(bucket[RECOVERED], judged)}
 
 
+def rule_stats(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Project an effect report onto the shape the advisor expects."""
+    stats: dict[str, dict[str, Any]] = {}
+    for rule, bucket in (report or {}).get("by_rule", {}).items():
+        stats[str(rule)] = {
+            "applies": int(bucket.get("applies") or 0),
+            "recovered": int(bucket.get("recovered") or 0),
+            "failed": int(bucket.get("failed") or 0),
+            "recovery_rate": bucket.get("recovery_rate"),
+        }
+    return stats
+
+
 def summarize_effect(
     applies: list[dict[str, Any]],
     tasks_by_id: dict[str, dict[str, Any]],
