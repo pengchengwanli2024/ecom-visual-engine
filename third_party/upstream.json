@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-01T18:51:17+08:00",
+  "repos": {
+    "dsh": {
+      "url": "https://github.com/deepseek-ai/deepseek-harness",
+      "path": "third_party/deepseek-harness",
+      "branch": "master",
+      "commit": "841f76d3c51966375ebed9b25512ebce4ac02079",
+      "commit_date": "2026-11-28T19:40:37+08:00",
+      "license": "MIT",
+      "watch": [
+        "packages/core/agent",
+        "packages/core/tools",
+        "packages/compaction",
+        "packages/skill",
+        "packages/subagent",
+        "docs/tool-execution-pipeline.zh.md",
+        "docs/agent-lifecycle.zh.md"
+      ],
+      "absorbed_into": [
+        "inkling-hub/app.py (/api/agent)",
+        "docs/AGENT_ABSORPTION.md"
+      ]
+    },
+    "hermes": {
+      "url": "https://github.com/NousResearch/hermes-agent",
+      "path": "third_party/hermes-agent",
+      "branch": "main",
+      "commit": "314dd0a745905d82313cfde1b2aea151e4ed7d5d",
+      "commit_date": "2026-12-01T18:51:17+08:00",
+      "license": "MIT",
+      "watch": [
+        "tools",
+        "agent",
+        "skills",
+        "persistence",
+        "cron"
+      ],
+      "absorbed_into": [
+        "inkling-hub/app.py (工具协议 / 记忆策展)",
+        "inkling-hub/web.py",
+        "docs/AGENT_ABSORPTION.md"
+      ]
+    }
+  }
+}

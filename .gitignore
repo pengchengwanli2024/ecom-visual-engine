@@ -17,3 +17,15 @@ frontend/dist/
 backend/.venv/
 backend/*.egg-info/
 .local/
+
+# upstream reference sources (local clone, not committed)
+third_party/deepseek-harness/
+third_party/hermes-agent/
+
+
+# local runtime data / caches
+inkling-hub/data/
+inkling-hub/**/__pycache__/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,26 @@
+name: upstream-check
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"   # 每周一 01:00 UTC
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compare pinned upstream commits
+        run: |
+          set +e
+          python scripts/upstream_sync.py --remote-only > report.md 2>&1
+          code=$?
+          cat report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = "2" ]; then
+            echo "::warning::上游有更新，按 docs/UPSTREAM_SYNC.md 跟进"
+          fi
+          exit $code
