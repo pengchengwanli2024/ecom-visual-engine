@@ -1,0 +1,10 @@
+[Unit]
+Description=EcomFlow backup (postgres + media + config)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ecomflow/backend/scripts/backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
