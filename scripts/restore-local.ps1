@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$BackupDirectory,
-    [switch]$Apply
+    [switch]$Apply,
+    [string]$DatabaseUrl = "",
+    [switch]$SkipMedia
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +11,7 @@ $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Backend = Join-Path $Root "backend"
 $EnvPath = Join-Path $Root ".env"
 $PgRestore = Join-Path $Root ".local\pgsql-dist\pgsql\bin\pg_restore.exe"
+$Psql = Join-Path $Root ".local\pgsql-dist\pgsql\bin\psql.exe"
 $BackupDirectory = (Resolve-Path $BackupDirectory).Path
 $Manifest = Get-ChildItem -LiteralPath $BackupDirectory -Filter "manifest_*.json" |
     Sort-Object LastWriteTime -Descending |
@@ -48,8 +51,19 @@ if (-not $Apply) {
 if (-not (Test-Path $PgRestore)) {
     throw "Bundled pg_restore was not found at $PgRestore"
 }
-$databaseLine = Get-Content $EnvPath | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
-$databaseUrl = ($databaseLine -replace '^DATABASE_URL=', '') -replace 'postgresql\+asyncpg', 'postgresql'
+if (-not (Test-Path $Psql)) {
+    throw "Bundled psql was not found at $Psql"
+}
+if ($DatabaseUrl) {
+    $databaseUrl = $DatabaseUrl
+} else {
+    $databaseLine = Get-Content $EnvPath | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
+    if (-not $databaseLine) {
+        throw "DATABASE_URL is missing from .env"
+    }
+    $databaseUrl = $databaseLine -replace '^DATABASE_URL=', ''
+}
+$databaseUrl = $databaseUrl -replace 'postgresql\+asyncpg', 'postgresql'
 $uri = [Uri]$databaseUrl
 $userInfo = $uri.UserInfo.Split(':', 2)
 
@@ -60,14 +74,21 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "pg_restore failed with exit code $LASTEXITCODE"
     }
+    & $Psql -h 127.0.0.1 -p 5432 -U $userInfo[0] -d $uri.AbsolutePath.Trim('/') `
+        -v ON_ERROR_STOP=1 `
+        -c "UPDATE auth_sessions SET revoked_at = now() WHERE revoked_at IS NULL;"
+    if ($LASTEXITCODE -ne 0) {
+        throw "failed to revoke restored sessions"
+    }
 } finally {
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 }
 
-if ($mediaBackup) {
+if ($mediaBackup -and -not $SkipMedia) {
     $mediaTarget = Join-Path $Backend "data\uploads"
     New-Item -ItemType Directory -Path $mediaTarget -Force | Out-Null
     Expand-Archive -LiteralPath $mediaBackup -DestinationPath $mediaTarget -Force
 }
 
-Write-Host "Restore completed. Restart API and Worker before accepting traffic."
+Write-Host "Restore completed. All restored login sessions were revoked."
+Write-Host "Restart API and Worker before accepting traffic."

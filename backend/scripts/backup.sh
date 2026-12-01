@@ -38,6 +38,7 @@ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$ROOT/.env" \
   echo "stamp=$STAMP"
   echo "host=$(hostname)"
   echo "pg_restore_hint=pg_restore -d ecom_visual ecom_visual.dump"
+  echo "post_restore_sessions=UPDATE auth_sessions SET revoked_at = now() WHERE revoked_at IS NULL;"
   ls -lh "$WORK"
 } > "$WORK/MANIFEST.txt"
 

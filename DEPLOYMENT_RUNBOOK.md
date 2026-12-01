@@ -65,6 +65,13 @@ OAuth Fernet、指标和 Grafana 密钥，并列出仍需人工提供的域名�
 6. 重启 API、Worker、Jaeger，确认会话、任务和追踪数据仍存在。
 7. 执行备份并在隔离数据库恢复；媒体 SHA-256 清单必须一致。
 
+恢复数据库后必须立即执行以下会话吊销语句，再启动 API/Worker。备份会包含
+`auth_sessions` 表，若不吊销，灾备恢复可能让备份时刻的有效浏览器会话重新生效：
+
+```sql
+UPDATE auth_sessions SET revoked_at = now() WHERE revoked_at IS NULL;
+```
+
 ## 账号凭据维护
 
 首次初始化管理员后，可在工作台“账号与会话”弹窗中自助修改密码。修改成功后，

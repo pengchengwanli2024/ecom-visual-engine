@@ -259,7 +259,7 @@
 | 环境变量校验 | ✅ | 生产模式启动时强制拒绝默认 S3 凭据并要求 OAuth 加密密钥 |
 | CORS 限制 | ✅ | 改为配置化 origin 白名单 |
 | HTTPS 入口 | 🟡 | 提供独立 TLS Compose 配置，自签证书下 HTTPS、HSTS 和 HTTP 跳转通过；生产需挂载正式证书并自动续期 |
-| 备份与恢复 | ✅ | 提供带 SHA-256 清单的数据库/媒体备份与恢复脚本，并已在独立 PostgreSQL 完成恢复校验 |
+| 备份与恢复 | ✅ | 提供带 SHA-256 清单的数据库/媒体备份与恢复脚本；独立恢复后核对数据数量，并强制吊销恢复出的全部登录会话 |
 | Prometheus、Grafana 与告警规则 | ✅ | API target 为 up；6 条规则已加载且 health 为 ok；Prometheus 已发现 Alertmanager |
 | Alertmanager 通知消费 | ✅ | 隔离栈实测合成告警以 `POST /ecomflow-alerts` 投递到临时 Webhook，接收端返回 200；生产外部通知渠道仍需配置 |
 | 分布式追踪 | ✅ | API 请求在 Jaeger 中生成 `ecomflow-api` server span，OTLP HTTP 上报与查询链路实测通过 |
@@ -315,7 +315,10 @@
 - 备份恢复演练通过：
   - 备份包含数据库、媒体、时间和 SHA-256 校验清单；
   - 恢复脚本默认只做只读校验，必须显式 `-Apply` 才执行；
-  - 备份成功恢复到独立 PostgreSQL，Alembic、用户、工作区、SKU 和任务数量一致。
+  - 最新 `0017` 备份成功恢复到独立 PostgreSQL，Alembic、1 用户、1 工作区、3 SKU、30 任务和 29 个会话记录数量一致；
+  - 媒体 ZIP 含 41 个条目并通过 SHA-256 校验；
+  - `-Apply` 恢复后在启动 API/Worker 前执行 `UPDATE auth_sessions ... revoked_at=now()`，避免灾备把备份时刻的浏览器会话重新激活；
+  - 临时恢复数据库验收后删除，现有业务库未覆盖。
 - 运维探针与指标通过：
   - `/api/ready` 实际检查 PostgreSQL 和 Redis，对象存储状态单独上报；
   - `/api/metrics` 输出进程、依赖、工作区、任务和运行状态指标；

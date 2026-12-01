@@ -229,6 +229,8 @@ cd backend
 powershell.exe -File .\scripts\backup-local.ps1
 powershell.exe -File .\scripts\restore-local.ps1 -BackupDirectory .\.local\backups\verify
 # 确认恢复后增加 -Apply；执行前必须停止 API 和 Worker
+# -Apply 恢复完成后会自动吊销数据库中的所有旧登录会话
+# 隔离演练可额外传 -DatabaseUrl <临时库 URL> -SkipMedia
 ```
 
 HTTPS 与监控栈：
