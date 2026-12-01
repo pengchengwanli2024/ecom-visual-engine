@@ -50,6 +50,7 @@
 | GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
 | GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
 | GET | `/api/intel/readiness` | 哪些能力被缺配置挡住、缺哪个环境变量、补上后能做什么 |
+| GET/PUT/DELETE | `/api/commerce/sku-costs/{sku_id}` | SKU 成本档案（售价/成本/费率），毛利建议的数据来源 |
 | POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
 | GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
@@ -118,6 +119,10 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 | `stock_out` | 库存 0 但有销量 | 无（人工决策） | 补货量与资金是业务决策，系统不代采、不改平台库存 |
 | `low_cover` | 覆盖天数 < 7 天 | 无（人工决策） | 同上；提示里给出覆盖天数与日销 |
 | `inventory_incomplete` | 只在销售或只在库存里出现 | 无（补采集） | 数据不全会让经营概览保持 HOLD |
+| `low_margin` | 已录成本且贡献毛利率 <15%（<5% 升为 high） | 无（定价决策） | 定价与采购是业务决策；只给数不清结论 |
+| `cost_profile_incomplete` | 录了成本但缺字段 | 无（补录） | 缺参数算 HOLD，绝不用 0 代替 |
+| `cost_profile_invalid` | 存了非法数值（例如负售价） | 无（修正） | 保存时已校验，历史脏数据仍要提示 |
+| `cost_not_configured` | 有任务的 SKU 一个成本都没录 | 无（补录） | 没有成本就没有毛利，不能猜 |
 
 排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
 
@@ -251,7 +256,7 @@ POST /api/intel/reports/…/push -> skipped / intel_digest_webhook_not_configure
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 308 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6、采集 9、经营 8）
+.venv/Scripts/python.exe -m pytest tests -q            # 332 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6、采集 9、经营 8、毛利 15）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 55 passed / build ok
 ```
@@ -400,6 +405,25 @@ COMMERCE DRILL OK
 
 要点：**没有快照时只说"没接入"，绝不用默认库存编造覆盖天数**；快照过期时撤掉库存结论而不是继续用旧数。
 
+### 8.6.1 成本档案与毛利建议演练（`backend/scripts/intel_cost_drill.py`）
+
+```
+PASS  without a cost profile the brief says so      -> cost_not_configured
+PASS  profile saved and computed                    -> CALCULATED
+PASS  negative contribution detected                -> contribution -2.0
+PASS  margin advice appears                         -> low_margin:<sku>
+PASS  negative margin is high priority              -> high
+PASS  advice carries price and rate                 -> price 10.0 / rate -0.2
+PASS  invalid numbers are refused                   -> 400
+PASS  profile can be cleared
+PASS  cleared profile falls back to not-configured
+COST DRILL OK
+```
+
+演练抓到一个真实漏洞：`unit_economics` 在字段不全时**先返回 HOLD、不校验数值**，
+所以半填的成本档案可以存进 `price=-1`。修法是新增 `operations.validate_partial()`，
+保存前只校验"填了的字段"，不要求完整（`test_cost_profile_validation.py` 9 个用例）。
+
 ### 8.7 冒烟发现并修掉的真实缺陷
 
 | 缺陷 | 后果 | 修法 |
@@ -423,7 +447,7 @@ COMMERCE DRILL OK
 | 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
 | 效果回流只看重试 | 只统计 `apply` 重试过的任务；人工在矩阵里点的重试不进入回收率 |
 | 经营建议依赖快照 | 没有销售/库存快照（`COMMERCE_DATA_GATEWAY_URL` 未配置）时只有一条"未接入"，不产生库存结论 |
-| 经营建议只看库存 | 毛利/定价建议需要成本参数，目前仍未持久化，故不做 |
+| 成本靠手工录入 | 每个 SKU 一条档案；没有批量导入，也没有币种换算（缺少成本就只能是 HOLD） |
 | MCP 无推送 | 只做请求/响应，没有 SSE 流；需要服务端主动通知时要补 |
 | 推送是全局单通道 | `INTEL_DIGEST_WEBHOOK` 一个环境变量，所有工作区共用；按工作区配渠道要另做 |
 | 推送不做重试 | 自动投递只试一次（避免重复早报）；需要更强送达保证时应接队列而不是内联发送 |

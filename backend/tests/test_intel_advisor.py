@@ -342,3 +342,73 @@ def test_retry_collection_uses_the_existing_service(monkeypatch):
     assert seen["key"] == "intel-retry-job_failed"
     assert arq.calls[0][0] == "execute_collection_job"
     assert arq.calls[0][2]["_job_id"] == "collection-job_retry"
+
+# ---------------------------------------------------------------- 毛利建议
+def _profile(**kwargs):
+    base = {
+        "currency": "EUR", "price": 10.0, "purchase_cost": 6.0, "domestic_shipping": 0.0,
+        "packaging": 0.0, "fulfillment_cost": 0.0, "electronic_fee": 0.0,
+        "commission_rate": 0.3, "payment_rate": 0.0, "return_rate": 0.0, "ad_rate": 0.0,
+    }
+    base.update(kwargs)
+    return base
+
+
+def test_healthy_margin_produces_no_advice():
+    items = suggest(
+        [task(id="a", sku_id="sku1")],
+        skus=[{"id": "sku1", "sku_code": "A-1", "product_name": "围巾",
+               "source_images": ["/a.png"], "cost_profile": _profile(price=20.0, purchase_cost=5.0,
+                                                                      commission_rate=0.2)}],
+    )
+    assert not [item for item in items if item["rule"] in
+                {"low_margin", "cost_profile_incomplete", "cost_profile_invalid", "cost_not_configured"}]
+
+
+def test_low_margin_is_medium():
+    items = suggest([task(id="a", sku_id="sku1")],
+                    skus=[{"id": "sku1", "product_name": "围巾", "source_images": ["/a.png"],
+                           "cost_profile": _profile()}])
+    item = by_id(items)["low_margin:sku1"]
+    assert item["severity"] == "medium"
+    assert "10.0%" in item["title"]
+    assert item["action"] is None
+
+
+def test_negative_margin_is_high():
+    items = suggest([task(id="a", sku_id="sku1")],
+                    skus=[{"id": "sku1", "product_name": "围巾", "source_images": ["/a.png"],
+                           "cost_profile": _profile(price=10.0, purchase_cost=9.0,
+                                                    commission_rate=0.3)}])
+    item = by_id(items)["low_margin:sku1"]
+    assert item["severity"] == "high"
+
+
+def test_incomplete_profile_names_missing_fields():
+    profile = _profile()
+    profile.pop("purchase_cost")
+    items = suggest([task(id="a", sku_id="sku1")],
+                    skus=[{"id": "sku1", "product_name": "围巾", "source_images": ["/a.png"],
+                           "cost_profile": profile}])
+    item = by_id(items)["cost_profile_incomplete:sku1"]
+    assert "purchase_cost" in item["detail"]
+    assert item["action"] is None
+
+
+def test_invalid_profile_is_reported_not_crashed():
+    items = suggest([task(id="a", sku_id="sku1")],
+                    skus=[{"id": "sku1", "product_name": "围巾", "source_images": ["/a.png"],
+                           "cost_profile": _profile(price=-1)}])
+    item = by_id(items)["cost_profile_invalid:sku1"]
+    assert item["severity"] == "low"
+
+
+def test_no_profiles_at_all_is_one_aggregate_advice():
+    items = suggest([task(id="a", sku_id="sku1"), task(id="b", sku_id="sku2")],
+                    skus=[
+                        {"id": "sku1", "product_name": "围巾", "source_images": ["/a.png"]},
+                        {"id": "sku2", "product_name": "手套", "source_images": ["/b.png"]},
+                    ])
+    item = by_id(items)["cost_not_configured"]
+    assert "2 个 SKU" in item["title"]
+    assert item["action"] is None

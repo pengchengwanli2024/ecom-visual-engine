@@ -76,6 +76,11 @@ def _group_failed(tasks: list[dict[str, Any]], now: datetime, window_hours: floa
 MAX_STOCK_SUGGESTIONS = 5
 STOCK_STATE_ORDER = {"OUT_OF_STOCK": 0, "LOW_COVER": 1, "INCOMPLETE": 2}
 
+# Contribution-margin thresholds. Below REVIEW the price deserves a second look;
+# below CRITICAL the SKU may be losing money after fees.
+MARGIN_REVIEW = 0.15
+MARGIN_CRITICAL = 0.05
+
 
 def _commerce_suggestions(overview: dict[str, Any] | None) -> list[dict[str, Any]]:
     """经营域：库存与销售快照。没有数据就明说没接，不编造库存。
@@ -163,6 +168,100 @@ def _commerce_suggestions(overview: dict[str, Any] | None) -> list[dict[str, Any
                 evidence={"sku": sku},
                 action=None,
                 impact="数据不全会让经营概览保持 HOLD",
+            ))
+    return items
+
+
+def _margin_suggestions(
+    skus: list[dict[str, Any]],
+    task_counts: dict[str, int],
+) -> list[dict[str, Any]]:
+    """毛利建议只基于已录入的成本档案；没录就明说没录，不假设成本为 0。"""
+    from app.commerce import operations as ops
+
+    items: list[dict[str, Any]] = []
+    configured = 0
+    for sku in skus:
+        profile = sku.get("cost_profile") or {}
+        if not profile:
+            continue
+        configured += 1
+        sku_id = str(sku.get("id"))
+        name = str(sku.get("product_name") or sku_id)
+        code = str(sku.get("sku_code") or "").strip()
+        label = f"{name}（{code}）" if code and code != name else name
+        try:
+            economics = ops.unit_economics(dict(profile))
+        except ValueError as exc:
+            items.append(_suggestion(
+                suggestion_id=f"cost_profile_invalid:{sku_id}",
+                rule="cost_profile_invalid",
+                severity="low",
+                title=f"{label} 的成本档案有非法数值",
+                detail=f"保存的值无法计算（{exc}）；修正后才会产生毛利建议。",
+                evidence={"sku_id": sku_id},
+                action=None,
+                impact="错误成本会算出错误的毛利",
+            ))
+            continue
+        if economics["status"] != "CALCULATED":
+            missing = economics.get("missing") or []
+            items.append(_suggestion(
+                suggestion_id=f"cost_profile_incomplete:{sku_id}",
+                rule="cost_profile_incomplete",
+                severity="low",
+                title=f"{label} 的成本档案不完整",
+                detail=(
+                    "缺少 " + "、".join(missing) + "，无法计算贡献毛利；"
+                    "补齐后才会出现毛利与定价建议。"
+                ),
+                evidence={"sku_id": sku_id, "missing": missing},
+                action=None,
+                impact="缺成本只能给 HOLD，不会猜 0",
+            ))
+            continue
+        rate = float(economics["contribution_rate"])
+        if rate >= MARGIN_REVIEW:
+            continue
+        critical = rate < MARGIN_CRITICAL
+        items.append(_suggestion(
+            suggestion_id=f"low_margin:{sku_id}",
+            rule="low_margin",
+            severity="high" if critical else "medium",
+            title=f"{label} 贡献毛利率仅 {rate:.1%}",
+            detail=(
+                f"按已录入成本与费率计算：售价 {economics['price']}，总成本 "
+                f"{economics['total_cost']}，贡献 {economics['contribution']}"
+                f"（{rate:.1%}）。低于 {MARGIN_CRITICAL:.0%} 视为可能亏损，"
+                f"低于 {MARGIN_REVIEW:.0%} 建议复核定价或采购成本。"
+            ),
+            evidence={
+                "sku_id": sku_id,
+                "currency": economics.get("currency"),
+                "price": economics["price"],
+                "total_cost": economics["total_cost"],
+                "contribution": economics["contribution"],
+                "contribution_rate": rate,
+            },
+            action=None,
+            impact="先看定价与采购价，再决定是否继续投放",
+        ))
+
+    if configured == 0:
+        pending = [sku for sku in skus if task_counts.get(str(sku.get("id")), 0) > 0]
+        if pending:
+            items.append(_suggestion(
+                suggestion_id="cost_not_configured",
+                rule="cost_not_configured",
+                severity="low",
+                title=f"{len(pending)} 个 SKU 还没录成本",
+                detail=(
+                    "没有售价与成本就无法计算贡献毛利；这里不会用默认成本代替。"
+                    "在 SKU 上保存成本档案后，毛利与定价建议才会出现。"
+                ),
+                evidence={"skus": len(pending)},
+                action=None,
+                impact="毛利、定价与投放判断都缺一块",
             ))
     return items
 
@@ -428,6 +527,7 @@ def build_suggestions(
         ))
 
     items.extend(_commerce_suggestions(commerce))
+    items.extend(_margin_suggestions(skus, task_counts))
     apply_effect_penalty(items, rule_stats)
     items.sort(key=lambda item: (SEVERITY_RANK.get(item["severity"], 9), item["rule"], item["id"]))
     return items[:max_items]

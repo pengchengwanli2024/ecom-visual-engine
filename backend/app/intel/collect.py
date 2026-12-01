@@ -65,6 +65,7 @@ def _sku_row(sku: SkuProject) -> dict[str, Any]:
         "product_name": sku.product_name,
         "status": sku.status,
         "source_images": list(sku.source_images or []),
+        "cost_profile": dict(sku.cost_profile) if sku.cost_profile else None,
     }
 
 

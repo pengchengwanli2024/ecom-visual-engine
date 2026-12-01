@@ -182,6 +182,9 @@ class SkuProject(Base):
     cutout_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     competitor_images: Mapped[list[str]] = mapped_column(JSON, default=list)
     competitor_analysis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Cost/price inputs for unit economics; None means "not entered yet" (HOLD),
+    # never "zero cost".
+    cost_profile: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     canvas_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     published_canvas_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True

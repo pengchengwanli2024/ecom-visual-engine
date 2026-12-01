@@ -66,6 +66,29 @@ def _money(v: Decimal) -> Decimal:
     return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def validate_partial(data: dict[str, Any]) -> None:
+    """Validate the fields that *are* present; completeness is not required.
+
+    `unit_economics` returns HOLD before parsing numbers when something is
+    missing, which would let an operator save `price=-1` in a half-filled
+    profile. Saving must validate what it receives.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("invalid_analysis_input")
+    if "currency" in data:
+        currency = data["currency"]
+        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValueError("invalid_currency")
+    if "price" in data:
+        _money(_number(data["price"], "price", minimum=Decimal("0.01")))
+    for key in MONEY_FIELDS:
+        if key in data:
+            _money(_number(data[key], key))
+    for key in RATE_FIELDS:
+        if key in data:
+            _number(data[key], key, maximum=Decimal(1))
+
+
 def unit_economics(data: dict[str, Any]) -> dict[str, Any]:
     """贡献毛利 = 售价 - (固定成本项 + 各费率 × 售价)。"""
     if not isinstance(data, dict):

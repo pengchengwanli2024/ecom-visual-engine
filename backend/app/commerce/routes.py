@@ -3,10 +3,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, StrictFloat, StrictInt
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce import operations as ops
+from app.database import get_db_session
+from app.models import SkuProject
+from app.workbench.workspaces import current_workspace_id
 
 router = APIRouter(prefix="/api/commerce", tags=["commerce"])
 StrictNumber = StrictFloat | StrictInt
@@ -58,6 +63,98 @@ async def unit_economics(body: UnitEconomicsBody) -> dict[str, Any]:
 async def restock_plan(body: RestockBody) -> dict[str, Any]:
     """补货测算草稿。零销量返回 no_demand_observed。"""
     return _run(ops.restock_plan, body.model_dump(exclude_none=True))
+
+
+def _cost_view(sku: SkuProject) -> dict[str, Any]:
+    profile = dict(sku.cost_profile or {})
+    return {
+        "sku_id": sku.id,
+        "sku_code": sku.sku_code,
+        "product_name": sku.product_name,
+        "cost_profile": profile or None,
+        "economics": ops.unit_economics(profile) if profile else None,
+    }
+
+
+async def _workspace_sku(session: AsyncSession, sku_id: str) -> SkuProject | None:
+    return (
+        await session.execute(
+            select(SkuProject).where(
+                SkuProject.id == sku_id,
+                SkuProject.workspace_id == current_workspace_id(),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+@router.get("/sku-costs")
+async def list_sku_costs(session: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
+    """每个 SKU 的成本档案与当前毛利；没录就返回 null，不返回 0。"""
+    rows = (
+        await session.execute(
+            select(SkuProject)
+            .where(SkuProject.workspace_id == current_workspace_id())
+            .order_by(SkuProject.created_at.desc())
+            .limit(500)
+        )
+    ).scalars()
+    items = []
+    for sku in rows:
+        try:
+            items.append(_cost_view(sku))
+        except ValueError:
+            items.append({
+                "sku_id": sku.id,
+                "sku_code": sku.sku_code,
+                "product_name": sku.product_name,
+                "cost_profile": dict(sku.cost_profile or {}),
+                "economics": {"status": "INVALID", "missing": [], "review_required": True,
+                              "marketplace_writes": False},
+            })
+    return {"items": items}
+
+
+@router.get("/sku-costs/{sku_id}")
+async def get_sku_cost(sku_id: str, session: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
+    sku = await _workspace_sku(session, sku_id)
+    if sku is None:
+        raise HTTPException(status_code=404, detail="sku_not_found")
+    try:
+        return _cost_view(sku)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"sku_cost_invalid: {exc}") from exc
+
+
+@router.put("/sku-costs/{sku_id}")
+async def put_sku_cost(
+    sku_id: str,
+    body: UnitEconomicsBody,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """保存成本档案（部分字段合法，缺项会算 HOLD）。非法数值直接 400。"""
+    payload = body.model_dump(exclude_none=True)
+    try:
+        # 不完整是允许的（会算 HOLD），但填了的字段必须合法。
+        ops.validate_partial(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"sku_cost_invalid: {exc}") from exc
+    sku = await _workspace_sku(session, sku_id)
+    if sku is None:
+        raise HTTPException(status_code=404, detail="sku_not_found")
+    sku.cost_profile = payload
+    await session.commit()
+    await session.refresh(sku)
+    return _cost_view(sku)
+
+
+@router.delete("/sku-costs/{sku_id}")
+async def delete_sku_cost(sku_id: str, session: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
+    sku = await _workspace_sku(session, sku_id)
+    if sku is None:
+        raise HTTPException(status_code=404, detail="sku_not_found")
+    sku.cost_profile = None
+    await session.commit()
+    return {"sku_id": sku.id, "cost_profile": None, "deleted": True}
 
 
 @router.get("/schemas")
