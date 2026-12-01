@@ -1,0 +1,207 @@
+# 运营智能闭环（Operations Intelligence）
+
+> 目标：把 EcomFlow 从「批量视觉生产工具」推进到「能自己观察、给出可执行建议、
+> 受控执行、留下审计」的平台。本文说明它是什么、怎么用、怎么验证、还差什么。
+>
+> 更新：2026-12-01 · 代码：`backend/app/intel/`、`backend/app/agent/`、`frontend/src/components/OpsIntelPanel.tsx`
+
+---
+
+## 1. 它解决什么问题
+
+平台此前能跑完整链路，但**判断仍然靠人**：谁在失败、为什么失败、卡在哪、下一步做什么，
+都要人去翻数据库和日志。运营智能层把这件事变成三件事：
+
+1. **观察**：把任务、SKU、上架、采集四张表聚合成一组确定性的数字；
+2. **建议**：用规则把数字翻译成「今天该做什么」，每条都带证据和影响；
+3. **受控执行**：只对白名单动作放行，执行前重新核对实时状态，执行后写业务级审计。
+
+它不做的：不替人做审批、不自动向平台写入、不猜缺失数据（缺就是 `null`，不是 0）。
+
+---
+
+## 2. 分层
+
+| 模块 | 职责 | 有无 I/O |
+|---|---|---|
+| `app/intel/signals.py` | 把行数据聚合成快照（产能/质量/队列/上架/采集/数据缺口） | 纯函数 |
+| `app/intel/advisor.py` | 规则引擎：快照 + 明细 → 建议列表 | 纯函数 |
+| `app/intel/brief.py` | 把快照渲染成 Markdown 日报 | 纯函数 |
+| `app/intel/actions.py` | 动作白名单、参数校验、执行（当前只有 retry_tasks） | 只调现有服务 |
+| `app/intel/collect.py` | 唯一读写数据库的模块（SQLAlchemy） | 有 I/O |
+| `app/intel/routes.py` | `/api/intel/*` | 有 I/O |
+| `app/agent/` | 工具面：把既有能力包成可被 agent/MCP 调用的工具 | 有 I/O |
+
+这么切的原因：决策逻辑必须能在没有数据库的机器上被单测覆盖（`backend/tests/test_intel_signals.py`、
+`test_intel_advisor.py` 一共 25 个用例，不连库）。
+
+---
+
+## 3. 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/intel/brief?window_hours=24` | 简报：数字 + 建议（面板一次拿全） |
+| GET | `/api/intel/suggestions?window_hours=24` | 只要建议列表 |
+| POST | `/api/intel/suggestions/{id}/apply` | 执行一条建议（body 可取 `window_hours`；目前只允许 `retry_tasks`） |
+| GET | `/api/intel/reports?limit=20` | 日报历史（不含正文） |
+| POST | `/api/intel/reports` | 生成并归档一份日报 |
+| GET | `/api/intel/reports/{id}` | 单份日报（含 Markdown） |
+| GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
+| GET | `/api/agent/tools` | 工具目录（6 个工具，只读） |
+| POST | `/api/agent/tools/{name}` | 调用一个工具 |
+
+写接口最小角色：`/api/intel/*` 的 POST 是 **editor**；`/api/agent/tools/*` 由工具自带的
+`required_role` 决定（路径层只要求 viewer，否则 viewer 级工具会被中间件抬成 editor）。
+
+---
+
+## 4. 规则
+
+| 规则 | 触发 | 动作 | 为什么这么定 |
+|---|---|---|---|
+| `near_miss` | 失败任务分数在 [阈值-0.3, 阈值) | retry_tasks（自动） | 差 0.02 分不是质量问题，重试能救 |
+| `retry_failed` | 窗口内其他失败任务 | retry_tasks（自动） | 失败任务输入仍可复用，重试不产生外部写入 |
+| `stalled_queue` | 排队 >10 分钟 / 渲染心跳 >5 分钟 | 人工 | 可能是 worker 挂了或租约被占，盲目重排会加重阻塞 |
+| `quality_drop` | 样本 ≥5 且通过率 <60% | 人工 | 先查提示词与货源图，加队列只会放大废片 |
+| `missing_source_images` | SKU 有任务但无货源图 | 人工 | 无图时几何分只能给中性分，天花板约 7.48 |
+| `stale_frozen_release` | FROZEN 超 24 小时 | 人工 | 四眼原则：申请人不能自批 |
+| `unknown_release` | 上架回执 UNKNOWN | 人工 | 结果不确定只允许只读复核，重发会造成重复商品 |
+| `collection_stalled` | 采集租约过期仍 RUNNING | 人工 | 采集会向外部发请求，不能自动重放 |
+
+排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
+
+---
+
+## 5. 安全边界
+
+- **白名单**：`ALLOWED_ACTION_TYPES = {"retry_tasks"}`，其他类型一律 409。
+- **执行前重算**：`apply` 不信任前端传来的参数，重新跑一遍简报并比对 suggestion id；
+  状态变了就 409（`intel_suggestion_stale`），不会执行过期建议。
+- **状态复核**：重试前逐个检查任务仍在 `FAILED/TIMED_OUT`；已完成的任务绝不会被复活。
+- **队列不可用即拒绝**：`arq` 为空时返回 503（`intel_action_unavailable`），
+  而不是把任务置为 PENDING 让它永远卡住。
+- **审计只写一条**：`apply` 写业务级 `AuditEvent(action="INTEL_APPLY")`，
+  并设置 `request.state.audit_written`，中间件不再补写通用行（agent 工具同理）。
+
+---
+
+## 6. 自动化
+
+`backend/app/worker.py` 新增 cron：`generate_daily_intel_reports`，每天 **08:00** 执行一次。
+
+- 每个工作区写一份 24 小时日报（`intel_report` 表，含 Markdown 与结构化 payload）。
+- **幂等**：当天已有报告就跳过；`run_at_startup=False`，重启不会补写。
+- 失败不会影响渲染任务：它是独立 cron，异常只记日志。
+
+---
+
+## 7. 部署（一次）
+
+```bash
+# 1. 迁移（新增 intel_report 表）
+cd /opt/ecomflow/backend && .venv/bin/alembic upgrade head   # -> 20261130_0018
+
+# 2. 重启（新路由 + 新 cron）
+systemctl restart ecom-api ecom-worker
+
+# 3. 验证
+curl -s localhost:8000/api/intel/brief | python3 -m json.tool | head -30
+curl -s localhost:8000/api/agent/tools | python3 -m json.tool | head -20
+curl -s localhost:8000/api/ready
+```
+
+> 需要登录态：`/api/intel/*` 与 `/api/agent/*` 都走全局会话鉴权，匿名返回 401（这是预期）。
+> 用浏览器 Cookie 或登录取 token 后再调。
+
+回滚：`alembic downgrade 20261130_0017`，然后 `git revert` 本次提交。
+
+---
+
+## 8. 验证
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m pytest tests -q            # 238 passed
+.venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
+cd ../frontend && npm test && npm run build            # 48 passed / build ok
+```
+
+预览输出见 [INTEL_SAMPLE_BRIEF.md](INTEL_SAMPLE_BRIEF.md)。
+
+### 8.1 真实数据库冒烟（`backend/scripts/intel_smoke.py`）
+
+在一次性 PostgreSQL 16（Docker）上跑过，不是纸面结论：
+
+```bash
+docker run -d --name ecomflow-intel-pg -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=ecom_visual -p 127.0.0.1:15432:5432 postgres:16-alpine
+cd backend
+export DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:15432/ecom_visual
+.venv/Scripts/python.exe -m alembic upgrade head      # -> 20261130_0018, 22 张表
+.venv/Scripts/python.exe scripts/intel_smoke.py       # 造数 -> 简报 -> 执行 -> 复核 -> 清理
+```
+
+实测输出（2026-12-01）：
+
+```
+PASS  brief counts completed  [{'completed': 1, 'failed': 2, 'in_flight': 1, 'pass_rate': 0.3333, 'avg_score': 8.6}]
+PASS  queue sees the stalled pending task
+PASS  quality near miss counted
+PASS  data gap: sku without source images
+PASS  advice rule near_miss / retry_failed / missing_source_images / stalled_queue
+      / stale_frozen_release / collection_stalled
+PASS  apply retried exactly the near-miss task  [{'retried': ['t_near'], 'skipped': []}]
+PASS  arq got one execute_render_task
+PASS  task went back to PENDING
+PASS  queue generation advanced
+PASS  business audit row written once  [1 -> 2]
+PASS  second apply refused as stale  [intel_suggestion_stale]
+PASS  report persisted with markdown / report listed
+SMOKE OK
+```
+
+### 8.2 HTTP 层（uvicorn + 同一数据库）
+
+| 请求 | 结果 |
+|---|---|
+| `POST /api/auth/claim-admin` | 200，拿到 token |
+| `GET /api/intel/brief`（带 token） | 200，无数据时数字为 0、比率为 `null` |
+| `GET /api/intel/brief`（匿名） | **401** |
+| `GET /api/agent/tools` | 6 个工具 |
+| `POST /api/agent/tools/commerce.unit_economics` | 200，`total_cost=21.18`、`contribution=8.72`（与既有 Decimal 用例一致） |
+| `POST /api/agent/tools/intel.brief` | 200，`status=ok`、`window_hours=24` |
+| `POST /api/intel/reports` | 201，返回 id 与 Markdown |
+| `POST /api/intel/suggestions/不存在/apply` | **409**（建议失效，不猜） |
+| 审计行 | 每个 agent 调用 **只有 1 行**（`POST`），不再与中间件重复 |
+
+### 8.3 冒烟发现并修掉的真实缺陷
+
+| 缺陷 | 后果 | 修法 |
+|---|---|---|
+| `RenderTask` 没有 `created_at` 列，但 collect 里按它查询/映射 | 首次真实连接即 500 | 改用 `started_at or updated_at`（队列时间语义），并加 `test_intel_rows.py` 防回归 |
+| `apply` 依赖请求上下文取工作区 | 从脚本/cron 调用时按默认工作区找任务 → 全部 skip | `apply` 内部显式 `set_workspace_context(workspace_id)` |
+| 无队列时仍把任务置 PENDING | 任务静默卡死 | `arq is None` 直接 503 `intel_action_unavailable` |
+| 审计双写（中间件 + 业务层） | 每次调用两行 | `request.state.audit_written` 抑制通用行 |
+
+---
+
+## 9. 已知限制（不粉饰）
+
+| 限制 | 说明 |
+|---|---|
+| 只能自动重试 | v1 只开放 `retry_tasks`；补图、审批、采集重试都留给人 |
+| 无 LLM 叙事 | 日报是确定性模板，不是模型写的总结；好处是可复现、可断言 |
+| 单工作区窗口 | 快照按工作区聚合，跨工作区对比未做 |
+| 任务回看 7 天 | 最近 7 天 + 所有进行中任务，更早的历史不进快照（避免全表扫） |
+| 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
+| 生产未验证 | 已在一次性 PostgreSQL 16 + uvicorn 上验证迁移、接口与冒烟；线上首跑仍要按第 7 节走一遍（真实数据量、真实会话） |
+
+---
+
+## 10. 下一步
+
+1. **P1** 把「补图」「采集显式重试」也做成可执行动作（需要先有对应的幂等服务）。
+2. **P1** 日报推送到通知渠道（Alertmanager / 企业微信），而不是等人打开面板。
+3. **P2** 建议效果回流：记录 apply 后 24 小时的恢复率，用来淘汰无效规则。
+4. **P2** 跨工作区对比与周报。

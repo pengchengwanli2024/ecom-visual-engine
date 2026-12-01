@@ -25,7 +25,9 @@ from app.config import get_settings
 from app.commerce.collection_routes import router as commerce_collection_router
 from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.routes import router as commerce_router
+from app.agent.router import router as agent_router
 from app.database import AsyncSessionLocal, engine, get_db_session
+from app.intel.routes import router as intel_router
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
 from app.realtime import ws_hub
 from app.routes import router
@@ -158,6 +160,8 @@ app.include_router(workbench_router)
 app.include_router(commerce_router)
 app.include_router(commerce_listing_router)
 app.include_router(commerce_collection_router)
+app.include_router(intel_router)
+app.include_router(agent_router)
 app.include_router(router)
 
 
@@ -256,7 +260,9 @@ async def enforce_workbench_access(request, call_next):
         response = await _rewrite_media_urls(
             response, getattr(settings, "s3_public_base_url", "")
         )
-        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and not getattr(
+            request.state, "audit_written", False
+        ):
             workspace_id = getattr(request.state, "workspace_id", None)
             actor = getattr(request.state, "workbench_user", None)
             if workspace_id and actor:

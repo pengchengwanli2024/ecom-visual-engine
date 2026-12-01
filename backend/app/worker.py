@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.commerce.collection_pg import PgSnapshotStore
 from app.commerce.collection_service import CollectionService
 from app.database import AsyncSessionLocal
-from app.models import BrandPreset, RenderTask, SkuProject, utc_now
+from app.models import BrandPreset, IntelReport, RenderTask, SkuProject, Workspace, utc_now
 from app.realtime import publish_task_event
 from app.schemas import WsTaskEvent
 from app.services.comfy_client import RenderExecutor, get_render_executor
@@ -821,6 +821,39 @@ async def recover_collection_jobs(ctx: dict[str, Any]) -> None:
         logger.warning("marked %s interrupted collection jobs UNKNOWN", recovered)
 
 
+async def generate_daily_intel_reports(ctx: dict[str, Any]) -> None:
+    """Write one operations brief per workspace, at most once per calendar day.
+
+    Runs unattended, so it must be safe to retry: an existing report for today
+    makes the job a no-op instead of appending a duplicate.
+    """
+    from app.intel.collect import create_report
+
+    today_start = utc_now().replace(hour=0, minute=0, second=0, microsecond=0)
+    async with AsyncSessionLocal() as session:
+        workspace_ids = [row[0] for row in (await session.execute(select(Workspace.id))).all()]
+        written = 0
+        for workspace_id in workspace_ids:
+            existing = (
+                await session.execute(
+                    select(IntelReport.id).where(
+                        IntelReport.workspace_id == workspace_id,
+                        IntelReport.generated_at >= today_start,
+                    ).limit(1)
+                )
+            ).first()
+            if existing:
+                continue
+            await create_report(
+                session,
+                workspace_id=workspace_id,
+                window_hours=24,
+                created_by="system",
+            )
+            written += 1
+    logger.info("daily intel reports written: %s", written)
+
+
 class WorkerSettings:
     functions = [plan_sku_project, execute_render_task, execute_collection_job]
     on_startup = startup
@@ -849,6 +882,14 @@ class WorkerSettings:
             run_at_startup=True,
             unique=True,
             timeout=60,
+            keep_result=0,
+        ),
+        cron(
+            generate_daily_intel_reports,
+            hour=8,
+            minute=0,
+            unique=True,
+            timeout=180,
             keep_result=0,
         ),
     ]

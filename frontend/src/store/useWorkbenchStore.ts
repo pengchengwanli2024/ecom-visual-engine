@@ -107,6 +107,7 @@ export type WorkbenchView =
   | 'brands'
   | 'assets'
   | 'commerce'
+  | 'intel'
   | 'settings';
 export type AssetHubTab = 'folders' | 'library' | 'research' | 'extractor';
 export type EngineDrawerTab =

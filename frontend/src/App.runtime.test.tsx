@@ -1165,6 +1165,49 @@ describe('workbench runtime', () => {
     });
   });
 
+  it('opens the operations intelligence panel from the main navigation', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      useWorkbenchStore.setState({
+        currentUser: {
+          id: 'user-runtime',
+          email: 'editor@runtime.local',
+          name: '运行编辑',
+          role: 'editor',
+          title: '测试编辑',
+          avatar_color: '#E5A93C',
+          status: 'active',
+          created_at: new Date().toISOString(),
+        },
+      });
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('运营智能')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+
+    expect(useWorkbenchStore.getState().activeView).toBe('intel');
+    await waitForText('完成数');
+    await waitForText('质检通过率');
+    await waitForText('运营日报');
+    expect(container.textContent).toContain('待处理建议');
+  });
+
   it('freezes a listing draft with an auditable idempotency key', async () => {
     const waitForText = async (text: string) => {
       for (let attempt = 0; attempt < 60; attempt += 1) {

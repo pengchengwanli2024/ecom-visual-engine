@@ -12,6 +12,7 @@ const NAV_ITEMS: Array<{ id: WorkbenchView; label: string }> = [
   { id: 'brands', label: '品牌基因' },
   { id: 'assets', label: '调研素材' },
   { id: 'commerce', label: '经营测算' },
+  { id: 'intel', label: '运营智能' },
 ];
 
 export function TopBar({

@@ -34,6 +34,11 @@ const CommerceOperationsView = lazy(() =>
     default: module.CommerceOperationsView,
   }))
 );
+const OpsIntelPanel = lazy(() =>
+  import('./components/OpsIntelPanel').then((module) => ({
+    default: module.OpsIntelPanel,
+  }))
+);
 const SettingsAdminView = lazy(() =>
   import('./components/SettingsAdminView').then((module) => ({
     default: module.SettingsAdminView,
@@ -177,6 +182,7 @@ export default function App() {
               {activeView === 'brands' && <BrandLibraryView />}
               {activeView === 'assets' && <AssetLibraryView />}
               {activeView === 'commerce' && <CommerceOperationsView />}
+              {activeView === 'intel' && <OpsIntelPanel />}
               {activeView === 'settings' && <SettingsAdminView />}
             </Suspense>
           </ViewErrorBoundary>

@@ -28,6 +28,9 @@ VIEWER_WRITE_PATHS = {
 
 VIEWER_WRITE_PREFIXES = (
     "/api/collab/presence",
+    # Agent tools carry their own required_role; the path-level gate must not
+    # upgrade every tool to "editor" before the tool can decide.
+    "/api/agent/tools",
 )
 
 ADMIN_WRITE_PREFIXES = (

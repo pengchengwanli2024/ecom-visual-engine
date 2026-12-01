@@ -1,0 +1,246 @@
+"""Advice rules: turn signals into a short list of things worth doing today.
+
+Each suggestion carries the evidence it was derived from and, when the platform is
+allowed to act by itself, an explicit `action`. Rules never guess: anything that
+needs a human decision is emitted with `action: None` instead of a fake automaton.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from app.intel.signals import (
+    STALE_FROZEN_HOURS,
+    STALL_PENDING_MINUTES,
+    STALL_RENDERING_MINUTES,
+    aware,
+    in_window,
+    minutes_between,
+    task_anchor,
+)
+
+SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+
+# How close to the pass line a task must be before the gap is worth retrying.
+NEAR_MISS_GAP = 0.3
+MAX_TASK_IDS_PER_SUGGESTION = 10
+QUALITY_DROP_FLOOR = 0.6
+QUALITY_DROP_MIN_SAMPLE = 5
+
+
+def _suggestion(
+    *,
+    suggestion_id: str,
+    rule: str,
+    severity: str,
+    title: str,
+    detail: str,
+    evidence: dict[str, Any],
+    action: dict[str, Any] | None,
+    impact: str,
+) -> dict[str, Any]:
+    return {
+        "id": suggestion_id,
+        "rule": rule,
+        "severity": severity,
+        "title": title,
+        "detail": detail,
+        "evidence": evidence,
+        "action": action,
+        "impact": impact,
+        "auto_applicable": action is not None,
+    }
+
+
+def _retry_action(task_ids: list[str]) -> dict[str, Any]:
+    return {"type": "retry_tasks", "params": {"task_ids": task_ids[:MAX_TASK_IDS_PER_SUGGESTION]}}
+
+
+def _group_failed(tasks: list[dict[str, Any]], now: datetime, window_hours: float) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks:
+        if str(task.get("status") or "") not in {"FAILED", "TIMED_OUT"}:
+            continue
+        if not in_window(task_anchor(task), now, window_hours):
+            continue
+        grouped.setdefault(str(task.get("sku_id")), []).append(task)
+    return grouped
+
+
+def build_suggestions(
+    *,
+    tasks: list[dict[str, Any]],
+    skus: list[dict[str, Any]],
+    releases: list[dict[str, Any]],
+    collections: list[dict[str, Any]],
+    now: datetime,
+    threshold: float,
+    window_hours: float,
+    max_items: int = 50,
+) -> list[dict[str, Any]]:
+    now = aware(now) or datetime.now(timezone.utc)
+    items: list[dict[str, Any]] = []
+    sku_names = {str(s.get("id")): str(s.get("product_name") or s.get("sku_code") or s.get("id")) for s in skus}
+
+    # --- per-SKU retry advice -------------------------------------------------
+    for sku_id, failed in _group_failed(tasks, now, window_hours).items():
+        near = [
+            t for t in failed
+            if t.get("qa_score") is not None and threshold - NEAR_MISS_GAP <= float(t["qa_score"]) < threshold
+        ]
+        hard = [t for t in failed if t not in near]
+        name = sku_names.get(sku_id, sku_id)
+
+        if near:
+            worst = min(float(t["qa_score"]) for t in near)
+            items.append(_suggestion(
+                suggestion_id=f"near_miss:{sku_id}",
+                rule="near_miss",
+                severity="high",
+                title=f"{name} 有 {len(near)} 个任务差 {threshold - worst:.2f} 分达标",
+                detail=(
+                    f"最近 {int(window_hours)} 小时内 {len(near)} 个任务分数落在 "
+                    f"{threshold - NEAR_MISS_GAP:.2f}~{threshold:.2f} 之间，属可救范围，不是质量问题。"
+                ),
+                evidence={
+                    "sku_id": sku_id,
+                    "task_ids": [str(t["id"]) for t in near][:MAX_TASK_IDS_PER_SUGGESTION],
+                    "scores": [round(float(t["qa_score"]), 2) for t in near][:MAX_TASK_IDS_PER_SUGGESTION],
+                    "threshold": threshold,
+                },
+                action=_retry_action([str(t["id"]) for t in near]),
+                impact=f"预计再跑 1 次可回收 {len(near)} 个成品",
+            ))
+
+        if hard:
+            items.append(_suggestion(
+                suggestion_id=f"retry_failed:{sku_id}",
+                rule="retry_failed",
+                severity="medium",
+                title=f"{name} 有 {len(hard)} 个失败任务可重试",
+                detail="失败任务仍保留可复用输入；自动重试不会重复提交到任何平台。",
+                evidence={
+                    "sku_id": sku_id,
+                    "task_ids": [str(t["id"]) for t in hard][:MAX_TASK_IDS_PER_SUGGESTION],
+                    "statuses": sorted({str(t.get("status")) for t in hard}),
+                },
+                action=_retry_action([str(t["id"]) for t in hard]),
+                impact=f"重试 {len(hard)} 个任务",
+            ))
+
+    # --- per-SKU data gaps ----------------------------------------------------
+    task_counts: dict[str, int] = {}
+    for task in tasks:
+        task_counts[str(task.get("sku_id"))] = task_counts.get(str(task.get("sku_id")), 0) + 1
+    for sku in skus:
+        sku_id = str(sku.get("id"))
+        if task_counts.get(sku_id, 0) == 0 or (sku.get("source_images") or []):
+            continue
+        items.append(_suggestion(
+            suggestion_id=f"missing_source_images:{sku_id}",
+            rule="missing_source_images",
+            severity="medium",
+            title=f"{sku.get('product_name') or sku_id} 没有货源图",
+            detail=(
+                "没有货源图时几何保真度只能给中性分，评分天花板约 7.48，会长期卡在通过线下方；"
+                "补图后重试可复检，这不是渲染质量问题。"
+            ),
+            evidence={"sku_id": sku_id, "tasks": task_counts.get(sku_id, 0)},
+            action=None,
+            impact="补图后同类任务通过率明显提升",
+        ))
+
+    # --- queue / throughput ---------------------------------------------------
+    pending = [t for t in tasks if t.get("status") == "PENDING"]
+    stalled = 0
+    for task in pending:
+        age = minutes_between(task.get("created_at"), now)
+        if age is not None and age > STALL_PENDING_MINUTES:
+            stalled += 1
+    for task in tasks:
+        if task.get("status") != "RENDERING":
+            continue
+        age = minutes_between(task.get("heartbeat_at") or task.get("started_at"), now)
+        if age is not None and age > STALL_RENDERING_MINUTES:
+            stalled += 1
+    if stalled:
+        items.append(_suggestion(
+            suggestion_id="stalled_queue",
+            rule="stalled_queue",
+            severity="high",
+            title=f"{stalled} 个任务长时间没有进展",
+            detail="排队超过 10 分钟或渲染心跳超过 5 分钟，通常是 worker 未运行或 GPU 租约被占用。",
+            evidence={"stalled": stalled, "pending": len(pending)},
+            action=None,
+            impact="不处理会持续占用队列并推迟交付",
+        ))
+
+    completed = [t for t in tasks if t.get("status") == "COMPLETED" and in_window(task_anchor(t), now, window_hours)]
+    failed = [t for t in tasks if str(t.get("status") or "") in {"FAILED", "TIMED_OUT"} and in_window(task_anchor(t), now, window_hours)]
+    sample = len(completed) + len(failed)
+    if sample >= QUALITY_DROP_MIN_SAMPLE:
+        rate = len(completed) / sample
+        if rate < QUALITY_DROP_FLOOR:
+            items.append(_suggestion(
+                suggestion_id="quality_drop",
+                rule="quality_drop",
+                severity="high",
+                title=f"质检通过率降到 {rate:.0%}",
+                detail="通过率跌破 60%，优先检查提示词规则与货源图，而不是继续加队列。",
+                evidence={"pass_rate": round(rate, 4), "completed": len(completed), "failed": len(failed)},
+                action=None,
+                impact="继续按当前配置跑会放大废片成本",
+            ))
+
+    # --- releases -------------------------------------------------------------
+    for release in releases:
+        status = str(release.get("status") or "")
+        release_id = str(release.get("id"))
+        if status == "UNKNOWN":
+            items.append(_suggestion(
+                suggestion_id=f"unknown_release:{release_id}",
+                rule="unknown_release",
+                severity="high",
+                title="有上架结果未知的发布申请",
+                detail="平台回执不确定：只允许只读复核，禁止重发，否则可能造成重复上架。",
+                evidence={"release_id": release_id, "platform": release.get("platform"), "attempts": release.get("attempts")},
+                action=None,
+                impact="重发会造成平台侧重复商品",
+            ))
+        elif status == "FROZEN":
+            age = minutes_between(
+                aware(release.get("approved_at")) or aware(release.get("updated_at")) or aware(release.get("created_at")),
+                now,
+            )
+            if age is not None and age > STALE_FROZEN_HOURS * 60:
+                items.append(_suggestion(
+                    suggestion_id=f"stale_frozen_release:{release_id}",
+                    rule="stale_frozen_release",
+                    severity="medium",
+                    title=f"发布申请已冻结 {age / 60:.1f} 小时未审批",
+                    detail="冻结快照 24 小时未审批仍在排队；需要另一位成员用 review 角色批准（四眼原则，申请人不能自批）。",
+                    evidence={"release_id": release_id, "platform": release.get("platform"), "age_hours": round(age / 60, 2)},
+                    action=None,
+                    impact="长期冻结会让快照内容与当前商品信息脱节",
+                ))
+
+    # --- collection -----------------------------------------------------------
+    stalled_jobs = [
+        c for c in collections
+        if str(c.get("status") or "") == "RUNNING"
+        and (aware(c.get("lease_expires_at")) is None or aware(c.get("lease_expires_at")) < now)
+    ]
+    if stalled_jobs:
+        items.append(_suggestion(
+            suggestion_id="collection_stalled",
+            rule="collection_stalled",
+            severity="medium",
+            title=f"{len(stalled_jobs)} 个采集任务租约过期",
+            detail="采集 job 的租约已过期但状态仍是 RUNNING，通常是 worker 中断；重试要在采集面板显式发起，避免自动重放外部请求。",
+            evidence={"job_ids": [str(c.get("id")) for c in stalled_jobs][:MAX_TASK_IDS_PER_SUGGESTION]},
+            action=None,
+            impact="不处理会挡住后续销售/库存快照",
+        ))
+
+    items.sort(key=lambda item: (SEVERITY_RANK.get(item["severity"], 9), item["rule"], item["id"]))
+    return items[:max_items]

@@ -1,0 +1,167 @@
+"""Operations intelligence endpoints (/api/intel).
+
+Reads are workspace-scoped and side-effect free. The single mutating endpoint
+(`apply`) only runs allow-listed actions, re-checks the live state first, and
+writes a business-level audit row.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db_session
+from app.intel import actions, collect
+from app.intel.brief import render_markdown
+from app.workbench.workspaces import current_user_id, current_workspace_id, current_workspace_role
+
+router = APIRouter(prefix="/api/intel", tags=["intel"])
+
+
+class ReportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    window_hours: int = 24
+
+
+class ApplyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    window_hours: int = 24
+
+
+def _arq(request: Request) -> Any:
+    return getattr(request.app.state, "arq_pool", None)
+
+
+@router.get("/brief")
+async def get_brief(
+    window_hours: int = Query(default=24, ge=1, le=168),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """当下的产能/质量/队列/上架/采集快照和建议。缺数据返回 null，不返回 0。"""
+    return await collect.build_brief(
+        session,
+        workspace_id=current_workspace_id(),
+        window_hours=window_hours,
+    )
+
+
+@router.get("/suggestions")
+async def get_suggestions(
+    window_hours: int = Query(default=24, ge=1, le=168),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    brief = await collect.build_brief(
+        session,
+        workspace_id=current_workspace_id(),
+        window_hours=window_hours,
+    )
+    return {
+        "generated_at": brief.get("generated_at"),
+        "window_hours": brief.get("window_hours"),
+        "items": brief.get("suggestions") or [],
+    }
+
+
+@router.post("/suggestions/{suggestion_id}/apply")
+async def apply_suggestion(
+    suggestion_id: str,
+    request: Request,
+    body: ApplyBody | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """执行一条建议（当前只允许 retry_tasks）。建议失效返回 409，不猜。
+
+    `window_hours` 必须和产生这条建议时的窗口一致，否则重算结果对不上会返回 409。
+    """
+    window_hours = body.window_hours if body is not None else 24
+    try:
+        result = await collect.apply_suggestion(
+            session,
+            suggestion_id,
+            workspace_id=current_workspace_id(),
+            window_hours=window_hours,
+            arq=_arq(request),
+            actor_id=current_user_id(),
+            actor_role=current_workspace_role(),
+        )
+        # apply_suggestion wrote the business-level audit row for this request.
+        request.state.audit_written = True
+        return result
+    except actions.ActionError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+
+@router.get("/reports")
+async def list_reports(
+    limit: int = Query(default=20, ge=1, le=100),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    rows = await collect.list_reports(session, workspace_id=current_workspace_id(), limit=limit)
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "generated_at": row.generated_at.isoformat() if row.generated_at else None,
+                "window_hours": row.window_hours,
+                "created_by": row.created_by,
+                "summary": row.summary_json or {},
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/reports", status_code=201)
+async def create_report(
+    body: ReportBody,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    report = await collect.create_report(
+        session,
+        workspace_id=current_workspace_id(),
+        window_hours=body.window_hours,
+        created_by=current_user_id(),
+    )
+    return {
+        "id": report.id,
+        "generated_at": report.generated_at.isoformat() if report.generated_at else None,
+        "window_hours": report.window_hours,
+        "markdown": report.markdown,
+        "summary": report.summary_json or {},
+    }
+
+
+@router.get("/reports/{report_id}")
+async def get_report(
+    report_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    report = await collect.get_report(session, report_id, workspace_id=current_workspace_id())
+    if report is None:
+        raise HTTPException(status_code=404, detail="intel_report_not_found")
+    return {
+        "id": report.id,
+        "generated_at": report.generated_at.isoformat() if report.generated_at else None,
+        "window_hours": report.window_hours,
+        "markdown": report.markdown,
+        "summary": report.summary_json or {},
+        "payload": report.payload_json or {},
+    }
+
+
+@router.get("/render-preview")
+async def render_preview(
+    window_hours: int = Query(default=24, ge=1, le=168),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """调试用：返回和日报同源的 Markdown，不落库。"""
+    brief = await collect.build_brief(
+        session,
+        workspace_id=current_workspace_id(),
+        window_hours=window_hours,
+    )
+    return {"markdown": render_markdown(brief), "summary": collect.summarize(brief)}

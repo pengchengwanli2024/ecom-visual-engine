@@ -1,0 +1,654 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import {
+  applySuggestion,
+  createReport,
+  fetchBrief,
+  fetchReport,
+  fetchReports,
+  fetchSuggestions,
+  type Brief,
+  type ReportSummary,
+  type Suggestion,
+  type SuggestionSeverity,
+} from '../api/intel';
+
+const WINDOW_HOURS = 24;
+const REPORT_PAGE_SIZE = 20;
+
+type SeverityMeta = {
+  label: string;
+  badge: string;
+  dot: string;
+  card: string;
+};
+
+const SEVERITY_META: Record<SuggestionSeverity, SeverityMeta> = {
+  high: {
+    label: '高',
+    badge: 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]',
+    dot: 'bg-[#EF4444]',
+    card: 'border-[#EF4444]/20',
+  },
+  medium: {
+    label: '中',
+    badge: 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#FCD34D]',
+    dot: 'bg-[#F59E0B]',
+    card: 'border-[#F59E0B]/20',
+  },
+  low: {
+    label: '低',
+    badge: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
+    dot: 'bg-[#6B7280]',
+    card: 'border-white/[0.08]',
+  },
+};
+
+function severityMeta(severity: SuggestionSeverity): SeverityMeta {
+  return SEVERITY_META[severity] ?? SEVERITY_META.low;
+}
+
+/** 缺失或非数字一律显示 —，不用 0 冒充“没有发生”。 */
+function formatCount(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return String(value);
+}
+
+/** pass_rate 是 0–1 的比率，分母为 0 时后端返回 null。 */
+function formatPercent(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+function formatScore(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toFixed(2);
+}
+
+function formatDateTime(value?: string): string {
+  if (!value) return '—';
+  const stamp = new Date(value);
+  return Number.isNaN(stamp.getTime()) ? '—' : stamp.toLocaleString('zh-CN');
+}
+
+/** evidence/result 的形态由后端决定，渲染前统一转成可读文本，避免对象直接进 JSX。 */
+function asText(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** 后端 retry_tasks 返回 {retried:[...], skipped:[...]}；把常见形态折叠成一句人话。 */
+function describeActionResult(result: unknown): string {
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    const record = result as Record<string, unknown>;
+    const retried = Array.isArray(record.retried) ? record.retried.length : undefined;
+    const skipped = Array.isArray(record.skipped) ? record.skipped.length : undefined;
+    if (retried !== undefined || skipped !== undefined) {
+      const parts: string[] = [];
+      if (retried !== undefined) parts.push(`已重试 ${retried} 个任务`);
+      if (skipped) parts.push(`跳过 ${skipped} 个`);
+      return parts.join('，');
+    }
+  }
+  return asText(result);
+}
+
+/** 日报 summary 可能是字符串或 {completed, pass_rate, ...} 结构，统一转成一行可读摘要。 */
+function formatReportSummary(summary: unknown): string {
+  if (summary && typeof summary === 'object' && !Array.isArray(summary)) {
+    const record = summary as Record<string, unknown>;
+    const parts: string[] = [];
+    if (typeof record.completed === 'number') parts.push(`完成 ${record.completed}`);
+    if (typeof record.failed === 'number') parts.push(`失败 ${record.failed}`);
+    if (typeof record.pass_rate === 'number') {
+      parts.push(`通过率 ${(record.pass_rate * 100).toFixed(1)}%`);
+    }
+    if (typeof record.stalled === 'number') parts.push(`队列停滞 ${record.stalled}`);
+    if (typeof record.suggestions === 'number') parts.push(`建议 ${record.suggestions}`);
+    if (parts.length) return parts.join(' · ');
+  }
+  return asText(summary);
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  retry_tasks: '重试任务',
+};
+
+function actionLabel(type: string | undefined): string {
+  if (!type) return '执行动作';
+  return ACTION_LABELS[type] ?? type;
+}
+
+function MetricCard({
+  testId,
+  label,
+  value,
+  hint,
+  tone = 'text-[#F3F4F6]',
+}: {
+  testId: string;
+  label: string;
+  value: string;
+  hint: string;
+  tone?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3.5">
+      <p className="text-[10px] text-[#6B7280]">{label}</p>
+      <p
+        data-testid={testId}
+        className={`mt-1 font-mono-tabular text-2xl font-semibold ${tone}`}
+      >
+        {value}
+      </p>
+      <p className="mt-1 text-[10px] leading-4 text-[#596273]">{hint}</p>
+    </div>
+  );
+}
+
+function RiskChip({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.035] px-2 py-1 text-[10px] text-[#7C8496]">
+      {label}
+      <strong className="font-mono-tabular font-semibold text-[#D1D5DB]">{value}</strong>
+    </span>
+  );
+}
+
+function SuggestionRow({
+  suggestion,
+  busy,
+  disabled,
+  onApply,
+}: {
+  suggestion: Suggestion;
+  busy: boolean;
+  disabled: boolean;
+  onApply: (suggestion: Suggestion) => void;
+}) {
+  const meta = severityMeta(suggestion.severity);
+  const canApply = Boolean(suggestion.action);
+  const impact = asText(suggestion.impact);
+  return (
+    <article
+      data-severity={suggestion.severity}
+      className={`rounded-xl border bg-[#0D1016] p-3.5 ${meta.card}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid={`intel-severity-${suggestion.severity}`}
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${meta.badge}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden="true" />
+              {meta.label}优先级
+            </span>
+            <span className="font-mono-tabular text-[9px] text-[#596273]">
+              {suggestion.rule}
+            </span>
+          </div>
+          <h3 className="mt-1.5 text-xs font-semibold text-[#F3F4F6]">{suggestion.title}</h3>
+          {suggestion.detail && (
+            <p className="mt-1 text-[11px] leading-5 text-[#9CA3AF]">{suggestion.detail}</p>
+          )}
+          {impact && (
+            <p className="mt-1.5 text-[10px] leading-4 text-[#7C8496]">影响：{impact}</p>
+          )}
+        </div>
+        {canApply ? (
+          <button
+            type="button"
+            onClick={() => onApply(suggestion)}
+            disabled={disabled}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-3 text-[11px] font-semibold text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+          >
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {busy ? '执行中…' : '执行'}
+          </button>
+        ) : (
+          <span
+            className="inline-flex h-8 shrink-0 cursor-not-allowed items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-[11px] text-[#6B7280]"
+            title="该建议需要人工判断，系统不会自动执行"
+          >
+            需人工
+          </span>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function ReportRow({
+  report,
+  expanded,
+  busy,
+  markdown,
+  onToggle,
+}: {
+  report: ReportSummary;
+  expanded: boolean;
+  busy: boolean;
+  markdown?: string;
+  onToggle: (report: ReportSummary) => void;
+}) {
+  return (
+    <div className="rounded-lg border border-white/[0.07] bg-[#0D1016]">
+      <button
+        type="button"
+        onClick={() => onToggle(report)}
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+      >
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-medium text-[#E5E7EB]">
+            {formatDateTime(report.generated_at)} · 最近 {report.window_hours} 小时
+          </p>
+          <p className="mt-0.5 truncate text-[10px] text-[#6B7280]">
+            {formatReportSummary(report.summary) || '（无摘要）'}
+          </p>
+        </div>
+        <span className="shrink-0 text-[9px] text-[#596273]">
+          {report.created_by || '系统'}
+        </span>
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6B7280]" aria-hidden="true" />
+        ) : expanded ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+        )}
+      </button>
+      {expanded && (
+        <pre
+          data-testid="intel-report-markdown"
+          className="mx-3 mb-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#090A0D] p-3 font-sans text-[11px] leading-5 text-[#B8BFCB]"
+        >
+          {markdown ?? '正在读取日报…'}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export function OpsIntelPanel() {
+  const [brief, setBrief] = useState<Brief | null>(null);
+  const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
+  const [reports, setReports] = useState<ReportSummary[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [expandedReportId, setExpandedReportId] = useState('');
+  const [reportMarkdown, setReportMarkdown] = useState<Record<string, string>>({});
+  const [reportBusyId, setReportBusyId] = useState('');
+  const [creatingReport, setCreatingReport] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [nextBrief, suggestionList, reportList] = await Promise.all([
+        fetchBrief(WINDOW_HOURS),
+        fetchSuggestions(WINDOW_HOURS),
+        fetchReports(REPORT_PAGE_SIZE),
+      ]);
+      setBrief(nextBrief);
+      setSuggestions(Array.isArray(suggestionList?.items) ? suggestionList.items : null);
+      setReports(Array.isArray(reportList?.items) ? reportList.items : null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '运营简报加载失败');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const refreshAfterAction = useCallback(async () => {
+    try {
+      const [nextBrief, suggestionList] = await Promise.all([
+        fetchBrief(WINDOW_HOURS),
+        fetchSuggestions(WINDOW_HOURS),
+      ]);
+      setBrief(nextBrief);
+      if (Array.isArray(suggestionList?.items)) setSuggestions(suggestionList.items);
+    } catch {
+      // 刷新失败不覆盖已经展示的执行结果，下次手动刷新会纠正。
+    }
+  }, []);
+
+  const runSuggestion = async (suggestion: Suggestion) => {
+    if (!suggestion.action) return;
+    setBusyId(suggestion.id);
+    setNotice(null);
+    try {
+      const applied = await applySuggestion(suggestion.id);
+      const resultText = describeActionResult(applied.result);
+      setNotice({
+        type: 'success',
+        text: `${actionLabel(applied.action?.type ?? suggestion.action.type)}执行成功${
+          resultText ? `：${resultText}` : ''
+        }${applied.audit_id ? `（审计号 ${applied.audit_id}）` : ''}`,
+      });
+      await refreshAfterAction();
+    } catch (reason) {
+      setNotice({
+        type: 'error',
+        text: reason instanceof Error ? reason.message : '执行建议失败',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const toggleReport = async (report: ReportSummary) => {
+    if (expandedReportId === report.id) {
+      setExpandedReportId('');
+      return;
+    }
+    setExpandedReportId(report.id);
+    if (reportMarkdown[report.id] != null) return;
+    setReportBusyId(report.id);
+    try {
+      const detail = await fetchReport(report.id);
+      setReportMarkdown((current) => ({ ...current, [report.id]: detail.markdown ?? '' }));
+    } catch (reason) {
+      setReportMarkdown((current) => ({
+        ...current,
+        [report.id]: `日报读取失败：${reason instanceof Error ? reason.message : '未知错误'}`,
+      }));
+    } finally {
+      setReportBusyId('');
+    }
+  };
+
+  const generateReport = async () => {
+    setCreatingReport(true);
+    setNotice(null);
+    try {
+      const created = await createReport(WINDOW_HOURS);
+      setReports((current) => [
+        {
+          id: created.id,
+          generated_at: created.generated_at,
+          window_hours: created.window_hours ?? WINDOW_HOURS,
+          created_by: '',
+          summary: created.summary,
+        },
+        ...(current ?? []).filter((item) => item.id !== created.id),
+      ]);
+      setReportMarkdown((current) => ({ ...current, [created.id]: created.markdown ?? '' }));
+      setExpandedReportId(created.id);
+      setNotice({ type: 'success', text: '运营日报已生成' });
+    } catch (reason) {
+      setNotice({
+        type: 'error',
+        text: reason instanceof Error ? reason.message : '生成运营日报失败',
+      });
+    } finally {
+      setCreatingReport(false);
+    }
+  };
+
+  const suggestionCount = suggestions ? suggestions.length : undefined;
+  const highCount = suggestions
+    ? suggestions.filter((item) => item.severity === 'high').length
+    : undefined;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-auto bg-[#090A0D]">
+      <div className="border-b border-white/[0.07] bg-[#0B0D11] px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-[1480px] flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E5A93C]">
+              Operations Intelligence
+            </p>
+            <h1 className="mt-1 text-lg font-semibold tracking-tight text-[#F3F4F6]">
+              运营智能
+            </h1>
+            <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
+              最近 {WINDOW_HOURS} 小时的产能、质检、队列与上架风险；只执行白名单动作，其余交给人判断。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] px-3 text-xs text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              刷新
+            </button>
+            <button
+              type="button"
+              onClick={() => void generateReport()}
+              disabled={creatingReport}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-3.5 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+            >
+              {creatingReport ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              生成日报
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="mx-auto w-full max-w-[1480px] flex-1 space-y-4 p-4 sm:p-6">
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-xs text-[#FCA5A5]"
+          >
+            <span className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {error}
+            </span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-current/20 px-2.5 font-medium transition-colors hover:bg-white/[0.06] disabled:opacity-50"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              重试
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex min-h-72 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#11141B] text-xs text-[#6B7280]">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#E5A93C]" aria-hidden="true" />
+            正在读取运营简报…
+          </div>
+        ) : brief ? (
+          <>
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <MetricCard
+                testId="intel-metric-completed"
+                label="完成数"
+                value={formatCount(brief.throughput?.completed)}
+                hint={`失败 ${formatCount(brief.throughput?.failed)} · 进行中 ${formatCount(
+                  brief.throughput?.in_flight
+                )}`}
+              />
+              <MetricCard
+                testId="intel-metric-pass-rate"
+                label="质检通过率"
+                value={formatPercent(brief.throughput?.pass_rate)}
+                hint={`均分 ${formatScore(brief.throughput?.avg_score)} · 低于阈值 ${formatCount(
+                  brief.quality?.below_threshold
+                )}`}
+                tone="text-[#FCD34D]"
+              />
+              <MetricCard
+                testId="intel-metric-queue"
+                label="队列积压"
+                value={formatCount(brief.queue?.pending)}
+                hint={`渲染中 ${formatCount(brief.queue?.rendering)} · 卡住 ${formatCount(
+                  brief.queue?.stalled
+                )}`}
+              />
+              <MetricCard
+                testId="intel-metric-suggestions"
+                label="待处理建议"
+                value={formatCount(suggestionCount)}
+                hint={`高优先级 ${formatCount(highCount)}`}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#0D1016] px-3 py-2">
+              <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+              <RiskChip label="上架结果未知" value={formatCount(brief.release?.unknown)} />
+              <RiskChip label="长期冻结" value={formatCount(brief.release?.stale_frozen)} />
+              <RiskChip label="采集中断" value={formatCount(brief.collection?.stalled)} />
+              <RiskChip
+                label="缺货源图 SKU"
+                value={formatCount(brief.data_gaps?.skus_without_source_images)}
+              />
+              <RiskChip
+                label="未评分任务"
+                value={formatCount(brief.data_gaps?.tasks_without_score)}
+              />
+              <span className="ml-auto text-[9px] text-[#596273]">
+                生成于 {formatDateTime(brief.generated_at)}
+              </span>
+            </div>
+
+            <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[#F3F4F6]">待处理建议</h2>
+                </div>
+                <span className="text-[9px] text-[#6B7280]">
+                  {suggestions == null ? '—' : `${suggestions.length} 条`}
+                </span>
+              </div>
+
+              {notice && (
+                <div
+                  role={notice.type === 'error' ? 'alert' : 'status'}
+                  className={`mt-3 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11px] leading-5 ${
+                    notice.type === 'error'
+                      ? 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]'
+                      : 'border-[#22C55E]/25 bg-[#22C55E]/[0.08] text-[#86EFAC]'
+                  }`}
+                >
+                  {notice.type === 'error' ? (
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="break-words">{notice.text}</span>
+                </div>
+              )}
+
+              <div className="mt-3 space-y-2.5">
+                {suggestions == null ? (
+                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                    建议数据暂不可用，请稍后刷新。
+                  </p>
+                ) : suggestions.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-10 text-center">
+                    <CheckCircle2
+                      className="mx-auto h-7 w-7 text-[#22C55E]/60"
+                      aria-hidden="true"
+                    />
+                    <p className="mt-2 text-xs font-medium text-[#D1D5DB]">
+                      今天没有需要处理的事
+                    </p>
+                    <p className="mt-1 text-[10px] leading-5 text-[#596273]">
+                      最近 {WINDOW_HOURS} 小时没有触发规则的异常；有新风险时会自动出现在这里。
+                    </p>
+                  </div>
+                ) : (
+                  suggestions.map((suggestion) => (
+                    <SuggestionRow
+                      key={suggestion.id}
+                      suggestion={suggestion}
+                      busy={busyId === suggestion.id}
+                      disabled={Boolean(busyId)}
+                      onApply={(item) => void runSuggestion(item)}
+                    />
+                  ))
+                )}
+              </div>
+
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-[9px] leading-4 text-[#6B7280]">
+                <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+                执行只走后端白名单动作（当前仅“重试任务”），不会写入平台数据；其余建议需要人工处理。
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[#F3F4F6]">运营日报</h2>
+                </div>
+                <span className="text-[9px] text-[#6B7280]">
+                  {reports == null ? '—' : `${reports.length} 篇`}
+                </span>
+              </div>
+              <div className="mt-3 space-y-2">
+                {reports == null ? (
+                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                    日报列表暂不可用，请稍后刷新。
+                  </p>
+                ) : reports.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                    还没有生成过运营日报。
+                  </p>
+                ) : (
+                  reports.map((report) => (
+                    <ReportRow
+                      key={report.id}
+                      report={report}
+                      expanded={expandedReportId === report.id}
+                      busy={reportBusyId === report.id}
+                      markdown={reportMarkdown[report.id]}
+                      onToggle={(item) => void toggleReport(item)}
+                    />
+                  ))
+                )}
+              </div>
+            </section>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}

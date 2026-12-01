@@ -559,3 +559,26 @@ class CommerceSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+
+
+class IntelReport(Base):
+    """Persisted operations brief: numbers, advice and the rendered Markdown."""
+
+    __tablename__ = "intel_report"
+    __table_args__ = (
+        Index("ix_intel_report_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    window_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    summary_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    markdown: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )

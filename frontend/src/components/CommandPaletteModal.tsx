@@ -143,6 +143,15 @@ export function CommandPaletteModal({
         run: () => navGo('commerce'),
       },
       {
+        id: 'view_intel',
+        group: '工作台视图',
+        label: '运营智能简报',
+        subtitle: '产能、质检、队列风险与一键白名单执行',
+        keywords: 'intel brief suggestion report 运营 智能 简报 建议 日报 质检 队列',
+        icon: Sparkles,
+        run: () => navGo('intel'),
+      },
+      {
         id: 'view_settings',
         group: '工作台视图',
         label: '设置与管理中心',

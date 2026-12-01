@@ -1,0 +1,278 @@
+"""Database adapter for the intelligence layer.
+
+This is the only module here that touches SQLAlchemy: everything above it takes
+plain dictionaries so the decision rules stay testable without a database.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.intel import actions, advisor
+from app.intel.brief import render_markdown
+from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot
+from app.models import (
+    AuditEvent,
+    CollectionJob,
+    IntelReport,
+    ListingRelease,
+    RenderTask,
+    SkuProject,
+    utc_now,
+)
+from app.workbench.workspaces import reset_workspace_context, set_workspace_context
+
+TASK_LOOKBACK_DAYS = 7
+MAX_TASKS = 5000
+MAX_SKUS = 2000
+MAX_RELEASES = 1000
+MAX_COLLECTIONS = 1000
+REPORT_STATUSES = {"FROZEN", "APPROVED", "CONFIRMED", "SIMULATED", "UNKNOWN", "REJECTED"}
+
+
+def _task_row(task: RenderTask) -> dict[str, Any]:
+    return {
+        "id": task.id,
+        "sku_id": task.sku_id,
+        "task_type": task.task_type,
+        "status": task.status,
+        "qa_score": task.qa_score,
+        "qa_feedback": task.qa_feedback,
+        "output_url": task.output_url,
+        "retry_count": task.retry_count,
+        # RenderTask has no created_at column: a queued task is "as old as" its
+        # last queueing (updated_at), and a running one is anchored at started_at.
+        "created_at": task.started_at or task.updated_at,
+        "started_at": task.started_at,
+        "heartbeat_at": task.heartbeat_at,
+        "finished_at": task.finished_at,
+    }
+
+
+def _sku_row(sku: SkuProject) -> dict[str, Any]:
+    return {
+        "id": sku.id,
+        "sku_code": sku.sku_code,
+        "product_name": sku.product_name,
+        "status": sku.status,
+        "source_images": list(sku.source_images or []),
+    }
+
+
+def _release_row(release: ListingRelease) -> dict[str, Any]:
+    return {
+        "id": release.id,
+        "status": release.status,
+        "platform": release.platform,
+        "store_ref": release.store_ref,
+        "attempts": release.attempts,
+        "created_at": release.created_at,
+        "updated_at": release.updated_at,
+        "approved_at": release.approved_at,
+    }
+
+
+def _collection_row(job: CollectionJob) -> dict[str, Any]:
+    return {
+        "id": job.id,
+        "status": job.status,
+        "kind": job.kind,
+        "platform": job.platform,
+        "lease_expires_at": job.lease_expires_at,
+        "heartbeat_at": job.heartbeat_at,
+        "created_at": job.created_at,
+    }
+
+
+async def load_rows(session: AsyncSession, workspace_id: str, *, now: datetime) -> dict[str, list[dict[str, Any]]]:
+    since = now - timedelta(days=TASK_LOOKBACK_DAYS)
+    tasks = (
+        await session.execute(
+            select(RenderTask)
+            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+            .where(
+                SkuProject.workspace_id == workspace_id,
+                # RenderTask has no created_at; updated_at is the queue-time proxy.
+                or_(RenderTask.updated_at >= since, RenderTask.status.in_(ACTIVE_STATUSES)),
+            )
+            .order_by(RenderTask.updated_at.desc())
+            .limit(MAX_TASKS)
+        )
+    ).scalars()
+    skus = (
+        await session.execute(
+            select(SkuProject).where(SkuProject.workspace_id == workspace_id).limit(MAX_SKUS)
+        )
+    ).scalars()
+    releases = (
+        await session.execute(
+            select(ListingRelease)
+            .where(ListingRelease.workspace_id == workspace_id, ListingRelease.status.in_(REPORT_STATUSES))
+            .order_by(ListingRelease.created_at.desc())
+            .limit(MAX_RELEASES)
+        )
+    ).scalars()
+    collections = (
+        await session.execute(
+            select(CollectionJob)
+            .where(
+                CollectionJob.workspace_id == workspace_id,
+                CollectionJob.status.in_({"PENDING", "RUNNING", "FAILED", "TIMED_OUT"}),
+            )
+            .order_by(CollectionJob.created_at.desc())
+            .limit(MAX_COLLECTIONS)
+        )
+    ).scalars()
+    return {
+        "tasks": [_task_row(t) for t in tasks],
+        "skus": [_sku_row(s) for s in skus],
+        "releases": [_release_row(r) for r in releases],
+        "collections": [_collection_row(c) for c in collections],
+    }
+
+
+async def build_brief(
+    session: AsyncSession,
+    *,
+    workspace_id: str,
+    window_hours: int = 24,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    now = aware(now) or datetime.now(timezone.utc)
+    threshold = float(get_settings().qa_pass_score)
+    rows = await load_rows(session, workspace_id, now=now)
+    snapshot = build_snapshot(
+        tasks=rows["tasks"],
+        skus=rows["skus"],
+        releases=rows["releases"],
+        collections=rows["collections"],
+        now=now,
+        threshold=threshold,
+        window_hours=window_hours,
+    )
+    snapshot["workspace_id"] = workspace_id
+    snapshot["suggestions"] = advisor.build_suggestions(
+        tasks=rows["tasks"],
+        skus=rows["skus"],
+        releases=rows["releases"],
+        collections=rows["collections"],
+        now=now,
+        threshold=threshold,
+        window_hours=window_hours,
+    )
+    return snapshot
+
+
+async def apply_suggestion(
+    session: AsyncSession,
+    suggestion_id: str,
+    *,
+    workspace_id: str,
+    window_hours: int,
+    arq: Any,
+    actor_id: str | None,
+    actor_role: str | None,
+) -> dict[str, Any]:
+    snapshot = await build_brief(session, workspace_id=workspace_id, window_hours=window_hours)
+    match = next((item for item in snapshot["suggestions"] if item["id"] == suggestion_id), None)
+    if match is None:
+        raise actions.ActionError(
+            "intel_suggestion_stale", 409, "这条建议已经失效（相关任务状态已变化），请刷新后再试"
+        )
+    action = match.get("action")
+    action_type = actions.validate(action)
+    # Downstream services (enqueue_task, audit) resolve the workspace from the
+    # request context. Bind it here so `apply` behaves the same when it is called
+    # from a job or a script instead of an HTTP request.
+    tokens = set_workspace_context(actor_id or "system", workspace_id, actor_role or "editor")
+    try:
+        result = await actions.execute(session, action, arq)
+    finally:
+        reset_workspace_context(tokens)
+    audit = AuditEvent(
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+        actor_role=actor_role or "editor",
+        action="INTEL_APPLY",
+        target=suggestion_id[:500],
+        status_code=200,
+        metadata_json={
+            "action": action_type,
+            "params": action.get("params") or {},
+            "retried": len(result.get("retried") or []),
+            "skipped": len(result.get("skipped") or []),
+        },
+    )
+    session.add(audit)
+    await session.commit()
+    return {
+        "ok": True,
+        "suggestion_id": suggestion_id,
+        "action": {"type": action_type},
+        "result": result,
+        "audit_id": audit.id,
+    }
+
+
+def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
+    suggestions = snapshot.get("suggestions") or []
+    return {
+        "completed": (snapshot.get("throughput") or {}).get("completed"),
+        "failed": (snapshot.get("throughput") or {}).get("failed"),
+        "pass_rate": (snapshot.get("throughput") or {}).get("pass_rate"),
+        "avg_score": (snapshot.get("quality") or {}).get("avg_score"),
+        "stalled": (snapshot.get("queue") or {}).get("stalled"),
+        "suggestions": len(suggestions),
+        "high": sum(1 for s in suggestions if s.get("severity") == "high"),
+    }
+
+
+async def create_report(
+    session: AsyncSession,
+    *,
+    workspace_id: str,
+    window_hours: int,
+    created_by: str | None,
+) -> IntelReport:
+    snapshot = await build_brief(session, workspace_id=workspace_id, window_hours=window_hours)
+    report = IntelReport(
+        workspace_id=workspace_id,
+        window_hours=window_hours,
+        generated_at=utc_now(),
+        created_by=created_by or "system",
+        summary_json=summarize(snapshot),
+        payload_json={"brief": snapshot},
+        markdown=render_markdown(snapshot),
+    )
+    session.add(report)
+    await session.commit()
+    await session.refresh(report)
+    return report
+
+
+async def list_reports(session: AsyncSession, *, workspace_id: str, limit: int) -> list[IntelReport]:
+    return list(
+        (
+            await session.execute(
+                select(IntelReport)
+                .where(IntelReport.workspace_id == workspace_id)
+                .order_by(IntelReport.created_at.desc())
+                .limit(limit)
+            )
+        ).scalars()
+    )
+
+
+async def get_report(session: AsyncSession, report_id: str, *, workspace_id: str) -> IntelReport | None:
+    return (
+        await session.execute(
+            select(IntelReport).where(
+                IntelReport.id == report_id,
+                IntelReport.workspace_id == workspace_id,
+            )
+        )
+    ).scalar_one_or_none()

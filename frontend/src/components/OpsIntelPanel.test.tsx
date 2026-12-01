@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OpsIntelPanel } from './OpsIntelPanel';
+import type { Brief, Suggestion } from '../api/intel';
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const baseBrief: Brief = {
+  generated_at: '2026-12-01T08:00:00Z',
+  window_hours: 24,
+  workspace_id: 'ws-runtime',
+  throughput: {
+    completed: 42,
+    failed: 3,
+    in_flight: 2,
+    pass_rate: 0.9333,
+    avg_score: 8.42,
+  },
+  quality: {
+    scored: 45,
+    below_threshold: 3,
+    avg_score: 8.12,
+    threshold: 8,
+    near_miss: 1,
+    top_feedback: [{ keyword: '留白', count: 3 }],
+  },
+  queue: { pending: 5, rendering: 1, stalled: 2, oldest_pending_minutes: 12 },
+  release: { frozen: 1, approved: 2, simulated: 0, unknown: 0, rejected: 0, stale_frozen: 1 },
+  collection: { running: 1, failed: 0, stalled: 1 },
+  data_gaps: { skus_without_source_images: 1, tasks_without_score: 2 },
+  suggestions: [],
+};
+
+function makeBrief(patch: Partial<Brief> = {}): Brief {
+  return { ...baseBrief, ...patch };
+}
+
+const nearMissSuggestion: Suggestion = {
+  id: 'near_miss:sku-1',
+  rule: 'near_miss',
+  severity: 'high',
+  title: 'SKU-1 有 2 个任务差 0.12 分达标',
+  detail: '分数落在可救范围，属可救范围，不是质量问题。',
+  evidence: { sku_id: 'sku-1', task_ids: ['task-1', 'task-2'] },
+  action: { type: 'retry_tasks', params: { task_ids: ['task-1', 'task-2'] } },
+  impact: '预计再跑 1 次可回收 2 个成品',
+  auto_applicable: true,
+};
+
+const manualSuggestion: Suggestion = {
+  id: 'missing_source_images:sku-2',
+  rule: 'missing_source_images',
+  severity: 'medium',
+  title: 'SKU-2 没有货源图',
+  detail: '没有货源图时几何保真度只能给中性分。',
+  evidence: { sku_id: 'sku-2' },
+  action: null,
+  impact: '补图后同类任务通过率明显提升',
+  auto_applicable: false,
+};
+
+const lowSuggestion: Suggestion = {
+  id: 'stale_frozen_release:release-1',
+  rule: 'stale_frozen_release',
+  severity: 'low',
+  title: '发布申请已冻结 26 小时未审批',
+  detail: '需要另一位成员用 review 角色批准。',
+  evidence: { release_id: 'release-1' },
+  action: null,
+  impact: '长期冻结会让快照内容与当前商品信息脱节',
+  auto_applicable: false,
+};
+
+type FetchResponder = (init?: RequestInit) => Response | Promise<Response>;
+
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let briefResponder: FetchResponder;
+let suggestionsResponder: FetchResponder;
+let reportsResponder: FetchResponder;
+let reportDetailResponder: FetchResponder;
+let applyResponder: FetchResponder;
+let createReportResponder: FetchResponder;
+let briefCalls = 0;
+let requests: Array<{ url: string; init?: RequestInit }> = [];
+
+function makeSuggestionList(items: Suggestion[] | null): Response {
+  return jsonResponse({
+    generated_at: baseBrief.generated_at,
+    window_hours: 24,
+    items,
+  });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  briefCalls = 0;
+  requests = [];
+  briefResponder = () => jsonResponse(makeBrief());
+  suggestionsResponder = () => makeSuggestionList([nearMissSuggestion, manualSuggestion]);
+  reportsResponder = () => jsonResponse({ items: [] });
+  reportDetailResponder = () =>
+    jsonResponse({
+      id: 'report-1',
+      generated_at: baseBrief.generated_at,
+      window_hours: 24,
+      markdown: '# 运营日报\n完成 42 个任务',
+      summary: '完成 42 个任务',
+      payload: {},
+    });
+  applyResponder = () =>
+    jsonResponse({
+      ok: true,
+      suggestion_id: nearMissSuggestion.id,
+      action: { type: 'retry_tasks' },
+      result: { retried: ['task-1', 'task-2'], skipped: [] },
+      audit_id: 'audit-1',
+    });
+  createReportResponder = () =>
+    jsonResponse(
+      {
+        id: 'report-new',
+        generated_at: baseBrief.generated_at,
+        window_hours: 24,
+        markdown: '# 新日报',
+        summary: '新日报摘要',
+      },
+      201
+    );
+
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.includes('/api/intel/suggestions')) {
+        if (url.endsWith('/apply')) return applyResponder(init);
+        return suggestionsResponder(init);
+      }
+      if (url.includes('/api/intel/brief')) {
+        briefCalls += 1;
+        return briefResponder(init);
+      }
+      if (url.includes('/api/intel/reports')) {
+        if (init?.method === 'POST') return createReportResponder(init);
+        if (/\/api\/intel\/reports\/[^/?]+$/.test(url)) return reportDetailResponder(init);
+        return reportsResponder(init);
+      }
+      return jsonResponse({ ok: true });
+    })
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+const waitForText = async (text: string, attempts = 60) => {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (container.textContent?.includes(text)) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(
+    `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-800)}`
+  );
+};
+
+const waitForBriefCalls = async (expected: number) => {
+  for (let attempt = 0; attempt < 60 && briefCalls < expected; attempt += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+};
+
+const clickButton = async (text: string) => {
+  const button = Array.from(container.querySelectorAll('button')).find(
+    (item) => item.textContent?.trim() === text
+  );
+  if (!button) throw new Error(`Missing button: ${text}`);
+  await act(async () => {
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+};
+
+const render = async () => {
+  await act(async () => {
+    root.render(<OpsIntelPanel />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+};
+
+const metric = (testId: string) =>
+  container.querySelector(`[data-testid="${testId}"]`)?.textContent;
+
+describe('OpsIntelPanel', () => {
+  it('renders the four headline metrics after a successful load', async () => {
+    suggestionsResponder = () => makeSuggestionList([nearMissSuggestion, manualSuggestion]);
+    await render();
+    await waitForText('待处理建议');
+
+    expect(container.textContent).toContain('完成数');
+    expect(container.textContent).toContain('质检通过率');
+    expect(container.textContent).toContain('队列积压');
+    expect(container.textContent).toContain('待处理建议');
+    expect(metric('intel-metric-completed')).toBe('42');
+    expect(metric('intel-metric-pass-rate')).toBe('93.3%');
+    expect(metric('intel-metric-queue')).toBe('5');
+    expect(metric('intel-metric-suggestions')).toBe('2');
+    expect(requests.some((item) => item.url.includes('/api/intel/brief?window_hours=24'))).toBe(
+      true
+    );
+  });
+
+  it('shows — instead of 0 when brief numbers and suggestions are missing', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          throughput: {
+            completed: null,
+            failed: null,
+            in_flight: null,
+            pass_rate: null,
+            avg_score: null,
+          },
+          queue: { pending: null, rendering: null, stalled: null, oldest_pending_minutes: null },
+        })
+      );
+    suggestionsResponder = () => makeSuggestionList(null);
+    await render();
+    await waitForText('待处理建议');
+
+    expect(metric('intel-metric-completed')).toBe('—');
+    expect(metric('intel-metric-pass-rate')).toBe('—');
+    expect(metric('intel-metric-queue')).toBe('—');
+    expect(metric('intel-metric-suggestions')).toBe('—');
+    expect(container.textContent).not.toContain('今天没有需要处理的事');
+  });
+
+  it('renders suggestions grouped by severity with 执行 / 需人工 affordances', async () => {
+    suggestionsResponder = () =>
+      makeSuggestionList([nearMissSuggestion, manualSuggestion, lowSuggestion]);
+    await render();
+    await waitForText('待处理建议');
+
+    const severityNodes = Array.from(container.querySelectorAll('[data-severity]'));
+    expect(severityNodes.map((node) => node.getAttribute('data-severity'))).toEqual([
+      'high',
+      'medium',
+      'low',
+    ]);
+    expect(container.textContent).toContain('高优先级');
+    expect(container.textContent).toContain('中优先级');
+    expect(container.textContent).toContain('低优先级');
+    expect(
+      container.querySelector('[data-testid="intel-severity-high"]')?.className
+    ).toContain('EF4444');
+    expect(
+      container.querySelector('[data-testid="intel-severity-medium"]')?.className
+    ).toContain('F59E0B');
+    expect(
+      container.querySelector('[data-testid="intel-severity-low"]')?.className
+    ).toContain('9CA3AF');
+
+    expect(container.textContent).toContain('SKU-1 有 2 个任务差 0.12 分达标');
+    expect(container.textContent).toContain('预计再跑 1 次可回收 2 个成品');
+    const executeButtons = Array.from(container.querySelectorAll('button')).filter(
+      (button) => button.textContent?.trim() === '执行'
+    );
+    expect(executeButtons).toHaveLength(1);
+    const manualBadges = Array.from(container.querySelectorAll('span')).filter(
+      (node) => node.textContent?.trim() === '需人工'
+    );
+    expect(manualBadges).toHaveLength(2);
+  });
+
+  it('applies a whitelisted suggestion then refreshes the brief', async () => {
+    await render();
+    await waitForText('SKU-1 有 2 个任务差 0.12 分达标');
+    expect(briefCalls).toBe(1);
+
+    await clickButton('执行');
+    await waitForText('已重试 2 个任务');
+    await waitForBriefCalls(2);
+
+    const applyCall = requests.find((item) => item.url.endsWith('/apply'));
+    expect(applyCall).toBeTruthy();
+    expect(applyCall?.url).toContain('/api/intel/suggestions/');
+    expect(applyCall?.init?.method).toBe('POST');
+    expect(applyCall?.init?.body).toBe('{}');
+    expect(briefCalls).toBe(2);
+    expect(container.textContent).toContain('重试任务执行成功');
+    expect(container.textContent).toContain('audit-1');
+  });
+
+  it('shows the backend detail when applying a suggestion fails', async () => {
+    applyResponder = () =>
+      jsonResponse({ detail: '任务状态已变更，请刷新后重试' }, 409);
+    await render();
+    await waitForText('SKU-1 有 2 个任务差 0.12 分达标');
+
+    await clickButton('执行');
+    await waitForText('任务状态已变更，请刷新后重试');
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('任务状态已变更，请刷新后重试');
+    expect(briefCalls).toBe(1);
+  });
+
+  it('shows an error banner with retry when the brief request returns 500', async () => {
+    briefResponder = () => jsonResponse({ detail: '简报服务不可用' }, 500);
+    await render();
+    await waitForText('简报服务不可用');
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('简报服务不可用');
+    expect(container.textContent).not.toContain('完成数');
+
+    briefResponder = () => jsonResponse(makeBrief());
+    await clickButton('重试');
+    await waitForText('完成数');
+    expect(metric('intel-metric-completed')).toBe('42');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('expands a report as plain text markdown without extra dependencies', async () => {
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: {
+              completed: 42,
+              failed: 3,
+              pass_rate: 0.9333,
+              avg_score: 8.42,
+              stalled: 2,
+              suggestions: 2,
+              high: 1,
+            },
+          },
+        ],
+      });
+    await render();
+    await waitForText('完成 42 · 失败 3');
+
+    const toggle = container.querySelector('button[aria-expanded="false"]');
+    expect(toggle).toBeTruthy();
+    await act(async () => {
+      (toggle as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await waitForText('# 运营日报');
+
+    const markdown = container.querySelector('[data-testid="intel-report-markdown"]');
+    expect(markdown?.textContent).toContain('# 运营日报');
+    expect(markdown?.textContent).toContain('完成 42 个任务');
+    expect(
+      requests.some((item) => /\/api\/intel\/reports\/report-1$/.test(item.url))
+    ).toBe(true);
+  });
+
+  it('renders the empty state when there is nothing to process', async () => {
+    suggestionsResponder = () => makeSuggestionList([]);
+    await render();
+    await waitForText('今天没有需要处理的事');
+    expect(metric('intel-metric-suggestions')).toBe('0');
+    expect(container.textContent).toContain('还没有生成过运营日报。');
+  });
+});
