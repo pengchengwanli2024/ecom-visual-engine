@@ -173,9 +173,16 @@ if (Test-Http "http://127.0.0.1:8001/api/health") {
     }
 }
 
-$worker = Get-Process -Name "arq" -ErrorAction SilentlyContinue
+$worker = Get-CimInstance Win32_Process |
+    Where-Object {
+        $_.CommandLine -match '-m\s+arq\s+app\.worker\.WorkerSettings'
+    } |
+    Select-Object -First 1
 if (-not $worker) {
-    Start-Process -FilePath (Join-Path $Backend ".venv\Scripts\arq.exe") -ArgumentList "app.worker.WorkerSettings" -WorkingDirectory $Backend -WindowStyle Hidden
+    Start-Process -FilePath $Python `
+        -ArgumentList "-m", "arq", "app.worker.WorkerSettings" `
+        -WorkingDirectory $Backend `
+        -WindowStyle Hidden
     Write-Host "ARQ worker started"
 } else {
     Write-Host "ARQ worker already running"

@@ -3,7 +3,7 @@ $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Backend = Join-Path $Root "backend"
 $PgIsReady = Join-Path $Root ".local\pgsql-dist\pgsql\bin\pg_isready.exe"
 $RedisCli = Join-Path $Root ".local\redis\redis-cli.exe"
-$Alembic = Join-Path $Backend ".venv\Scripts\alembic.exe"
+$Python = Join-Path $Backend ".venv\Scripts\python.exe"
 $Model = Join-Path $Root ".local\ComfyUI\models\checkpoints\v1-5-pruned-emaonly.safetensors"
 $results = [System.Collections.Generic.List[object]]::new()
 
@@ -69,8 +69,13 @@ Add-Result "Object storage" ($ready.checks.object_storage -eq $true) "optional f
 $frontendOk = Test-Http "http://127.0.0.1:5173/"
 Add-Result "Frontend" $frontendOk "http://127.0.0.1:5173"
 
-$workerOk = [bool](Get-Process -Name "arq" -ErrorAction SilentlyContinue)
-Add-Result "ARQ worker" $workerOk "process name: arq"
+$worker = Get-CimInstance Win32_Process |
+    Where-Object {
+        $_.CommandLine -match '-m\s+arq\s+app\.worker\.WorkerSettings'
+    } |
+    Select-Object -First 1
+$workerOk = [bool]$worker
+Add-Result "ARQ worker" $workerOk "module: python -m arq"
 
 $comfyOk = Test-Http "http://127.0.0.1:8188/system_stats"
 Add-Result "ComfyUI" $comfyOk "http://127.0.0.1:8188"
@@ -80,13 +85,13 @@ Add-Result "LM Studio" $lmOk "http://127.0.0.1:1234/v1/models"
 
 $migrationOk = $false
 $migrationDetail = "Alembic unavailable"
-if (Test-Path $Alembic) {
+if (Test-Path $Python) {
     $previousErrorAction = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     Push-Location $Backend
     try {
-        $current = (& $Alembic current 2>&1 | Out-String)
-        $head = (& $Alembic heads 2>&1 | Out-String)
+        $current = (& $Python -m alembic current 2>&1 | Out-String)
+        $head = (& $Python -m alembic heads 2>&1 | Out-String)
     } finally {
         Pop-Location
         $ErrorActionPreference = $previousErrorAction
