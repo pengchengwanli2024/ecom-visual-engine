@@ -94,7 +94,8 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 | `missing_source_images` | SKU 有任务但无货源图 | 人工 | 无图时几何分只能给中性分，天花板约 7.48 |
 | `stale_frozen_release` | FROZEN 超 24 小时 | 人工 | 四眼原则：申请人不能自批 |
 | `unknown_release` | 上架回执 UNKNOWN | 人工 | 结果不确定只允许只读复核，重发会造成重复商品 |
-| `collection_stalled` | 采集租约过期仍 RUNNING | 人工 | 采集会向外部发请求，不能自动重放 |
+| `collection_stalled` | 采集租约过期仍 RUNNING | **无动作**（信息） | 任务还是 RUNNING，采集服务不接受重试；守护进程每分钟会把它标记为 UNKNOWN |
+| `collection_retry` | 采集已 FAILED/UNKNOWN 且未用满次数 | retry_collection（一键） | 终态才能 `retry_of`；幂等键由 job id 派生，重复点不会重复请求 |
 
 排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
 
@@ -228,7 +229,7 @@ POST /api/intel/reports/…/push -> skipped / intel_digest_webhook_not_configure
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 292 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6）
+.venv/Scripts/python.exe -m pytest tests -q            # 300 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6、采集 9）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 55 passed / build ok
 ```
@@ -317,7 +318,31 @@ DRILL OK
 注意统计口径：`tasks` 是「每次 apply 判定一次」，同一个任务重试 5 次就算 5 条判定，
 所以 5 次 apply × 2 个任务 = 10 条结论；这样回收率反映的是「尝试的成功率」，不是「任务的存活率」。
 
-### 8.5 冒烟发现并修掉的真实缺陷
+### 8.5 采集建议演练（`backend/scripts/intel_collection_drill.py`）
+
+第一次实现时我以为「卡住的 RUNNING 任务」可以直接重试，演练立刻推翻了它：
+
+1. `CollectionService.retry` 只接受 `FAILED / UNKNOWN / CANCELLED` 的 `retry_of`，
+   RUNNING 直接抛 `collection_retry_state_invalid`；
+2. 退一步先 `cancel` 也不行——对 RUNNING 的取消只是写入 `cancel_requested_at`，
+   要等 worker 执行时才转 CANCELLED，而 worker 正是挂掉的那一个。
+
+所以最终按系统真实语义拆成两条规则，并写了演练钉住：
+
+```
+PASS  stuck RUNNING job is reported
+PASS  ...but as information, not an action  [None]
+PASS  ...at low priority / ...explaining the recovery cron
+PASS  failed job offers a retry
+PASS  action is retry_collection  [{'type': 'retry_collection', ...}]
+PASS  retry produced a new job / retry was enqueued / arq got execute_collection_job
+PASS  new job records retry_of / new job is QUEUED
+PASS  idempotency key is derived from the job  [intel-retry-job_failed_…]
+PASS  original job is untouched / second click reuses the retry job
+COLLECTION DRILL OK
+```
+
+### 8.6 冒烟发现并修掉的真实缺陷
 
 | 缺陷 | 后果 | 修法 |
 |---|---|---|

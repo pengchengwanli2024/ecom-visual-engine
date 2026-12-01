@@ -273,16 +273,59 @@ def build_suggestions(
         if str(c.get("status") or "") == "RUNNING"
         and (aware(c.get("lease_expires_at")) is None or aware(c.get("lease_expires_at")) < now)
     ]
-    if stalled_jobs:
+    for job in stalled_jobs:
+        job_id = str(job.get("id"))
         items.append(_suggestion(
-            suggestion_id="collection_stalled",
+            suggestion_id=f"collection_stalled:{job_id}",
             rule="collection_stalled",
-            severity="medium",
-            title=f"{len(stalled_jobs)} 个采集任务租约过期",
-            detail="采集 job 的租约已过期但状态仍是 RUNNING，通常是 worker 中断；重试要在采集面板显式发起，避免自动重放外部请求。",
-            evidence={"job_ids": [str(c.get("id")) for c in stalled_jobs][:MAX_TASK_IDS_PER_SUGGESTION]},
+            severity="low",
+            title=f"采集任务 {job_id[:8]} 的租约已过期",
+            detail=(
+                "采集 job 的租约过期但状态仍是 RUNNING，通常是 worker 中断。"
+                "守护进程每分钟会把这类任务标记为 UNKNOWN，之后这里会出现「可重试」建议；"
+                "还在 RUNNING 的任务不能直接重试，也不需要人工取消。"
+            ),
+            evidence={
+                "job_id": job_id,
+                "kind": job.get("kind"),
+                "platform": job.get("platform"),
+                "lease_expires_at": str(job.get("lease_expires_at") or ""),
+            },
             action=None,
-            impact="不处理会挡住后续销售/库存快照",
+            impact="一般 1 分钟内由守护进程自动收敛，无需操作",
+        ))
+
+    # Terminal failures are the ones the collection service actually accepts as
+    # `retry_of`, so this is where a one-click retry belongs.
+    for job in collections:
+        status = str(job.get("status") or "")
+        if status not in {"FAILED", "UNKNOWN"}:
+            continue
+        attempts = int(job.get("attempts") or 0)
+        max_attempts = int(job.get("max_attempts") or 1)
+        if attempts >= max_attempts:
+            continue
+        job_id = str(job.get("id"))
+        items.append(_suggestion(
+            suggestion_id=f"collection_retry:{job_id}",
+            rule="collection_retry",
+            severity="medium",
+            title=f"采集任务 {job_id[:8]} 失败，可重试",
+            detail=(
+                f"该采集任务已尝试 {attempts}/{max_attempts} 次后进入 {status}。"
+                "重试会重新发起一次只读采集（会请求数据网关），请确认后点击；"
+                "同一任务重复点击复用同一个重试 job，不会重复请求。"
+            ),
+            evidence={
+                "job_id": job_id,
+                "status": status,
+                "attempts": attempts,
+                "max_attempts": max_attempts,
+                "kind": job.get("kind"),
+                "platform": job.get("platform"),
+            },
+            action={"type": "retry_collection", "params": {"job_id": job_id}},
+            impact="重试成功才会更新销售/库存快照",
         ))
 
     apply_effect_penalty(items, rule_stats)

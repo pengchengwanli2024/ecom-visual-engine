@@ -115,6 +115,10 @@ function describeActionResult(result: unknown): string {
       if (skipped) parts.push(`跳过 ${skipped} 个`);
       return parts.join('，');
     }
+    // 采集重试：{job_id, enqueued}
+    if (typeof record.job_id === 'string' && typeof record.enqueued === 'boolean') {
+      return record.enqueued ? '已重新入队采集任务' : '采集任务已提交（未入队）';
+    }
   }
   return asText(result);
 }
@@ -138,6 +142,7 @@ function formatReportSummary(summary: unknown): string {
 
 const ACTION_LABELS: Record<string, string> = {
   retry_tasks: '重试任务',
+  retry_collection: '重试采集',
 };
 
 /** 执行效果按建议规则聚合；未知规则原样展示，避免把新规则藏起来。 */

@@ -224,3 +224,108 @@ def test_build_suggestions_accepts_rule_stats():
     near = next(item for item in items if item["rule"] == "near_miss")
     assert near["severity"] == "medium"
     assert near["action"]["type"] == "retry_tasks"  # 降级但不删除动作
+
+# ---------------------------------------------------------------- 采集建议
+def _collection(**kwargs):
+    base = {
+        "id": "job_12345678", "status": "FAILED", "kind": "sales", "platform": "ozon",
+        "attempts": 1, "max_attempts": 2, "lease_expires_at": None,
+    }
+    base.update(kwargs)
+    return base
+
+
+def test_stalled_running_job_is_informational_only():
+    items = suggest([], collections=[_collection(status="RUNNING", attempts=1,
+                                                 lease_expires_at=NOW - timedelta(minutes=3))])
+    item = by_id(items)["collection_stalled:job_12345678"]
+    assert item["action"] is None
+    assert item["severity"] == "low"
+    assert "守护进程" in item["detail"]
+
+
+def test_failed_collection_offers_a_retry_action():
+    items = suggest([], collections=[_collection(status="FAILED")])
+    item = by_id(items)["collection_retry:job_12345678"]
+    assert item["action"] == {"type": "retry_collection", "params": {"job_id": "job_12345678"}}
+    assert "1/2" in item["detail"]
+    assert "确认后点击" in item["detail"]
+
+
+def test_collection_retry_stops_after_max_attempts():
+    items = suggest([], collections=[_collection(status="UNKNOWN", attempts=2, max_attempts=2)])
+    assert "collection_retry:job_12345678" not in by_id(items)
+
+
+def test_healthy_collection_job_is_not_advice():
+    items = suggest([], collections=[_collection(status="RUNNING",
+                                                 lease_expires_at=NOW + timedelta(minutes=5))])
+    assert not [item for item in items if item["rule"].startswith("collection_")]
+
+
+def test_each_failed_job_gets_its_own_advice():
+    items = suggest([], collections=[
+        _collection(id="job_a", status="FAILED"),
+        _collection(id="job_b", status="UNKNOWN"),
+    ])
+    ids = sorted(item["id"] for item in items if item["rule"] == "collection_retry")
+    assert ids == ["collection_retry:job_a", "collection_retry:job_b"]
+
+
+# ---------------------------------------------------------------- 动作校验
+def test_retry_collection_requires_job_id():
+    from app.intel import actions
+
+    with pytest.raises(actions.ActionError) as caught:
+        actions.validate({"type": "retry_collection", "params": {}})
+    assert caught.value.status == 400
+
+
+def test_retry_collection_refuses_without_queue():
+    import asyncio
+
+    from app.intel import actions
+
+    class Session:
+        pass
+
+    with pytest.raises(actions.ActionError) as caught:
+        asyncio.run(actions.retry_collection(Session(), "job_1", None))
+    assert caught.value.status == 503
+
+
+def test_retry_collection_uses_the_existing_service(monkeypatch):
+    import asyncio
+
+    from app.commerce import collection_service as service_module
+    from app.intel import actions
+
+    seen = {}
+
+    class Job:
+        id = "job_retry"
+
+    class FakeService:
+        def __init__(self, store):
+            seen["store"] = store
+
+        async def retry(self, workspace_id, job_id, *, actor_id, idempotency_key):
+            seen.update(job_id=job_id, actor=actor_id, key=idempotency_key)
+            return Job()
+
+    class Arq:
+        def __init__(self):
+            self.calls = []
+
+        async def enqueue_job(self, name, *args, **kwargs):
+            self.calls.append((name, args, kwargs))
+            return "queued"
+
+    monkeypatch.setattr(service_module, "CollectionService", FakeService)
+    arq = Arq()
+    result = asyncio.run(actions.retry_collection(object(), "job_failed", arq))
+
+    assert result == {"job_id": "job_retry", "original_job_id": "job_failed", "enqueued": True}
+    assert seen["key"] == "intel-retry-job_failed"
+    assert arq.calls[0][0] == "execute_collection_job"
+    assert arq.calls[0][2]["_job_id"] == "collection-job_retry"

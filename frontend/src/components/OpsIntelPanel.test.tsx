@@ -856,4 +856,33 @@ describe('OpsIntelPanel', () => {
       container.querySelector('[data-testid="intel-push-feedback-report-sent"]')?.textContent
     ).toContain('已重发');
   });
+
+  it('renders a readable sentence for a collection retry result', async () => {
+    suggestionsResponder = () =>
+      makeSuggestionList([
+        {
+          id: 'collection_stalled:job_1',
+          rule: 'collection_stalled',
+          severity: 'medium',
+          title: '采集任务 job_1 的租约已过期',
+          detail: '重试会重新向数据网关发起一次只读请求，请确认后点击执行。',
+          evidence: { job_id: 'job_1' },
+          action: { type: 'retry_collection', params: { job_id: 'job_1' } },
+          impact: '不处理会挡住后续销售/库存快照',
+          auto_applicable: true,
+        },
+      ]);
+    applyResponder = () =>
+      jsonResponse({
+        ok: true,
+        suggestion_id: 'collection_stalled:job_1',
+        action: { type: 'retry_collection' },
+        result: { job_id: 'job_1', enqueued: true },
+        audit_id: 'audit-2',
+      });
+    await render();
+    await waitForText('采集任务 job_1 的租约已过期');
+    await clickButton('执行');
+    await waitForText('已重新入队采集任务');
+  });
 });
