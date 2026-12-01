@@ -81,6 +81,35 @@ def task_ids_by_status(tasks: Iterable[dict[str, Any]], statuses: set[str]) -> l
     return [str(t["id"]) for t in tasks if str(t.get("status") or "") in statuses]
 
 
+def _delta(now_value: Any, previous_value: Any) -> dict[str, Any]:
+    if now_value is None or previous_value is None:
+        return {"now": now_value, "previous": previous_value, "delta": None}
+    return {
+        "now": now_value,
+        "previous": previous_value,
+        "delta": round(float(now_value) - float(previous_value), 4),
+    }
+
+
+def build_trend(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    """Compare this window with the one before it.
+
+    Absolute numbers say "4 failures"; the trend says "4 more than yesterday",
+    which is the part an operator actually acts on.
+    """
+    current_throughput = current.get("throughput") or {}
+    previous_throughput = previous.get("throughput") or {}
+    current_quality = current.get("quality") or {}
+    previous_quality = previous.get("quality") or {}
+    return {
+        "window_hours": current.get("window_hours"),
+        "completed": _delta(current_throughput.get("completed"), previous_throughput.get("completed")),
+        "failed": _delta(current_throughput.get("failed"), previous_throughput.get("failed")),
+        "pass_rate": _delta(current_throughput.get("pass_rate"), previous_throughput.get("pass_rate")),
+        "avg_score": _delta(current_quality.get("avg_score"), previous_quality.get("avg_score")),
+    }
+
+
 def build_snapshot(
     *,
     tasks: list[dict[str, Any]],

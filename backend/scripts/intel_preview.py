@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.intel.advisor import build_suggestions  # noqa: E402
 from app.intel.brief import render_markdown  # noqa: E402
 from app.intel.collect import summarize  # noqa: E402
-from app.intel.signals import build_snapshot  # noqa: E402
+from app.intel.signals import build_snapshot, build_trend  # noqa: E402
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 THRESHOLD = 7.5
@@ -106,6 +106,12 @@ def main() -> int:
         collections=rows["collections"], now=NOW, threshold=THRESHOLD,
         window_hours=args.window_hours,
     )
+    previous = build_snapshot(
+        tasks=rows["tasks"], skus=rows["skus"], releases=rows["releases"],
+        collections=rows["collections"], now=NOW - timedelta(hours=args.window_hours),
+        threshold=THRESHOLD, window_hours=args.window_hours,
+    )
+    snapshot["trend"] = build_trend(snapshot, previous)
     snapshot["workspace_id"] = "workspace_preview"
     snapshot["suggestions"] = build_suggestions(
         tasks=rows["tasks"], skus=rows["skus"], releases=rows["releases"],

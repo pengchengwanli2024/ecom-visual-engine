@@ -124,6 +124,11 @@ async def list_reports(
                 "window_hours": row.window_hours,
                 "created_by": row.created_by,
                 "summary": row.summary_json or {},
+                # Delivery state travels with the list so the panel can offer
+                # "force resend" for old reports, not only for ones pushed in
+                # this browser session.
+                "delivery": (row.payload_json or {}).get("delivery"),
+                "already_sent": ((row.payload_json or {}).get("delivery") or {}).get("status") == "sent",
             }
             for row in rows
         ]

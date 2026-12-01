@@ -16,6 +16,35 @@ def _fmt_num(value: Any) -> str:
     return "—" if value is None else str(value)
 
 
+def _signed(value: Any) -> str:
+    if value is None:
+        return "—"
+    number = float(value)
+    return f"{number:+.0f}" if number.is_integer() else f"{number:+.1f}"
+
+
+def _points(value: Any) -> str:
+    """pass_rate deltas are ratios; operators read percentage points."""
+    if value is None:
+        return "—"
+    return f"{float(value) * 100:+.1f}pp"
+
+
+def _trend_line(trend: dict[str, Any]) -> str | None:
+    if not trend:
+        return None
+    window = trend.get("window_hours") or 24
+    completed = (trend.get("completed") or {}).get("delta")
+    failed = (trend.get("failed") or {}).get("delta")
+    pass_rate = (trend.get("pass_rate") or {}).get("delta")
+    if completed is None and failed is None and pass_rate is None:
+        return f"较前 {window} 小时：无可比数据"
+    return (
+        f"较前 {window} 小时：完成 {_signed(completed)} · 失败 {_signed(failed)} · "
+        f"通过率 {_points(pass_rate)}"
+    )
+
+
 def render_markdown(brief: dict[str, Any]) -> str:
     throughput = brief.get("throughput") or {}
     quality = brief.get("quality") or {}
@@ -38,6 +67,9 @@ def render_markdown(brief: dict[str, Any]) -> str:
     )
     lines.append(f"- 质检通过率 {_fmt_rate(throughput.get('pass_rate'))}（阈值 {quality.get('threshold')}）")
     lines.append(f"- 平均分 {_fmt_num(quality.get('avg_score'))}，低于阈值 {_fmt_num(quality.get('below_threshold'))} 个")
+    trend_line = _trend_line(brief.get("trend") or {})
+    if trend_line:
+        lines.append(f"- {trend_line}")
     lines.append("")
     lines.append("## 队列")
     lines.append("")

@@ -91,6 +91,21 @@ export type BriefDataGaps = {
   tasks_without_score: number | null;
 };
 
+/** 与前一个同长窗口比较的单指标趋势；delta 为 null 表示上一窗口没有可比样本。 */
+export type BriefTrendDelta = {
+  now: number | null;
+  previous: number | null;
+  delta: number | null;
+};
+
+export type BriefTrend = {
+  window_hours: number;
+  completed: BriefTrendDelta;
+  failed: BriefTrendDelta;
+  pass_rate: BriefTrendDelta;
+  avg_score: BriefTrendDelta;
+};
+
 export type Brief = {
   generated_at: string;
   window_hours: number;
@@ -101,6 +116,8 @@ export type Brief = {
   release: BriefRelease;
   collection: BriefCollection;
   data_gaps: BriefDataGaps;
+  /** 旧版后端可能没有这个字段，缺失时按「无趋势」处理。 */
+  trend?: BriefTrend;
   suggestions: Suggestion[];
 };
 
@@ -125,6 +142,10 @@ export type ReportSummary = {
   window_hours: number;
   created_by: string;
   summary: unknown;
+  /** 最近一次投递状态；旧响应可能没有这个字段。 */
+  delivery?: ReportDelivery | null;
+  /** 后端标记「已成功投递过」，刷新页面后仍允许强制重发。 */
+  already_sent?: boolean;
 };
 
 /** 单篇日报全文（GET /api/intel/reports/{id}）。 */

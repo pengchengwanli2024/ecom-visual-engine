@@ -7,6 +7,7 @@ import {
   FileText,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -24,6 +25,7 @@ import {
   pushReport,
   type Brief,
   type EffectReport,
+  type ReportDelivery,
   type ReportSummary,
   type Suggestion,
   type SuggestionSeverity,
@@ -153,18 +155,70 @@ function actionLabel(type: string | undefined): string {
   return ACTION_LABELS[type] ?? type;
 }
 
+type TrendTone = 'good' | 'bad' | 'flat' | 'missing';
+
+const TREND_TONES: Record<TrendTone, string> = {
+  good: 'text-[#86EFAC]',
+  bad: 'text-[#FCA5A5]',
+  flat: 'text-[#9CA3AF]',
+  missing: 'text-[#596273]',
+};
+
+type TrendSegment = {
+  key: string;
+  label?: string;
+  tone: TrendTone;
+  arrow: string;
+  text: string;
+};
+
+type TrendDeltaLike = { delta: number | null } | undefined | null;
+
+function formatSignedDelta(value: number, digits: number, suffix = ''): string {
+  const rounded = Number(value.toFixed(digits));
+  if (rounded === 0) return `${(0).toFixed(digits)}${suffix}`;
+  const sign = rounded > 0 ? '+' : '-';
+  return `${sign}${Math.abs(rounded).toFixed(digits)}${suffix}`;
+}
+
+/**
+ * 把趋势字段转成一行可渲染的片段：升降好坏由 upIsGood 决定；
+ * delta 缺失（上一窗口无样本）一律显示「—」，绝不用 0 冒充。
+ */
+function describeTrendSegment(
+  key: string,
+  label: string,
+  delta: TrendDeltaLike,
+  options: { upIsGood: boolean; digits: number; suffix?: string; scale?: number }
+): TrendSegment {
+  const value = delta?.delta;
+  if (value == null || !Number.isFinite(value)) {
+    return { key, label, tone: 'missing', arrow: '', text: '—' };
+  }
+  const scaled = Number((value * (options.scale ?? 1)).toFixed(options.digits));
+  const text = formatSignedDelta(scaled, options.digits, options.suffix ?? '');
+  if (scaled === 0) return { key, label, tone: 'flat', arrow: '', text };
+  const up = scaled > 0;
+  const good = up === options.upIsGood;
+  return { key, label, tone: good ? 'good' : 'bad', arrow: up ? '▲' : '▼', text };
+}
+
 function MetricCard({
   testId,
   label,
   value,
   hint,
   tone = 'text-[#F3F4F6]',
+  trendWindowHours,
+  trends,
 }: {
   testId: string;
   label: string;
   value: string;
   hint: string;
   tone?: string;
+  trendWindowHours?: number;
+  trends?: TrendSegment[];
 }) {
   return (
     <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3.5">
@@ -176,6 +230,27 @@ function MetricCard({
         {value}
       </p>
       <p className="mt-1 text-[10px] leading-4 text-[#596273]">{hint}</p>
+      {trends && trends.length > 0 && (
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-4">
+          <span className="text-[#596273]">
+            较前 {trendWindowHours ?? WINDOW_HOURS} 小时
+          </span>
+          {trends.map((segment) => (
+            <span key={segment.key} className="inline-flex items-center gap-1">
+              {segment.label && (
+                <span className="text-[#596273]">{segment.label}</span>
+              )}
+              <span
+                data-testid={`intel-trend-${segment.key}`}
+                className={`font-mono-tabular font-semibold ${TREND_TONES[segment.tone]}`}
+              >
+                {segment.arrow ? `${segment.arrow} ` : ''}
+                {segment.text}
+              </span>
+            </span>
+          ))}
+        </p>
+      )}
     </div>
   );
 }
@@ -346,26 +421,53 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
 type PushFeedback = {
   tone: 'success' | 'muted' | 'error';
   text: string;
+  /** 只有「已推送过」才允许强制重发，避免误触重复推送。 */
+  canForceResend?: boolean;
 };
+
+/** 把后端 delivery 判定折叠成一行中文提示；失败时带 reason / http_status。 */
+function describeDelivery(
+  delivery: ReportDelivery | undefined,
+  options: { successText: string; failurePrefix: string }
+): PushFeedback {
+  if (delivery?.status === 'sent') {
+    return { tone: 'success', text: options.successText };
+  }
+  if (delivery?.status === 'skipped') {
+    return { tone: 'muted', text: '未配置推送渠道' };
+  }
+  const parts: string[] = [];
+  if (delivery?.reason) parts.push(delivery.reason);
+  if (delivery?.http_status != null) parts.push(`HTTP ${delivery.http_status}`);
+  if (!parts.length && delivery?.detail) parts.push(delivery.detail);
+  return {
+    tone: 'error',
+    text: `${options.failurePrefix}：${parts.join(' · ') || '未知原因'}`,
+  };
+}
 
 function ReportRow({
   report,
   expanded,
   busy,
   pushing,
+  forceBusy,
   feedback,
   markdown,
   onToggle,
   onPush,
+  onForcePush,
 }: {
   report: ReportSummary;
   expanded: boolean;
   busy: boolean;
   pushing: boolean;
+  forceBusy: boolean;
   feedback?: PushFeedback;
   markdown?: string;
   onToggle: (report: ReportSummary) => void;
   onPush: (report: ReportSummary) => void;
+  onForcePush: (report: ReportSummary) => void;
 }) {
   const feedbackTone =
     feedback?.tone === 'success'
@@ -373,6 +475,12 @@ function ReportRow({
       : feedback?.tone === 'error'
       ? 'text-[#FCA5A5]'
       : 'text-[#9CA3AF]';
+  // 列表项已标记「已投递过」时，刷新页面后也能直接强制重发；
+  // 本页刚操作过则以本页反馈为准，避免失败后一直挂着按钮。
+  const canForceResend = feedback
+    ? Boolean(feedback.canForceResend)
+    : report.already_sent === true;
+  const feedbackText = feedback?.text ?? (canForceResend ? '已推送过' : '');
   return (
     <div className="rounded-lg border border-white/[0.07] bg-[#0D1016]">
       <div className="flex items-center gap-1 pr-2">
@@ -416,13 +524,33 @@ function ReportRow({
           {pushing ? '推送中…' : '推送'}
         </button>
       </div>
-      {feedback && (
-        <p
-          data-testid={`intel-push-feedback-${report.id}`}
-          className={`px-3 pb-2 text-[10px] ${feedbackTone}`}
-        >
-          {feedback.text}
-        </p>
+      {(feedback || canForceResend) && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-[10px]">
+          {feedbackText && (
+            <span
+              data-testid={`intel-push-feedback-${report.id}`}
+              className={feedback ? feedbackTone : 'text-[#9CA3AF]'}
+            >
+              {feedbackText}
+            </span>
+          )}
+          {canForceResend && (
+            <button
+              type="button"
+              onClick={() => onForcePush(report)}
+              disabled={forceBusy}
+              data-testid={`intel-force-resend-${report.id}`}
+              className="inline-flex h-6 items-center gap-1 rounded border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 text-[9px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+            >
+              {forceBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              )}
+              {forceBusy ? '重发中…' : '强制重发'}
+            </button>
+          )}
+        </div>
       )}
       {expanded && (
         <pre
@@ -453,6 +581,7 @@ export function OpsIntelPanel() {
   const [effect, setEffect] = useState<EffectReport | null>(null);
   const [effectError, setEffectError] = useState('');
   const [pushingReportId, setPushingReportId] = useState('');
+  const [forcingReportId, setForcingReportId] = useState('');
   const [pushFeedback, setPushFeedback] = useState<Record<string, PushFeedback>>({});
 
   const loadEffect = useCallback(async () => {
@@ -553,33 +682,13 @@ export function OpsIntelPanel() {
     setPushingReportId(report.id);
     try {
       const result = await pushReport(report.id);
-      const delivery = result.delivery;
-      if (result.already_sent) {
-        setPushFeedback((current) => ({
-          ...current,
-          [report.id]: { tone: 'muted', text: '已推送过' },
-        }));
-      } else if (delivery?.status === 'sent') {
-        setPushFeedback((current) => ({
-          ...current,
-          [report.id]: { tone: 'success', text: '已推送' },
-        }));
-      } else if (delivery?.status === 'skipped') {
-        setPushFeedback((current) => ({
-          ...current,
-          [report.id]: { tone: 'muted', text: '未配置推送渠道' },
-        }));
-      } else {
-        const detailParts: string[] = [];
-        if (delivery?.reason) detailParts.push(delivery.reason);
-        if (delivery?.http_status != null) detailParts.push(`HTTP ${delivery.http_status}`);
-        if (!detailParts.length && delivery?.detail) detailParts.push(delivery.detail);
-        const detail = detailParts.join(' · ') || '未知原因';
-        setPushFeedback((current) => ({
-          ...current,
-          [report.id]: { tone: 'error', text: `推送失败：${detail}` },
-        }));
-      }
+      const feedback = result.already_sent
+        ? { tone: 'muted' as const, text: '已推送过', canForceResend: true }
+        : describeDelivery(result.delivery, {
+            successText: '已推送',
+            failurePrefix: '推送失败',
+          });
+      setPushFeedback((current) => ({ ...current, [report.id]: feedback }));
     } catch (reason) {
       setPushFeedback((current) => ({
         ...current,
@@ -590,6 +699,35 @@ export function OpsIntelPanel() {
       }));
     } finally {
       setPushingReportId('');
+    }
+  };
+
+  const forceResendReport = async (report: ReportSummary) => {
+    const confirmed =
+      typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm('强制重发这份日报？确认后会再次推送到已配置的渠道，可能产生重复消息。')
+        : true;
+    if (!confirmed) return;
+    setForcingReportId(report.id);
+    try {
+      const result = await pushReport(report.id, true);
+      const feedback = result.already_sent
+        ? { tone: 'muted' as const, text: '已推送过', canForceResend: true }
+        : describeDelivery(result.delivery, {
+            successText: '已重发',
+            failurePrefix: '重发失败',
+          });
+      setPushFeedback((current) => ({ ...current, [report.id]: feedback }));
+    } catch (reason) {
+      setPushFeedback((current) => ({
+        ...current,
+        [report.id]: {
+          tone: 'error',
+          text: `重发失败：${reason instanceof Error ? reason.message : '未知错误'}`,
+        },
+      }));
+    } finally {
+      setForcingReportId('');
     }
   };
 
@@ -625,6 +763,7 @@ export function OpsIntelPanel() {
   const highCount = suggestions
     ? suggestions.filter((item) => item.severity === 'high').length
     : undefined;
+  const trendWindowHours = brief?.trend?.window_hours ?? WINDOW_HOURS;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto bg-[#090A0D]">
@@ -708,6 +847,17 @@ export function OpsIntelPanel() {
                 hint={`失败 ${formatCount(brief.throughput?.failed)} · 进行中 ${formatCount(
                   brief.throughput?.in_flight
                 )}`}
+                trendWindowHours={trendWindowHours}
+                trends={[
+                  describeTrendSegment('completed', '完成', brief.trend?.completed, {
+                    upIsGood: true,
+                    digits: 0,
+                  }),
+                  describeTrendSegment('failed', '失败', brief.trend?.failed, {
+                    upIsGood: false,
+                    digits: 0,
+                  }),
+                ]}
               />
               <MetricCard
                 testId="intel-metric-pass-rate"
@@ -717,6 +867,19 @@ export function OpsIntelPanel() {
                   brief.quality?.below_threshold
                 )}`}
                 tone="text-[#FCD34D]"
+                trendWindowHours={trendWindowHours}
+                trends={[
+                  describeTrendSegment('pass_rate', '通过率', brief.trend?.pass_rate, {
+                    upIsGood: true,
+                    digits: 1,
+                    suffix: '%',
+                    scale: 100,
+                  }),
+                  describeTrendSegment('avg_score', '均分', brief.trend?.avg_score, {
+                    upIsGood: true,
+                    digits: 1,
+                  }),
+                ]}
               />
               <MetricCard
                 testId="intel-metric-queue"
@@ -725,12 +888,16 @@ export function OpsIntelPanel() {
                 hint={`渲染中 ${formatCount(brief.queue?.rendering)} · 卡住 ${formatCount(
                   brief.queue?.stalled
                 )}`}
+                trendWindowHours={trendWindowHours}
+                trends={[{ key: 'queue', tone: 'missing', arrow: '', text: '—' }]}
               />
               <MetricCard
                 testId="intel-metric-suggestions"
                 label="待处理建议"
                 value={formatCount(suggestionCount)}
                 hint={`高优先级 ${formatCount(highCount)}`}
+                trendWindowHours={trendWindowHours}
+                trends={[{ key: 'suggestions', tone: 'missing', arrow: '', text: '—' }]}
               />
             </div>
 
@@ -847,10 +1014,12 @@ export function OpsIntelPanel() {
                       expanded={expandedReportId === report.id}
                       busy={reportBusyId === report.id}
                       pushing={pushingReportId === report.id}
+                      forceBusy={forcingReportId === report.id}
                       feedback={pushFeedback[report.id]}
                       markdown={reportMarkdown[report.id]}
                       onToggle={(item) => void toggleReport(item)}
                       onPush={(item) => void pushReportDigest(item)}
+                      onForcePush={(item) => void forceResendReport(item)}
                     />
                   ))
                 )}

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpsIntelPanel } from './OpsIntelPanel';
-import type { Brief, Suggestion } from '../api/intel';
+import type { Brief, BriefTrend, Suggestion } from '../api/intel';
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -41,6 +41,17 @@ const baseBrief: Brief = {
 
 function makeBrief(patch: Partial<Brief> = {}): Brief {
   return { ...baseBrief, ...patch };
+}
+
+function makeTrend(overrides: Partial<BriefTrend> = {}): BriefTrend {
+  return {
+    window_hours: 24,
+    completed: { now: 42, previous: 42, delta: 0 },
+    failed: { now: 3, previous: 3, delta: 0 },
+    pass_rate: { now: 0.9, previous: 0.9, delta: 0 },
+    avg_score: { now: 8.4, previous: 8.4, delta: 0 },
+    ...overrides,
+  };
 }
 
 const nearMissSuggestion: Suggestion = {
@@ -646,5 +657,203 @@ describe('OpsIntelPanel', () => {
     expect(metric('intel-metric-completed')).toBe('42');
     expect(container.textContent).toContain('待处理建议');
     expect(container.textContent).toContain('第一份日报');
+  });
+
+  it('shows a green ▲ with the signed delta when completed tasks rise', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          trend: makeTrend({
+            completed: { now: 45, previous: 42, delta: 3 },
+            failed: { now: 1, previous: 3, delta: -2 },
+          }),
+        })
+      );
+    await render();
+    await waitForText('较前 24 小时');
+
+    const completedTrend = container.querySelector(
+      '[data-testid="intel-trend-completed"]'
+    );
+    expect(completedTrend?.textContent).toContain('▲ +3');
+    expect(completedTrend?.className).toContain('86EFAC');
+    const failedTrend = container.querySelector('[data-testid="intel-trend-failed"]');
+    expect(failedTrend?.textContent).toContain('▼ -2');
+    expect(failedTrend?.className).toContain('86EFAC');
+  });
+
+  it('shows a red ▲ when failed tasks rise', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          trend: makeTrend({
+            completed: { now: 40, previous: 45, delta: -5 },
+            failed: { now: 5, previous: 3, delta: 2 },
+          }),
+        })
+      );
+    await render();
+    await waitForText('较前 24 小时');
+
+    const failedTrend = container.querySelector('[data-testid="intel-trend-failed"]');
+    expect(failedTrend?.textContent).toContain('▲ +2');
+    expect(failedTrend?.className).toContain('FCA5A5');
+    const completedTrend = container.querySelector(
+      '[data-testid="intel-trend-completed"]'
+    );
+    expect(completedTrend?.textContent).toContain('▼ -5');
+    expect(completedTrend?.className).toContain('FCA5A5');
+  });
+
+  it('shows — instead of +0 when a delta has no comparable previous window', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          trend: makeTrend({
+            completed: { now: 42, previous: null, delta: null },
+            pass_rate: { now: 0.9333, previous: null, delta: null },
+            avg_score: { now: 8.4, previous: null, delta: null },
+          }),
+        })
+      );
+    await render();
+    await waitForText('较前 24 小时');
+
+    expect(
+      container.querySelector('[data-testid="intel-trend-completed"]')?.textContent
+    ).toBe('—');
+    expect(
+      container.querySelector('[data-testid="intel-trend-pass_rate"]')?.textContent
+    ).toBe('—');
+    expect(
+      container.querySelector('[data-testid="intel-trend-avg_score"]')?.textContent
+    ).toBe('—');
+    expect(container.textContent).not.toContain('+0');
+  });
+
+  it('renders the cards normally when an older brief has no trend field', async () => {
+    briefResponder = () => jsonResponse(makeBrief());
+    await render();
+    await waitForText('待处理建议');
+
+    expect(metric('intel-metric-completed')).toBe('42');
+    expect(metric('intel-metric-pass-rate')).toBe('93.3%');
+    expect(
+      container.querySelector('[data-testid="intel-trend-completed"]')?.textContent
+    ).toBe('—');
+    expect(
+      container.querySelector('[data-testid="intel-trend-failed"]')?.textContent
+    ).toBe('—');
+  });
+
+  it('forces a resend only after confirmation and marks that row as resent', async () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第一份日报',
+          },
+          {
+            id: 'report-2',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第二份日报',
+          },
+        ],
+      });
+    let pushCount = 0;
+    pushResponder = () => {
+      pushCount += 1;
+      if (pushCount === 1) {
+        return jsonResponse({
+          ok: true,
+          report_id: 'report-1',
+          already_sent: true,
+          delivery: { status: 'sent', http_status: 200 },
+        });
+      }
+      return jsonResponse({
+        ok: true,
+        report_id: 'report-1',
+        already_sent: false,
+        delivery: { status: 'sent', http_status: 200 },
+      });
+    };
+    await render();
+    await waitForText('第一份日报');
+
+    await clickButton('推送');
+    await waitForText('已推送过');
+
+    const forceButton = container.querySelector(
+      '[data-testid="intel-force-resend-report-1"]'
+    ) as HTMLButtonElement | null;
+    expect(forceButton).toBeTruthy();
+    await act(async () => {
+      forceButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('已重发');
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const pushCalls = requests.filter((item) => item.url.includes('/push'));
+    expect(pushCalls).toHaveLength(2);
+    expect(pushCalls[1]?.url).toContain('force=true');
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
+    ).toContain('已重发');
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-2"]')
+    ).toBeNull();
+  });
+
+  it('offers force resend for a report the list already marks as sent', async () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-sent',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '历史日报',
+            delivery: { status: 'sent', http_status: 200 },
+            already_sent: true,
+          },
+        ],
+      });
+    await render();
+    await waitForText('历史日报');
+
+    const forceButton = container.querySelector(
+      '[data-testid="intel-force-resend-report-sent"]'
+    ) as HTMLButtonElement | null;
+    expect(forceButton).toBeTruthy();
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-sent"]')?.textContent
+    ).toBe('已推送过');
+
+    await act(async () => {
+      forceButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await waitForText('已重发');
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const pushCall = requests.find((item) => item.url.includes('/push'));
+    expect(pushCall?.url).toContain('/api/intel/reports/report-sent/push');
+    expect(pushCall?.url).toContain('force=true');
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-sent"]')?.textContent
+    ).toContain('已重发');
   });
 });

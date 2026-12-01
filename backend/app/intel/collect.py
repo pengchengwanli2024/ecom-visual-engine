@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.intel import actions, advisor, digest, effect
 from app.intel.brief import render_markdown
-from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot
+from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot, build_trend
 from app.models import (
     AuditEvent,
     CollectionJob,
@@ -158,6 +158,17 @@ async def build_brief(
         threshold=threshold,
         window_hours=window_hours,
     )
+    # Same rows, previous period: one in-memory pass, no extra query.
+    previous = build_snapshot(
+        tasks=rows["tasks"],
+        skus=rows["skus"],
+        releases=rows["releases"],
+        collections=rows["collections"],
+        now=now - timedelta(hours=window_hours),
+        threshold=threshold,
+        window_hours=window_hours,
+    )
+    snapshot["trend"] = build_trend(snapshot, previous)
     snapshot["workspace_id"] = workspace_id
     # Advice quality feedback: a rule that keeps getting applied and keeps
     # recovering nothing loses priority. Enrichment only — never break the brief.

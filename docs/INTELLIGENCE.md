@@ -41,7 +41,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/intel/brief?window_hours=24` | 简报：数字 + 建议（面板一次拿全） |
+| GET | `/api/intel/brief?window_hours=24` | 简报：数字 + **与前一窗口的趋势** + 建议（面板一次拿全） |
 | GET | `/api/intel/suggestions?window_hours=24` | 只要建议列表 |
 | POST | `/api/intel/suggestions/{id}/apply` | 执行一条建议（body 可取 `window_hours`；目前只允许 `retry_tasks`） |
 | GET | `/api/intel/reports?limit=20` | 日报历史（不含正文） |
@@ -97,6 +97,20 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 | `collection_stalled` | 采集租约过期仍 RUNNING | 人工 | 采集会向外部发请求，不能自动重放 |
 
 排序：severity（high → medium → low），同级按规则名与 id，结果稳定可 diff。
+
+### 4.0 趋势（和"前一个窗口"比）
+
+绝对数字说"今天失败 4 个"，趋势说"比昨天多 4 个"——后者才是要行动的信号。
+
+`brief.trend` 给出四组 `{now, previous, delta}`：完成、失败、通过率、平均分；
+比较窗口是**紧邻的、相同长度**的上一段。没有可比样本时 `delta` 是 `null`（显示「—」），
+不折算成 0。日报 Markdown 里也会多一行：
+
+```
+- 较前 24 小时：完成 +2 · 失败 -1 · 通过率 +15.0pp
+```
+
+实现代价为零额外查询：同一批行数据用 `now - window` 再算一遍纯函数。
 
 ### 4.1 无效规则自动降级
 
@@ -214,7 +228,7 @@ POST /api/intel/reports/…/push -> skipped / intel_digest_webhook_not_configure
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 282 passed（含 MCP 17、效果回流 7、推送 14、降级 6）
+.venv/Scripts/python.exe -m pytest tests -q            # 292 passed（含 MCP 18、效果回流 7、推送 14、降级 6、趋势 6）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 55 passed / build ok
 ```
