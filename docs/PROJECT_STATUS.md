@@ -1473,3 +1473,51 @@ sink 记录：17:19:55 firing / 17:20:25 resolved
 
 新增 `test_login_limiter_keys.py`（4 个用例：默认忽略该头、轮换该头不换桶、显式信任时采信、缺失 client 兜底），
 并更新原有「采信最后一跳」用例为显式信任。本地 **171 passed**，服务器 **170 passed, 1 skipped**。
+
+---
+
+## 三十七、多工作区隔离被登录自动入组破坏（2026-12-01 20:20）
+
+### 验证方法
+
+创建第二个工作区 B 和一个只属于 B 的用户，然后用该用户访问默认工作区的资源。
+
+### 发现
+
+首次测试时，用 `X-Workspace-Id: workspace_default` 请求竟然返回 **200 和该工作区的 SKU 列表**。
+查成员表：该用户同时属于 B 和 `workspace_default`。
+
+根因在登录处理：**每次登录都会无条件把用户加进默认工作区**——
+
+`@python
+await ensure_workspace_member(session, DEFAULT_WORKSPACE_ID, user["id"], role)
+`@
+
+所以任何工作区的用户，只要登录一次，就自动获得默认工作区的访问权，隔离形同虚设。
+
+### 修复
+
+只在用户**还没有任何工作区**时才兜底加入默认工作区（新增 `has_any_workspace()`）：
+
+`@python
+if not await has_any_workspace(session, user["id"]):
+    await ensure_workspace_member(session, DEFAULT_WORKSPACE_ID, ...)
+`@
+
+### 修复后实测
+
+`@
+指定别人的工作区            -> 403
+读别人的 SKU               -> 404
+导出别人的 SKU              -> 404
+读别人的发布记录            -> 404
+自己的 SKU 列表             -> 200（0 条）
+`@
+
+### 顺带发现的两个小问题
+
+1. `DELETE /api/users/{id}` **只移除成员资格**，不删账号，但路径与返回让人以为账号已删；
+   实测删除后该用户仍能登录。已用 `PATCH status=disabled` 禁用测试账号（登录返回 403）。
+2. `POST /api/tasks/{id}/retry` 对空 id 返回 405 而非 404（路由匹配问题，非安全问题）。
+
+测试数据已清理：测试工作区删除、成员关系清空、账号禁用。

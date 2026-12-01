@@ -73,6 +73,17 @@ async def ensure_default_workspace(session: AsyncSession) -> Workspace:
     return workspace
 
 
+async def has_any_workspace(session: AsyncSession, user_id: str) -> bool:
+    row = (
+        await session.execute(
+            select(WorkspaceMember.id)
+            .where(WorkspaceMember.user_id == user_id)
+            .limit(1)
+        )
+    ).first()
+    return row is not None
+
+
 async def ensure_workspace_member(
     session: AsyncSession,
     workspace_id: str,

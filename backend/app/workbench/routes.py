@@ -110,6 +110,7 @@ from app.workbench.sessions import (
     user_for_token,
 )
 from app.workbench.workspaces import (
+    has_any_workspace,
     DEFAULT_WORKSPACE_ID,
     create_workspace,
     current_workspace_id,
@@ -1373,12 +1374,16 @@ async def login(
             redis_client, identity_key, ip_key
         )
         return _fail(401, "邮箱或密码不正确")
-    await ensure_workspace_member(
-        session,
-        DEFAULT_WORKSPACE_ID,
-        user["id"],
-        str(user.get("role") or "viewer"),
-    )
+    # 只在用户还没有任何工作区时兜底加入默认工作区。
+    # 无条件加入会让「别的租户的成员」登录后自动获得默认工作区的访问权，
+    # 多工作区隔离因此失效。
+    if not await has_any_workspace(session, user["id"]):
+        await ensure_workspace_member(
+            session,
+            DEFAULT_WORKSPACE_ID,
+            user["id"],
+            str(user.get("role") or "viewer"),
+        )
     await session.commit()
     token = await issue_session(session, user["id"])
     save(document)
