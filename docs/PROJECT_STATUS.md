@@ -1,9 +1,5 @@
 # EcomFlow 项目状态报告
 
-> 说明：本文件保留 `192.168.3.101` 独立部署候选环境的阶段性运行日志，便于追踪
-> 特定机器上的模型、broker 和监控实验。它**不是当前代码的主验收基线**；当前统一
-> 验收状态以 [`PRODUCT_REQUIREMENTS_AUDIT.md`](../PRODUCT_REQUIREMENTS_AUDIT.md) 为准。
-
 > 生成时间：2026-11-30 23:45 · 环境：PVE 虚拟机 192.168.3.101 · 依据：运行时实测 + 代码清单
 
 ---
@@ -905,3 +901,15 @@ submit -> REJECTED，数据库中 rejection_reason = price_too_low
 ### 说明
 
 验证完已清空测试凭据并停掉 mock，当前 `configured_publisher()` 仍返回 DryRun——不会误把本地模拟当成真实上架。
+
+### 附：告警规则修正
+
+`EcomFlowRenderFailures` 原本是 `failed > 0` —— 只要有历史失败就永久 firing，久了必然被无视。
+改为分级：
+
+| 规则 | 表达式 | 语义 |
+|---|---|---|
+| EcomFlowRenderFailures | `delta(...failed[30m]) > 0` | 30 分钟内**新出现**失败 → warning |
+| EcomFlowRenderFailuresChronic | `failed > 2` | 长期积压 → info，与「刚坏」分开 |
+
+重跑两个失败任务确认：**6.87 / 6.62 分，确实不达标**，不是误判——QA 门是对的。

@@ -39,14 +39,25 @@ groups:
 
   - name: ecomflow-production-health
     rules:
+      # 只对"新出现的失败"告警：绝对数量 >0 会永久 firing，久而久之被无视
       - alert: EcomFlowRenderFailures
-        expr: ecomflow_render_tasks{status="failed"} > 0
+        expr: delta(ecomflow_render_tasks{status="failed"}[30m]) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "EcomFlow has failed render tasks"
-          description: "At least one render task has remained failed for five minutes."
+          summary: "New render failures in the last 30 minutes"
+          description: "Failed render task count grew by {{ $value }} within 30 minutes."
+
+      # 长期积压的失败另算，降级为 info，避免和"刚坏"混在一起
+      - alert: EcomFlowRenderFailuresChronic
+        expr: ecomflow_render_tasks{status="failed"} > 2
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "Chronic failed render tasks"
+          description: "{{ $value }} tasks have been failed for over an hour; check prompt/QA drift."
 
       - alert: EcomFlowWorkflowFailures
         expr: ecomflow_workflow_runs{status="failed"} > 0
