@@ -9,11 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce import operations as ops
 from app.commerce.listing_prep import PrepError, evaluate_listing_prep, load_sku_matrix
-from app.commerce.operating_contract import (
-    catalogue,
-    failed_page_keeps_evidence,
-    transition_attention,
-)
+from app.commerce.operating_contract import catalogue, transition_attention
 from app.database import get_db_session
 
 router = APIRouter(prefix="/api/commerce", tags=["commerce"])
@@ -97,7 +93,6 @@ class ListingPrepBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pack: dict[str, Any]
-    evidence_page: dict[str, Any] | None = None
 
 
 def _principal(request: Request) -> tuple[str, str]:
@@ -134,12 +129,6 @@ async def evaluate_prep(
     workspace_id, _ = _principal(request)
     try:
         sku_row, artifacts = await load_sku_matrix(session, workspace_id, body.pack)
-        result = evaluate_listing_prep(body.pack, sku_row=sku_row, artifacts=artifacts)
-        if body.evidence_page is not None:
-            existing = body.pack.get("evidence")
-            result["evidence_protection"] = failed_page_keeps_evidence(
-                existing, body.evidence_page
-            )
-        return result
+        return evaluate_listing_prep(body.pack, sku_row=sku_row, artifacts=artifacts)
     except PrepError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
