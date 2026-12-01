@@ -1,0 +1,25 @@
+# Mounted TLS certificate path for an operator-supplied certificate.
+# This is not docker-compose.tls.yml and it does not load dev.crt / dev.key.
+# A successful `caddy validate` only checks syntax. It is not formal certificate acceptance.
+# Self-signed certificates mounted here remain development material.
+{
+	admin off
+}
+
+{$APP_DOMAIN} {
+	tls /etc/ecomflow/tls/fullchain.pem /etc/ecomflow/tls/privkey.pem
+	encode zstd gzip
+	reverse_proxy frontend:80
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

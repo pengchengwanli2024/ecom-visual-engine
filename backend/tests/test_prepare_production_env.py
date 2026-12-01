@@ -46,3 +46,9 @@ def test_production_example_has_known_remaining_operator_fields():
     assert "COMFYUI_VIDEO_SERVERLESS_URL" in remaining
     assert "LISTING_PUBLISHER_TOKEN" in remaining
     assert "COMMERCE_DATA_GATEWAY_TOKEN" in remaining
+    assert "TLS_CERT_PATH" in remaining
+    assert "TLS_KEY_PATH" in remaining
+    assert "SECRET_CUSTODY_ROOT" in remaining
+    assert "NOTIFY_CHANNEL_CONFIRMATION" in remaining
+    assert "RETENTION_BACKEND" in remaining
+    assert "RETENTION_OFFBOX_URI" in remaining

@@ -1,4 +1,7 @@
-"""把 Alertmanager 的 webhook 落到本地文件，便于无外部通道时也能验证告警送达。"""
+"""把 Alertmanager 的 webhook 记到本地文件。
+
+这是本地记录 / 演练捕获，不是消息已送达。通道已配置也不等于消息已送达。
+"""
 import json
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,7 +17,16 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(raw)
         except Exception:
             data = {"raw": raw[:2000]}
-        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "payload": data}
+        # Local capture only. external_delivery stays false: configuration of this
+        # sink is not delivery, and Feishu is not connected (channel 待确认).
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "sink": "local-file",
+            "label": "drill",
+            "external_delivery": False,
+            "channel_confirmation": "pending",
+            "payload": data,
+        }
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         for a in data.get("alerts", []):

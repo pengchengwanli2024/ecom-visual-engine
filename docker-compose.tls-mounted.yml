@@ -1,0 +1,12 @@
+# Operator-supplied TLS material, mounted into Caddy.
+# Do not use this file for the development self-signed stack.
+# Mounting a directory does not by itself accept the certificate as formal.
+services:
+  caddy:
+    environment: !override
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required}
+    volumes: !override
+      - ./deploy/Caddyfile.mounted:/etc/caddy/Caddyfile:ro
+      - ${TLS_CERT_DIR:?TLS_CERT_DIR is required}:/etc/ecomflow/tls:ro
+      - caddy_data:/data
+      - caddy_config:/config

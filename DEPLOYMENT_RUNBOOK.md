@@ -27,8 +27,11 @@
 
 1. 为 `APP_DOMAIN` 添加 A/AAAA 记录，指向生产服务器。
 2. 放行 TCP 80、TCP 443 和 UDP 443。
-3. 使用 `docker-compose.production.yml` 启动 Caddy；Caddy 自动申请并续期证书。
-4. 前端、API、PostgreSQL、Redis、MinIO 不直接暴露公网端口。
+3. 正式证书有两条路径，都不能用开发自签代替：
+   - `docker-compose.production.yml` 里的 Caddy ACME 只表示准备申请证书。配置通过不等于证书已经签发，更不是正式验收。
+   - 已有正式证书时，用 `docker-compose.tls-mounted.yml` 把目录挂到 `/etc/ecomflow/tls`（`fullchain.pem` 与 `privkey.pem`）。挂载成功仍然要等平台信任库校验，见 `deploy/FOUNDATION.md`。
+4. `docker-compose.tls.yml` 和 `frontend/nginx.tls.conf` 只服务开发自签证书（`dev.crt` / `dev.key`）。自签 HTTPS 返回 200 不是正式证书验收。
+5. 前端、API、PostgreSQL、Redis、MinIO 不直接暴露公网端口。
 
 ## 生成生产环境文件
 
@@ -95,5 +98,10 @@ Caddy 为唯一反向代理，让 `X-Forwarded-For` 最后一跳携带真实客�
 - 仍使用 `minioadmin` 或空密钥。
 - 视频 Serverless 未配置或健康检查失败。
 - CORS 仍包含开发地址。
-- 证书域名与 `APP_DOMAIN` 不一致。
-- 告警 Webhook 或远端监控存储未配置。
+- 证书域名与 `APP_DOMAIN` 不一致，或仍走开发自签证书。
+- 告警 Webhook 已填写。填写只表示目标已配置，不是消息已送达。
+- 通知渠道仍是待确认。Feishu 只是候选，未接通。
+- 密钥还没有外部托管；文件挂载钩子不等于 KMS 已接入。
+- 监控仍只在本地卷上保留。本地 30 天或更长的本地窗口都不是长期存储完成。
+
+隔离演练命令和未完成项写在 [deploy/FOUNDATION.md](./deploy/FOUNDATION.md)。演练通过不能当成生产加固或通知可达。

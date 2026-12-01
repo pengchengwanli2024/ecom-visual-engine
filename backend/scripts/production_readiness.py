@@ -12,6 +12,10 @@ import httpx
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "deploy") not in sys.path:
+    sys.path.insert(0, str(ROOT / "deploy"))
+
+from foundation.readiness import foundation_report  # noqa: E402
 
 
 def _present(values: dict[str, str | None], key: str) -> bool:
@@ -166,12 +170,18 @@ def main() -> int:
                 network[label] = f"error: {exc}"
                 errors.append(f"{display_name}无法连接: {exc}")
 
+    foundation = foundation_report(values)
+    foundation_errors = list(foundation["errors"])
     report = {
-        "ready": not errors,
-        "errors": errors,
+        "ready": not errors and not foundation_errors,
+        "business_ready": not errors,
+        "foundation_ready": not foundation_errors,
+        "errors": errors + foundation_errors,
         "warnings": warnings,
         "network": network,
         "public_url": public_url,
+        "foundation": foundation["status"],
+        "blocked_on": foundation["blocked_on"],
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ready"] else 1

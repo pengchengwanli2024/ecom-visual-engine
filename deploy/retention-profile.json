@@ -1,0 +1,32 @@
+{
+  "local_volume_30d_is_long_term_complete": false,
+  "defaults": {
+    "backend": "local-volume",
+    "prometheus_retention": "30d",
+    "jaeger_trace_ttl": "720h",
+    "backup_keep": 7
+  },
+  "classes": {
+    "evidence": {
+      "status": "not_configured",
+      "desired": "off-box object storage with versioning"
+    },
+    "snapshots": {
+      "status": "local_backup_only",
+      "desired": "encrypted off-box copy of the existing Postgres snapshots"
+    },
+    "ledgers": {
+      "status": "local_backup_only",
+      "desired": "encrypted off-box copy of the existing Postgres ledger; do not create a second ledger"
+    },
+    "monitoring_traces": {
+      "status": "local_volume_only",
+      "desired": "remote metrics and trace storage beyond the local Prometheus and Jaeger volumes"
+    }
+  },
+  "missing": [
+    "off-box object storage",
+    "retention windows enforced outside the local volume",
+    "restore runbook executed against the off-box copy"
+  ]
+}
