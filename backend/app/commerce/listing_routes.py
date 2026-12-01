@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce.listing_pg import PgStore
+from app.commerce.listing_prep import load_sku_matrix
 from app.commerce.listing_release import (
     DryRunPublisher,
     HTTPPublisher,
@@ -35,6 +36,7 @@ _STATUS = {
     "listing_publisher_platform_unsupported": 409,
     "listing_ozon_credentials_missing": 503,
     "listing_ozon_offer_id_missing": 400,
+    "offer_id_copied_from_candidate_sku": 400,
     "listing_ozon_title_missing": 400,
     "listing_ozon_price_invalid": 400,
     "listing_ozon_currency_invalid": 400,
@@ -51,6 +53,9 @@ _STATUS = {
     "listing_draft_too_large": 413,
     "listing_release_invalid_page": 400,
     "listing_release_rejection_reason_required": 400,
+    "listing_prep_hold": 409,
+    "invalid_listing_prep": 400,
+    "purchase_order_out_of_scope": 400,
     "workspace_required": 400,
     "actor_required": 400,
 }
@@ -139,10 +144,21 @@ async def list_releases(
         raise _fail(exc) from exc
     publisher_mode = _publisher_mode()
     return {
-        "items": [item.public() for item in items],
+        "items": [
+            item.public(publisher_configured=publisher_mode in {"external", "ozon"})
+            for item in items
+        ],
         "count": len(items),
         "publisher_mode": publisher_mode,
         "external_execution_allowed": publisher_mode in {"external", "ozon"},
+        "write_allowed": False,
+        "write_path": {
+            "ledger": "listing_release",
+            "selected": publisher_mode,
+            "generic_gateway": publisher_mode == "external",
+            "ozon_direct": publisher_mode == "ozon",
+            "mutually_exclusive": True,
+        },
     }
 
 
@@ -244,8 +260,14 @@ async def submit(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     workspace_id, user_id = _principal(request)
+    service = _service(session, for_submit=True)
+
+    async def _load(prep: dict[str, Any]):
+        return await load_sku_matrix(session, workspace_id, prep)
+
+    service.matrix_loader = _load
     try:
-        release = await _service(session, for_submit=True).submit(
+        release = await service.submit(
             workspace_id,
             release_id,
             actor_id=user_id,

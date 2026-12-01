@@ -18,6 +18,12 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.commerce.operating_contract import (
+    attention_view,
+    listing_new_key_resend_allowed,
+    listing_release_contract,
+    offer_copied_from_candidate,
+)
 from app.config import get_settings
 
 STATUS_FROZEN = "FROZEN"
@@ -116,7 +122,7 @@ class Release:
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
 
-    def public(self) -> dict[str, Any]:
+    def public(self, *, publisher_configured: bool = False) -> dict[str, Any]:
         value = asdict(self)
         effective_status = (
             STATUS_UNKNOWN if self.status == STATUS_SUBMITTING else self.status
@@ -140,6 +146,14 @@ class Release:
             STATUS_REJECTED,
             STATUS_UNKNOWN,
         }
+        value["attention"] = attention_view(
+            self.result.get("attention") if isinstance(self.result, dict) else None
+        )
+        value["contract"] = listing_release_contract(
+            self.frozen,
+            publisher_configured=publisher_configured,
+            status=str(value["status"]),
+        )
         return value
 
 
@@ -404,6 +418,9 @@ class ListingReleaseService:
             raise ReleaseError("invalid_note")
         if not isinstance(draft, dict) or not draft:
             raise ReleaseError("invalid_draft")
+        merge = offer_copied_from_candidate(draft)
+        if merge:
+            raise ReleaseError(merge)
         try:
             frozen_json = canonical(draft)
         except (TypeError, ValueError) as exc:
@@ -571,7 +588,9 @@ class ListingReleaseService:
         if replayed:
             return replayed
         release = await self._require(workspace_id, release_id)
-        if release.status == STATUS_UNKNOWN:
+        if release.status == STATUS_UNKNOWN and not listing_new_key_resend_allowed(
+            release.status, new_idempotency_key=True
+        ):
             raise ReleaseError("listing_release_unknown_requires_refresh")
         if release.status != STATUS_APPROVED:
             raise ReleaseError("listing_release_state_invalid")
@@ -581,6 +600,23 @@ class ListingReleaseService:
             raise ReleaseError("listing_release_approval_expired")
         if isinstance(self.publisher, UnavailablePublisher):
             raise ReleaseError("listing_publisher_not_configured")
+        prep = release.frozen.get("listing_prep") if isinstance(release.frozen, dict) else None
+        if isinstance(prep, dict):
+            from app.commerce.listing_prep import PrepError, evaluate_listing_prep
+
+            sku_row = None
+            artifacts: list[dict[str, Any]] = []
+            loader = getattr(self, "matrix_loader", None)
+            if loader is not None:
+                sku_row, artifacts = await loader(prep)
+            try:
+                evaluation = evaluate_listing_prep(
+                    prep, sku_row=sku_row, artifacts=artifacts
+                )
+            except PrepError as exc:
+                raise ReleaseError(str(exc)) from exc
+            if not evaluation["capability"]["write_allowed"]:
+                raise ReleaseError("listing_prep_hold")
         from app.commerce.ozon_publisher import OzonSellerPublisher
 
         if isinstance(self.publisher, OzonSellerPublisher):

@@ -1,0 +1,68 @@
+{
+  "schema": "ecomflow-listing-prep-v1",
+  "candidate": {
+    "sku_id": "sku-matrix-1",
+    "candidate_sku": "CAND-SCARF-1"
+  },
+  "offer_id": "OFFER-SCARF-1",
+  "evidence": [
+    {
+      "id": "E-1",
+      "kind": "document",
+      "statement": "合成夹具：只有一份实验室报告。",
+      "source_id": "lab-report",
+      "source_version": "lab-2026-11-18.1",
+      "content_sha256": "379827c46dd6f679f6d6ed06674a49c480366fc59e7e85c280868ba9b2db27c2",
+      "observed_at": "2026-11-18T00:00:00+00:00"
+    }
+  ],
+  "supplier_quotes": [
+    {
+      "id": "Q-1",
+      "supplier_ref": "supplier-a",
+      "currency": "CNY",
+      "unit_price": "12.50",
+      "source_id": "supplier-a-quote",
+      "source_version": "quote-2026-11-18.1",
+      "content_sha256": "7f4a598463e116e0a6388c3f6bc6ee6b4dcc446b1e65fc0bc41cb04635af3c3e",
+      "observed_at": "2026-11-18T00:00:00+00:00"
+    }
+  ],
+  "translations": [
+    {
+      "id": "T-1",
+      "target_lang": "ru",
+      "text": "合成夹具标题",
+      "source_id": "human-translator",
+      "source_version": "ru-2026-11-18.1",
+      "content_sha256": "8d6d302db2bc3a1b4e3180b35be236bd88e931b8c3a98fb2289303dcbe961ed4",
+      "observed_at": "2026-11-18T00:00:00+00:00"
+    }
+  ],
+  "lineage": {
+    "facts": [
+      {"id": "F-001", "statement": "只有一份证据。", "evidence_ids": ["E-1"]}
+    ],
+    "claims": [
+      {"id": "C-001", "statement": "合成夹具声明。", "fact_ids": ["F-001"]}
+    ],
+    "fields": [
+      {"id": "title", "text": "合成夹具标题", "claim_ids": ["C-001"]}
+    ]
+  },
+  "pending_verification": {
+    "rights": "verified",
+    "physical_goods": "verified"
+  },
+  "authorization": {
+    "configured": true,
+    "authorized": true,
+    "write_scope": true
+  },
+  "artifacts": [
+    {
+      "artifact_id": "artifact-scarf-main",
+      "artifact_sha256": "51ee8e02041ceeaf9836c84684fe0e833ac48eea3fbed6a04bbf8e224b1ae71c"
+    }
+  ]
+}

@@ -12,6 +12,8 @@ import re
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
+from app.commerce.operating_contract import caller_input_contract
+
 MONEY_FIELDS = (
     "purchase_cost",
     "domestic_shipping",
@@ -45,6 +47,11 @@ def draft(model: str) -> dict[str, Any]:
     }
 
 
+def _finish(result: dict[str, Any]) -> dict[str, Any]:
+    result["contract"] = caller_input_contract()
+    return result
+
+
 def _number(value: Any, name: str, *, minimum: Decimal = Decimal(0),
             maximum: Decimal = MAX_AMOUNT, integer: bool = False) -> Decimal:
     # bool 是 int 的子类，必须显式排除
@@ -74,7 +81,7 @@ def unit_economics(data: dict[str, Any]) -> dict[str, Any]:
     result.update(contribution=None, contribution_rate=None, total_cost=None)
     result["missing"] = _missing(data, UNIT_FIELDS)
     if result["missing"]:
-        return result
+        return _finish(result)
 
     currency = data["currency"]
     if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
@@ -105,7 +112,7 @@ def unit_economics(data: dict[str, Any]) -> dict[str, Any]:
             "两位小数贡献模型，不是结算或会计凭证。",
         ],
     )
-    return result
+    return _finish(result)
 
 
 def restock_plan(data: dict[str, Any]) -> dict[str, Any]:
@@ -117,7 +124,7 @@ def restock_plan(data: dict[str, Any]) -> dict[str, Any]:
                   suggested_qty=None, urgency=None)
     result["missing"] = _missing(data, STOCK_FIELDS)
     if result["missing"]:
-        return result
+        return _finish(result)
 
     available = _number(data["available"], "available", integer=True)
     sold = _number(data["sold_units"], "sold_units", integer=True)
@@ -136,7 +143,7 @@ def restock_plan(data: dict[str, Any]) -> dict[str, Any]:
                       target_units=0, suggested_qty=0, urgency="P2",
                       reason="no_demand_observed",
                       assumptions=["观察窗口内零销量，不推断需求。"])
-        return result
+        return _finish(result)
 
     velocity = sold / window
     cover = available / velocity
@@ -158,7 +165,7 @@ def restock_plan(data: dict[str, Any]) -> dict[str, Any]:
             "不创建采购单，也不修改平台库存。",
         ],
     )
-    return result
+    return _finish(result)
 
 
 def input_schema(fields: tuple[str, ...]) -> dict[str, Any]:
