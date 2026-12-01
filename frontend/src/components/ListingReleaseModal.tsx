@@ -1,44 +1,65 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PackageCheck, RefreshCw, Send, ShieldCheck, X, XCircle } from "lucide-react";
+import { PackageCheck, RefreshCw, Send, X, XCircle } from "lucide-react";
 import {
-  approveRelease,
-  draftFromSku,
-  fetchReleases,
-  freezeRelease,
-  preflightDraft,
-  refreshRelease,
-  rejectRelease,
-  submitRelease,
+  approveListingRelease,
+  capabilityGateRows,
+  catalogueFootnote,
+  fetchListingReleases,
+  fetchOperatingContract,
+  freezeListingRelease,
+  identityColumnEntries,
+  identitiesForRelease,
+  listingDisplayBadge,
+  listingUnknownNotes,
+  outcomeRaw,
+  preflightListingDraft,
+  refreshListingRelease,
+  rejectListingRelease,
+  submitListingRelease,
+  writeAllowed,
   type ListingRelease,
-} from "../api/listing";
+  type OperatingContractCatalogue,
+} from "../api/client";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 
-const STATUS_TONE: Record<string, string> = {
-  FROZEN: "border-amber-400/40 bg-amber-400/10 text-amber-300",
-  APPROVED: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
-  SUBMITTING: "border-sky-400/40 bg-sky-400/10 text-sky-300",
-  CONFIRMED: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
-  REJECTED: "border-rose-400/40 bg-rose-400/10 text-rose-300",
-  UNKNOWN: "border-orange-400/40 bg-orange-400/10 text-orange-300",
-};
-
-const PREFLIGHT_LABELS: Record<string, string> = {
-  listing_ozon_offer_id_missing: "缺少货号 offer_id",
-  listing_ozon_title_missing: "缺少标题",
-  listing_ozon_price_invalid: "价格无效",
-  listing_ozon_currency_invalid: "币种无效",
-  listing_ozon_description_category_id_missing: "缺少类目 ID",
-  listing_ozon_type_id_missing: "缺少类型 ID",
-  listing_ozon_images_required: "缺少图片",
-  listing_ozon_dimensions_invalid: "尺寸无效（长宽高需为正整数毫米）",
-  listing_ozon_weight_invalid: "重量无效（需为正整数克）",
-  listing_ozon_https_images_required: "生产环境图片必须为 https",
-  listing_publisher_platform_unsupported: "该平台暂不支持",
-};
+const BADGE_TONE = "border-white/15 bg-white/[0.04] text-[#D1D5DB]";
 
 function newKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return "k-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+}
+
+type DraftSku = {
+  sku_code: string;
+  product_name: string;
+  tasks?: Array<{
+    task_type: string;
+    output_url?: string | null;
+    slot_index: number;
+  }>;
+};
+
+function draftForFreeze(sku: DraftSku, price: number): Record<string, unknown> {
+  const images = (sku.tasks ?? [])
+    .filter((task) => (task.task_type === "main" || task.task_type === "scene") && task.output_url)
+    .sort((left, right) => left.slot_index - right.slot_index)
+    .slice(0, 6)
+    .map((task) => {
+      const value = task.output_url as string;
+      return /^https?:\/\//i.test(value)
+        ? value
+        : new URL(value, window.location.origin).toString();
+    });
+  // unclassified sku only. Do not assign offer_id from sku_code.
+  return {
+    schema: "listing-draft-v1",
+    sku: sku.sku_code,
+    title: sku.product_name,
+    name: sku.product_name,
+    price,
+    currency: "RUB",
+    images,
+  };
 }
 
 export function ListingReleaseButton() {
@@ -48,7 +69,7 @@ export function ListingReleaseButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title="上架发布：冻结 → 批准 → 提交 → 复核"
+        title="listing_popup"
         className="hidden h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141C] px-2.5 text-xs text-[#9CA3AF] whitespace-nowrap shrink-0 transition-colors hover:border-white/20 hover:text-white sm:inline-flex"
       >
         <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -72,20 +93,24 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [market, setMarket] = useState("RU");
   const [categoryId, setCategoryId] = useState("");
   const [typeId, setTypeId] = useState("");
+  const [catalogue, setCatalogue] = useState<OperatingContractCatalogue | null>(null);
 
   const selected = useMemo(() => skus.find((s) => s.id === skuId), [skus, skuId]);
 
   const reload = useCallback(async () => {
     try {
-      const data = await fetchReleases();
+      const data = await fetchListingReleases();
       setItems(data.items);
       setMode(data.publisher_mode);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "加载失败");
+      setError(e instanceof Error ? e.message : "load_failed");
     }
   }, []);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    void reload();
+    void fetchOperatingContract().then(setCatalogue);
+  }, [reload]);
 
   const act = async (fn: () => Promise<ListingRelease>) => {
     setBusy(true);
@@ -94,38 +119,42 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
       await fn();
       await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败");
+      setError(e instanceof Error ? e.message : "action_failed");
     } finally {
       setBusy(false);
     }
   };
 
   const onFreeze = async () => {
-    if (!selected) { setError("请先选择 SKU"); return; }
-    const p = Number(price);
-    if (!Number.isFinite(p) || p <= 0) { setError("价格必须大于 0"); return; }
-    if (mode === "ozon" && (!categoryId.trim() || !typeId.trim())) {
-      setError("Ozon 直连提交必须填写类目 ID 和类型 ID");
+    if (!selected) {
+      setError("unclassified_sku");
       return;
     }
-    const draft = draftFromSku(selected, p);
+    const p = Number(price);
+    if (!Number.isFinite(p) || p <= 0) {
+      setError("price");
+      return;
+    }
+    if (mode === "ozon" && (!categoryId.trim() || !typeId.trim())) {
+      setError("description_category_id type_id");
+      return;
+    }
+    const draft = draftForFreeze(selected, p);
     if (mode === "ozon") {
       draft.description_category_id = categoryId.trim();
       draft.type_id = typeId.trim();
     }
-    try {
-      const pf = await preflightDraft("ozon", draft);
-      setWarning(pf.ok ? [] : pf.errors);
-    } catch {
-      setWarning([]);
-    }
-    await act(() => freezeRelease({
-      platform: "ozon",
-      store_ref: storeRef,
-      market,
-      draft,
-      idempotency_key: newKey(),
-    }));
+    const preflight = await preflightListingDraft("ozon", draft);
+    setWarning(preflight && !preflight.ok ? preflight.errors : []);
+    await act(() =>
+      freezeListingRelease({
+        platform: "ozon",
+        store_ref: storeRef,
+        market,
+        draft,
+        idempotency_key: newKey(),
+      })
+    );
   };
 
   return (
@@ -135,8 +164,8 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
           <div className="flex items-center gap-2">
             <PackageCheck className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-[#F1F3F5]">上架发布</h2>
-            <span className="rounded-md border border-white/10 px-2 py-0.5 text-[10px] text-[#8B92A1]">
-              发布器: {mode || "…"}
+            <span className="rounded-md border border-white/10 px-2 py-0.5 font-mono text-[10px] text-[#8B92A1]">
+              publisher_mode={mode}
             </span>
           </div>
           <button type="button" onClick={onClose} className="rounded-md p-1 text-[#8B92A1] hover:bg-white/10 hover:text-white" aria-label="关闭">
@@ -145,98 +174,119 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="space-y-4 p-5">
+          <div className="space-y-0.5 font-mono text-[10px] text-[#6B7280]">
+            {catalogueFootnote(catalogue).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
           {error && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</div>
+            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300">{error}</div>
           )}
           {warning.length > 0 && (
-            <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
-              平台预检未通过（提交会被平台拒绝）：{warning.map((code) => PREFLIGHT_LABELS[code] ?? code).join("；")}
+            <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 font-mono text-xs text-amber-300">
+              {warning.join(" ")}
             </div>
           )}
 
           <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.08] p-3 sm:grid-cols-5">
             <select
+              aria-label="unclassified_sku"
               value={skuId}
               onChange={(e) => setSkuId(e.target.value)}
               className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
             >
-              <option value="">选择 SKU…</option>
+              <option value="">unclassified_sku</option>
               {skus.map((s) => (
                 <option key={s.id} value={s.id}>{s.sku_code} · {s.product_name}</option>
               ))}
             </select>
-            <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="价格" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
-            <input value={storeRef} onChange={(e) => setStoreRef(e.target.value)} placeholder="店铺" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
-            <input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="市场" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="price" aria-label="price" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input value={storeRef} onChange={(e) => setStoreRef(e.target.value)} placeholder="store_ref" aria-label="store_ref" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="market" aria-label="market" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
             {mode === "ozon" && (
               <>
                 <input
-                  aria-label="Ozon 类目 ID"
+                  aria-label="description_category_id"
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
-                  placeholder="Ozon 类目 ID"
+                  placeholder="description_category_id"
                   className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
                 />
                 <input
-                  aria-label="Ozon 类型 ID"
+                  aria-label="type_id"
                   value={typeId}
                   onChange={(e) => setTypeId(e.target.value)}
-                  placeholder="Ozon 类型 ID"
+                  placeholder="type_id"
                   className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
                 />
               </>
             )}
-            <button type="button" disabled={busy} onClick={onFreeze} className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#090A0D] disabled:opacity-50 sm:col-span-5">
-              冻结快照（生成 sha256）
+            <button type="button" disabled={busy} onClick={() => void onFreeze()} className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#090A0D] disabled:opacity-50 sm:col-span-5">
+              freeze
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-white/[0.03] text-[#8B92A1]">
-                <tr>
-                  <th className="px-3 py-2">平台 / 市场</th>
-                  <th className="px-3 py-2">状态</th>
-                  <th className="px-3 py-2">回执</th>
-                  <th className="px-3 py-2">拒绝原因</th>
-                  <th className="px-3 py-2">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.length === 0 && (
-                  <tr><td colSpan={5} className="px-3 py-6 text-center text-[#6B7280]">还没有发布记录，先从上面冻结一个快照</td></tr>
-                )}
-                {items.map((it) => (
-                  <tr key={it.id} className="border-t border-white/[0.06] text-[#D1D5DB]">
-                    <td className="px-3 py-2">{it.platform} · {it.market}</td>
-                    <td className="px-3 py-2">
-                      <span className={"rounded-md border px-1.5 py-0.5 text-[10px] " + (STATUS_TONE[it.status] ?? "border-white/10 text-[#9CA3AF]")}>{it.status}</span>
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[10px] text-[#8B92A1]">{it.external_ref || "—"}</td>
-                    <td className="px-3 py-2 text-[10px] text-rose-300">{it.rejection_reason || "—"}</td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap gap-1">
-                        {it.status === "FROZEN" && (
-                          <>
-                            <button type="button" disabled={busy} onClick={() => void act(() => approveRelease(it.id, { expected_sha: it.preview_sha256, idempotency_key: newKey() }))} className="inline-flex items-center gap-1 rounded border border-emerald-400/40 px-1.5 py-0.5 text-[10px] text-emerald-300 disabled:opacity-50"><ShieldCheck className="h-3 w-3" />批准</button>
-                            <button type="button" disabled={busy} onClick={() => { const r = window.prompt("拒绝原因"); if (r) void act(() => rejectRelease(it.id, { expected_sha: it.preview_sha256, idempotency_key: newKey(), reason: r })); }} className="inline-flex items-center gap-1 rounded border border-rose-400/40 px-1.5 py-0.5 text-[10px] text-rose-300 disabled:opacity-50"><XCircle className="h-3 w-3" />拒绝</button>
-                          </>
-                        )}
-                        {it.status === "APPROVED" && (
-                          <button type="button" disabled={busy} onClick={() => void act(() => submitRelease(it.id, { expected_sha: it.preview_sha256, payload: it.frozen, idempotency_key: newKey() }))} className="inline-flex items-center gap-1 rounded border border-[#E5A93C]/50 px-1.5 py-0.5 text-[10px] text-[#E5A93C] disabled:opacity-50"><Send className="h-3 w-3" />提交</button>
-                        )}
-                        <button type="button" disabled={busy} onClick={() => void act(() => refreshRelease(it.id))} className="inline-flex items-center gap-1 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#9CA3AF] disabled:opacity-50"><RefreshCw className="h-3 w-3" />复核</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-2">
+            {items.length === 0 && (
+              <p className="px-3 py-6 text-center font-mono text-xs text-[#6B7280]">listing_status</p>
+            )}
+            {items.map((it) => {
+              const badge = listingDisplayBadge(it.status, catalogue);
+              const identities = identityColumnEntries(identitiesForRelease(it));
+              const outcome = outcomeRaw(it.result);
+              return (
+                <article key={it.id} className="rounded-lg border border-white/[0.08] p-3 text-xs text-[#D1D5DB]">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="font-mono text-[10px] text-[#8B92A1]">
+                      platform={it.platform} market={it.market}
+                    </p>
+                    {badge && (
+                      <span data-testid="listing-status-badge" className={"rounded-md border px-1.5 py-0.5 text-[10px] " + BADGE_TONE}>
+                        {badge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 grid gap-0.5 font-mono text-[10px]">
+                    {identities.map((entry) => (
+                      <span key={entry.key} data-testid={`identity-${entry.key}`}>
+                        {entry.key}={entry.value}
+                      </span>
+                    ))}
+                    <span data-testid="identity-candidate_is_platform_sku">candidate_is_platform_sku=false</span>
+                  </div>
+                  <div className="mt-2 grid gap-0.5 font-mono text-[10px]">
+                    {capabilityGateRows(it.contract).map((row) => (
+                      <span key={row.gate} data-testid={`gate-${row.gate}`}>
+                        {row.gate}={row.value}
+                        {row.error ? ` ${row.error}` : ""}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="mt-2 font-mono text-[10px] text-[#9CA3AF]">marketplace_writes={String(it.marketplace_writes)}</p>
+                  <p className="font-mono text-[10px] text-[#9CA3AF]">external_ref={it.external_ref}</p>
+                  {outcome && <p className="font-mono text-[10px] text-[#9CA3AF]">outcome={outcome}</p>}
+                  {listingUnknownNotes(it.status, catalogue).map((line) => (
+                    <p key={line} className="font-mono text-[10px] text-[#D1D5DB]">{line}</p>
+                  ))}
+                  {it.rejection_reason && (
+                    <p className="mt-1 font-mono text-[10px] text-rose-300">rejection_reason={it.rejection_reason}</p>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {it.status === "FROZEN" && (
+                      <>
+                        <button type="button" disabled={busy} onClick={() => void act(() => approveListingRelease(it.id, { expected_sha: it.preview_sha256, idempotency_key: newKey() }))} className="inline-flex items-center gap-1 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#D1D5DB] disabled:opacity-50">approve</button>
+                        <button type="button" disabled={busy} onClick={() => { const reason = window.prompt("rejection_reason"); if (reason) void act(() => rejectListingRelease(it.id, { expected_sha: it.preview_sha256, idempotency_key: newKey(), reason })); }} className="inline-flex items-center gap-1 rounded border border-rose-400/40 px-1.5 py-0.5 text-[10px] text-rose-300 disabled:opacity-50"><XCircle className="h-3 w-3" />reject</button>
+                      </>
+                    )}
+                    {it.status === "APPROVED" && writeAllowed(it.contract) === true && (
+                      <button type="button" disabled={busy} onClick={() => void act(() => submitListingRelease(it.id, { expected_sha: it.preview_sha256, payload: it.frozen, idempotency_key: newKey() }))} className="inline-flex items-center gap-1 rounded border border-[#E5A93C]/50 px-1.5 py-0.5 text-[10px] text-[#E5A93C] disabled:opacity-50"><Send className="h-3 w-3" />submit</button>
+                    )}
+                    <button type="button" disabled={busy} onClick={() => void act(() => refreshListingRelease(it.id))} className="inline-flex items-center gap-1 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#9CA3AF] disabled:opacity-50"><RefreshCw className="h-3 w-3" />refresh</button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-
-          <p className="text-[11px] text-[#6B7280]">
-            申请人不能自批（四眼原则）：换一位成员账号登录后再点「批准」。提交结果只有平台的明确回执才算 CONFIRMED，其余一律 UNKNOWN 且不允许自动重发。
-          </p>
         </div>
       </div>
     </div>
