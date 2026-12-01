@@ -150,6 +150,31 @@ async def create_report(
     }
 
 
+@router.post("/reports/{report_id}/push")
+async def push_report(
+    report_id: str,
+    request: Request,
+    force: bool = Query(default=False, description="已成功推送过的日报是否重发"),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """把一份日报推送到配置的渠道；未配置时返回 skipped 而不是假装成功。
+
+    已成功推送过的日报默认不再重发（`already_sent: true`），避免重复刷屏。
+    """
+    result = await collect.push_report_digest(
+        session,
+        report_id,
+        workspace_id=current_workspace_id(),
+        actor_id=current_user_id(),
+        actor_role=current_workspace_role(),
+        force=force,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="intel_report_not_found")
+    request.state.audit_written = True
+    return result
+
+
 @router.get("/reports/{report_id}")
 async def get_report(
     report_id: str,

@@ -49,6 +49,7 @@
 | GET | `/api/intel/reports/{id}` | 单份日报（含 Markdown） |
 | GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
 | GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
+| POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
 | GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
 | POST | `/api/mcp` | **真 MCP 端点**（JSON-RPC 2.0，见 3.1） |
@@ -112,13 +113,36 @@ curl -s localhost:8000/api/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Typ
 
 ---
 
-## 6. 自动化
+## 6. 自动化与推送
 
 `backend/app/worker.py` 新增 cron：`generate_daily_intel_reports`，每天 **08:00** 执行一次。
 
 - 每个工作区写一份 24 小时日报（`intel_report` 表，含 Markdown 与结构化 payload）。
 - **幂等**：当天已有报告就跳过；`run_at_startup=False`，重启不会补写。
+- 生成后立即尝试推送到 `INTEL_DIGEST_WEBHOOK`，把投递结论写回
+  `payload_json.delivery`（`sent` / `skipped` / `failed` + 原因）。
 - 失败不会影响渲染任务：它是独立 cron，异常只记日志。
+
+### 6.1 投递规则（`app/intel/digest.py`）
+
+| 情形 | 行为 |
+|---|---|
+| 未配置 `INTEL_DIGEST_WEBHOOK` | 返回 `skipped / intel_digest_webhook_not_configured`，**不假装成功** |
+| `http://` 且非 loopback | 直接拒绝 `intel_digest_webhook_https_required`，不发任何请求 |
+| 平台返回 2xx | `sent` |
+| 平台返回非 2xx | `failed / http_error` + 状态码 + 响应片段 |
+| 超时/断连/DNS/TLS | `failed / delivery_error`，**不重试、不抛异常** |
+| 已成功投递过的日报再次手动推送 | `already_sent: true`，不重发；`force=true` 才重发 |
+
+自动投递**只尝试一次**：重复的早报比漏发更烦人，而报告本身已经落库，随时可以在面板上重推。
+
+配置（`.env`）：
+
+```bash
+INTEL_DIGEST_WEBHOOK=https://hooks.example.com/ecomflow
+INTEL_DIGEST_TOKEN=              # 可选，作为 Bearer 发送
+INTEL_DIGEST_TIMEOUT_SECONDS=10
+```
 
 ---
 
@@ -148,7 +172,7 @@ curl -s localhost:8000/api/ready
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest tests -q            # 262 passed（含 MCP 17、效果回流 7）
+.venv/Scripts/python.exe -m pytest tests -q            # 276 passed（含 MCP 17、效果回流 7、推送 14）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
 cd ../frontend && npm test && npm run build            # 48 passed / build ok
 ```
@@ -201,7 +225,22 @@ SMOKE OK
 | `POST /api/intel/suggestions/不存在/apply` | **409**（建议失效，不猜） |
 | 审计行 | 每个 agent 调用 **只有 1 行**（`POST`），不再与中间件重复 |
 
-### 8.3 冒烟发现并修掉的真实缺陷
+### 8.3 推送演练（真发了一次）
+
+起一个本地 sink（`POST /hook`，记录 body 与 Authorization），把 `INTEL_DIGEST_WEBHOOK`
+指过去，用真实 API 走一遍：
+
+```
+report: fa0652b5…  markdown_len=520
+push (首次)     -> ok=True  already_sent=False status=sent  | sink 0 -> 1
+push (再点一次) -> ok=True  already_sent=True  status=sent  | sink 1 -> 1   ← 没有重复刷屏
+push (force)    -> ok=True  already_sent=False status=sent  | sink 1 -> 2   ← 明确重发
+sink 收到: path=/hook  auth=Bearer sink-token  body_len=633
+           标题 "EcomFlow 运营日报"，正文以 "# 运营简报 · …" 开头
+payload.delivery.status = sent（已写回报告行）
+```
+
+### 8.4 冒烟发现并修掉的真实缺陷
 
 | 缺陷 | 后果 | 修法 |
 |---|---|---|
@@ -223,6 +262,9 @@ SMOKE OK
 | 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
 | 效果回流只看重试 | 只统计 `apply` 重试过的任务；人工在矩阵里点的重试不进入回收率 |
 | MCP 无推送 | 只做请求/响应，没有 SSE 流；需要服务端主动通知时要补 |
+| 推送是全局单通道 | `INTEL_DIGEST_WEBHOOK` 一个环境变量，所有工作区共用；按工作区配渠道要另做 |
+| 推送不做重试 | 自动投递只试一次（避免重复早报）；需要更强送达保证时应接队列而不是内联发送 |
+| 推送体是纯文本 | `text` 字段是 Markdown；Slack 的 blocks / 企业微信的 markdown 卡片需要各自适配 |
 | 旧连接器探测未升级 | 设置页那条 `conn_mcp_local` 仍只做一次 JSON-RPC 握手的探活（`status<500` 即算通），
 不代表契约通过；真正的 MCP 调用走 `/api/mcp` |
 | 生产未验证 | 已在一次性 PostgreSQL 16 + uvicorn 上验证迁移、接口与冒烟；线上首跑仍要按第 7 节走一遍（真实数据量、真实会话） |

@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     commerce_data_gateway_url: str = ""
     commerce_data_gateway_token: str = ""
     commerce_data_gateway_timeout_seconds: float = 45
+    # 运营日报推送：留空则显式跳过（不是静默成功），生产要求 https
+    intel_digest_webhook: str = ""
+    intel_digest_token: str = ""
+    intel_digest_timeout_seconds: float = 10
     arq_max_jobs: int = 1
     qa_pass_score: float = 7.5
     qa_max_retries: int = 2

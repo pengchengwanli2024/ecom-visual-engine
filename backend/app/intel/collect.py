@@ -12,7 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.intel import actions, advisor, effect
+from app.intel import actions, advisor, digest, effect
 from app.intel.brief import render_markdown
 from app.intel.signals import ACTIVE_STATUSES, aware, build_snapshot
 from app.models import (
@@ -312,6 +312,58 @@ async def create_report(
     await session.commit()
     await session.refresh(report)
     return report
+
+
+async def push_report_digest(
+    session: AsyncSession,
+    report_id: str,
+    *,
+    workspace_id: str,
+    actor_id: str | None,
+    actor_role: str | None,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """Push one stored report to the configured channel and record the verdict.
+
+    Returns None when the report does not belong to this workspace (the route
+    turns that into a 404); a delivery refusal is data, not an exception.
+
+    A report already delivered successfully is not sent twice unless `force` is
+    set: a duplicated morning digest is worse than none.
+    """
+    report = await get_report(session, report_id, workspace_id=workspace_id)
+    if report is None:
+        return None
+    previous = (report.payload_json or {}).get("delivery") or {}
+    if previous.get("status") == "sent" and not force:
+        return {
+            "ok": True,
+            "report_id": report.id,
+            "already_sent": True,
+            "delivery": previous,
+        }
+    delivery = await digest.push_digest(digest.report_dict(report))
+    payload = dict(report.payload_json or {})
+    payload["delivery"] = delivery
+    report.payload_json = payload
+    session.add(
+        AuditEvent(
+            workspace_id=workspace_id,
+            actor_id=actor_id,
+            actor_role=actor_role or "editor",
+            action="INTEL_PUSH",
+            target=report_id[:500],
+            status_code=200 if delivery.get("status") == "sent" else 409,
+            metadata_json={"delivery": delivery},
+        )
+    )
+    await session.commit()
+    return {
+        "ok": delivery.get("status") == "sent",
+        "report_id": report.id,
+        "already_sent": False,
+        "delivery": delivery,
+    }
 
 
 async def list_reports(session: AsyncSession, *, workspace_id: str, limit: int) -> list[IntelReport]:

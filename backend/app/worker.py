@@ -844,12 +844,22 @@ async def generate_daily_intel_reports(ctx: dict[str, Any]) -> None:
             ).first()
             if existing:
                 continue
-            await create_report(
+            report = await create_report(
                 session,
                 workspace_id=workspace_id,
                 window_hours=24,
                 created_by="system",
             )
+            # Deliver after persisting: a failed push must never lose the report.
+            from app.intel import digest
+
+            delivery = await digest.push_digest(digest.report_dict(report))
+            payload = dict(report.payload_json or {})
+            payload["delivery"] = delivery
+            report.payload_json = payload
+            await session.commit()
+            if delivery.get("status") == "failed":
+                logger.warning("intel digest delivery failed for %s: %s", workspace_id, delivery)
             written += 1
     logger.info("daily intel reports written: %s", written)
 
