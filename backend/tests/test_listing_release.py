@@ -14,6 +14,7 @@ from app.commerce.listing_release import (
     STATUS_APPROVED,
     STATUS_CONFIRMED,
     STATUS_FROZEN,
+    STATUS_REJECTED,
     STATUS_SIMULATED,
     STATUS_SUBMITTING,
     STATUS_UNKNOWN,
@@ -160,6 +161,11 @@ def test_idempotent_replay_returns_same_release():
 class UnknownPublisher:
     async def publish(self, payload, *, idempotency_key):
         raise TimeoutError("network")
+
+
+class RejectingPublisher:
+    async def publish(self, payload, *, idempotency_key):
+        return PublishResult(STATUS_REJECTED, "", {"reason": "price_too_low"})
 
 
 class ConfirmedPublisher:
@@ -341,3 +347,97 @@ def test_ozon_publisher_mode_is_not_reported_as_local_simulation(monkeypatch):
         listing_routes, "configured_publisher", lambda: publisher
     )
     assert listing_routes._publisher_mode() == "ozon"
+
+def test_freeze_is_content_idempotent_while_live():
+    """重复点冻结不该在账本里堆出多条 FROZEN。"""
+    svc = make()
+
+    async def flow():
+        first = await frozen(svc)
+        second = await svc.freeze(
+            workspace_id=WORKSPACE,
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="freeze-2",
+        )
+        assert second.id == first.id
+        assert len(await svc.store.list(WORKSPACE)) == 1
+
+    asyncio.run(flow())
+
+
+def test_freeze_after_rejection_creates_a_new_release():
+    """被平台拒绝后，同样内容允许重新冻结走新一轮。"""
+    svc = make(RejectingPublisher())
+
+    async def flow():
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="r-1",
+        )
+        rejected = await svc.submit(
+            WORKSPACE,
+            release.id,
+            actor_id=OPERATOR,
+            expected_sha=release.preview_sha256,
+            payload=DRAFT,
+            idempotency_key="r-2",
+        )
+        assert rejected.status == STATUS_REJECTED
+        again = await svc.freeze(
+            workspace_id=WORKSPACE,
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="r-3",
+        )
+        assert again.id != release.id
+        assert again.status == STATUS_FROZEN
+
+    asyncio.run(flow())
+
+
+def test_freeze_cannot_launder_an_unknown_result():
+    """UNKNOWN 未复核前，不能靠重新冻结换一条可以提交的新记录。"""
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="k-1",
+        )
+        await svc.submit(
+            WORKSPACE,
+            release.id,
+            actor_id=OPERATOR,
+            expected_sha=release.preview_sha256,
+            payload=DRAFT,
+            idempotency_key="k-2",
+        )
+        again = await svc.freeze(
+            workspace_id=WORKSPACE,
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="k-3",
+        )
+        assert again.id == release.id
+        assert again.public()["status"] == STATUS_UNKNOWN
+
+    asyncio.run(flow())
+

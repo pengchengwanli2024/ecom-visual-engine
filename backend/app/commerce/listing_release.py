@@ -25,6 +25,14 @@ STATUS_APPROVED = "APPROVED"
 STATUS_SUBMITTING = "SUBMITTING"
 STATUS_CONFIRMED = "CONFIRMED"
 STATUS_SIMULATED = "SIMULATED"
+
+# 仍占用"该内容"的状态：这些状态下重复冻结视为同一次发布。
+_LIVE_STATUSES = (
+    "FROZEN",
+    "APPROVED",
+    "SUBMITTING",
+    "UNKNOWN",
+)
 STATUS_UNKNOWN = "UNKNOWN"
 STATUS_REJECTED = "REJECTED"
 
@@ -167,6 +175,28 @@ class MemoryStore:
             if workspace == workspace_id
         ]
         return sorted(values, key=lambda item: item.created_at, reverse=True)[:limit]
+
+    async def find_live_by_content(
+        self,
+        workspace_id: str,
+        *,
+        platform: str,
+        store_ref: str,
+        market: str,
+        preview_sha256: str,
+        statuses: tuple[str, ...],
+    ):
+        candidates = [
+            item
+            for (workspace, _), item in self.items.items()
+            if workspace == workspace_id
+            and item.platform == platform
+            and item.store_ref == store_ref
+            and item.market == market
+            and item.preview_sha256 == preview_sha256
+            and item.status in statuses
+        ]
+        return max(candidates, key=lambda item: item.created_at) if candidates else None
 
     async def find_op(self, workspace_id: str, key: str):
         return self.ops.get((workspace_id, key))
@@ -394,6 +424,18 @@ class ListingReleaseService:
         replayed = await self._replay(workspace_id, key, operation_sha)
         if replayed:
             return replayed
+        # 内容级幂等：同一份内容仍在生效态（含 UNKNOWN）时返回既有记录。
+        # 既避免重复点「冻结」堆记录，也避免用新 release 绕过 UNKNOWN 不得重发。
+        existing = await self.store.find_live_by_content(
+            workspace_id,
+            platform=platform,
+            store_ref=store_ref,
+            market=market,
+            preview_sha256=preview_sha,
+            statuses=_LIVE_STATUSES,
+        )
+        if existing is not None:
+            return existing
         release = Release(
             id=str(uuid.uuid4()),
             workspace_id=workspace_id,

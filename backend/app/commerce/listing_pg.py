@@ -47,6 +47,39 @@ class PgStore:
         ).mappings().all()
         return [self._to_release(row) for row in rows]
 
+    async def find_live_by_content(
+        self,
+        workspace_id: str,
+        *,
+        platform: str,
+        store_ref: str,
+        market: str,
+        preview_sha256: str,
+        statuses: tuple[str, ...],
+    ) -> Release | None:
+        """同一内容仍在生效态时返回既有记录，避免账本堆重复。"""
+        rows = (
+            await self.session.execute(
+                text(
+                    f"SELECT {_COLUMNS} FROM listing_release"
+                    " WHERE workspace_id = :workspace_id AND platform = :platform"
+                    " AND store_ref = :store_ref AND market = :market"
+                    " AND preview_sha256 = :preview_sha256"
+                    " AND status IN :statuses"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1"
+                ).bindparams(__import__("sqlalchemy").bindparam("statuses", expanding=True)),
+                {
+                    "workspace_id": workspace_id,
+                    "platform": platform,
+                    "store_ref": store_ref,
+                    "market": market,
+                    "preview_sha256": preview_sha256,
+                    "statuses": list(statuses),
+                },
+            )
+        ).mappings().all()
+        return self._to_release(rows[0]) if rows else None
+
     async def find_op(self, workspace_id: str, key: str) -> tuple[str, str] | None:
         row = (
             await self.session.execute(
