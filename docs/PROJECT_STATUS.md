@@ -913,3 +913,26 @@ submit -> REJECTED，数据库中 rejection_reason = price_too_low
 | EcomFlowRenderFailuresChronic | `failed > 2` | 长期积压 → info，与「刚坏」分开 |
 
 重跑两个失败任务确认：**6.87 / 6.62 分，确实不达标**，不是误判——QA 门是对的。
+
+### 新增：上架发布界面
+
+此前整个上架流程只有 API，运营在界面上无法操作。新增顶部「上架」入口 + 面板：
+
+| 组件 | 作用 |
+|---|---|
+| `api/listing.ts` | 类型化客户端（列表/冻结/批准/拒绝/提交/复核），`draftFromSku` 从 SKU 生成草稿（offer_id + 标题 + 已完成主图/场景图） |
+| `components/ListingReleaseModal.tsx` | 面板：发布器状态、冻结表单、记录表（状态/回执/拒绝原因）、按状态启用的操作 |
+
+### 浏览器实测
+
+`@
+上架按钮 1 个，面板可打开
+发布器标记: simulated（DryRun 未接真实平台）
+表格含「回执」「拒绝原因」列
+SKU 下拉 7 个选项
+冻结 → 行状态变为 FROZEN ✓
+自批 → 界面显示 listing_release_self_approval（四眼原则拦截）✓
+无 pageerror
+`@
+
+面板底部明确提示：申请人不能自批，需换成员账号；只有平台明确回执才算 CONFIRMED。

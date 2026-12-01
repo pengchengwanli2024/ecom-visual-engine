@@ -1,4 +1,5 @@
 import { Plus, Search, Settings, Users, Wifi, WifiOff } from 'lucide-react';
+import { ListingReleaseButton } from './ListingReleaseModal';
 import {
   useWorkbenchStore,
   type WorkbenchView,
@@ -223,6 +224,7 @@ export function TopBar({
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           新建 SKU
         </button>
+        <ListingReleaseButton />
       </div>
     </header>
   );
