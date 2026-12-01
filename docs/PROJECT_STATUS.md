@@ -1662,3 +1662,45 @@ RSS 129MB -> 130MB                            （修复前 194MB -> 312MB）
 
 实测：重启后 `{"ready":true,"checks":{"database":true,"redis":true,"object_storage":true}}`，告警回到 0。
 
+---
+
+## 四十一、全站回归与失败告警漏报（2026-12-01 21:55）
+
+### 回归（媒体改写中间件影响所有 JSON 响应，必须验证）
+
+| 项 | 结果 |
+|---|---|
+| 读接口 5 个 | 全 200 |
+| 上架状态机 | freeze / approve / submit 全 200，终态 SIMULATED |
+| 真实渲染 → 落库 → 改写 → 代理 | 任务走完 PENDING→RENDERING→QA_CHECK，落库为绝对 URL，响应为 `/api/media/raw/...`，代理取回 200（1,382,131 字节） |
+| 90 分钟日志 | 全站 5xx 仅 2 条，均为修复超大请求体之前的记录 |
+| media/raw | 24 次 200、2 次 401（无 Cookie 探针）、无 5xx |
+
+### 发现的漏报
+
+回归里那次渲染未达通过线（6.97）被判失败，但**告警没响**。
+
+规则是 `delta(ecomflow_render_tasks{status="failed"}[30m]) > 0`，而该指标是「当前各状态条数」的 gauge。
+查时序发现窗口内只有**一个采样点**——服务重启后 Prometheus 的窗口基线没了，`delta` 恒为 0。
+
+即：**只要在失败前后重启过 API，新失败就不会报警。**
+
+### 修复
+
+不再依赖 delta 基线，改为从数据库直接算窗口内失败数：
+
+`@
+ecomflow_render_failed_recent_30m
+  = count(render_tasks where status='FAILED' and finished_at > now()-30m)
+
+规则：ecomflow_render_failed_recent_30m > 0，持续 5m
+`@
+
+### 实测
+
+`@
+指标上报 1
+17:45:16 EcomFlowRenderFailures FIRING（失败发生后约 5 分钟，符合 for: 5m）
+`@
+
+告警会在失败发生 30 分钟后自动消解（窗口滑出），不需要人工干预。

@@ -41,7 +41,7 @@ groups:
     rules:
       # 只对"新出现的失败"告警：绝对数量 >0 会永久 firing，久而久之被无视
       - alert: EcomFlowRenderFailures
-        expr: delta(ecomflow_render_tasks{status="failed"}[30m]) > 0
+        expr: ecomflow_render_failed_recent_30m > 0
         for: 5m
         labels:
           severity: warning

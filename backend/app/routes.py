@@ -1,4 +1,5 @@
 import hmac
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -137,6 +138,23 @@ async def metrics(
             for character in str(status).lower()
         )
         lines.append(f'ecomflow_render_tasks{{status="{label}"}} {count}')
+    # 直接从库里算「最近 30 分钟失败的条数」：不依赖进程内状态，
+    # 也不会因为服务重启把 delta 基线抹掉（此前因此漏报过新失败）。
+    recent_failed = await db.scalar(
+        select(func.count())
+        .select_from(RenderTask)
+        .where(
+            RenderTask.status == "FAILED",
+            RenderTask.finished_at > utc_now() - timedelta(minutes=30),
+        )
+    )
+    lines.extend(
+        [
+            "# HELP ecomflow_render_failed_recent_30m Failed render tasks finished in the last 30 minutes.",
+            "# TYPE ecomflow_render_failed_recent_30m gauge",
+            f"ecomflow_render_failed_recent_30m {recent_failed or 0}",
+        ]
+    )
     lines.extend(
         [
             "# HELP ecomflow_workflow_runs Workflow runs by status.",
