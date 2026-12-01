@@ -102,6 +102,8 @@ let applyResponder: FetchResponder;
 let createReportResponder: FetchResponder;
 let effectResponder: FetchResponder;
 let readinessResponder: FetchResponder;
+let skuCostsResponder: FetchResponder;
+let skuCostWriteResponder: FetchResponder;
 let pushResponder: FetchResponder;
 let briefCalls = 0;
 let requests: Array<{ url: string; init?: RequestInit }> = [];
@@ -168,6 +170,9 @@ beforeEach(() => {
       blocked_count: 0,
       configured_count: 1,
     });
+  skuCostsResponder = () => jsonResponse({ items: [] });
+  skuCostWriteResponder = () =>
+    jsonResponse({ detail: 'unexpected_sku_cost_write' }, 500);
   pushResponder = () =>
     jsonResponse({
       ok: true,
@@ -202,6 +207,12 @@ beforeEach(() => {
       }
       if (url.includes('/api/intel/effect')) return effectResponder(init);
       if (url.includes('/api/intel/readiness')) return readinessResponder(init);
+      if (url.includes('/api/commerce/sku-costs')) {
+        if (init?.method === 'PUT' || init?.method === 'DELETE') {
+          return skuCostWriteResponder(init);
+        }
+        return skuCostsResponder(init);
+      }
       if (url.includes('/api/intel/brief')) {
         briefCalls += 1;
         return briefResponder(init);
@@ -263,6 +274,17 @@ const render = async () => {
 
 const metric = (testId: string) =>
   container.querySelector(`[data-testid="${testId}"]`)?.textContent;
+
+function makeSkuCostItem(patch: Record<string, unknown> = {}) {
+  return {
+    sku_id: 'sku-1',
+    sku_code: 'SKU-001',
+    product_name: '测试商品',
+    cost_profile: null,
+    economics: null,
+    ...patch,
+  };
+}
 
 describe('OpsIntelPanel', () => {
   it('renders the four headline metrics after a successful load', async () => {
@@ -1031,5 +1053,174 @@ describe('OpsIntelPanel', () => {
     expect(container.querySelector('[data-testid="intel-commerce-card"]')).toBeNull();
     expect(container.textContent).not.toContain('经营数据未接入');
     expect(container.textContent).not.toContain('净销售');
+  });
+
+  it('shows 未填 and — for a SKU without a cost profile', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    await render();
+    await waitForText('SKU-001');
+
+    expect(metric('intel-cost-status-sku-1')).toBe('未填');
+    expect(metric('intel-cost-rate-sku-1')).toBe('—');
+    expect(metric('intel-cost-price-sku-1')).toBe('—');
+  });
+
+  it('renders calculated contribution rates with colour by margin', async () => {
+    skuCostsResponder = () =>
+      jsonResponse({
+        items: [
+          makeSkuCostItem({
+            sku_id: 'sku-green',
+            sku_code: 'SKU-G',
+            cost_profile: { currency: 'EUR', price: 100 },
+            economics: {
+              status: 'CALCULATED',
+              currency: 'EUR',
+              price: 100,
+              contribution_rate: 0.2916,
+            },
+          }),
+          makeSkuCostItem({
+            sku_id: 'sku-yellow',
+            sku_code: 'SKU-Y',
+            economics: {
+              status: 'CALCULATED',
+              currency: 'EUR',
+              price: 100,
+              contribution_rate: 0.1,
+            },
+          }),
+          makeSkuCostItem({
+            sku_id: 'sku-red',
+            sku_code: 'SKU-R',
+            economics: {
+              status: 'CALCULATED',
+              currency: 'EUR',
+              price: 100,
+              contribution_rate: -0.05,
+            },
+          }),
+        ],
+      });
+    await render();
+    await waitForText('SKU-G');
+
+    const green = container.querySelector('[data-testid="intel-cost-rate-sku-green"]');
+    expect(green?.textContent).toBe('29.2%');
+    expect(green?.className).toContain('86EFAC');
+    const yellow = container.querySelector('[data-testid="intel-cost-rate-sku-yellow"]');
+    expect(yellow?.textContent).toBe('10.0%');
+    expect(yellow?.className).toContain('FCD34D');
+    const red = container.querySelector('[data-testid="intel-cost-rate-sku-red"]');
+    expect(red?.textContent).toBe('-5.0%');
+    expect(red?.className).toContain('FCA5A5');
+    expect(metric('intel-cost-price-sku-green')).toBe('100 EUR');
+  });
+
+  it('lists missing fields on a HOLD sku cost row', async () => {
+    skuCostsResponder = () =>
+      jsonResponse({
+        items: [
+          makeSkuCostItem({
+            cost_profile: { price: 29.9 },
+            economics: { status: 'HOLD', missing: ['purchase_cost', 'packaging'] },
+          }),
+        ],
+      });
+    await render();
+    await waitForText('SKU-001');
+
+    expect(metric('intel-cost-status-sku-1')).toBe('缺参数');
+    expect(metric('intel-cost-rate-sku-1')).toBe('—');
+    expect(container.textContent).toContain('缺少：采购成本、包装成本');
+  });
+
+  it('saves the inline cost form and refreshes the row', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    skuCostWriteResponder = () =>
+      jsonResponse({
+        sku_id: 'sku-1',
+        sku_code: 'SKU-001',
+        product_name: '测试商品',
+        cost_profile: { currency: 'EUR', price: 100, purchase_cost: 40 },
+        economics: {
+          status: 'CALCULATED',
+          currency: 'EUR',
+          price: 100,
+          total_cost: 40,
+          contribution: 60,
+          contribution_rate: 0.6,
+        },
+      });
+    await render();
+    await waitForText('SKU-001');
+
+    const row = container.querySelector(
+      '[data-testid="intel-cost-row-sku-1"]'
+    ) as HTMLElement | null;
+    expect(row).toBeTruthy();
+    await act(async () => {
+      row?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const setInput = (label: string, value: string) => {
+      const input = container.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}"]`
+      );
+      if (!input) throw new Error(`missing input ${label}`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        value
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => {
+      setInput('售价', '100');
+      setInput('采购成本', '40');
+      const currency = container.querySelector<HTMLSelectElement>(
+        'select[aria-label="币种"]'
+      );
+      if (currency) {
+        currency.value = 'EUR';
+        currency.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await clickButton('保存成本');
+    await waitForText('60.0%');
+
+    const putCall = requests.find((item) => item.init?.method === 'PUT');
+    expect(putCall).toBeTruthy();
+    expect(putCall?.url).toBe('/api/commerce/sku-costs/sku-1');
+    expect(JSON.parse(String(putCall?.init?.body))).toEqual({
+      currency: 'EUR',
+      price: 100,
+      purchase_cost: 40,
+    });
+    expect(metric('intel-cost-status-sku-1')).toBe('已测算');
+    expect(metric('intel-cost-price-sku-1')).toBe('100 EUR');
+  });
+
+  it('shows the backend detail when saving a cost profile is rejected', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    skuCostWriteResponder = () =>
+      jsonResponse({ detail: 'sku_cost_invalid: invalid_price' }, 400);
+    await render();
+    await waitForText('SKU-001');
+
+    const row = container.querySelector(
+      '[data-testid="intel-cost-row-sku-1"]'
+    ) as HTMLElement | null;
+    await act(async () => {
+      row?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await clickButton('保存成本');
+    await waitForText('sku_cost_invalid: invalid_price');
+
+    const alert = container.querySelector('[data-testid="intel-cost-save-error"]');
+    expect(alert?.textContent).toContain('sku_cost_invalid: invalid_price');
   });
 });

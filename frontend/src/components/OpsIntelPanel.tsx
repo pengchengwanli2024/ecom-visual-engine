@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  CircleDollarSign,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -34,6 +35,13 @@ import {
   type Suggestion,
   type SuggestionSeverity,
 } from '../api/intel';
+import {
+  deleteSkuCost,
+  listSkuCosts,
+  saveSkuCost,
+  type SkuCostItem,
+  type SkuCostProfile,
+} from '../api/commerce';
 
 const WINDOW_HOURS = 24;
 const REPORT_PAGE_SIZE = 20;
@@ -638,6 +646,369 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
   );
 }
 
+const COST_FIELD_LABELS: Record<string, string> = {
+  currency: '币种',
+  price: '售价',
+  purchase_cost: '采购成本',
+  domestic_shipping: '国内运费',
+  packaging: '包装成本',
+  fulfillment_cost: '履约成本',
+  electronic_fee: '电子交易费',
+  commission_rate: '平台佣金率',
+  payment_rate: '支付费率',
+  return_rate: '退货损耗率',
+  ad_rate: '广告费率',
+};
+
+const COST_CURRENCIES = ['EUR', 'USD', 'CNY', 'RUB'];
+const COST_MONEY_FIELDS = [
+  'price',
+  'purchase_cost',
+  'domestic_shipping',
+  'packaging',
+  'fulfillment_cost',
+  'electronic_fee',
+] as const;
+const COST_RATE_FIELDS = [
+  'commission_rate',
+  'payment_rate',
+  'return_rate',
+  'ad_rate',
+] as const;
+const COST_FIELD_ORDER = ['currency', ...COST_MONEY_FIELDS, ...COST_RATE_FIELDS];
+
+type CostForm = Record<string, string>;
+
+function costProfileToForm(profile: SkuCostProfile | null | undefined): CostForm {
+  const form: CostForm = {};
+  if (!profile) return form;
+  for (const key of COST_FIELD_ORDER) {
+    const value = profile[key as keyof SkuCostProfile];
+    if (value != null && value !== '') form[key] = String(value);
+  }
+  return form;
+}
+
+function costMissingLabels(missing: string[] | undefined): string[] {
+  return (missing ?? []).map((key) => COST_FIELD_LABELS[key] ?? key);
+}
+
+function costStatusMeta(item: SkuCostItem): { label: string; tone: string } {
+  if (!item.economics) {
+    return {
+      label: '未填',
+      tone: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
+    };
+  }
+  if (item.economics.status === 'CALCULATED') {
+    return {
+      label: '已测算',
+      tone: 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]',
+    };
+  }
+  if (item.economics.status === 'INVALID') {
+    return {
+      label: '数值非法',
+      tone: 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]',
+    };
+  }
+  return {
+    label: '缺参数',
+    tone: 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]',
+  };
+}
+
+function costPriceText(item: SkuCostItem): string {
+  const price = item.economics?.price ?? item.cost_profile?.price;
+  if (price == null) return '—';
+  const currency = item.economics?.currency ?? item.cost_profile?.currency ?? '';
+  return `${price}${currency ? ` ${currency}` : ''}`;
+}
+
+/** 毛利率颜色：负红、低于 15% 黄、其余绿。 */
+function costRateView(item: SkuCostItem): { text: string; tone: string } {
+  const rate = item.economics?.contribution_rate;
+  if (item.economics?.status !== 'CALCULATED' || rate == null || !Number.isFinite(rate)) {
+    return { text: '—', tone: 'text-[#7C8496]' };
+  }
+  const text = `${(rate * 100).toFixed(1)}%`;
+  if (rate < 0) return { text, tone: 'text-[#FCA5A5]' };
+  if (rate < 0.15) return { text, tone: 'text-[#FCD34D]' };
+  return { text, tone: 'text-[#86EFAC]' };
+}
+
+function SkuCostSection({
+  items,
+  error,
+  onItemChange,
+}: {
+  items: SkuCostItem[] | null;
+  error: string;
+  onItemChange: (item: SkuCostItem) => void;
+}) {
+  const [expandedId, setExpandedId] = useState('');
+  const [form, setForm] = useState<CostForm>({});
+  const [savingId, setSavingId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
+  const [saveError, setSaveError] = useState('');
+
+  const updateForm = (key: string, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const toggleRow = (item: SkuCostItem) => {
+    setSaveError('');
+    if (expandedId === item.sku_id) {
+      setExpandedId('');
+      return;
+    }
+    setExpandedId(item.sku_id);
+    setForm(costProfileToForm(item.cost_profile));
+  };
+
+  const save = async (item: SkuCostItem) => {
+    const payload: SkuCostProfile = {};
+    const mutable = payload as Record<string, string | number>;
+    for (const key of COST_FIELD_ORDER) {
+      const raw = (form[key] ?? '').trim();
+      if (!raw) continue;
+      if (key === 'currency') {
+        mutable.currency = raw;
+        continue;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) {
+        setSaveError(`${COST_FIELD_LABELS[key]} 不是合法数字`);
+        return;
+      }
+      mutable[key] = value;
+    }
+    setSavingId(item.sku_id);
+    setSaveError('');
+    try {
+      const updated = await saveSkuCost(item.sku_id, payload);
+      onItemChange(updated);
+      setForm(costProfileToForm(updated.cost_profile));
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : '保存失败');
+    } finally {
+      setSavingId('');
+    }
+  };
+
+  const clear = async (item: SkuCostItem) => {
+    const confirmed =
+      typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(`清除 ${item.sku_code} 的成本档案？清除后毛利会回到「未填」。`)
+        : true;
+    if (!confirmed) return;
+    setDeletingId(item.sku_id);
+    setSaveError('');
+    try {
+      await deleteSkuCost(item.sku_id);
+      onItemChange({ ...item, cost_profile: null, economics: null });
+      setForm({});
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : '清除失败');
+    } finally {
+      setDeletingId('');
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CircleDollarSign className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[#F3F4F6]">成本档案</h2>
+          <span className="text-[9px] text-[#596273]">
+            留空表示不填；缺参数会算 HOLD，不会当成 0
+          </span>
+        </div>
+        <span className="text-[9px] text-[#6B7280]">
+          {items == null ? '—' : `${items.length} 个 SKU`}
+        </span>
+      </div>
+
+      {error ? (
+        <p
+          data-testid="intel-cost-error"
+          role="alert"
+          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+        >
+          成本档案加载失败：{error}
+        </p>
+      ) : items == null ? (
+        <p className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+          正在读取成本档案…
+        </p>
+      ) : items.length === 0 ? (
+        <p
+          data-testid="intel-cost-empty"
+          className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]"
+        >
+          还没有 SKU 或成本档案。
+        </p>
+      ) : (
+        <div className="mt-3 overflow-auto rounded-xl border border-white/[0.07]">
+          <table className="w-full min-w-[720px] text-left text-[11px]">
+            <thead className="bg-white/[0.035] text-[9px] uppercase tracking-wider text-[#6B7280]">
+              <tr>
+                <th className="px-3 py-2.5 font-medium">SKU 编码</th>
+                <th className="px-3 py-2.5 font-medium">商品名</th>
+                <th className="px-3 py-2.5 text-right font-medium">售价</th>
+                <th className="px-3 py-2.5 text-right font-medium">贡献毛利率</th>
+                <th className="px-3 py-2.5 font-medium">状态</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05]">
+              {items.map((item) => {
+                const meta = costStatusMeta(item);
+                const rate = costRateView(item);
+                const missing = costMissingLabels(item.economics?.missing);
+                const expanded = expandedId === item.sku_id;
+                return (
+                  <Fragment key={item.sku_id}>
+                    <tr
+                      data-testid={`intel-cost-row-${item.sku_id}`}
+                      data-expanded={expanded}
+                      onClick={() => toggleRow(item)}
+                      className="cursor-pointer text-[#B8BFCB] transition-colors hover:bg-white/[0.03]"
+                    >
+                      <td className="px-3 py-2.5 font-mono-tabular text-[#E5E7EB]">
+                        {item.sku_code}
+                      </td>
+                      <td className="px-3 py-2.5">{item.product_name}</td>
+                      <td
+                        data-testid={`intel-cost-price-${item.sku_id}`}
+                        className="px-3 py-2.5 text-right font-mono-tabular"
+                      >
+                        {costPriceText(item)}
+                      </td>
+                      <td
+                        data-testid={`intel-cost-rate-${item.sku_id}`}
+                        className={`px-3 py-2.5 text-right font-mono-tabular font-semibold ${rate.tone}`}
+                      >
+                        {rate.text}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          data-testid={`intel-cost-status-${item.sku_id}`}
+                          className={`inline-block rounded-md border px-1.5 py-0.5 text-[9px] ${meta.tone}`}
+                        >
+                          {meta.label}
+                        </span>
+                        {missing.length > 0 && (
+                          <span className="mt-0.5 block text-[9px] leading-4 text-[#7C8496]">
+                            缺少：{missing.join('、')}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                    {expanded && (
+                      <tr>
+                        <td colSpan={5} className="bg-[#0D1016] px-3 py-3">
+                          <form
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void save(item);
+                            }}
+                          >
+                            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                              <label className="block">
+                                <span className="mb-1 block text-[10px] text-[#7C8496]">
+                                  币种
+                                </span>
+                                <select
+                                  aria-label="币种"
+                                  value={form.currency ?? ''}
+                                  onChange={(event) => updateForm('currency', event.target.value)}
+                                  className="h-8 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-2 text-[11px] text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                                >
+                                  <option value="">不填</option>
+                                  {COST_CURRENCIES.map((code) => (
+                                    <option key={code} value={code}>
+                                      {code}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {[...COST_MONEY_FIELDS, ...COST_RATE_FIELDS].map((key) => (
+                                <label key={key} className="block">
+                                  <span className="mb-1 block text-[10px] text-[#7C8496]">
+                                    {COST_FIELD_LABELS[key]}
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    max={
+                                      (COST_RATE_FIELDS as readonly string[]).includes(key)
+                                        ? '1'
+                                        : undefined
+                                    }
+                                    aria-label={COST_FIELD_LABELS[key]}
+                                    value={form[key] ?? ''}
+                                    onChange={(event) => updateForm(key, event.target.value)}
+                                    placeholder="留空不填"
+                                    className="h-8 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-2 font-mono-tabular text-[11px] text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                            {saveError && (
+                              <p
+                                data-testid="intel-cost-save-error"
+                                role="alert"
+                                className="mt-2.5 rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#FCA5A5]"
+                              >
+                                {saveError}
+                              </p>
+                            )}
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              <button
+                                type="submit"
+                                disabled={savingId === item.sku_id}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 text-[11px] font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+                              >
+                                {savingId === item.sku_id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                ) : null}
+                                {savingId === item.sku_id ? '保存中…' : '保存成本'}
+                              </button>
+                              {item.cost_profile && (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void clear(item);
+                                  }}
+                                  disabled={deletingId === item.sku_id}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] px-3 text-[11px] text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:cursor-wait disabled:opacity-50"
+                                >
+                                  {deletingId === item.sku_id ? '清除中…' : '清除档案'}
+                                </button>
+                              )}
+                              <span className="ml-auto text-[9px] leading-4 text-[#596273]">
+                                不完整也合法：未填字段会让毛利率显示「缺参数」。
+                              </span>
+                            </div>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 type PushFeedback = {
   tone: 'success' | 'muted' | 'error';
   text: string;
@@ -805,6 +1176,8 @@ export function OpsIntelPanel() {
   const [pushFeedback, setPushFeedback] = useState<Record<string, PushFeedback>>({});
   const [readiness, setReadiness] = useState<ReadinessReport | null>(null);
   const [readinessError, setReadinessError] = useState('');
+  const [costItems, setCostItems] = useState<SkuCostItem[] | null>(null);
+  const [costError, setCostError] = useState('');
 
   const loadEffect = useCallback(async () => {
     try {
@@ -824,12 +1197,23 @@ export function OpsIntelPanel() {
     }
   }, []);
 
+  const loadSkuCosts = useCallback(async () => {
+    try {
+      const data = await listSkuCosts();
+      setCostItems(Array.isArray(data?.items) ? data.items : []);
+      setCostError('');
+    } catch (reason) {
+      setCostError(reason instanceof Error ? reason.message : '未知错误');
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    // 效果统计 / 配置就绪与简报并行请求；它们失败只影响自己的区块，不阻塞首屏。
+    // 效果统计 / 配置就绪 / 成本档案与简报并行请求；它们失败只影响自己的区块，不阻塞首屏。
     const effectPromise = loadEffect();
     const readinessPromise = loadReadiness();
+    const costPromise = loadSkuCosts();
     try {
       const [nextBrief, suggestionList, reportList] = await Promise.all([
         fetchBrief(WINDOW_HOURS),
@@ -844,8 +1228,8 @@ export function OpsIntelPanel() {
     } finally {
       setLoading(false);
     }
-    await Promise.all([effectPromise, readinessPromise]);
-  }, [loadEffect, loadReadiness]);
+    await Promise.all([effectPromise, readinessPromise, costPromise]);
+  }, [loadEffect, loadReadiness, loadSkuCosts]);
 
   useEffect(() => {
     void load();
@@ -1222,6 +1606,18 @@ export function OpsIntelPanel() {
             <EffectSummary effect={effect} error={effectError} />
 
             {brief.commerce ? <CommerceCard commerce={brief.commerce} /> : null}
+
+            <SkuCostSection
+              items={costItems}
+              error={costError}
+              onItemChange={(updated) =>
+                setCostItems((current) =>
+                  current
+                    ? current.map((row) => (row.sku_id === updated.sku_id ? updated : row))
+                    : current
+                )
+              }
+            />
 
             <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
