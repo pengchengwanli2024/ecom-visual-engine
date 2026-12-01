@@ -1256,3 +1256,16 @@ b9af8083  scene   6.47 -> 7.48  FAILED（差 0.02）
 ### 结论
 
 目标 2 的五个环节（建 SKU → 策划 → 出图 → 质检 → 精修）现在全部有实测证据。
+
+### 附带：Ozon 报文补齐尺寸/重量
+
+第 3 项目前的阻塞是凭据，但报文本身此前缺 `dimensions` / `weight` —— Ozon 对多数实物类目要求这两项，
+缺少会在**首次真实提交时**被平台拒绝。现在：
+
+`@
+preflight  dimensions={depth,width,height} 必须为正整数，否则 listing_ozon_dimensions_invalid
+preflight  weight 必须为正整数，否则 listing_ozon_weight_invalid
+_item      两者存在时原样写入 items[0]
+`@
+
+3 个新单测（正常写入、非法尺寸、非法重量）。服务器 **157 passed, 1 skipped**，API 已重启。

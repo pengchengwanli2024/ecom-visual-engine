@@ -96,6 +96,25 @@ class OzonSellerPublisher:
         images = payload.get("images")
         if not isinstance(images, list) or not images:
             raise ReleaseError("listing_ozon_images_required")
+        dimensions = payload.get("dimensions")
+        if dimensions is not None:
+            if not isinstance(dimensions, dict):
+                raise ReleaseError("listing_ozon_dimensions_invalid")
+            for axis in ("depth", "width", "height"):
+                try:
+                    value = int(dimensions.get(axis))
+                except (TypeError, ValueError):
+                    raise ReleaseError("listing_ozon_dimensions_invalid") from None
+                if value <= 0:
+                    raise ReleaseError("listing_ozon_dimensions_invalid")
+        weight = payload.get("weight")
+        if weight is not None:
+            try:
+                grams = int(weight)
+            except (TypeError, ValueError):
+                raise ReleaseError("listing_ozon_weight_invalid") from None
+            if grams <= 0:
+                raise ReleaseError("listing_ozon_weight_invalid")
         if get_settings().app_env == "production":
             for image in images:
                 if urlparse(str(image)).scheme != "https":
@@ -123,6 +142,16 @@ class OzonSellerPublisher:
             item["description"] = str(payload["description"])[:6000]
         if isinstance(payload.get("attributes"), list):
             item["attributes"] = payload["attributes"][:200]
+        dimensions = payload.get("dimensions")
+        if isinstance(dimensions, dict):
+            item["dimensions"] = {
+                "depth": int(dimensions["depth"]),
+                "width": int(dimensions["width"]),
+                "height": int(dimensions["height"]),
+            }
+        weight = payload.get("weight")
+        if weight is not None:
+            item["weight"] = int(weight)
         return item
 
     async def publish(

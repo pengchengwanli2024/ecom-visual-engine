@@ -1,3 +1,4 @@
+import json
 import asyncio
 
 import httpx
@@ -105,3 +106,33 @@ def test_credentials_required():
 
     with pytest.raises(ReleaseError):
         OzonSellerPublisher("", "", "http://ozon.test")
+
+def test_dimensions_and_weight_are_sent_when_provided():
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"result": {"task_id": 7}})
+
+    payload = dict(PAYLOAD, dimensions={"depth": 40, "width": 300, "height": 300}, weight=450)
+    pub = _pub(handler)
+    item = pub._item(payload)
+    assert item["dimensions"] == {"depth": 40, "width": 300, "height": 300}
+    assert item["weight"] == 450
+
+
+def test_invalid_dimensions_are_rejected_before_dispatch():
+    pub = _pub(lambda request: httpx.Response(200, json={}))
+    for bad in ({"depth": 0, "width": 1, "height": 1}, {"depth": "x", "width": 1, "height": 1}, "nope"):
+        with pytest.raises(ReleaseError) as exc:
+            pub.preflight(dict(PAYLOAD, dimensions=bad))
+        assert "dimensions" in str(exc.value)
+
+
+def test_invalid_weight_is_rejected_before_dispatch():
+    pub = _pub(lambda request: httpx.Response(200, json={}))
+    for bad in (0, -5, "heavy"):
+        with pytest.raises(ReleaseError) as exc:
+            pub.preflight(dict(PAYLOAD, weight=bad))
+        assert "weight" in str(exc.value)
+
