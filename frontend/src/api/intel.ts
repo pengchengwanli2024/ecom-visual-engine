@@ -179,3 +179,66 @@ export function createReport(windowHours = 24): Promise<CreatedReport> {
 export function fetchReport(id: string): Promise<Report> {
   return request<Report>("/api/intel/reports/" + encodeURIComponent(id));
 }
+
+/** 单个规则/汇总的执行效果计数；recovery_rate 分母是 recovered + failed，in_flight 不进分母。 */
+export type EffectTotals = {
+  applies: number;
+  tasks: number;
+  recovered: number;
+  failed: number;
+  in_flight: number;
+  unknown: number;
+  recovery_rate: number | null;
+};
+
+export type EffectApply = {
+  id: string;
+  suggestion_id: string;
+  rule: string;
+  applied_at: string;
+  recovered: number;
+  failed: number;
+  in_flight: number;
+  unknown: number;
+  tasks: number;
+  recovery_rate: number | null;
+};
+
+/** 过去 N 天「执行建议」的回收效果（GET /api/intel/effect）。 */
+export type EffectReport = {
+  generated_at: string;
+  window_days: number;
+  threshold: number;
+  totals: EffectTotals;
+  by_rule: Record<string, EffectTotals>;
+  applies: EffectApply[];
+};
+
+export type ReportDeliveryStatus = "sent" | "skipped" | "failed";
+
+export type ReportDelivery = {
+  status: ReportDeliveryStatus;
+  reason?: string;
+  http_status?: number;
+  detail?: string;
+};
+
+export type PushReportResult = {
+  ok: boolean;
+  report_id: string;
+  already_sent: boolean;
+  delivery: ReportDelivery;
+};
+
+export function fetchEffect(days = 7, limit = 100): Promise<EffectReport> {
+  const query = new URLSearchParams({ days: String(days), limit: String(limit) });
+  return request<EffectReport>("/api/intel/effect?" + query);
+}
+
+export function pushReport(reportId: string, force = false): Promise<PushReportResult> {
+  const query = new URLSearchParams({ force: force ? "true" : "false" });
+  return post<PushReportResult>(
+    "/api/intel/reports/" + encodeURIComponent(reportId) + "/push?" + query,
+    {}
+  );
+}

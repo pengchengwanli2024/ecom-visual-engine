@@ -7,18 +7,23 @@ import {
   FileText,
   Loader2,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
+  TrendingUp,
   Zap,
 } from 'lucide-react';
 import {
   applySuggestion,
   createReport,
   fetchBrief,
+  fetchEffect,
   fetchReport,
   fetchReports,
   fetchSuggestions,
+  pushReport,
   type Brief,
+  type EffectReport,
   type ReportSummary,
   type Suggestion,
   type SuggestionSeverity,
@@ -26,6 +31,8 @@ import {
 
 const WINDOW_HOURS = 24;
 const REPORT_PAGE_SIZE = 20;
+const EFFECT_DAYS = 7;
+const EFFECT_LIMIT = 100;
 
 type SeverityMeta = {
   label: string;
@@ -130,6 +137,16 @@ function formatReportSummary(summary: unknown): string {
 const ACTION_LABELS: Record<string, string> = {
   retry_tasks: '重试任务',
 };
+
+/** 执行效果按建议规则聚合；未知规则原样展示，避免把新规则藏起来。 */
+const RULE_LABELS: Record<string, string> = {
+  near_miss: '近失重试',
+  retry_failed: '失败重试',
+};
+
+function ruleLabel(rule: string): string {
+  return RULE_LABELS[rule] ?? rule;
+}
 
 function actionLabel(type: string | undefined): string {
   if (!type) return '执行动作';
@@ -240,46 +257,173 @@ function SuggestionRow({
   );
 }
 
+function EffectSummary({ effect, error }: { effect: EffectReport | null; error: string }) {
+  const totals = effect?.totals;
+  const applies = totals?.applies ?? 0;
+  return (
+    <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[#F3F4F6]">
+            执行效果（近 {EFFECT_DAYS} 天）
+          </h2>
+        </div>
+        <span className="text-[9px] text-[#6B7280]">
+          {effect == null ? '—' : `${applies} 次执行`}
+        </span>
+      </div>
+      {error ? (
+        <p
+          data-testid="intel-effect-error"
+          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+        >
+          效果数据加载失败：{error}
+        </p>
+      ) : effect == null ? (
+        <p className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+          正在统计执行效果…
+        </p>
+      ) : applies === 0 ? (
+        <p
+          data-testid="intel-effect-empty"
+          className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]"
+        >
+          还没有执行记录，执行建议后这里会出现回收率
+        </p>
+      ) : (
+        <>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+            <MetricCard
+              testId="intel-effect-tasks"
+              label="重试任务数"
+              value={formatCount(totals?.tasks)}
+              hint={`近 ${effect.window_days ?? EFFECT_DAYS} 天共 ${applies} 次执行`}
+            />
+            <MetricCard
+              testId="intel-effect-recovered"
+              label="回收（重新达标）"
+              value={formatCount(totals?.recovered)}
+              hint={`失败 ${formatCount(totals?.failed)} · 进行中 ${formatCount(
+                totals?.in_flight
+              )}`}
+              tone="text-[#86EFAC]"
+            />
+            <MetricCard
+              testId="intel-effect-rate"
+              label="回收率"
+              value={formatPercent(totals?.recovery_rate)}
+              hint={`任务已不存在 ${formatCount(totals?.unknown)}`}
+              tone="text-[#FCD34D]"
+            />
+          </div>
+          <div className="mt-3 space-y-1.5">
+            {Object.entries(effect.by_rule ?? {}).map(([rule, bucket]) => (
+              <div
+                key={rule}
+                data-testid={`intel-effect-rule-${rule}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0D1016] px-3 py-2 text-[11px]"
+              >
+                <span className="font-medium text-[#E5E7EB]">{ruleLabel(rule)}</span>
+                <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                  执行 {formatCount(bucket?.applies)} 次
+                </span>
+                <span className="font-mono-tabular text-[10px] text-[#B8BFCB]">
+                  回收率 {formatPercent(bucket?.recovery_rate)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-[9px] leading-4 text-[#596273]">
+            只有重新达标（recovered）算成功；仍在跑的任务不进分母；任务已不存在记为 unknown。
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+type PushFeedback = {
+  tone: 'success' | 'muted' | 'error';
+  text: string;
+};
+
 function ReportRow({
   report,
   expanded,
   busy,
+  pushing,
+  feedback,
   markdown,
   onToggle,
+  onPush,
 }: {
   report: ReportSummary;
   expanded: boolean;
   busy: boolean;
+  pushing: boolean;
+  feedback?: PushFeedback;
   markdown?: string;
   onToggle: (report: ReportSummary) => void;
+  onPush: (report: ReportSummary) => void;
 }) {
+  const feedbackTone =
+    feedback?.tone === 'success'
+      ? 'text-[#86EFAC]'
+      : feedback?.tone === 'error'
+      ? 'text-[#FCA5A5]'
+      : 'text-[#9CA3AF]';
   return (
     <div className="rounded-lg border border-white/[0.07] bg-[#0D1016]">
-      <button
-        type="button"
-        onClick={() => onToggle(report)}
-        aria-expanded={expanded}
-        className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
-      >
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-medium text-[#E5E7EB]">
-            {formatDateTime(report.generated_at)} · 最近 {report.window_hours} 小时
-          </p>
-          <p className="mt-0.5 truncate text-[10px] text-[#6B7280]">
-            {formatReportSummary(report.summary) || '（无摘要）'}
-          </p>
-        </div>
-        <span className="shrink-0 text-[9px] text-[#596273]">
-          {report.created_by || '系统'}
-        </span>
-        {busy ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6B7280]" aria-hidden="true" />
-        ) : expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
-        )}
-      </button>
+      <div className="flex items-center gap-1 pr-2">
+        <button
+          type="button"
+          onClick={() => onToggle(report)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-medium text-[#E5E7EB]">
+              {formatDateTime(report.generated_at)} · 最近 {report.window_hours} 小时
+            </p>
+            <p className="mt-0.5 truncate text-[10px] text-[#6B7280]">
+              {formatReportSummary(report.summary) || '（无摘要）'}
+            </p>
+          </div>
+          <span className="shrink-0 text-[9px] text-[#596273]">
+            {report.created_by || '系统'}
+          </span>
+          {busy ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6B7280]" aria-hidden="true" />
+          ) : expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => onPush(report)}
+          disabled={pushing}
+          aria-label={`推送日报 ${report.id}`}
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[10px] text-[#9CA3AF] transition-colors hover:border-white/20 hover:text-white disabled:cursor-wait disabled:opacity-50"
+        >
+          {pushing ? (
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-3 w-3" aria-hidden="true" />
+          )}
+          {pushing ? '推送中…' : '推送'}
+        </button>
+      </div>
+      {feedback && (
+        <p
+          data-testid={`intel-push-feedback-${report.id}`}
+          className={`px-3 pb-2 text-[10px] ${feedbackTone}`}
+        >
+          {feedback.text}
+        </p>
+      )}
       {expanded && (
         <pre
           data-testid="intel-report-markdown"
@@ -306,10 +450,25 @@ export function OpsIntelPanel() {
   const [reportMarkdown, setReportMarkdown] = useState<Record<string, string>>({});
   const [reportBusyId, setReportBusyId] = useState('');
   const [creatingReport, setCreatingReport] = useState(false);
+  const [effect, setEffect] = useState<EffectReport | null>(null);
+  const [effectError, setEffectError] = useState('');
+  const [pushingReportId, setPushingReportId] = useState('');
+  const [pushFeedback, setPushFeedback] = useState<Record<string, PushFeedback>>({});
+
+  const loadEffect = useCallback(async () => {
+    try {
+      setEffect(await fetchEffect(EFFECT_DAYS, EFFECT_LIMIT));
+      setEffectError('');
+    } catch (reason) {
+      setEffectError(reason instanceof Error ? reason.message : '未知错误');
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    // 效果统计与简报并行请求；它失败只影响自己的区块，不阻塞首屏。
+    const effectPromise = loadEffect();
     try {
       const [nextBrief, suggestionList, reportList] = await Promise.all([
         fetchBrief(WINDOW_HOURS),
@@ -324,7 +483,8 @@ export function OpsIntelPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    await effectPromise;
+  }, [loadEffect]);
 
   useEffect(() => {
     void load();
@@ -338,10 +498,11 @@ export function OpsIntelPanel() {
       ]);
       setBrief(nextBrief);
       if (Array.isArray(suggestionList?.items)) setSuggestions(suggestionList.items);
+      void loadEffect();
     } catch {
       // 刷新失败不覆盖已经展示的执行结果，下次手动刷新会纠正。
     }
-  }, []);
+  }, [loadEffect]);
 
   const runSuggestion = async (suggestion: Suggestion) => {
     if (!suggestion.action) return;
@@ -385,6 +546,50 @@ export function OpsIntelPanel() {
       }));
     } finally {
       setReportBusyId('');
+    }
+  };
+
+  const pushReportDigest = async (report: ReportSummary) => {
+    setPushingReportId(report.id);
+    try {
+      const result = await pushReport(report.id);
+      const delivery = result.delivery;
+      if (result.already_sent) {
+        setPushFeedback((current) => ({
+          ...current,
+          [report.id]: { tone: 'muted', text: '已推送过' },
+        }));
+      } else if (delivery?.status === 'sent') {
+        setPushFeedback((current) => ({
+          ...current,
+          [report.id]: { tone: 'success', text: '已推送' },
+        }));
+      } else if (delivery?.status === 'skipped') {
+        setPushFeedback((current) => ({
+          ...current,
+          [report.id]: { tone: 'muted', text: '未配置推送渠道' },
+        }));
+      } else {
+        const detailParts: string[] = [];
+        if (delivery?.reason) detailParts.push(delivery.reason);
+        if (delivery?.http_status != null) detailParts.push(`HTTP ${delivery.http_status}`);
+        if (!detailParts.length && delivery?.detail) detailParts.push(delivery.detail);
+        const detail = detailParts.join(' · ') || '未知原因';
+        setPushFeedback((current) => ({
+          ...current,
+          [report.id]: { tone: 'error', text: `推送失败：${detail}` },
+        }));
+      }
+    } catch (reason) {
+      setPushFeedback((current) => ({
+        ...current,
+        [report.id]: {
+          tone: 'error',
+          text: `推送失败：${reason instanceof Error ? reason.message : '未知错误'}`,
+        },
+      }));
+    } finally {
+      setPushingReportId('');
     }
   };
 
@@ -613,6 +818,8 @@ export function OpsIntelPanel() {
               </div>
             </section>
 
+            <EffectSummary effect={effect} error={effectError} />
+
             <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -639,8 +846,11 @@ export function OpsIntelPanel() {
                       report={report}
                       expanded={expandedReportId === report.id}
                       busy={reportBusyId === report.id}
+                      pushing={pushingReportId === report.id}
+                      feedback={pushFeedback[report.id]}
                       markdown={reportMarkdown[report.id]}
                       onToggle={(item) => void toggleReport(item)}
+                      onPush={(item) => void pushReportDigest(item)}
                     />
                   ))
                 )}

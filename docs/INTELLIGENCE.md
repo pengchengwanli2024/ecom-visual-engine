@@ -187,10 +187,13 @@ curl -s localhost:8000/api/ready
 cd backend
 .venv/Scripts/python.exe -m pytest tests -q            # 282 passed（含 MCP 17、效果回流 7、推送 14、降级 6）
 .venv/Scripts/python.exe scripts/intel_preview.py      # 无数据库预览（合成数据）
-cd ../frontend && npm test && npm run build            # 48 passed / build ok
+cd ../frontend && npm test && npm run build            # 55 passed / build ok
 ```
 
 预览输出见 [INTEL_SAMPLE_BRIEF.md](INTEL_SAMPLE_BRIEF.md)。
+
+面板（`frontend/src/components/OpsIntelPanel.tsx`）覆盖：四张数字卡、建议列表与一键执行、
+**执行效果（近 7 天，含按规则回收率）**、日报历史与**逐条推送**（已推送/已推送过/未配置/失败原因）。
 
 ### 8.1 真实数据库冒烟（`backend/scripts/intel_smoke.py`）
 

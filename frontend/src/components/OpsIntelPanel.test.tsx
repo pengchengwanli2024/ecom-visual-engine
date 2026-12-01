@@ -89,6 +89,8 @@ let reportsResponder: FetchResponder;
 let reportDetailResponder: FetchResponder;
 let applyResponder: FetchResponder;
 let createReportResponder: FetchResponder;
+let effectResponder: FetchResponder;
+let pushResponder: FetchResponder;
 let briefCalls = 0;
 let requests: Array<{ url: string; init?: RequestInit }> = [];
 
@@ -124,6 +126,30 @@ beforeEach(() => {
       result: { retried: ['task-1', 'task-2'], skipped: [] },
       audit_id: 'audit-1',
     });
+  effectResponder = () =>
+    jsonResponse({
+      generated_at: baseBrief.generated_at,
+      window_days: 7,
+      threshold: 8,
+      totals: {
+        applies: 0,
+        tasks: 0,
+        recovered: 0,
+        failed: 0,
+        in_flight: 0,
+        unknown: 0,
+        recovery_rate: null,
+      },
+      by_rule: {},
+      applies: [],
+    });
+  pushResponder = () =>
+    jsonResponse({
+      ok: true,
+      report_id: 'report-1',
+      already_sent: false,
+      delivery: { status: 'sent', http_status: 200 },
+    });
   createReportResponder = () =>
     jsonResponse(
       {
@@ -149,11 +175,13 @@ beforeEach(() => {
         if (url.endsWith('/apply')) return applyResponder(init);
         return suggestionsResponder(init);
       }
+      if (url.includes('/api/intel/effect')) return effectResponder(init);
       if (url.includes('/api/intel/brief')) {
         briefCalls += 1;
         return briefResponder(init);
       }
       if (url.includes('/api/intel/reports')) {
+        if (url.includes('/push')) return pushResponder(init);
         if (init?.method === 'POST') return createReportResponder(init);
         if (/\/api\/intel\/reports\/[^/?]+$/.test(url)) return reportDetailResponder(init);
         return reportsResponder(init);
@@ -386,5 +414,237 @@ describe('OpsIntelPanel', () => {
     await waitForText('今天没有需要处理的事');
     expect(metric('intel-metric-suggestions')).toBe('0');
     expect(container.textContent).toContain('还没有生成过运营日报。');
+  });
+
+  it('shows the effect empty state when no suggestion has been applied', async () => {
+    await render();
+    await waitForText('执行效果（近 7 天）');
+    await waitForText('还没有执行记录，执行建议后这里会出现回收率');
+    expect(container.querySelector('[data-testid="intel-effect-empty"]')).toBeTruthy();
+    expect(metric('intel-effect-tasks')).toBeUndefined();
+  });
+
+  it('renders recovered / tasks and per-rule recovery rates', async () => {
+    effectResponder = () =>
+      jsonResponse({
+        generated_at: baseBrief.generated_at,
+        window_days: 7,
+        threshold: 8,
+        totals: {
+          applies: 3,
+          tasks: 10,
+          recovered: 6,
+          failed: 2,
+          in_flight: 2,
+          unknown: 0,
+          recovery_rate: 0.75,
+        },
+        by_rule: {
+          near_miss: {
+            applies: 2,
+            tasks: 6,
+            recovered: 4,
+            failed: 1,
+            in_flight: 1,
+            unknown: 0,
+            recovery_rate: 0.8,
+          },
+          retry_failed: {
+            applies: 1,
+            tasks: 4,
+            recovered: 2,
+            failed: 1,
+            in_flight: 1,
+            unknown: 0,
+            recovery_rate: 0.6667,
+          },
+        },
+        applies: [],
+      });
+    await render();
+    await waitForText('执行效果（近 7 天）');
+    await waitForText('近失重试');
+
+    expect(metric('intel-effect-tasks')).toBe('10');
+    expect(metric('intel-effect-recovered')).toBe('6');
+    expect(metric('intel-effect-rate')).toBe('75.0%');
+    const nearMiss = container.querySelector('[data-testid="intel-effect-rule-near_miss"]');
+    expect(nearMiss?.textContent).toContain('近失重试');
+    expect(nearMiss?.textContent).toContain('执行 2 次');
+    expect(nearMiss?.textContent).toContain('回收率 80.0%');
+    const retryFailed = container.querySelector(
+      '[data-testid="intel-effect-rule-retry_failed"]'
+    );
+    expect(retryFailed?.textContent).toContain('失败重试');
+    expect(retryFailed?.textContent).toContain('回收率 66.7%');
+  });
+
+  it('shows — for a missing recovery_rate instead of 0', async () => {
+    effectResponder = () =>
+      jsonResponse({
+        generated_at: baseBrief.generated_at,
+        window_days: 7,
+        threshold: 8,
+        totals: {
+          applies: 1,
+          tasks: 3,
+          recovered: 0,
+          failed: 0,
+          in_flight: 3,
+          unknown: 0,
+          recovery_rate: null,
+        },
+        by_rule: {
+          near_miss: {
+            applies: 1,
+            tasks: 3,
+            recovered: 0,
+            failed: 0,
+            in_flight: 3,
+            unknown: 0,
+            recovery_rate: null,
+          },
+        },
+        applies: [],
+      });
+    await render();
+    await waitForText('近失重试');
+
+    expect(metric('intel-effect-rate')).toBe('—');
+    expect(
+      container.querySelector('[data-testid="intel-effect-rule-near_miss"]')?.textContent
+    ).toContain('回收率 —');
+    expect(metric('intel-effect-recovered')).toBe('0');
+  });
+
+  it('pushes a report and only marks that row as sent', async () => {
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第一份日报',
+          },
+          {
+            id: 'report-2',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第二份日报',
+          },
+        ],
+      });
+    await render();
+    await waitForText('第一份日报');
+
+    await clickButton('推送');
+    await waitForText('已推送');
+
+    const pushCall = requests.find((item) => item.url.includes('/push'));
+    expect(pushCall).toBeTruthy();
+    expect(pushCall?.url).toContain('/api/intel/reports/report-1/push');
+    expect(pushCall?.init?.method).toBe('POST');
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
+    ).toContain('已推送');
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-2"]')
+    ).toBeNull();
+    expect(briefCalls).toBe(1);
+  });
+
+  it('explains an unconfigured push channel instead of pretending success', async () => {
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第一份日报',
+          },
+        ],
+      });
+    pushResponder = () =>
+      jsonResponse({
+        ok: false,
+        report_id: 'report-1',
+        already_sent: false,
+        delivery: { status: 'skipped', reason: 'intel_digest_webhook_not_configured' },
+      });
+    await render();
+    await waitForText('第一份日报');
+
+    await clickButton('推送');
+    await waitForText('未配置推送渠道');
+
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
+    ).toContain('未配置推送渠道');
+  });
+
+  it('shows the delivery failure reason and http status', async () => {
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第一份日报',
+          },
+        ],
+      });
+    pushResponder = () =>
+      jsonResponse({
+        ok: false,
+        report_id: 'report-1',
+        already_sent: false,
+        delivery: {
+          status: 'failed',
+          reason: 'http_error',
+          http_status: 502,
+          detail: 'bad gateway',
+        },
+      });
+    await render();
+    await waitForText('第一份日报');
+
+    await clickButton('推送');
+    await waitForText('推送失败：http_error · HTTP 502');
+
+    expect(
+      container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
+    ).toContain('http_error · HTTP 502');
+  });
+
+  it('shows the push error and keeps the panel usable when the push endpoint fails', async () => {
+    reportsResponder = () =>
+      jsonResponse({
+        items: [
+          {
+            id: 'report-1',
+            generated_at: baseBrief.generated_at,
+            window_hours: 24,
+            created_by: '运营主管',
+            summary: '第一份日报',
+          },
+        ],
+      });
+    pushResponder = () => jsonResponse({ detail: '推送服务不可用' }, 500);
+    await render();
+    await waitForText('第一份日报');
+
+    await clickButton('推送');
+    await waitForText('推送失败：推送服务不可用');
+
+    expect(metric('intel-metric-completed')).toBe('42');
+    expect(container.textContent).toContain('待处理建议');
+    expect(container.textContent).toContain('第一份日报');
   });
 });
