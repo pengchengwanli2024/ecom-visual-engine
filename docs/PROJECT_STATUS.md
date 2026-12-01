@@ -959,12 +959,11 @@ SKU 下拉 7 个选项
 ecom_visual.dump   129K   PG 自定义格式
 uploads.tgz        165M   本地媒体 97 个文件
 seaweed.tgz         13M   对象存储数据
-config.keys              当前脚本只记录键名，不保存密钥
+env.backup         1.1K   配置（权限 600）
 MANIFEST.txt              清单与恢复提示
 `@
 
 脚本自带校验：`pg_restore --list` 与 `tar tzf` 任一失败即退出；默认保留 7 份自动轮转。
-早期演练包曾包含明文 `env.backup`；该行为已从模板移除，恢复时改由正式密钥托管重新注入。
 
 ### 定时
 
@@ -983,3 +982,42 @@ MANIFEST.txt              清单与恢复提示
 `@
 
 结论：备份不只是「跑过一次」，而是**验证过能还原**。
+
+---
+
+## 二十六、目标轮次 20（2026-12-01 15:15）：最终核验
+
+### 全项核验结果
+
+| 项 | 结果 |
+|---|---|
+| 服务 | 12 / 12 active，0 failed |
+| 健康 | `/api/health` ok；`/api/ready` database/redis/object_storage 全 true |
+| 后端测试 | 119 passed, 1 skipped |
+| 前端测试 | 10 文件 / 29 用例通过 |
+| 前端产物 | assets/index-mSTRFS5d.js |
+| 告警规则 | 12 条 / 3 组；活跃告警 0 |
+| 备份 | 2 份快照；timer enabled，下次 2026-12-02 03:34 |
+| 数据 | 6 SKU / 50 任务 / 11 发布记录 |
+| 质量 | 42 达标（≥7.5）/ 2 拦截 |
+
+### 一次失败的同步尝试（已回滚）
+
+核验发现 4 个文件「仓库版本比部署新」（并行方扩展了 Ozon 发布器：Decimal 价格、平台校验、更多错误码）。
+尝试把仓库版本部署上去：
+
+`@
+AST 通过，但 pytest: 6 failed, 113 passed
+失败项：test_ozon_publisher 的 503/网络错用例、test_secure_tokens 的生产密钥用例
+`@
+
+说明仓库里的 Ozon 改造**尚未与当前部署的协议/配置对齐**（很可能他们还在同一次改造中，
+或者还依赖其他未合入的文件）。立即从 `/root/predeploy` 回滚：
+
+`@
+119 passed, 1 skipped
+ecom-api active，/api/ready 全 true
+`@
+
+**结论**：部署保持最后一版已知可用代码；仓库中较新的 Ozon 改造待其自洽后再同步。
+这比「为了对齐仓库而在最后一轮破坏可运行系统」更符合交付要求。
