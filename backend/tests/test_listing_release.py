@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+import httpx
 
 from app.commerce.listing_release import (
     DryRunPublisher,
@@ -19,6 +20,7 @@ from app.commerce.listing_release import (
     digest,
     utc_now,
 )
+from app.commerce.ozon_publisher import OzonSellerPublisher
 
 DRAFT = {"sku": "SKU-1", "title": "Wool scarf", "price": 19.9}
 WORKSPACE = "workspace-1"
@@ -272,5 +274,51 @@ def test_same_operational_key_can_be_used_in_another_workspace():
             idempotency_key="freeze-1",
         )
         assert first.id != second.id
+
+    asyncio.run(flow())
+
+
+def test_direct_ozon_publisher_rejects_other_platforms_before_dispatch():
+    publisher = OzonSellerPublisher(
+        "client",
+        "key",
+        "http://ozon.test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: pytest.fail("network must not be called")
+            )
+        ),
+    )
+    svc = ListingReleaseService(MemoryStore(), publisher)
+
+    async def flow():
+        release = await svc.freeze(
+            workspace_id=WORKSPACE,
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="platform-freeze",
+        )
+        await svc.approve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            expected_sha=release.preview_sha256,
+            idempotency_key="platform-approve",
+        )
+        with pytest.raises(ReleaseError, match="platform_unsupported"):
+            await svc.submit(
+                WORKSPACE,
+                release.id,
+                actor_id=OPERATOR,
+                expected_sha=release.preview_sha256,
+                payload=DRAFT,
+                idempotency_key="platform-submit",
+            )
+        unchanged = await svc.refresh(WORKSPACE, release.id)
+        assert unchanged.status == STATUS_APPROVED
+        assert unchanged.attempts == 0
 
     asyncio.run(flow())

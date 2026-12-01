@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     comfyui_mode: str = "local"
     comfyui_base_url: str = "http://127.0.0.1:8188"
     # 部署环境专属：外部 gpu-broker 换卡 + 无 SD1.5 时的模板覆盖
-    gpu_broker_url: str = "http://127.0.0.1:8090"
+    gpu_broker_url: str = ""
     image_workflow_key: str = ""
     gpu_lease_enabled: bool = True
     gpu_lease_wait_seconds: int = 600
@@ -102,10 +102,25 @@ class Settings(BaseSettings):
             raise ValueError("production requires GRAFANA_ADMIN_PASSWORD")
         if not self.otel_exporter_otlp_endpoint.strip():
             raise ValueError("production requires OTEL_EXPORTER_OTLP_ENDPOINT")
-        if not self.listing_publisher_url.strip().startswith("https://"):
-            raise ValueError("production requires LISTING_PUBLISHER_URL")
-        if not usable_secret(self.listing_publisher_token):
-            raise ValueError("production requires LISTING_PUBLISHER_TOKEN")
+        gateway_ready = self.listing_publisher_url.strip().startswith(
+            "https://"
+        ) and usable_secret(self.listing_publisher_token)
+        ozon_client = usable_secret(self.listing_ozon_client_id)
+        ozon_key = usable_secret(self.listing_ozon_api_key)
+        if ozon_client != ozon_key:
+            raise ValueError(
+                "production requires both LISTING_OZON_CLIENT_ID and LISTING_OZON_API_KEY"
+            )
+        if ozon_client:
+            if not self.listing_ozon_base_url.strip().startswith("https://"):
+                raise ValueError("production LISTING_OZON_BASE_URL must use HTTPS")
+            currency = self.listing_ozon_currency.strip().upper()
+            if len(currency) != 3 or not currency.isalpha():
+                raise ValueError("production LISTING_OZON_CURRENCY must be ISO 4217")
+        if not gateway_ready and not (ozon_client and ozon_key):
+            raise ValueError(
+                "production requires either the listing gateway or direct Ozon credentials"
+            )
         if not self.gpu_lease_enabled:
             raise ValueError("production requires GPU_LEASE_ENABLED=true")
         if not self.commerce_data_gateway_url.strip().startswith("https://"):

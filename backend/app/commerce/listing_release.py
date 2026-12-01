@@ -539,6 +539,12 @@ class ListingReleaseService:
             raise ReleaseError("listing_release_approval_expired")
         if isinstance(self.publisher, UnavailablePublisher):
             raise ReleaseError("listing_publisher_not_configured")
+        from app.commerce.ozon_publisher import OzonSellerPublisher
+
+        if isinstance(self.publisher, OzonSellerPublisher):
+            if release.platform != "ozon" or release.market != "RU":
+                raise ReleaseError("listing_publisher_platform_unsupported")
+            self.publisher.preflight(release.frozen)
 
         submitting = replace(
             release,

@@ -255,7 +255,7 @@ export interface ListingRelease {
 export interface ListingReleaseList {
   items: ListingRelease[];
   count: number;
-  publisher_mode: 'external' | 'simulated' | 'unavailable';
+  publisher_mode: 'external' | 'ozon' | 'simulated' | 'unavailable';
   external_execution_allowed: boolean;
 }
 

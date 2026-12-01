@@ -32,6 +32,16 @@ _STATUS = {
     "listing_release_result_persist_failed": 503,
     "listing_publisher_not_configured": 503,
     "listing_publisher_https_required": 503,
+    "listing_publisher_platform_unsupported": 409,
+    "listing_ozon_credentials_missing": 503,
+    "listing_ozon_offer_id_missing": 400,
+    "listing_ozon_title_missing": 400,
+    "listing_ozon_price_invalid": 400,
+    "listing_ozon_currency_invalid": 400,
+    "listing_ozon_description_category_id_missing": 400,
+    "listing_ozon_type_id_missing": 400,
+    "listing_ozon_images_required": 400,
+    "listing_ozon_https_images_required": 400,
     "invalid_idempotency_key": 400,
     "invalid_draft": 400,
     "invalid_note": 400,
@@ -109,6 +119,10 @@ def _publisher_mode() -> str:
         return "external"
     if isinstance(publisher, UnavailablePublisher):
         return "unavailable"
+    from app.commerce.ozon_publisher import OzonSellerPublisher
+
+    if isinstance(publisher, OzonSellerPublisher):
+        return "ozon"
     return "simulated"
 
 
@@ -128,7 +142,7 @@ async def list_releases(
         "items": [item.public() for item in items],
         "count": len(items),
         "publisher_mode": publisher_mode,
-        "external_execution_allowed": publisher_mode == "external",
+        "external_execution_allowed": publisher_mode in {"external", "ozon"},
     }
 
 

@@ -11,6 +11,8 @@
 | `DEEPSEEK_API_KEY` | Planner、对话和翻译密钥 |
 | `LISTING_PUBLISHER_URL` | 只接受冻结 JSON 与幂等键的 HTTPS 上架提交网关 |
 | `LISTING_PUBLISHER_TOKEN` | 上架提交网关鉴权令牌 |
+| `LISTING_OZON_CLIENT_ID` | Ozon Seller API Client-Id；与网关二选一 |
+| `LISTING_OZON_API_KEY` | Ozon Seller API Key；必须与 Client-Id 同时配置 |
 | `COMMERCE_DATA_GATEWAY_URL` | 只读销售/库存快照网关 HTTPS 地址 |
 | `COMMERCE_DATA_GATEWAY_TOKEN` | 只读数据网关鉴权令牌 |
 | `GPU_LEASE_ENABLED` | Redis GPU 分布式租约开关，生产必须为 `true` |

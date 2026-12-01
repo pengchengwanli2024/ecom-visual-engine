@@ -107,10 +107,24 @@ def main() -> int:
         errors.append("COMFYUI_VIDEO_API_KEY 未配置")
 
     listing_publisher = str(values.get("LISTING_PUBLISHER_URL") or "").strip()
-    if urlparse(listing_publisher).scheme != "https":
+    gateway_ready = (
+        urlparse(listing_publisher).scheme == "https"
+        and _present(values, "LISTING_PUBLISHER_TOKEN")
+    )
+    if listing_publisher and urlparse(listing_publisher).scheme != "https":
         errors.append("LISTING_PUBLISHER_URL 必须是 HTTPS 上架提交网关")
-    if not _present(values, "LISTING_PUBLISHER_TOKEN"):
-        errors.append("LISTING_PUBLISHER_TOKEN 未配置")
+    ozon_client = _present(values, "LISTING_OZON_CLIENT_ID")
+    ozon_key = _present(values, "LISTING_OZON_API_KEY")
+    if ozon_client != ozon_key:
+        errors.append("Ozon 直连必须同时配置 CLIENT_ID 和 API_KEY")
+    if ozon_client:
+        if urlparse(str(values.get("LISTING_OZON_BASE_URL") or "")).scheme != "https":
+            errors.append("LISTING_OZON_BASE_URL 必须是 HTTPS 地址")
+        currency = str(values.get("LISTING_OZON_CURRENCY") or "").strip().upper()
+        if len(currency) != 3 or not currency.isalpha():
+            errors.append("LISTING_OZON_CURRENCY 必须是 ISO 4217 币种")
+    if not gateway_ready and not (ozon_client and ozon_key):
+        errors.append("必须配置上架网关或 Ozon Seller 直连凭据")
     commerce_gateway = str(values.get("COMMERCE_DATA_GATEWAY_URL") or "").strip()
     if urlparse(commerce_gateway).scheme != "https":
         errors.append("COMMERCE_DATA_GATEWAY_URL 必须是 HTTPS 只读数据网关")

@@ -5,6 +5,13 @@ HTTPS 网关隔离外部写操作和只读经营数据。
 
 ## 1. 上架提交网关
 
+上架发布支持两条互斥的生产通道：
+
+1. 通用 HTTPS 上架网关；
+2. 已明确冻结字段后直连 Ozon Seller API。
+
+### 1.1 通用上架网关
+
 配置：
 
 ```text
@@ -42,6 +49,24 @@ Content-Type: application/json
 
 超时、断连、非 2xx、响应 schema 错误一律由 EcomFlow 记录为 `UNKNOWN`，
 不会自动重发。操作员必须先用原平台任务引用只读复核。
+
+### 1.2 Ozon Seller 直连
+
+```text
+LISTING_OZON_CLIENT_ID=<client-id>
+LISTING_OZON_API_KEY=<api-key>
+LISTING_OZON_BASE_URL=https://api-seller.ozon.ru
+LISTING_OZON_CURRENCY=RUB
+```
+
+直连模式要求发布申请为 `platform=ozon`、`market=RU`，并在冻结草稿中提供
+`description_category_id`、`type_id`、正数价格、币种、标题和至少一张生产环境
+HTTPS 图片。缺少这些字段时在发出网络请求前返回 400，不会进入 `UNKNOWN`。
+
+系统调用 `/v3/product/import` 后使用任务 ID 只读查询
+`/v1/product/import/info`。只有 `imported` 才记为 `CONFIRMED`；`failed`
+记为 `REJECTED` 并保留原因摘要；超时、5xx、网络错误和不可解析状态均为
+`UNKNOWN`，不会自动重提。
 
 ## 2. 只读经营数据网关
 

@@ -85,3 +85,32 @@ def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is False
     assert any("COMMERCE_DATA_GATEWAY_TOKEN" in item for item in report["errors"])
+
+
+def test_direct_ozon_credentials_replace_listing_gateway(
+    tmp_path, monkeypatch, capsys
+):
+    env_file = _env_file(
+        tmp_path / "ozon.env",
+        {
+            "LISTING_PUBLISHER_URL": None,
+            "LISTING_PUBLISHER_TOKEN": None,
+            "LISTING_OZON_CLIENT_ID": "acme-ozon-client",
+            "LISTING_OZON_API_KEY": "strong-ozon-key",
+            "LISTING_OZON_BASE_URL": "https://api-seller.ozon.ru",
+            "LISTING_OZON_CURRENCY": "RUB",
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "production_readiness.py",
+            "--env-file",
+            str(env_file),
+            "--skip-network",
+        ],
+    )
+    assert production_readiness.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ready"] is True

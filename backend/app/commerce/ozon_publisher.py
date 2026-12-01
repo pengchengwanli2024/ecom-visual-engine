@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlparse
 
@@ -68,7 +69,40 @@ class OzonSellerPublisher:
             "Content-Type": "application/json",
         }
 
+    def preflight(self, payload: dict[str, Any]) -> None:
+        """Reject incomplete Ozon imports before any external dispatch."""
+        offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
+        if not offer_id:
+            raise ReleaseError("listing_ozon_offer_id_missing")
+        title = str(payload.get("name") or payload.get("title") or "").strip()
+        if not title:
+            raise ReleaseError("listing_ozon_title_missing")
+        try:
+            price = Decimal(str(payload.get("price")))
+        except (InvalidOperation, ValueError):
+            raise ReleaseError("listing_ozon_price_invalid") from None
+        if not price.is_finite() or price <= 0:
+            raise ReleaseError("listing_ozon_price_invalid")
+        currency = str(payload.get("currency") or self.currency).upper()
+        if len(currency) != 3 or not currency.isalpha():
+            raise ReleaseError("listing_ozon_currency_invalid")
+        for key in ("description_category_id", "type_id"):
+            try:
+                number = int(payload.get(key))
+            except (TypeError, ValueError):
+                raise ReleaseError(f"listing_ozon_{key}_missing") from None
+            if number <= 0:
+                raise ReleaseError(f"listing_ozon_{key}_missing")
+        images = payload.get("images")
+        if not isinstance(images, list) or not images:
+            raise ReleaseError("listing_ozon_images_required")
+        if get_settings().app_env == "production":
+            for image in images:
+                if urlparse(str(image)).scheme != "https":
+                    raise ReleaseError("listing_ozon_https_images_required")
+
     def _item(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.preflight(payload)
         offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
         if not offer_id:
             raise ReleaseError("listing_ozon_offer_id_missing")
@@ -77,14 +111,18 @@ class OzonSellerPublisher:
         item: dict[str, Any] = {
             "offer_id": offer_id,
             "name": name,
-            "price": str(price if price is not None else ""),
-            "currency_code": str(payload.get("currency") or self.currency),
+            "price": str(Decimal(str(price)).quantize(Decimal("0.01"))),
+            "currency_code": str(payload.get("currency") or self.currency).upper(),
+            "description_category_id": int(payload["description_category_id"]),
+            "type_id": int(payload["type_id"]),
         }
         images = payload.get("images")
         if isinstance(images, list) and images:
             item["images"] = [str(u) for u in images][:15]
         if payload.get("description"):
             item["description"] = str(payload["description"])[:6000]
+        if isinstance(payload.get("attributes"), list):
+            item["attributes"] = payload["attributes"][:200]
         return item
 
     async def publish(

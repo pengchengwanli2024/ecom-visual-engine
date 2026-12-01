@@ -80,6 +80,8 @@ export function ListingReleasePanel() {
   const [platform, setPlatform] = useState('ozon');
   const [storeRef, setStoreRef] = useState('primary-store');
   const [market, setMarket] = useState('RU');
+  const [ozonCategoryId, setOzonCategoryId] = useState('');
+  const [ozonTypeId, setOzonTypeId] = useState('');
   const [note, setNote] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
@@ -162,6 +164,12 @@ export function ListingReleasePanel() {
       selling_points: sku.selling_points,
       target_language: sku.target_lang || 'en',
       brand_id: sku.brand_id || null,
+      ...(platform === 'ozon'
+        ? {
+            description_category_id: ozonCategoryId.trim(),
+            type_id: ozonTypeId.trim(),
+          }
+        : {}),
     };
     await run('freeze', () =>
       freezeListingRelease({
@@ -312,6 +320,36 @@ export function ListingReleasePanel() {
                 className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
               />
             </label>
+            {platform === 'ozon' && (
+              <>
+                <label className="block">
+                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                    Ozon 类目 ID
+                  </span>
+                  <input
+                    aria-label="Ozon 类目 ID"
+                    inputMode="numeric"
+                    value={ozonCategoryId}
+                    onChange={(event) => setOzonCategoryId(event.target.value)}
+                    placeholder="直连提交时必填"
+                    className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                    Ozon 类型 ID
+                  </span>
+                  <input
+                    aria-label="Ozon 类型 ID"
+                    inputMode="numeric"
+                    value={ozonTypeId}
+                    onChange={(event) => setOzonTypeId(event.target.value)}
+                    placeholder="直连提交时必填"
+                    className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                  />
+                </label>
+              </>
+            )}
             <label className="block">
               <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">申请备注</span>
               <input
@@ -323,7 +361,14 @@ export function ListingReleasePanel() {
             </label>
           </div>
 
-          {data?.publisher_mode !== 'external' && (
+          {data?.publisher_mode === 'ozon' && (
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              已配置 Ozon Seller 直连。提交仍会先校验冻结哈希与人工批准，未知结果不会重发。
+            </div>
+          )}
+          {data?.publisher_mode !== 'external' &&
+            data?.publisher_mode !== 'ozon' && (
             <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#A78BFA]/20 bg-[#A78BFA]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#DDD6FE]">
               <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {data?.publisher_mode === 'unavailable'

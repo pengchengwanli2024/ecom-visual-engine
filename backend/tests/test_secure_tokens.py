@@ -79,7 +79,7 @@ def test_production_rejects_missing_or_default_secrets() -> None:
     )
     assert production.app_env == "production"
 
-    with pytest.raises(ValueError, match="LISTING_PUBLISHER_URL"):
+    with pytest.raises(ValueError, match="either the listing gateway"):
         Settings(
             _env_file=None,
             app_env="production",
@@ -91,6 +91,40 @@ def test_production_rejects_missing_or_default_secrets() -> None:
             otel_exporter_otlp_endpoint="http://jaeger:4318",
             listing_publisher_url="",
             listing_publisher_token="strong-publisher-token",
+            commerce_data_gateway_url="https://commerce.example.com/v1/store-snapshots",
+            commerce_data_gateway_token="strong-data-token",
+        )
+
+    direct_ozon = Settings(
+        _env_file=None,
+        app_env="production",
+        oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+        s3_access_key="strong-access",
+        s3_secret_key="strong-secret",
+        metrics_token="strong-metrics-token",
+        grafana_admin_password="strong-grafana-password",
+        otel_exporter_otlp_endpoint="http://jaeger:4318",
+        listing_publisher_url="",
+        listing_publisher_token="",
+        listing_ozon_client_id="strong-ozon-client",
+        listing_ozon_api_key="strong-ozon-key",
+        commerce_data_gateway_url="https://commerce.example.com/v1/store-snapshots",
+        commerce_data_gateway_token="strong-data-token",
+    )
+    assert direct_ozon.listing_ozon_client_id == "strong-ozon-client"
+
+    with pytest.raises(ValueError, match="both LISTING_OZON"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key=Fernet.generate_key().decode("utf-8"),
+            s3_access_key="strong-access",
+            s3_secret_key="strong-secret",
+            metrics_token="strong-metrics-token",
+            grafana_admin_password="strong-grafana-password",
+            otel_exporter_otlp_endpoint="http://jaeger:4318",
+            listing_ozon_client_id="strong-ozon-client",
+            listing_ozon_api_key="",
             commerce_data_gateway_url="https://commerce.example.com/v1/store-snapshots",
             commerce_data_gateway_token="strong-data-token",
         )

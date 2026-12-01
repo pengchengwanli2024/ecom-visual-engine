@@ -4,13 +4,22 @@ import httpx
 import pytest
 
 from app.commerce.listing_release import (
+    ReleaseError,
     STATUS_CONFIRMED,
     STATUS_REJECTED,
     STATUS_UNKNOWN,
 )
 from app.commerce.ozon_publisher import OzonSellerPublisher
 
-PAYLOAD = {"sku": "SCARF-01", "title": "Wool scarf", "price": 19.9}
+PAYLOAD = {
+    "sku": "SCARF-01",
+    "title": "Wool scarf",
+    "price": 19.9,
+    "currency": "RUB",
+    "description_category_id": 17028922,
+    "type_id": 937,
+    "images": ["https://cdn.example.com/scarf.jpg"],
+}
 
 
 def run(coro):
@@ -83,6 +92,12 @@ def test_missing_offer_id_rejects():
     pub = _pub(lambda r: httpx.Response(200, json={"result": {"task_id": 1}}))
     with pytest.raises(ReleaseError):
         run(pub.publish({"title": "no sku"}, idempotency_key="k"))
+
+
+def test_preflight_rejects_missing_category_before_dispatch():
+    pub = _pub(lambda r: httpx.Response(500))
+    with pytest.raises(ReleaseError, match="description_category_id"):
+        pub.preflight({**PAYLOAD, "description_category_id": ""})
 
 
 def test_credentials_required():
