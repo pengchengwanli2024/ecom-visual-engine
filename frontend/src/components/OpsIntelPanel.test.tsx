@@ -101,6 +101,7 @@ let reportDetailResponder: FetchResponder;
 let applyResponder: FetchResponder;
 let createReportResponder: FetchResponder;
 let effectResponder: FetchResponder;
+let readinessResponder: FetchResponder;
 let pushResponder: FetchResponder;
 let briefCalls = 0;
 let requests: Array<{ url: string; init?: RequestInit }> = [];
@@ -154,6 +155,19 @@ beforeEach(() => {
       by_rule: {},
       applies: [],
     });
+  readinessResponder = () =>
+    jsonResponse({
+      configured: [
+        {
+          id: 'listing_publish',
+          title: '真实上架（Ozon 直连或网关）',
+          configured_by: ['LISTING_OZON_CLIENT_ID', 'LISTING_OZON_API_KEY'],
+        },
+      ],
+      blocked: [],
+      blocked_count: 0,
+      configured_count: 1,
+    });
   pushResponder = () =>
     jsonResponse({
       ok: true,
@@ -187,6 +201,7 @@ beforeEach(() => {
         return suggestionsResponder(init);
       }
       if (url.includes('/api/intel/effect')) return effectResponder(init);
+      if (url.includes('/api/intel/readiness')) return readinessResponder(init);
       if (url.includes('/api/intel/brief')) {
         briefCalls += 1;
         return briefResponder(init);
@@ -884,5 +899,137 @@ describe('OpsIntelPanel', () => {
     await waitForText('采集任务 job_1 的租约已过期');
     await clickButton('执行');
     await waitForText('已重新入队采集任务');
+  });
+
+  it('shows the blocked configuration bar and reveals env names on expand', async () => {
+    readinessResponder = () =>
+      jsonResponse({
+        configured: [],
+        blocked: [
+          {
+            id: 'listing_publish',
+            title: '真实上架（Ozon 直连或网关）',
+            env: ['LISTING_OZON_CLIENT_ID', 'LISTING_OZON_API_KEY'],
+            effect: '上架停在本地模拟（SIMULATED），不会产生任何真实平台回执',
+            blocked_effect: '第 3 项交付目标无法闭环',
+            unlocks: '提交会拿到平台真实回执',
+          },
+          {
+            id: 'digest_delivery',
+            title: '日报推送',
+            env: ['INTEL_DIGEST_WEBHOOK'],
+            effect: '日报只落库，投递结果是 skipped',
+            blocked_effect: '无人值守闭环缺最后一跳',
+            unlocks: '每天自动推送',
+          },
+          {
+            id: 'commerce_data',
+            title: '经营数据（销售 / 库存快照）',
+            env: ['COMMERCE_DATA_GATEWAY_URL', 'COMMERCE_DATA_GATEWAY_TOKEN'],
+            effect: '经营域只有「未接入」提示，库存建议无法产生',
+            blocked_effect: '经营智能停在占位',
+            unlocks: '采集真实快照后产生经营建议',
+          },
+        ],
+        blocked_count: 3,
+        configured_count: 0,
+      });
+    await render();
+    await waitForText('待配置 3 项');
+    expect(container.textContent).toContain('真实上架');
+    expect(container.textContent).not.toContain('LISTING_OZON_CLIENT_ID');
+
+    const toggle = container.querySelector(
+      '[data-testid="intel-readiness-toggle"]'
+    ) as HTMLButtonElement | null;
+    expect(toggle).toBeTruthy();
+    await act(async () => {
+      toggle?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await waitForText('LISTING_OZON_CLIENT_ID');
+    expect(container.textContent).toContain('INTEL_DIGEST_WEBHOOK');
+    expect(container.textContent).toContain(
+      '现在的影响：上架停在本地模拟（SIMULATED），不会产生任何真实平台回执'
+    );
+  });
+
+  it('shows an all-clear line when no capability is blocked', async () => {
+    await render();
+    await waitForText('全部能力已配置');
+    expect(container.textContent).not.toContain('待配置');
+    expect(container.querySelector('[data-testid="intel-readiness-ok"]')).toBeTruthy();
+  });
+
+  it('renders net revenue and stock counts when commerce data is READY', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          commerce: {
+            status: 'READY',
+            missing: [],
+            stale: false,
+            currency: 'RUB',
+            totals: {
+              gross_revenue: '15000.00',
+              refunds: '500.00',
+              net_revenue: '14500.00',
+              units: 120,
+              orders: 80,
+            },
+            out_of_stock: 2,
+            low_cover: 3,
+            incomplete: 1,
+            healthy: 40,
+          },
+        })
+      );
+    await render();
+    await waitForText('净销售');
+
+    const netRevenue = container.querySelector(
+      '[data-testid="intel-commerce-net-revenue"]'
+    );
+    expect(netRevenue?.textContent).toContain('14500.00');
+    expect(netRevenue?.textContent).toContain('RUB');
+    expect(metric('intel-commerce-out-of-stock')).toBe('2');
+    expect(metric('intel-commerce-low-cover')).toBe('3');
+    expect(metric('intel-commerce-incomplete')).toBe('1');
+  });
+
+  it('explains missing commerce snapshots with readable labels', async () => {
+    briefResponder = () =>
+      jsonResponse(
+        makeBrief({
+          commerce: {
+            status: 'HOLD',
+            missing: ['sales_snapshot', 'inventory_snapshot'],
+            stale: false,
+            currency: null,
+            totals: null,
+            out_of_stock: 0,
+            low_cover: 0,
+            incomplete: 0,
+            healthy: 0,
+          },
+        })
+      );
+    await render();
+    await waitForText('经营数据未接入');
+
+    expect(container.textContent).toContain('销售快照');
+    expect(container.textContent).toContain('库存快照');
+    expect(container.querySelector('[data-testid="intel-commerce-net-revenue"]')).toBeNull();
+  });
+
+  it('does not render the commerce card when the brief has no commerce data', async () => {
+    briefResponder = () => jsonResponse(makeBrief({ commerce: null }));
+    await render();
+    await waitForText('待处理建议');
+
+    expect(container.querySelector('[data-testid="intel-commerce-card"]')).toBeNull();
+    expect(container.textContent).not.toContain('经营数据未接入');
+    expect(container.textContent).not.toContain('净销售');
   });
 });

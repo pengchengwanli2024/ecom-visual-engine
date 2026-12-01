@@ -91,6 +91,27 @@ export type BriefDataGaps = {
   tasks_without_score: number | null;
 };
 
+/** 经营快照摘要；status=HOLD 时 totals 可能为 null，数字缺失一律按「—」展示。 */
+export type BriefCommerceTotals = {
+  gross_revenue?: string | number | null;
+  refunds?: string | number | null;
+  net_revenue?: string | number | null;
+  units?: number | null;
+  orders?: number | null;
+};
+
+export type BriefCommerce = {
+  status: 'READY' | 'HOLD';
+  missing: string[];
+  stale: boolean;
+  currency: string | null;
+  totals: BriefCommerceTotals | null;
+  out_of_stock: number | null;
+  low_cover: number | null;
+  incomplete: number | null;
+  healthy: number | null;
+};
+
 /** 与前一个同长窗口比较的单指标趋势；delta 为 null 表示上一窗口没有可比样本。 */
 export type BriefTrendDelta = {
   now: number | null;
@@ -118,6 +139,8 @@ export type Brief = {
   data_gaps: BriefDataGaps;
   /** 旧版后端可能没有这个字段，缺失时按「无趋势」处理。 */
   trend?: BriefTrend;
+  /** 经营快照摘要；未接入或读取失败时为 null，此时不渲染经营卡片。 */
+  commerce?: BriefCommerce | null;
   suggestions: Suggestion[];
 };
 
@@ -170,6 +193,34 @@ export type CreatedReport = {
 export type ReportList = {
   items: ReportSummary[];
 };
+
+/** 一项已配置能力（GET /api/intel/readiness）。 */
+export type ReadinessCapability = {
+  id: string;
+  title: string;
+  configured_by: string[];
+};
+
+/** 一项被缺配置挡住的能力；env 是完整变量名，effect 是现在的影响。 */
+export type ReadinessBlockedCapability = {
+  id: string;
+  title: string;
+  env: string[];
+  effect: string;
+  blocked_effect: string;
+  unlocks: string;
+};
+
+export type ReadinessReport = {
+  configured: ReadinessCapability[];
+  blocked: ReadinessBlockedCapability[];
+  blocked_count: number;
+  configured_count: number;
+};
+
+export function fetchReadiness(): Promise<ReadinessReport> {
+  return request<ReadinessReport>("/api/intel/readiness");
+}
 
 export function fetchBrief(windowHours = 24): Promise<Brief> {
   const query = new URLSearchParams({ window_hours: String(windowHours) });

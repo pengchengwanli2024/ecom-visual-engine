@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -19,12 +20,15 @@ import {
   createReport,
   fetchBrief,
   fetchEffect,
+  fetchReadiness,
   fetchReport,
   fetchReports,
   fetchSuggestions,
   pushReport,
   type Brief,
+  type BriefCommerce,
   type EffectReport,
+  type ReadinessReport,
   type ReportDelivery,
   type ReportSummary,
   type Suggestion,
@@ -423,6 +427,217 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
   );
 }
 
+function ReadinessBar({
+  readiness,
+  error,
+}: {
+  readiness: ReadinessReport | null;
+  error: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (error) {
+    return (
+      <div
+        data-testid="intel-readiness-error"
+        className="flex items-center gap-2 rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06] px-3.5 py-2.5 text-[11px] text-[#FCD34D]"
+      >
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        配置状态加载失败：{error}
+      </div>
+    );
+  }
+  if (readiness == null) {
+    return (
+      <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#596273]">
+        正在检查能力配置…
+      </div>
+    );
+  }
+
+  const blocked = Array.isArray(readiness.blocked) ? readiness.blocked : [];
+  const blockedCount = readiness.blocked_count ?? blocked.length;
+  if (blockedCount === 0) {
+    return (
+      <div
+        data-testid="intel-readiness-ok"
+        className="flex items-center gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.06] px-3.5 py-2 text-[10px] text-[#86EFAC]"
+      >
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        全部能力已配置
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06]">
+      <button
+        type="button"
+        onClick={() => setExpanded((current) => !current)}
+        aria-expanded={expanded}
+        data-testid="intel-readiness-toggle"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-[11px] text-[#FCD34D] transition-colors hover:bg-[#F59E0B]/[0.08]"
+      >
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="font-semibold">待配置 {blockedCount} 项</span>
+        <span className="min-w-0 flex-1 truncate text-[#FCD34D]/75">
+          {blocked.slice(0, 3).map((item) => item.title).join('、')}
+        </span>
+        {expanded ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
+      </button>
+      {expanded && (
+        <div className="space-y-2.5 border-t border-[#F59E0B]/20 px-3.5 py-2.5">
+          {blocked.map((item) => (
+            <div key={item.id} data-testid={`intel-readiness-item-${item.id}`}>
+              <p className="text-[11px] font-medium text-[#FCD34D]">{item.title}</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {(item.env ?? []).map((name) => (
+                  <code
+                    key={name}
+                    className="rounded border border-[#F59E0B]/25 bg-[#0D1016] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[#FCD34D]"
+                  >
+                    {name}
+                  </code>
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] leading-4 text-[#FCD34D]/75">
+                现在的影响：{item.effect}
+              </p>
+            </div>
+          ))}
+          <p className="text-[9px] leading-4 text-[#FCD34D]/60">
+            配置环境变量后需要重启后端服务才会生效。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SNAPSHOT_LABELS: Record<string, string> = {
+  sales_snapshot: '销售快照',
+  inventory_snapshot: '库存快照',
+};
+
+function formatCommerceNumber(value: string | number | null | undefined): string {
+  if (value == null || value === '') return '—';
+  return String(value);
+}
+
+function CommerceStat({ testId, label, value }: { testId: string; label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+      <p className="text-[10px] text-[#6B7280]">{label}</p>
+      <p
+        data-testid={testId}
+        className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]"
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
+  const totals = commerce.totals;
+  const currency = commerce.currency || '';
+  const netRevenue = formatCommerceNumber(totals?.net_revenue);
+  const netRevenueText =
+    netRevenue === '—' ? '—' : `${netRevenue}${currency ? ` ${currency}` : ''}`;
+  const missingLabels = (commerce.missing ?? []).map(
+    (key) => SNAPSHOT_LABELS[key] ?? key
+  );
+  const isReady = commerce.status === 'READY';
+
+  return (
+    <section
+      data-testid="intel-commerce-card"
+      className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <BarChart3 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[#F3F4F6]">经营</h2>
+        </div>
+        <span
+          className={`rounded-md border px-1.5 py-0.5 text-[9px] ${
+            isReady
+              ? 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]'
+              : 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]'
+          }`}
+        >
+          {isReady ? '数据就绪' : '未就绪'}
+        </span>
+      </div>
+      {isReady ? (
+        <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+            <p className="text-[10px] text-[#6B7280]">净销售</p>
+            <p
+              data-testid="intel-commerce-net-revenue"
+              className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]"
+            >
+              {netRevenueText}
+            </p>
+          </div>
+          <CommerceStat
+            testId="intel-commerce-out-of-stock"
+            label="缺货"
+            value={formatCount(commerce.out_of_stock)}
+          />
+          <CommerceStat
+            testId="intel-commerce-low-cover"
+            label="低覆盖"
+            value={formatCount(commerce.low_cover)}
+          />
+          <CommerceStat
+            testId="intel-commerce-incomplete"
+            label="数据不全"
+            value={formatCount(commerce.incomplete)}
+          />
+        </div>
+      ) : (
+        <div className="mt-3 space-y-2">
+          {missingLabels.length > 0 && (
+            <div
+              data-testid="intel-commerce-hold"
+              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+            >
+              <p className="font-semibold">经营数据未接入</p>
+              <p className="mt-1 text-[10px] text-[#FCD34D]/75">
+                缺少：{missingLabels.join('、')}
+              </p>
+            </div>
+          )}
+          {commerce.stale && (
+            <div
+              data-testid="intel-commerce-stale"
+              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+            >
+              销售/库存快照已过期，请先只读采集最新数据。
+            </div>
+          )}
+          {missingLabels.length === 0 && !commerce.stale && (
+            <div
+              data-testid="intel-commerce-hold"
+              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+            >
+              <p className="font-semibold">经营数据未接入</p>
+            </div>
+          )}
+          <p className="text-[9px] leading-4 text-[#596273]">
+            未接入时不生成模拟数字；采集到快照后这里会出现净销售与库存计数。
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 type PushFeedback = {
   tone: 'success' | 'muted' | 'error';
   text: string;
@@ -588,6 +803,8 @@ export function OpsIntelPanel() {
   const [pushingReportId, setPushingReportId] = useState('');
   const [forcingReportId, setForcingReportId] = useState('');
   const [pushFeedback, setPushFeedback] = useState<Record<string, PushFeedback>>({});
+  const [readiness, setReadiness] = useState<ReadinessReport | null>(null);
+  const [readinessError, setReadinessError] = useState('');
 
   const loadEffect = useCallback(async () => {
     try {
@@ -598,11 +815,21 @@ export function OpsIntelPanel() {
     }
   }, []);
 
+  const loadReadiness = useCallback(async () => {
+    try {
+      setReadiness(await fetchReadiness());
+      setReadinessError('');
+    } catch (reason) {
+      setReadinessError(reason instanceof Error ? reason.message : '未知错误');
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    // 效果统计与简报并行请求；它失败只影响自己的区块，不阻塞首屏。
+    // 效果统计 / 配置就绪与简报并行请求；它们失败只影响自己的区块，不阻塞首屏。
     const effectPromise = loadEffect();
+    const readinessPromise = loadReadiness();
     try {
       const [nextBrief, suggestionList, reportList] = await Promise.all([
         fetchBrief(WINDOW_HOURS),
@@ -617,8 +844,8 @@ export function OpsIntelPanel() {
     } finally {
       setLoading(false);
     }
-    await effectPromise;
-  }, [loadEffect]);
+    await Promise.all([effectPromise, readinessPromise]);
+  }, [loadEffect, loadReadiness]);
 
   useEffect(() => {
     void load();
@@ -906,6 +1133,8 @@ export function OpsIntelPanel() {
               />
             </div>
 
+            <ReadinessBar readiness={readiness} error={readinessError} />
+
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#0D1016] px-3 py-2">
               <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
               <RiskChip label="上架结果未知" value={formatCount(brief.release?.unknown)} />
@@ -991,6 +1220,8 @@ export function OpsIntelPanel() {
             </section>
 
             <EffectSummary effect={effect} error={effectError} />
+
+            {brief.commerce ? <CommerceCard commerce={brief.commerce} /> : null}
 
             <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
