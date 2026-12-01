@@ -322,3 +322,22 @@ def test_direct_ozon_publisher_rejects_other_platforms_before_dispatch():
         assert unchanged.attempts == 0
 
     asyncio.run(flow())
+
+
+def test_ozon_publisher_mode_is_not_reported_as_local_simulation(monkeypatch):
+    from app.commerce import listing_routes
+
+    publisher = OzonSellerPublisher(
+        "client",
+        "key",
+        "http://ozon.test",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={})
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        listing_routes, "configured_publisher", lambda: publisher
+    )
+    assert listing_routes._publisher_mode() == "ozon"
