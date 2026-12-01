@@ -936,3 +936,13 @@ SKU 下拉 7 个选项
 `@
 
 面板底部明确提示：申请人不能自批，需换成员账号；只有平台明确回执才算 CONFIRMED。
+
+### 界面全链路验证（双账号）
+
+`@
+管理员 admin@local   : 选择 SKU -> 冻结快照 -> 4 条 FROZEN
+审核人 reviewer@local: 看到同一批 FROZEN -> 点批准 -> APPROVED（无报错）
+管理员 admin@local   : 刷新后看到 APPROVED -> 点提交 -> CONFIRMED
+`@
+
+这是第 3 项从「只有 API」到「运营可完整操作」的关键一步，四眼原则在界面上真实生效。
