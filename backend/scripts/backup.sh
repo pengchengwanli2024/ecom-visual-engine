@@ -11,12 +11,23 @@ WORK="$DEST/$STAMP.incomplete"
 FINAL="$DEST/$STAMP"
 
 mkdir -p "$WORK"
+# 目录也要让 postgres 组可进入，否则 pg_restore 读不到里面的 dump。
+if id -u postgres >/dev/null 2>&1; then
+  chgrp postgres "$DEST" 2>/dev/null || true
+  chmod 750 "$DEST" 2>/dev/null || true
+fi
 log() { echo "[backup] $*"; }
 trap 'rm -rf -- "$WORK"' ERR
 
 # 1) PostgreSQL
 log "dumping postgres"
 sudo -u postgres pg_dump -Fc ecom_visual > "$WORK/ecom_visual.dump"
+# umask 077 会让 dump 只对 root 可读，导致 pg_restore 以 postgres 身份跑时读不到。
+# 只把 dump 放宽到 640 并交给 postgres 组，其余文件维持 600。
+if id -u postgres >/dev/null 2>&1; then
+  chown root:postgres "$WORK/ecom_visual.dump"
+  chmod 640 "$WORK/ecom_visual.dump"
+fi
 
 # 2) 媒体（本地回退产物）与对象存储数据
 if [ -d "$ROOT/backend/data/uploads" ]; then
@@ -47,6 +58,10 @@ log "verifying"
 pg_restore --list "$WORK/ecom_visual.dump" > /dev/null
 [ -f "$WORK/uploads.tgz" ] && tar tzf "$WORK/uploads.tgz" > /dev/null
 [ -f "$WORK/seaweed.tgz" ] && tar tzf "$WORK/seaweed.tgz" > /dev/null
+if id -u postgres >/dev/null 2>&1; then
+  chgrp postgres "$WORK" 2>/dev/null || true
+fi
+chmod 750 "$WORK" 2>/dev/null || true
 mv "$WORK" "$FINAL"
 trap - ERR
 

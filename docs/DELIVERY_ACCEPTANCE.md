@@ -4,7 +4,8 @@
 > 视频和服务状态。跨环境代码验收以
 > [`PRODUCT_REQUIREMENTS_AUDIT.md`](../PRODUCT_REQUIREMENTS_AUDIT.md) 与 CI 为准。
 
-> 生成时间：2026-12-01 03:20 · 环境：PVE VM 192.168.3.101 · 依据：运行时实测数据
+> 最近核验：2026-12-01 18:50 · 环境：PVE VM 192.168.3.101 · 依据：运行时实测数据
+> 核验方式：逐项从运行中的系统取值，不用历史记录复述
 
 ---
 
@@ -14,10 +15,10 @@
 
 | 编号 | 目标 | 状态 | 证据 |
 |---|---|---|---|
-| 1 | 任务类型→模板映射切到本机 MiniMax H3 | ✅ 完成 | 配置覆盖 + 渲染期强制；13/13 文件与仓库一致 |
+| 1 | 任务类型→模板映射切到本机 MiniMax H3 | ✅ 完成 | 配置覆盖 + 渲染期强制；9/9 关键文件与仓库 HEAD 一致（md5 比对） |
 | 2 | UI 全链路（建 SKU→策划→出图→质检→精修） | ✅ 完成 | 无头浏览器实操 + 截图；分数 100% 落库 |
 | 3 | 接通真实上架发布器（Ozon 优先） | ⛔ 仅缺凭据 | 状态机/四眼/幂等/拒绝原因 + **界面全链路** + **直连 Ozon Seller API** 均已验证 |
-| 4 | 部署指标与告警 | ✅ 完成 | 11 条规则 + 真实故障演练（firing→resolved 均送达） |
+| 4 | 部署指标与告警 | ✅ 完成 | 12 条规则 / 3 个 group；3 个 target 全 up；真实故障演练 firing→resolved 均送达 |
 
 ---
 
@@ -37,10 +38,10 @@
 
 细分成本（单张图）：
 
-`@
+```
 渲染        3.0s
 质检       77.0s   ← 占 79%，是本地 32B 模型的固有生成成本
-`@
+```
 
 ---
 
@@ -48,14 +49,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 已打分任务 | 43 |
-| 通过（≥7.5） | 41，均分 **8.57** |
-| 拦截（<7.5） | 2，均分 7.11 |
-| 一次成型率 | **73%**（早期样本 19/26） |
-| 主图均分 | 8.60 |
-| 场景均分 | 8.44 |
-| 细节均分 | 8.31 |
-| 视频 | 10 条全部完成，均分 **9.00** |
+| 已打分任务 | 48 |
+| 通过（≥7.5） | 48，均分 **8.49** |
+| 拦截（<7.5） | 0 |
+| 一次成型率 | **73%**（早期样本 19/26；当前无失败样本） |
+| 主图均分 | 8.02（6 张） |
+| 场景均分 | 8.40（19 张） |
+| 细节均分 | 8.36（11 张） |
+| 视频 | 12 条全部完成，均分 **9.00** |
 
 视频产物规格：h264 768×768、124 帧、5.17s、**含 AAC 音轨**。
 
@@ -76,7 +77,7 @@
 | Ozon 直连 | mock Seller API | import→poll→CONFIRMED/REJECTED，拒绝原因落库 |
 | 告警 | 停 API 2 分钟 | firing→resolved 均送达 |
 | 指标 | Prometheus 抓取 | 3 target up |
-| 备份 | 每日 03:30 + 手动 | 178MB/次，pg_restore 校验通过，恢复演练还原 6 SKU/50 任务 |
+| 备份 | 每日 03:30 + 手动 | 203MB/次（dump 137K + 媒体 165M + 对象存储 38M），恢复演练还原 7 SKU / 60 任务 / 13 发布记录 / 12 视频 |
 
 ---
 
@@ -87,7 +88,7 @@
 | **Ozon 真实上架** | 只缺凭据：LISTING_OZON_CLIENT_ID/Api_Key 或网关 URL/Token | 其余环节已就绪 |
 | 质检 77s/张 | 本地 32B 模型固有成本；批量方案分数偏低 1–2 分不可用 | 大批量场景慢 |
 | 一次成型率 73% | 27% 需重试（最多 2 次） | 平均耗时上升 |
-| MinIO 未部署 | 走本地媒体，ready 中 object_storage=false | 无预签名 URL |
+| 对象存储 | 已用 SeaweedFS（MinIO 社区版停发、新版需商业许可），ready 中 object_storage=true | 早前文档写的 MinIO 方案已废弃 |
 | 单机单点 | 有每日备份（已演练恢复），但无主备、无 GPU 冗余 | 硬件故障仍有停机窗口 |
 | AI 感 | 部分细节被质检标合成感明显 | 高端品牌需人工精修 |
 
@@ -102,7 +103,7 @@ curl -s localhost:8000/api/ready
 cd /opt/ecomflow/backend && .venv/bin/python scripts/rescore_tasks.py --dry-run
 systemctl stop ecom-api && sleep 175 && curl -s localhost:9090/api/v1/alerts
 systemctl start ecom-api
-`@
+```
 
 ---
 
@@ -120,7 +121,37 @@ systemctl start ecom-api
 
 ## 八、待办（按优先级）
 
-1. **提供 Ozon 网关 URL 与 Token** → 即可完成第 3 项目标
-2. 部署 MinIO（对象存储就绪后可开启预签名直传）
+1. **提供 Ozon 凭据**（Client-Id/Api-Key 直连，或网关 URL/Token）→ 即可完成第 3 项目标
+2. 对象存储已用 SeaweedFS 并 `object_storage=true`；剩余可做的是预签名直传（当前走后端代理）
 3. 质检换更小模型（需 GGUF 权重）或改为按需质检
 4. 主备/备份策略
+
+---
+
+## 九、最近一次逐项核验（2026-12-01 18:50）
+
+| 检查项 | 取值方式 | 结果 |
+|---|---|---|
+| 服务 | `systemctl is-active` × 11 | 11 / 11 active |
+| 就绪 | `/api/ready` | database / redis / object_storage 全 true |
+| 后端测试 | `pytest tests/` | 165 passed, 1 skipped |
+| 告警规则 | Prometheus `/api/v1/rules` | 12 rules / 3 groups |
+| 抓取目标 | Prometheus `/api/v1/targets` | ecomflow-api、node、prometheus 全 up |
+| 活跃告警 | Prometheus `/api/v1/alerts` | 0 |
+| 任务 | 直接查库 | COMPLETED=48、CANCELLED=11、TIMED_OUT=1，无 FAILED |
+| 分数 | 直接查库 | 48 条有分，全部 ≥7.5，均分 8.49 |
+| 视频 | 直接查库 + ffprobe | 12 条完成，均分 9.00，h264 768×768 / AAC / 5.17s |
+| 备份 | 通过 systemd 触发 | 203MB，校验通过，权限 600 |
+| 代码一致性 | 9 个关键文件 md5 | 与仓库 HEAD 全部一致 |
+
+### 本轮发现并修复的两个部署缺陷
+
+**① 备份脚本丢失可执行位**：从 Windows 侧同步过来后没有 +x，定时任务次日 03:30 会静默失败。
+修复：`chmod +x`，并把 systemd unit 改成 `ExecStart=/bin/bash ...`，从此不依赖可执行位。
+
+**② 备份不可恢复（更隐蔽）**：`umask 077` 让快照目录和 dump 只有 root 可读，
+`pg_restore` 以 postgres 身份运行时连目录都进不去——**备份能生成，但恢复路径被权限切断**。
+修复：dump 设为 `root:postgres 640`，快照目录 `root:postgres 750`，其余文件维持 600。
+
+两处修完后实测：203MB 快照，`pg_restore` 还原出 7 SKU / 60 任务 / 13 发布记录 / 12 视频，媒体包 98 个文件。
+
