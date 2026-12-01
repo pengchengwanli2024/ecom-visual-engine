@@ -22,6 +22,7 @@ from app.schemas import (
     OverlayCopyUpdate,
 )
 from app.services.export_bundle import build_sku_archive_with_media
+from app.workbench.service import WorkbenchError
 from app.services.storage import (
     object_storage_reachable,
     safe_filename,
@@ -303,7 +304,10 @@ async def save_refined_artifact(
     if not sku:
         raise HTTPException(status_code=404, detail="SKU not found")
     raw = str(body.get("dataUrl") or body.get("url") or "")
-    url = await materialize_url(raw, "refined")
+    try:
+        url = await materialize_url(raw, "refined")
+    except WorkbenchError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     if not url:
         raise HTTPException(status_code=400, detail="缺少精修 PNG 数据")
     artifact = SkuArtifact(

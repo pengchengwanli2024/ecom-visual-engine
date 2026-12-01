@@ -156,6 +156,15 @@ app.include_router(router)
 async def enforce_workbench_access(request, call_next):
     """Authenticate API/media access and resolve the active workspace membership."""
     path = request.url.path
+    # 先按 Content-Length 拒绝超大请求体，避免把整个 body 读进内存后才失败。
+    limit = int(getattr(settings, "max_request_bytes", 0) or 0)
+    if limit and request.method.upper() in {"POST", "PUT", "PATCH"}:
+        raw_length = request.headers.get("content-length")
+        if raw_length and raw_length.isdigit() and int(raw_length) > limit:
+            return JSONResponse(
+                {"error": f"请求体超过上限 {limit // (1024 * 1024)}MB"},
+                status_code=413,
+            )
     protected = path.startswith("/api/") or path == "/media" or path.startswith("/media/")
     if (
         not protected
