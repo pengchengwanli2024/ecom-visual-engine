@@ -1018,8 +1018,27 @@ export function AssetLibraryView() {
                             </div>
                           </div>
                           <div className="p-2.5">
-                            <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
-                              {item.alt || '页面提取素材'}
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.5 text-[8px] ${
+                                  (pageRoles[item.source_page] || item.role) ===
+                                  'source'
+                                    ? 'bg-[#22C55E]/10 text-[#86EFAC]'
+                                    : (pageRoles[item.source_page] || item.role) ===
+                                      'competitor'
+                                    ? 'bg-[#60A5FA]/10 text-[#BFDBFE]'
+                                    : 'bg-[#F59E0B]/10 text-[#FCD34D]'
+                                }`}
+                              >
+                                {ROLE_LABELS[
+                                  pageRoles[item.source_page] ||
+                                    item.role ||
+                                    'unknown'
+                                ]}
+                              </span>
+                              <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
+                                {item.alt || '页面提取素材'}
+                              </div>
                             </div>
                             <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[#6B7280]">
                               {(() => {
