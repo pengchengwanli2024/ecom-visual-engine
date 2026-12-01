@@ -96,7 +96,12 @@ export function draftFromSku(sku: DraftSource, price: number): Record<string, un
     .filter((t) => (t.task_type === "main" || t.task_type === "scene") && t.output_url)
     .sort((a, b) => a.slot_index - b.slot_index)
     .slice(0, 6)
-    .map((t) => t.output_url as string);
+    .map((t) => {
+      const value = t.output_url as string;
+      return /^https?:\/\//i.test(value)
+        ? value
+        : new URL(value, window.location.origin).toString();
+    });
   return {
     offer_id: sku.sku_code,
     sku: sku.sku_code,

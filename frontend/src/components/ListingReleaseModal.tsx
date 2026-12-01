@@ -54,6 +54,8 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [price, setPrice] = useState("19.90");
   const [storeRef, setStoreRef] = useState("store-1");
   const [market, setMarket] = useState("RU");
+  const [categoryId, setCategoryId] = useState("");
+  const [typeId, setTypeId] = useState("");
 
   const selected = useMemo(() => skus.find((s) => s.id === skuId), [skus, skuId]);
 
@@ -86,11 +88,20 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
     if (!selected) { setError("请先选择 SKU"); return; }
     const p = Number(price);
     if (!Number.isFinite(p) || p <= 0) { setError("价格必须大于 0"); return; }
+    if (mode === "ozon" && (!categoryId.trim() || !typeId.trim())) {
+      setError("Ozon 直连提交必须填写类目 ID 和类型 ID");
+      return;
+    }
+    const draft = draftFromSku(selected, p);
+    if (mode === "ozon") {
+      draft.description_category_id = categoryId.trim();
+      draft.type_id = typeId.trim();
+    }
     void act(() => freezeRelease({
       platform: "ozon",
       store_ref: storeRef,
       market,
-      draft: draftFromSku(selected, p),
+      draft,
       idempotency_key: newKey(),
     }));
   };
@@ -130,6 +141,24 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
             <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="价格" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
             <input value={storeRef} onChange={(e) => setStoreRef(e.target.value)} placeholder="店铺" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
             <input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="市场" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            {mode === "ozon" && (
+              <>
+                <input
+                  aria-label="Ozon 类目 ID"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  placeholder="Ozon 类目 ID"
+                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
+                />
+                <input
+                  aria-label="Ozon 类型 ID"
+                  value={typeId}
+                  onChange={(e) => setTypeId(e.target.value)}
+                  placeholder="Ozon 类型 ID"
+                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
+                />
+              </>
+            )}
             <button type="button" disabled={busy} onClick={onFreeze} className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#090A0D] disabled:opacity-50 sm:col-span-5">
               冻结快照（生成 sha256）
             </button>

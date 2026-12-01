@@ -1259,4 +1259,32 @@ describe('workbench runtime', () => {
     });
     await waitForText('排队中');
   });
+
+  it('opens the listing release modal from the top bar', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    const findButton = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === text
+      );
+
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      findButton('上架')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await waitForText('上架发布');
+    await waitForText('冻结快照（生成 sha256）');
+    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+  });
 });
