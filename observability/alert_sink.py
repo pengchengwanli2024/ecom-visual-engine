@@ -1,4 +1,7 @@
-"""把 Alertmanager 的 webhook 落到本地文件，便于无外部通道时也能验证告警送达。"""
+"""把 Alertmanager 的 webhook 记到本地文件。
+
+这是本地记录 / 演练捕获，不是消息已送达。通道已配置也不等于消息已送达。
+"""
 import json
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer

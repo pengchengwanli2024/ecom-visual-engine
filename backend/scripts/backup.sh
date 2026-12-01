@@ -95,10 +95,13 @@ log "recording configuration keys"
 sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$ROOT/.env" \
   | sort -u > "$WORK/config.keys"
 
-# 4) 清单
+# 4) 清单。本地 pg_dump 成功也不是长期存储完成。
 {
   echo "stamp=$STAMP"
   echo "host=$(hostname)"
+  echo "long_term_complete=false"
+  echo "local_volume_retention_is_not_long_term_storage=true"
+  echo "note=local pg_dump only; off-box object storage is not configured"
   echo "pg_restore_hint=pg_restore -d ecom_visual ecom_visual.dump"
   echo "post_restore_sessions=UPDATE auth_sessions SET revoked_at = now() WHERE revoked_at IS NULL;"
   ls -lh "$WORK"

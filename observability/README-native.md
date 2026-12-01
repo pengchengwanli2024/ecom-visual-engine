@@ -29,9 +29,11 @@ Alertmanager 通过 webhook 投递到本机 sink，落盘 `/var/log/ecomflow-ale
 在确认渠道之前，不要把 receiver 换成真实 webhook。隔离演练使用
 `observability/alertmanager.drill.yml`，它仍然只指向本机。
 
-## 已验证（2026-12-01）
+## 本机文件记录样本（2026-12-01）
 
-停掉 `ecom-api` 两分钟后触发 `EcomFlowApiDown`：
+下面只是本机 sink 上的一条本地记录，不是正式通知可达，也不是外部渠道已经收到告警。
+
+停掉 `ecom-api` 两分钟后，本机记录里出现 `EcomFlowApiDown`：
 
 ```
 00:47:05  firing   EcomFlowApiDown  critical

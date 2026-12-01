@@ -48,10 +48,12 @@ DRILL=1 DRILL_SOURCE=/tmp/ecomflow-drill-source DEST=/tmp/ecomflow-drill-backups
 ```
 
 `DRILL=1` 只归档 `DRILL_SOURCE` 里的替身文件并在 `DEST/restore-<stamp>` 做校验恢复。
-它不调用 `pg_dump`。清单里的 `long_term_complete=false` 必须保持为 false。
-看到校验通过，只说明这次隔离演练的校验和一致。
+它不调用 `pg_dump`。看到校验通过，只说明这次隔离演练的校验和一致。
+`DRILL=1` 和本机 `pg_dump` 两条路径的 `MANIFEST.txt` 都会写 `long_term_complete=false`。本地备份成功不是长期存储完成。
 
-## 恢复演练（已实测）
+## 本机 dump 的隔离核对步骤
+
+下面是本机 `pg_restore` 的步骤，不是异地恢复，也不是长期存储完成。
 
 `@bash
 BK=$(ls -1dt /var/backups/ecomflow/*/ | head -1)
@@ -61,7 +63,7 @@ sudo -u postgres psql -d ecom_visual_restore -c \
   "select (select count(*) from sku_projects) skus, (select count(*) from render_tasks) tasks"
 `@
 
-2026-12-01 实测：还原出 6 SKU / 50 任务 / 11 发布记录，抽样数据正确，媒体包可读。
+2026-12-01 曾在本机隔离库读回 6 SKU / 50 任务 / 11 发布记录，媒体包当时可读。这只说明那份本机 dump 可以读回，不是异地副本恢复。
 
 **恢复到生产前务必停 ecom-api / ecom-worker**，否则会出现半写入状态。
 

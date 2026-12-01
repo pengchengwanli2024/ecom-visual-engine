@@ -69,7 +69,7 @@ ecom-visual-engine/
 - 当前视图、SKU 与任务选择会保存在本地，刷新后恢复到上次工作面；顶部实时显示 SSE 同步和任务积压状态。
 - `scripts/start-local.ps1` 使用 PostgreSQL readiness、Redis `PING`、API `/api/health` 与 Vite HTTP 响应做协议级探测，避免把“端口打开”误判为服务健康。
 - 生产探针 `/api/ready` 会检查 PostgreSQL 和 Redis；`/api/metrics` 输出 Prometheus 指标，非本机抓取必须配置 `METRICS_TOKEN`。
-- `observability/alerts.yml` 提供 API、数据库、Redis、S3、渲染失败和工作流失败告警规则；Alertmanager Webhook 投递和 Jaeger 分布式追踪已实测，生产环境仍需配置正式通知渠道与长期存储。
+- `observability/alerts.yml` 提供 API、数据库、Redis、S3、渲染失败和工作流失败告警规则。Alertmanager 写到本机文件、Jaeger 留在本地卷，只是隔离钩子：不是正式通知可达，也不是异地恢复。生产环境仍需配置正式通知渠道与长期存储。
 - Prometheus 持久卷默认保留 30 天；Jaeger 使用 Badger 持久卷，容器重启后 trace 仍可查询。保留期可通过 `PROMETHEUS_RETENTION` 和 `JAEGER_TRACE_TTL` 调整。本地窗口变长仍然不是长期存储完成，异地后端还没有接入。
 - `vite preview` 已配置 API/媒体代理；FastAPI 在 `frontend/dist` 存在时也可单端口托管完整前端。示例图片改为构建期资源导入，不再引用开发路径 `/src/assets`。
 - 所有写接口已启用匿名拦截和 viewer/reviewer/editor/admin 分级权限；匿名写请求返回 401，低权限请求返回 403，并加入 8 小时会话 TTL。
