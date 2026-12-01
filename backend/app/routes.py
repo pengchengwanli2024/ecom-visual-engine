@@ -275,10 +275,42 @@ async def media_raw(key: str, request: Request, session: AsyncSession = Depends(
     if loaded is None:
         raise HTTPException(status_code=404, detail="对象不可读")
     content, content_type = loaded
+    total = len(content)
+    # 支持 Range：视频拖动时浏览器会发分片请求，直接返回整包会让进度条卡顿。
+    range_header = request.headers.get("range", "")
+    if range_header.startswith("bytes="):
+        spec = range_header[len("bytes=") :].split(",", 1)[0].strip()
+        start_text, _, end_text = spec.partition("-")
+        try:
+            start = int(start_text) if start_text else 0
+            end = int(end_text) if end_text else total - 1
+        except ValueError:
+            start, end = 0, total - 1
+        if start < 0:
+            start = 0
+        if end >= total:
+            end = total - 1
+        if start > end or start >= total:
+            return Response(
+                status_code=416,
+                headers={"Content-Range": f"bytes */{total}", "Accept-Ranges": "bytes"},
+            )
+        chunk = content[start : end + 1]
+        return Response(
+            content=chunk,
+            status_code=206,
+            media_type=content_type,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(len(chunk)),
+                "Cache-Control": "private, max-age=300",
+            },
+        )
     return Response(
         content=content,
         media_type=content_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": "private, max-age=300", "Accept-Ranges": "bytes"},
     )
 
 

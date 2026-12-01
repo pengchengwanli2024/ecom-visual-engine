@@ -1704,3 +1704,16 @@ ecomflow_render_failed_recent_30m
 `@
 
 告警会在失败发生 30 分钟后自动消解（窗口滑出），不需要人工干预。
+
+### 附带：媒体代理支持 Range
+
+文档里原本记着「代理不做 Range 分片，视频拖动可能略慢」。本轮补上：
+
+```
+全量        200，1,730,708 字节，Accept-Ranges: bytes
+Range 0-1023 206，1,024 字节，Content-Range: bytes 0-1023/1730708
+越界 Range   416，Content-Range: bytes */1730708
+```
+
+视频拖动不再需要整包下载。
+
