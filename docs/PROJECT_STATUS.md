@@ -1137,3 +1137,46 @@ JSON-LD / OG Product    -> competitor
 前端构建通过，alembic 0017 head
 ecom-api / ecom-worker active，/api/ready 三项全 true
 `@
+
+---
+
+## 二十九、服务器部署核验与运行测试（2026-12-01 16:50）
+
+### 部署一致性
+
+对 9 个关键文件做 md5 比对（main/routes/worker/workbench.service/workbench.routes/qa_policy/listing_release/ozon_publisher/AssetLibraryView）：
+
+`9 / 9 SAME` —— 服务器运行的就是当前仓库 HEAD（`3d34217`）的代码。
+
+### 服务状态
+
+`@
+服务 11 / 11 active（含 seaweedfs、prometheus、alertmanager、alert-sink）
+/api/health  ok
+/api/ready   database=true, redis=true, object_storage=true
+后端测试     151 passed, 1 skipped
+Alembic      20261130_0017 (head)
+前端产物     assets/index-Dx2lx_2R.js
+`@
+
+### 运行测试（真实跑一遍全链路）
+
+| 阶段 | 耗时 | 结果 |
+|---|---|---|
+| 建 SKU | 0.0s | 201 |
+| VLM 策划 | 112.9s | 10 个任务槽 |
+| 主图 + 场景渲染与质检 | 136.7s | main=**7.58 通过**，scene=6.47（重试用尽仍不达标） |
+| 上架状态机 | 0.1s | freeze→FROZEN，reviewer approve→APPROVED，submit→**SIMULATED** |
+
+合计 249.8s。
+
+### 一个语义变化（上游改进）
+
+提交结果现在是显式 `SIMULATED`，而不是之前的 CONFIRMED：
+
+`@python
+class DryRunPublisher:
+    """Explicit local simulation; never labels an external write as confirmed."""
+`@
+
+即本地模拟不再伪装成「平台已确认」，与 fail-closed 原则一致。
