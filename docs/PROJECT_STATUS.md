@@ -1790,3 +1790,35 @@ ComfyUI 队列空、GPU 0%、worker 有心跳但没有任何日志。
 
 注：那次终态是 FAILED（qa 5.77），属于**真实质量不达标**，不是系统错误——
 反馈写明「顶部安全区被帽子占据、top 留白高频边缘占比 15.7%」。
+
+---
+
+## 四十四、异常态验证（2026-12-01 23:10）
+
+### 前端：接口故障时的表现
+
+| 场景 | 结果 |
+|---|---|
+| 核心接口返回 500 | 顶部红色横幅「无法拉取工作台数据」+「重试同步」按钮，内容区保留空态引导，无页面异常 |
+| 会话失效（401） | 自动回到登录页 |
+
+这是产品历史上出过问题的地方（曾因缺少 `catch` 导致建 SKU 静默失败），现在有明确提示与重试入口。
+
+### 发布器：异常必须落到 UNKNOWN
+
+`ListingReleaseService.submit` 用 `except Exception` 兜住发布器的一切异常（超时、断连、5xx），
+统一置为 `UNKNOWN` 且 `automatic_retry: false`——即**宁可不确定，也不猜成功**。
+已有 UnknownPublisher 用例覆盖。
+
+注：网关式发布器 `HTTPPublisher` 强制 https，本地无法指向 http mock 做端到端验证；
+其异常路径由服务层的兜底逻辑保证。
+
+### 数据库重启：连接池自愈
+
+`@
+重启前 /api/skus -> 200
+systemctl restart postgresql 后每 3 秒探测，连续 6 次：ready=200 skus=200
+就绪：database / redis / object_storage 全 true
+`@
+
+没有出现连接失效导致的 5xx。
