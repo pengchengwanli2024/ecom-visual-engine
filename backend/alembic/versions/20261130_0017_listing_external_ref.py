@@ -13,10 +13,33 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("listing_release", sa.Column("external_ref", sa.String(200), nullable=False, server_default=""))
-    op.add_column("listing_release", sa.Column("rejection_reason", sa.Text(), nullable=False, server_default=""))
+    existing = {
+        column["name"]
+        for column in sa.inspect(op.get_bind()).get_columns("listing_release")
+    }
+    if "external_ref" not in existing:
+        op.add_column(
+            "listing_release",
+            sa.Column(
+                "external_ref",
+                sa.String(200),
+                nullable=False,
+                server_default="",
+            ),
+        )
+    if "rejection_reason" not in existing:
+        op.add_column(
+            "listing_release",
+            sa.Column(
+                "rejection_reason",
+                sa.Text(),
+                nullable=False,
+                server_default="",
+            ),
+        )
 
 
 def downgrade() -> None:
-    op.drop_column("listing_release", "rejection_reason")
-    op.drop_column("listing_release", "external_ref")
+    # These fields are part of the 0014 baseline and may contain platform
+    # receipts. Downgrading this reconciliation migration must be non-destructive.
+    pass

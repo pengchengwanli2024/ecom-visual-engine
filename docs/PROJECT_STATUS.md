@@ -1112,3 +1112,28 @@ JSON-LD / OG Product    -> competitor
 `@
 
 新增 3 个回归测试；全量 **148 passed, 1 skipped**；已提交并推送（`eaf5c87`）。
+
+---
+
+## 二十九、迁移幂等与元数据漂移门禁（2026-12-01 16:20）
+
+审查 `0016/0017` 时发现初版会重复添加 `0014` 已创建的列，导致全新数据库在
+`0015 → 0016` 失败。现将两个迁移改为读取实际表结构后幂等补缺，并让降级保留
+可能已包含平台回执的业务列。
+
+| 验收 | 结果 |
+|---|---|
+| 本机现有库 `0015 → 0017` | 成功，未重建业务数据 |
+| 临时空库 `0001 → 0017` | 成功 |
+| 复合主键 | `(workspace_id, idempotency_key)` |
+| `0017 → 0015 → 0017` | 成功；8 个审批/回执字段保留 |
+| 临时数据库 | 验收后删除，现有数据未触碰 |
+
+`alembic check` 首次运行时还发现运营域四张表只存在于手写 SQL，ORM 元数据缺失，
+会被误判为待删除；OAuth 工作区外键也未在模型声明。已将
+`listing_release`、`listing_release_op`、`collection_job`、`commerce_snapshot`
+纳入 ORM 元数据并补齐外键，`alembic check` 现返回
+`No new upgrade operations detected`。CI 已增加该检查，阻止后续结构漂移。
+
+当前本地全量测试：后端 **149 passed**，前端 **39 passed**；TypeScript 与 Vite
+生产构建通过。

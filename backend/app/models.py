@@ -2,7 +2,17 @@ from datetime import datetime, timezone
 from typing import Any
 import uuid
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -114,6 +124,7 @@ class OAuthCredential(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
     workspace_id: Mapped[str] = mapped_column(
         String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
         index=True,
     )
     provider: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -393,4 +404,158 @@ class AuditEvent(Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, index=True
+    )
+
+
+class ListingRelease(Base):
+    """Frozen external submission and approval state used by raw SQL commerce stores."""
+
+    __tablename__ = "listing_release"
+    __table_args__ = (
+        Index("ix_listing_release_workspace_status", "workspace_id", "status"),
+        Index("ix_listing_release_workspace_created", "workspace_id", "created_at"),
+        Index("ix_listing_release_workspace", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    store_ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    market: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    frozen_json: Mapped[str] = mapped_column(Text, nullable=False)
+    preview_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    freeze_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    approval_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    external_ref: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    result_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+
+class ListingReleaseOperation(Base):
+    """Workspace-scoped idempotency ledger for frozen listing releases."""
+
+    __tablename__ = "listing_release_op"
+    __table_args__ = (
+        Index("ix_listing_release_op_release_id", "release_id"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(
+        String(160), primary_key=True
+    )
+    release_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("listing_release.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    operation_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class CollectionJob(Base):
+    """Durable commerce read job with leases, cancellation and explicit retry."""
+
+    __tablename__ = "collection_job"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_collection_job_workspace_idempotency",
+        ),
+        Index(
+            "ix_collection_job_workspace_status",
+            "workspace_id",
+            "status",
+            "created_at",
+        ),
+        Index("ix_collection_job_lease", "status", "lease_expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    store_ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    operation_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    error_code: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    progress_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    result_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    retry_of: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+
+class CommerceSnapshot(Base):
+    """Immutable authorized sales or inventory observation."""
+
+    __tablename__ = "commerce_snapshot"
+    __table_args__ = (
+        Index(
+            "ix_commerce_snapshot_lookup",
+            "workspace_id",
+            "platform",
+            "store_ref",
+            "kind",
+            "observed_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    store_ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    source_ref: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
     )

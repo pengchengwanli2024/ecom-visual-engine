@@ -272,8 +272,8 @@
 
 - 前端生产构建通过。
 - 前端 39 项测试通过。
-- 后端 146 项测试通过。
-- PostgreSQL Alembic 当前版本为 `20261130_0015 (head)`。
+- 后端 149 项测试通过。
+- PostgreSQL Alembic 当前版本为 `20261130_0017 (head)`。
 - Docker 镜像构建通过：前端 76.5 MB、API/Worker 各 475 MB。
 - 隔离 Docker 栈实际启动并通过：
   - 前端 Nginx `GET /` 返回 200；
@@ -377,6 +377,17 @@
   - 端口兼容纯函数覆盖类型别名、兼容/不兼容和候选节点筛选；
   - 真实 Chrome 在 `Planner → Render` 的 `plan` 边上插入“多语转译与 RTL 锁”，持久化为 1 个新节点和 2 条替换边；
   - 画布 PATCH 返回 200；验收结束后原始画布已精确恢复，没有保留临时节点。
+- 数据库迁移兼容验收通过：
+  - `0016/0017` 改为检查实际表结构后幂等补列，不会在当前 `0014` 已包含字段的基线上重复 `ADD COLUMN`；
+  - 本机现有数据库从 `0015` 实升到 `0017`，业务数据未重建；
+  - 独立临时 PostgreSQL 从空库执行 `0001 → 0017` 全部迁移成功，新库主键为 `(workspace_id, idempotency_key)`；
+  - `0017 → 0015 → 0017` 往返后 8 个审批/平台回执字段全部保留，避免降级误删历史业务数据；
+  - 所有临时数据库验收后已删除，未触碰现有业务数据库。
+- 迁移元数据漂移门禁通过：
+  - `listing_release`、`listing_release_op`、`collection_job`、`commerce_snapshot` 已加入 ORM 元数据；
+  - OAuth 凭据工作区外键与 `0007` 迁移重新对齐；
+  - `alembic check` 返回 `No new upgrade operations detected`；
+  - CI 在 `alembic upgrade head` 后强制执行 `alembic check`，防止后续表结构只改 SQL 或只改代码。
 - 大批量临时压力验收通过：
   - 临时加入 100 个 SKU、1000 个任务后，分页总数正确为 103；
   - 首个 50 SKU 页面约 39ms / 376KB，尾页约 32ms / 409KB；

@@ -52,6 +52,7 @@ jobs:
       - run: pip install -e . --no-deps
       - run: pip install pytest==9.2.0
       - run: alembic upgrade head
+      - run: alembic check
       - run: pytest -q
       - run: pip install pip-audit==2.10.1
       - run: pip-audit --timeout 20 -r requirements.lock
