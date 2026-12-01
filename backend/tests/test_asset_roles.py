@@ -49,3 +49,31 @@ def test_structured_minimum_order_suggests_source():
     )
     assert result["role"] == "source"
     assert "最小起订量" in result["reason"]
+
+def test_moq_text_wins_over_generic_retail_url():
+    """最小起订量是明确证据，不能被 /item/ 这类通用 URL 词压过。"""
+    result = infer_asset_role(
+        "https://factory.test/item/9527",
+        html="<div>Minimum order: 500 pieces. OEM/ODM available.</div>",
+    )
+    assert result["role"] == "unknown"
+    assert "冲突" in result["reason"]
+    assert result["confidence"] == 0
+
+
+def test_moq_text_on_clean_url_is_source():
+    result = infer_asset_role(
+        "https://factory.test/scarf",
+        html="<div>Minimum order: 500 pieces. OEM/ODM available.</div>",
+    )
+    assert result["role"] == "source"
+
+
+def test_structured_moq_is_source():
+    result = infer_asset_role(
+        "https://factory.test/scarf",
+        html='{"minimumOrderQuantity": 500}',
+    )
+    assert result["role"] == "source"
+    assert result["confidence"] >= 0.7
+

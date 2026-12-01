@@ -154,35 +154,52 @@ def infer_asset_role(
             "confidence": 0.82,
             "reason": "URL 出现货源信号：" + "、".join(path_source_hits[:3]),
         }
-    competitor_hits = [word for word in _COMPETITOR_URL_WORDS if word in path]
-    if competitor_hits:
-        return {
-            "role": "competitor",
-            "confidence": 0.68,
-            "reason": "URL 呈商品详情/零售结构：" + "、".join(competitor_hits[:3]),
-        }
+    # 页面显式证据（起订量/批发/OEM、结构化数据）比通用 URL 词更可信，
+    # 两者冲突时不能硬猜，交给人工确认。
     source_hits = [
         word
         for word in ("minimum order", "min. order", "wholesale", "oem", "odm", "起订量", "批发")
         if word in text
     ]
+    moq_structured = bool(
+        re.search(r'"minimum(?:OrderQuantity|_order_quantity)"\s*:', html, re.I)
+    )
+    competitor_hits = [word for word in _COMPETITOR_URL_WORDS if word in path]
+    structured_product = bool(
+        re.search(r'"@type"\s*:\s*"Product"', html, re.I)
+        or re.search(r'<meta\b[^>]*property=["\']og:type["\'][^>]*content=["\']product["\']', html, re.I)
+        or re.search(r'<meta\b[^>]*content=["\']product["\'][^>]*property=["\']og:type["\']', html, re.I)
+    )
+    if (source_hits or moq_structured) and competitor_hits:
+        return {
+            "role": "unknown",
+            "confidence": 0.0,
+            "reason": (
+                "URL 呈零售结构（" + "、".join(competitor_hits[:2]) + "），"
+                "但页面出现起订量/批发信号（"
+                + "、".join((source_hits or ["最小起订量"])[:2])
+                + "），证据冲突，请人工确认"
+            ),
+        }
     if source_hits:
         return {
             "role": "source",
             "confidence": 0.65,
             "reason": "页面正文出现货源信号：" + "、".join(source_hits[:3]),
         }
-    if re.search(r'"minimum(?:OrderQuantity|_order_quantity)"\s*:', html, re.I):
+    if moq_structured:
         return {
             "role": "source",
             "confidence": 0.72,
             "reason": "页面结构化数据包含最小起订量",
         }
-    if (
-        re.search(r'"@type"\s*:\s*"Product"', html, re.I)
-        or re.search(r'<meta\b[^>]*property=["\']og:type["\'][^>]*content=["\']product["\']', html, re.I)
-        or re.search(r'<meta\b[^>]*content=["\']product["\'][^>]*property=["\']og:type["\']', html, re.I)
-    ):
+    if competitor_hits:
+        return {
+            "role": "competitor",
+            "confidence": 0.68,
+            "reason": "URL 呈商品详情/零售结构：" + "、".join(competitor_hits[:3]),
+        }
+    if structured_product:
         return {
             "role": "competitor",
             "confidence": 0.62,
