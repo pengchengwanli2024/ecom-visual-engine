@@ -1,5 +1,5 @@
 [Unit]
-Description=EcomFlow backup (postgres + media + config)
+Description=EcomFlow backup (postgres + media; secrets excluded)
 After=postgresql.service
 
 [Service]

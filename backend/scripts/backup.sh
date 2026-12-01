@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # EcomFlow 本机备份：PG 逻辑备份 + 媒体/对象存储 + 配置
 set -euo pipefail
+umask 077
 
 ROOT=${ROOT:-/opt/ecomflow}
 DEST=${DEST:-/var/backups/ecomflow}
 KEEP=${KEEP:-7}
 STAMP=$(date +%Y%m%d-%H%M%S)
-WORK="$DEST/$STAMP"
+WORK="$DEST/$STAMP.incomplete"
+FINAL="$DEST/$STAMP"
 
 mkdir -p "$WORK"
 log() { echo "[backup] $*"; }
+trap 'rm -rf -- "$WORK"' ERR
 
 # 1) PostgreSQL
 log "dumping postgres"
@@ -25,10 +28,10 @@ if [ -d /var/lib/seaweed ]; then
   tar czf "$WORK/seaweed.tgz" -C /var/lib seaweed
 fi
 
-# 3) 配置（含密钥，权限收紧）
-log "copying env"
-cp "$ROOT/.env" "$WORK/env.backup"
-chmod 600 "$WORK/env.backup"
+# 3) 配置只记录键名，不复制明文密钥；恢复时由密钥托管重新注入
+log "recording configuration keys"
+sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$ROOT/.env" \
+  | sort -u > "$WORK/config.keys"
 
 # 4) 清单
 {
@@ -43,13 +46,19 @@ log "verifying"
 pg_restore --list "$WORK/ecom_visual.dump" > /dev/null
 [ -f "$WORK/uploads.tgz" ] && tar tzf "$WORK/uploads.tgz" > /dev/null
 [ -f "$WORK/seaweed.tgz" ] && tar tzf "$WORK/seaweed.tgz" > /dev/null
+mv "$WORK" "$FINAL"
+trap - ERR
 
 # 6) 轮转
-cd "$DEST"
-ls -1dt */ | tail -n +$((KEEP + 1)) | while read -r old; do
+mapfile -t OLD < <(
+  find "$DEST" -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' \
+    -printf '%T@ %p\n' | sort -nr | tail -n +$((KEEP + 1)) | cut -d' ' -f2-
+)
+for old in "${OLD[@]}"; do
+  [[ "$old" == "$DEST"/20??????-?????? ]] || continue
   log "pruning $old"
   rm -rf -- "$old"
 done
 
-log "done: $WORK ($(du -sh "$WORK" | cut -f1))"
-echo "$WORK"
+log "done: $FINAL ($(du -sh "$FINAL" | cut -f1))"
+echo "$FINAL"

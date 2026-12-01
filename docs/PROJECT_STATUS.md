@@ -959,11 +959,12 @@ SKU 下拉 7 个选项
 ecom_visual.dump   129K   PG 自定义格式
 uploads.tgz        165M   本地媒体 97 个文件
 seaweed.tgz         13M   对象存储数据
-env.backup         1.1K   配置（权限 600）
+config.keys              当前脚本只记录键名，不保存密钥
 MANIFEST.txt              清单与恢复提示
 `@
 
 脚本自带校验：`pg_restore --list` 与 `tar tzf` 任一失败即退出；默认保留 7 份自动轮转。
+早期演练包曾包含明文 `env.backup`；该行为已从模板移除，恢复时改由正式密钥托管重新注入。
 
 ### 定时
 
