@@ -5,6 +5,7 @@ import {
   draftFromSku,
   fetchReleases,
   freezeRelease,
+  preflightDraft,
   refreshRelease,
   rejectRelease,
   submitRelease,
@@ -19,6 +20,20 @@ const STATUS_TONE: Record<string, string> = {
   CONFIRMED: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
   REJECTED: "border-rose-400/40 bg-rose-400/10 text-rose-300",
   UNKNOWN: "border-orange-400/40 bg-orange-400/10 text-orange-300",
+};
+
+const PREFLIGHT_LABELS: Record<string, string> = {
+  listing_ozon_offer_id_missing: "缺少货号 offer_id",
+  listing_ozon_title_missing: "缺少标题",
+  listing_ozon_price_invalid: "价格无效",
+  listing_ozon_currency_invalid: "币种无效",
+  listing_ozon_description_category_id_missing: "缺少类目 ID",
+  listing_ozon_type_id_missing: "缺少类型 ID",
+  listing_ozon_images_required: "缺少图片",
+  listing_ozon_dimensions_invalid: "尺寸无效（长宽高需为正整数毫米）",
+  listing_ozon_weight_invalid: "重量无效（需为正整数克）",
+  listing_ozon_https_images_required: "生产环境图片必须为 https",
+  listing_publisher_platform_unsupported: "该平台暂不支持",
 };
 
 function newKey(): string {
@@ -49,6 +64,7 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<ListingRelease[]>([]);
   const [mode, setMode] = useState("");
   const [error, setError] = useState("");
+  const [warning, setWarning] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [skuId, setSkuId] = useState("");
   const [price, setPrice] = useState("19.90");
@@ -84,7 +100,7 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const onFreeze = () => {
+  const onFreeze = async () => {
     if (!selected) { setError("请先选择 SKU"); return; }
     const p = Number(price);
     if (!Number.isFinite(p) || p <= 0) { setError("价格必须大于 0"); return; }
@@ -97,7 +113,13 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
       draft.description_category_id = categoryId.trim();
       draft.type_id = typeId.trim();
     }
-    void act(() => freezeRelease({
+    try {
+      const pf = await preflightDraft("ozon", draft);
+      setWarning(pf.ok ? [] : pf.errors);
+    } catch {
+      setWarning([]);
+    }
+    await act(() => freezeRelease({
       platform: "ozon",
       store_ref: storeRef,
       market,
@@ -125,6 +147,11 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
         <div className="space-y-4 p-5">
           {error && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</div>
+          )}
+          {warning.length > 0 && (
+            <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
+              平台预检未通过（提交会被平台拒绝）：{warning.map((code) => PREFLIGHT_LABELS[code] ?? code).join("；")}
+            </div>
           )}
 
           <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.08] p-3 sm:grid-cols-5">

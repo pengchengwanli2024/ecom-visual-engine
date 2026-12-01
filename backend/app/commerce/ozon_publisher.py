@@ -33,6 +33,75 @@ from app.commerce.listing_release import (
 from app.config import get_settings
 
 
+def ozon_preflight_errors(
+    payload: dict[str, Any],
+    *,
+    currency: str = "RUB",
+    production: bool | None = None,
+) -> list[str]:
+    """按 Ozon 导入要求逐项检查，返回全部问题码。
+
+    不联网、不需要凭据，因此运营可以在冻结/提交之前就拿到缺什么。
+    """
+    errors: list[str] = []
+    offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
+    if not offer_id:
+        errors.append("listing_ozon_offer_id_missing")
+    title = str(payload.get("name") or payload.get("title") or "").strip()
+    if not title:
+        errors.append("listing_ozon_title_missing")
+    try:
+        price: Decimal | None = Decimal(str(payload.get("price")))
+    except (InvalidOperation, ValueError):
+        price = None
+    if price is None or not price.is_finite() or price <= 0:
+        errors.append("listing_ozon_price_invalid")
+    code = str(payload.get("currency") or currency).upper()
+    if len(code) != 3 or not code.isalpha():
+        errors.append("listing_ozon_currency_invalid")
+    for key in ("description_category_id", "type_id"):
+        try:
+            number = int(payload.get(key))
+        except (TypeError, ValueError):
+            errors.append(f"listing_ozon_{key}_missing")
+            continue
+        if number <= 0:
+            errors.append(f"listing_ozon_{key}_missing")
+    images = payload.get("images")
+    if not isinstance(images, list) or not images:
+        errors.append("listing_ozon_images_required")
+    dimensions = payload.get("dimensions")
+    if dimensions is not None:
+        valid = isinstance(dimensions, dict)
+        if valid:
+            for axis in ("depth", "width", "height"):
+                try:
+                    value = int(dimensions.get(axis))
+                except (TypeError, ValueError):
+                    valid = False
+                    break
+                if value <= 0:
+                    valid = False
+                    break
+        if not valid:
+            errors.append("listing_ozon_dimensions_invalid")
+    weight = payload.get("weight")
+    if weight is not None:
+        try:
+            grams = int(weight)
+        except (TypeError, ValueError):
+            grams = 0
+        if grams <= 0:
+            errors.append("listing_ozon_weight_invalid")
+    is_prod = get_settings().app_env == "production" if production is None else production
+    if is_prod and isinstance(images, list):
+        for image in images:
+            if urlparse(str(image)).scheme != "https":
+                errors.append("listing_ozon_https_images_required")
+                break
+    return errors
+
+
 class OzonSellerPublisher:
     """Ozon Seller API 直连发布器。"""
 
@@ -69,56 +138,14 @@ class OzonSellerPublisher:
             "Content-Type": "application/json",
         }
 
+    def preflight_errors(self, payload: dict[str, Any]) -> list[str]:
+        return ozon_preflight_errors(payload, currency=self.currency)
+
     def preflight(self, payload: dict[str, Any]) -> None:
         """Reject incomplete Ozon imports before any external dispatch."""
-        offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
-        if not offer_id:
-            raise ReleaseError("listing_ozon_offer_id_missing")
-        title = str(payload.get("name") or payload.get("title") or "").strip()
-        if not title:
-            raise ReleaseError("listing_ozon_title_missing")
-        try:
-            price = Decimal(str(payload.get("price")))
-        except (InvalidOperation, ValueError):
-            raise ReleaseError("listing_ozon_price_invalid") from None
-        if not price.is_finite() or price <= 0:
-            raise ReleaseError("listing_ozon_price_invalid")
-        currency = str(payload.get("currency") or self.currency).upper()
-        if len(currency) != 3 or not currency.isalpha():
-            raise ReleaseError("listing_ozon_currency_invalid")
-        for key in ("description_category_id", "type_id"):
-            try:
-                number = int(payload.get(key))
-            except (TypeError, ValueError):
-                raise ReleaseError(f"listing_ozon_{key}_missing") from None
-            if number <= 0:
-                raise ReleaseError(f"listing_ozon_{key}_missing")
-        images = payload.get("images")
-        if not isinstance(images, list) or not images:
-            raise ReleaseError("listing_ozon_images_required")
-        dimensions = payload.get("dimensions")
-        if dimensions is not None:
-            if not isinstance(dimensions, dict):
-                raise ReleaseError("listing_ozon_dimensions_invalid")
-            for axis in ("depth", "width", "height"):
-                try:
-                    value = int(dimensions.get(axis))
-                except (TypeError, ValueError):
-                    raise ReleaseError("listing_ozon_dimensions_invalid") from None
-                if value <= 0:
-                    raise ReleaseError("listing_ozon_dimensions_invalid")
-        weight = payload.get("weight")
-        if weight is not None:
-            try:
-                grams = int(weight)
-            except (TypeError, ValueError):
-                raise ReleaseError("listing_ozon_weight_invalid") from None
-            if grams <= 0:
-                raise ReleaseError("listing_ozon_weight_invalid")
-        if get_settings().app_env == "production":
-            for image in images:
-                if urlparse(str(image)).scheme != "https":
-                    raise ReleaseError("listing_ozon_https_images_required")
+        errors = self.preflight_errors(payload)
+        if errors:
+            raise ReleaseError(errors[0])
 
     def _item(self, payload: dict[str, Any]) -> dict[str, Any]:
         self.preflight(payload)

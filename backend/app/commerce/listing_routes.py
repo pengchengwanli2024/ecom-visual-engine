@@ -146,6 +146,29 @@ async def list_releases(
     }
 
 
+class PreflightBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: str = Field(default="ozon", max_length=32)
+    draft: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/preflight")
+async def preflight(body: PreflightBody, request: Request) -> dict[str, Any]:
+    """提交前预检：不联网、不需要凭据，只按目标平台必填项逐条检查。"""
+    _principal(request)
+    if body.platform != "ozon":
+        return {
+            "ok": False,
+            "platform": body.platform,
+            "errors": ["listing_publisher_platform_unsupported"],
+        }
+    from app.commerce.ozon_publisher import ozon_preflight_errors
+
+    errors = ozon_preflight_errors(body.draft)
+    return {"ok": not errors, "platform": body.platform, "errors": errors}
+
+
 @router.post("/freeze")
 async def freeze(
     body: FreezeBody,

@@ -45,6 +45,15 @@ export function fetchReleases(): Promise<{ items: ListingRelease[]; publisher_mo
   return request<{ items: ListingRelease[]; publisher_mode: string }>("/api/commerce/listing");
 }
 
+export type PreflightResult = { ok: boolean; platform: string; errors: string[] };
+
+export function preflightDraft(
+  platform: string,
+  draft: Record<string, unknown>
+): Promise<PreflightResult> {
+  return post<PreflightResult>("/api/commerce/listing/preflight", { platform, draft });
+}
+
 export function freezeRelease(body: {
   platform: string;
   store_ref: string;

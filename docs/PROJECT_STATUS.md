@@ -1269,3 +1269,41 @@ _item      两者存在时原样写入 items[0]
 `@
 
 3 个新单测（正常写入、非法尺寸、非法重量）。服务器 **157 passed, 1 skipped**，API 已重启。
+
+---
+
+## 三十二、上架预检（2026-12-01 17:35）
+
+等凭据期间先解决一个必然踩的坑：**提交后才被平台告知缺字段**。现在冻结前就能看到。
+
+### 后端
+
+| 变更 | 说明 |
+|---|---|
+| `ozon_preflight_errors(payload)` | 纯函数，不联网、不需要凭据，逐项返回**全部**问题码 |
+| `OzonSellerPublisher.preflight` | 改为复用该函数，仍抛第一个错误（保持原有契约） |
+| `POST /api/commerce/listing/preflight` | 需登录；返回 `{ok, platform, errors}` |
+
+覆盖项：offer_id、标题、价格、币种、类目 ID、类型 ID、图片、尺寸、重量、生产环境 https 图片。
+
+### 前端
+
+「冻结快照」点击时先调预检，不通过则在面板顶部显示可读提示，例如：
+
+`@
+⚠ 平台预检未通过（提交会被平台拒绝）：缺少类目 ID；缺少类型 ID；缺少图片
+`@
+
+仍允许冻结（冻结是内容快照，与平台要求无关），只是提前把问题摆出来。
+
+### 实测
+
+`@
+接口：空草稿 -> ok=false，6 个问题码全部返回
+      完整草稿 -> ok=true
+      platform=amazon -> listing_publisher_platform_unsupported
+界面：点冻结 -> POST /preflight 200 -> POST /freeze 200 -> GET 列表 200
+      面板显示「平台预检未通过…缺少类目 ID；缺少类型 ID；缺少图片」，无页面错误
+`@
+
+测试：后端 **162 passed, 1 skipped**（新增 5 个预检测试），前端构建通过。
