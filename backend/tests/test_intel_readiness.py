@@ -4,10 +4,12 @@ from app.intel import readiness
 
 def test_everything_missing_is_reported_with_env_names():
     result = readiness.evaluate({})
-    assert result["blocked_count"] == 4
+    assert result["blocked_count"] == 5
     assert result["configured_count"] == 0
     ids = [item["id"] for item in result["blocked"]]
-    assert ids == ["listing_publish", "digest_delivery", "ai_bridge", "commerce_data"]
+    assert ids == [
+        "listing_publish", "ozon_media_https", "digest_delivery", "ai_bridge", "commerce_data"
+    ]
     ozon = next(item for item in result["blocked"] if item["id"] == "listing_publish")
     assert "LISTING_OZON_CLIENT_ID" in ozon["env"]
     assert "LISTING_PUBLISHER_URL" in ozon["env"]  # 两条路径都列出来
@@ -33,7 +35,7 @@ def test_partial_group_does_not_count():
 
 def test_blank_values_are_not_configured():
     result = readiness.evaluate({"INTEL_DIGEST_WEBHOOK": "   ", "COMMERCE_DATA_GATEWAY_URL": ""})
-    assert result["blocked_count"] == 4
+    assert result["blocked_count"] == 5
 
 
 def test_settings_adapter_reads_lowercase_fields():
@@ -46,10 +48,15 @@ def test_settings_adapter_reads_lowercase_fields():
         ai_bridge_token = ""
         commerce_data_gateway_url = ""
         commerce_data_gateway_token = ""
+        s3_public_base_url = "http://192.168.3.101:9000/ecom-assets"
 
     result = readiness.evaluate_settings(Settings())
     assert {item["id"] for item in result["configured"]} == {"listing_publish", "digest_delivery"}
-    assert [item["id"] for item in result["blocked"]] == ["ai_bridge", "commerce_data"]
+    assert [item["id"] for item in result["blocked"]] == [
+        "ozon_media_https", "ai_bridge", "commerce_data"
+    ]
+    media = next(item for item in result["blocked"] if item["id"] == "ozon_media_https")
+    assert media["reason"] == "requires_https"
 
 
 def test_readiness_route_returns_report(monkeypatch):
@@ -70,3 +77,24 @@ def test_readiness_route_returns_report(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert set(body) >= {"configured", "blocked", "blocked_count"}
+
+def test_https_media_url_satisfies_the_capability():
+    result = readiness.evaluate({
+        "LISTING_OZON_CLIENT_ID": "1",
+        "LISTING_OZON_API_KEY": "k",
+        "S3_PUBLIC_BASE_URL": "https://cdn.example.com/assets",
+    })
+    ids = [item["id"] for item in result["configured"]]
+    assert "ozon_media_https" in ids
+    assert "ozon_media_https" not in [
+        item["id"] for item in result["blocked"]
+    ]
+
+
+def test_http_media_url_is_reported_as_filled_but_wrong():
+    result = readiness.evaluate({
+        "S3_PUBLIC_BASE_URL": "http://192.168.3.101:9000/ecom-assets",
+    })
+    media = next(item for item in result["blocked"] if item["id"] == "ozon_media_https")
+    assert media["reason"] == "requires_https"
+    assert media["env"] == ["S3_PUBLIC_BASE_URL"]

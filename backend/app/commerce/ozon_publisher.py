@@ -33,6 +33,47 @@ from app.commerce.listing_release import (
 from app.config import get_settings
 
 
+def flatten_type_rows(tree: Any) -> list[dict[str, Any]]:
+    """把 Ozon 的类目树（category → children → type）拍平成可搜索的叶子行。"""
+    rows: list[dict[str, Any]] = []
+
+    def walk(nodes: Any, path: list[str], category_id: Any) -> None:
+        if not isinstance(nodes, list):
+            return
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            name = str(node.get("category_name") or node.get("type_name") or "").strip()
+            next_path = [*path, name] if name else path
+            own_category = node.get("description_category_id") or category_id
+            type_id = node.get("type_id")
+            if type_id:
+                rows.append({
+                    "description_category_id": own_category,
+                    "type_id": type_id,
+                    "type_name": str(node.get("type_name") or name),
+                    "path": next_path,
+                })
+                continue
+            walk(node.get("children"), next_path, own_category)
+
+    walk(tree, [], None)
+    return rows
+
+
+def search_type_rows(rows: list[dict[str, Any]], query: str, limit: int = 20) -> list[dict[str, Any]]:
+    """按名字/路径做大小写不敏感的包含匹配；空查询返回前 limit 条。"""
+    needle = (query or "").strip().lower()
+    if not needle:
+        return rows[:limit]
+    matched = [
+        row for row in rows
+        if needle in str(row.get("type_name", "")).lower()
+        or needle in " ".join(row.get("path") or []).lower()
+    ]
+    return matched[:limit]
+
+
 def ozon_preflight_errors(
     payload: dict[str, Any],
     *,
@@ -248,6 +289,40 @@ def _safe_json(resp: httpx.Response) -> dict[str, Any]:
         return data if isinstance(data, dict) else {"raw": data}
     except Exception:
         return {"raw": resp.text[:500]}
+
+
+_TREE_CACHE: dict[str, Any] = {"at": 0.0, "rows": None}
+
+
+async def fetch_type_rows(
+    client_id: str,
+    api_key: str,
+    base_url: str = "https://api-seller.ozon.ru",
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """只读拉取并缓存 Ozon 类目树（1 小时），给运营查 category/type id 用。"""
+    now = time.time()
+    if _TREE_CACHE["rows"] is not None and now - float(_TREE_CACHE["at"]) < 3600:
+        return _TREE_CACHE["rows"]
+    owns = client is None
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        response = await http.post(
+            f"{base_url.rstrip('/')}/v1/description-category/tree",
+            headers={"Client-Id": client_id, "Api-Key": api_key},
+            json={"language": "DEFAULT"},
+        )
+        if response.status_code != 200:
+            raise ReleaseError("listing_ozon_categories_unavailable")
+        payload = _safe_json(response)
+        rows = flatten_type_rows(payload.get("result"))
+        _TREE_CACHE["rows"] = rows
+        _TREE_CACHE["at"] = now
+        return rows
+    finally:
+        if owns:
+            await http.aclose()
 
 
 def ozon_publisher_from_settings() -> OzonSellerPublisher | None:

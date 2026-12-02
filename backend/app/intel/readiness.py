@@ -22,6 +22,15 @@ CAPABILITIES: tuple[dict[str, Any], ...] = (
         "blocked_effect": "第 3 项交付目标无法闭环",
     },
     {
+        "id": "ozon_media_https",
+        "title": "商品图外链（Ozon 只抓取公网 https 图片）",
+        "any_of": (("S3_PUBLIC_BASE_URL",),),
+        "require_https": True,
+        "unlocks": "冻结的草稿能直接提交，平台抓得到图片",
+        "blocked": "图片是 http 或局域网地址，提交时平台抓不到图",
+        "blocked_effect": "真实上架卡在最后一步（草稿校验能过，平台侧会失败）",
+    },
+    {
         "id": "digest_delivery",
         "title": "日报推送",
         "any_of": (("INTEL_DIGEST_WEBHOOK",),),
@@ -58,7 +67,17 @@ def evaluate(values: Mapping[str, Any]) -> dict[str, Any]:
     blocked: list[dict[str, Any]] = []
     for capability in CAPABILITIES:
         groups: Iterable[tuple[str, ...]] = capability["any_of"]
-        satisfied = next((group for group in groups if all(_filled(values, name) for name in group)), None)
+        require_https = bool(capability.get("require_https"))
+        satisfied = None
+        for group in groups:
+            if not all(_filled(values, name) for name in group):
+                continue
+            if require_https and not str(values.get(group[0]) or "").strip().lower().startswith(
+                "https://"
+            ):
+                continue
+            satisfied = group
+            break
         if satisfied is not None:
             configured.append({
                 "id": capability["id"],
@@ -66,14 +85,23 @@ def evaluate(values: Mapping[str, Any]) -> dict[str, Any]:
                 "configured_by": list(satisfied),
             })
             continue
-        blocked.append({
+        blocked_entry = {
             "id": capability["id"],
             "title": capability["title"],
             "env": [name for group in groups for name in group],
             "effect": capability["blocked"],
             "blocked_effect": capability["blocked_effect"],
             "unlocks": capability["unlocks"],
-        })
+        }
+        if require_https:
+            present = [
+                name for group in groups for name in group if _filled(values, name)
+            ]
+            if present:
+                # 配了但不是 https：说清楚是"填了但格式不对"，不是"没填"
+                blocked_entry["reason"] = "requires_https"
+                blocked_entry["env"] = present
+        blocked.append(blocked_entry)
     return {
         "configured": configured,
         "blocked": blocked,

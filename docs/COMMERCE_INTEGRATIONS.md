@@ -59,6 +59,37 @@ Content-Type: application/json
 不做这一步的后果：该内容会被 `UNKNOWN` 永久占用，无法重新冻结（防止绕过幂等重复上架），
 所以 resolve 是唯一出口，且它只写事实、不触发任何平台调用。
 
+### 1.1.1 凭据联调记录（2026-12-02，真实卖家账号）
+
+已配置到 `/opt/ecomflow/.env`（`chmod 600`，密钥不入库、不写入任何报告）：
+
+```text
+LISTING_OZON_CLIENT_ID=4983887
+LISTING_OZON_API_KEY=<uuid>
+LISTING_OZON_CURRENCY=RUB
+```
+
+只读验证（不创建任何商品）：
+
+```
+POST https://api-seller.ozon.ru/v1/description-category/tree  ->  200
+返回真实类目树，拍平后 7362 个 type
+lookup "шарф"  -> type_id 93263, category 41777465 (Аксессуары / Шарф)
+lookup "платок"-> type_id 93181 / 97171
+```
+
+配套能力：
+
+- `POST /api/commerce/listing/ozon/lookup {query}` —— 只读查 category/type id（进程内缓存 1 小时）；
+- `GET /api/commerce/listing` 的 `publisher_mode` 已从 `simulated` 变为 **`ozon`**，
+  `external_execution_allowed=true`；
+- 情报就绪条：`listing_publish` 已配置。
+
+**仍缺的一环：商品图必须是公网 https 且平台能抓到。**
+当前 `S3_PUBLIC_BASE_URL=http://192.168.3.101:9000/ecom-assets`（局域网 http），
+生产模式下预检会直接报 `listing_ozon_https_images_required`。就绪条已经把这条单列为
+`ozon_media_https`（`reason=requires_https`），不会再假装"上架已就绪"。
+
 ### 1.2 Ozon Seller 直连
 
 ```text

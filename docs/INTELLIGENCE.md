@@ -50,6 +50,7 @@
 | GET | `/api/intel/render-preview` | 调试用：返回同源 Markdown，不落库 |
 | GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
 | GET | `/api/intel/readiness` | 哪些能力被缺配置挡住、缺哪个环境变量、补上后能做什么 |
+| POST | `/api/commerce/listing/ozon/lookup` | 只读查 Ozon 类目/类型 id（`description_category_id` + `type_id`） |
 | GET/PUT/DELETE | `/api/commerce/sku-costs/{sku_id}` | SKU 成本档案（售价/成本/费率），毛利建议的数据来源 |
 | GET | `/api/commerce/sku-costs/export` | 导出全部 SKU 成本档案 CSV（未填的留空可回填） |
 | POST | `/api/commerce/sku-costs/import` | 按 `sku_code` 批量导入 CSV；坏行逐条报告，好行照常生效 |

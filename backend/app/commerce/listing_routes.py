@@ -52,6 +52,7 @@ _STATUS = {
     "listing_release_invalid_page": 400,
     "listing_release_rejection_reason_required": 400,
     "listing_release_resolution_status_invalid": 400,
+    "listing_ozon_categories_unavailable": 502,
     "listing_release_external_ref_required": 400,
     "workspace_required": 400,
     "actor_required": 400,
@@ -245,6 +246,52 @@ class ResolveBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=160)
     external_ref: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=1000)
+
+
+class OzonLookupBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(default="", max_length=120)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+@router.post("/ozon/lookup")
+async def ozon_lookup(
+    body: OzonLookupBody,
+    request: Request,
+) -> dict[str, Any]:
+    """只读查询 Ozon 类目/类型 id，帮运营补齐冻结前的 description_category_id 与 type_id。"""
+    from app.commerce.ozon_publisher import (
+        OzonSellerPublisher,
+        fetch_type_rows,
+        search_type_rows,
+    )
+    from app.config import get_settings
+
+    _principal(request)
+    settings = get_settings()
+    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
+    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
+    if not client_id or not api_key:
+        raise HTTPException(status_code=503, detail="listing_ozon_credentials_missing")
+    try:
+        rows = await fetch_type_rows(
+            client_id,
+            api_key,
+            str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru"),
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    matches = search_type_rows(rows, body.query, body.limit)
+    return {
+        "query": body.query,
+        "total_types": len(rows),
+        "count": len(matches),
+        "items": matches,
+        "marketplace_writes": False,
+        "platform": "ozon",
+        "publisher_mode": _publisher_mode(),
+    }
 
 
 @router.post("/{release_id}/resolve")
