@@ -48,7 +48,16 @@ Content-Type: application/json
 - `UNKNOWN`：请求可能已到达平台但结果无法确定。
 
 超时、断连、非 2xx、响应 schema 错误一律由 EcomFlow 记录为 `UNKNOWN`，
-不会自动重发。操作员必须先用原平台任务引用只读复核。
+不会自动重发。操作员必须先用原平台任务引用只读复核：
+
+1. `GET /api/commerce/listing/{id}/refresh` —— 只读，把库里的状态原样读回来；
+2. 到平台后台核对（商品是否真的创建了）；
+3. `POST /api/commerce/listing/{id}/resolve` —— 记录人工结论：
+   `{"status":"CONFIRMED","external_ref":"<平台商品ID>","note":"已核对"}`
+   或 `{"status":"REJECTED","note":"后台确认未创建"}`（需 `reviewer` 及以上角色）。
+
+不做这一步的后果：该内容会被 `UNKNOWN` 永久占用，无法重新冻结（防止绕过幂等重复上架），
+所以 resolve 是唯一出口，且它只写事实、不触发任何平台调用。
 
 ### 1.2 Ozon Seller 直连
 

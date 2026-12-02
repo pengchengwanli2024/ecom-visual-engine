@@ -77,7 +77,9 @@
 1. **失败关闭（fail-closed）**：缺参数、缺证据、缺授权时返回 `HOLD` 并列出 `missing`，**绝不填默认值**。
 2. **冻结后提交**：任何对外写操作，先把"将发送的完整请求"冻结成快照并计算哈希；提交内容与快照不一致则拒绝。
 3. **幂等 + 冲突检测**：每个写操作带 `idempotency_key`；同键不同内容 → 冲突报错，不覆盖。
-4. **未知结果先查询**：超时/断连时状态是 `UNKNOWN`，只允许读操作复核，禁止自动重发。
+4. **未知结果先查询**：超时/断连时状态是 `UNKNOWN`，只允许读操作复核，禁止自动重发；
+   人工到平台后台核对后，可用 `POST /api/commerce/listing/{id}/resolve` 记录结论
+   （确认已创建须带 `external_ref`，确认被拒须写原因），系统仍不会自动重发。
 5. **单一状态源**：任务状态只在 `render_tasks` / `workflow_runs` / 运营域主表，画布只存拓扑与配置。
 6. **金额与比例用 Decimal**：禁止 float 参与结算；比例限定 0–1，金额两位小数四舍五入。
 
@@ -104,7 +106,13 @@ DRAFT ──freeze──> FROZEN ──approve──> APPROVED ──submit─�
                                 ▼                     ▼                  ▼
                              CONFIRMED            UNKNOWN(需查询)     REJECTED
                                 │                     │
-                                └──── refresh ────────┘（只读复核，不重发）
+                                │        refresh ─────┘（只读复核，不重发）
+                                │                     │
+                                │      resolve（人工核对后落结论，
+                                │       CONFIRMED 必须带平台商品 ID）
+                                └──────────┬──────────┘
+                                           ▼
+                                   CONFIRMED / REJECTED
 `@
 
 ---

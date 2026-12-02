@@ -32,6 +32,9 @@ _LIVE_STATUSES = (
     "APPROVED",
     "SUBMITTING",
     "UNKNOWN",
+    # 已经在平台侧创建成功的商品同样占用该内容；漏掉它会让"发布成功后再冻结同内容"
+    # 绕过内容幂等，最终在平台上生成重复商品。
+    "CONFIRMED",
 )
 STATUS_UNKNOWN = "UNKNOWN"
 STATUS_REJECTED = "REJECTED"
@@ -640,6 +643,82 @@ class ListingReleaseService:
             # ineligible for automatic resubmission.
             raise ReleaseError("listing_release_result_persist_failed")
         return final
+
+    async def resolve(
+        self,
+        workspace_id: str,
+        release_id: str,
+        *,
+        actor_id: str,
+        resolved_status: str,
+        idempotency_key: str,
+        external_ref: str = "",
+        note: str = "",
+    ) -> Release:
+        """人工核实后把 UNKNOWN 落成确定结果。
+
+        UNKNOWN 表示"平台侧结果未知"，系统绝不自动重发；但人工去后台核对后，
+        必须能把结论记回来（否则这条内容会被 UNKNOWN 永久锁死）。这里只记录
+        事实：确认已创建要带平台商品 ID，确认被拒要写原因。
+        """
+        actor_id = _required_text(actor_id, "actor_required", 64)
+        key = _idempotency_key(idempotency_key)
+        status_normalized = str(resolved_status or "").strip().upper()
+        if status_normalized not in {STATUS_CONFIRMED, STATUS_REJECTED}:
+            raise ReleaseError("listing_release_resolution_status_invalid")
+        if len(note) > 1000:
+            raise ReleaseError("invalid_note")
+        external_ref = str(external_ref or "").strip()[:200]
+        if status_normalized == STATUS_CONFIRMED and not external_ref:
+            raise ReleaseError("listing_release_external_ref_required")
+        if status_normalized == STATUS_REJECTED and not note.strip():
+            raise ReleaseError("listing_release_rejection_reason_required")
+        operation_sha = self._op_sha(
+            "resolve",
+            workspace_id,
+            release_id,
+            actor_id,
+            status_normalized,
+            external_ref,
+            note,
+        )
+        replayed = await self._replay(workspace_id, key, operation_sha)
+        if replayed:
+            return replayed
+        release = await self._require(workspace_id, release_id)
+        if release.status != STATUS_UNKNOWN:
+            raise ReleaseError("listing_release_state_invalid")
+        resolved_at = utc_now()
+        updated = replace(
+            release,
+            status=status_normalized,
+            external_ref=external_ref or release.external_ref,
+            rejection_reason=(
+                note.strip()
+                if status_normalized == STATUS_REJECTED
+                else release.rejection_reason
+            ),
+            approved_by=actor_id,
+            approved_at=resolved_at,
+            result={
+                "outcome": "resolved_by_operator",
+                "note": note.strip(),
+                "resolved_by": actor_id,
+                "resolved_at": resolved_at.isoformat(),
+                "automatic_retry": False,
+            },
+        )
+        if not await self.store.update(
+            updated,
+            expected_status=STATUS_UNKNOWN,
+            op_key=key,
+            op_sha=operation_sha,
+        ):
+            replayed = await self._replay(workspace_id, key, operation_sha)
+            if replayed:
+                return replayed
+            raise ReleaseError("listing_release_conflict")
+        return updated
 
     async def refresh(self, workspace_id: str, release_id: str) -> Release:
         return await self._require(workspace_id, release_id)

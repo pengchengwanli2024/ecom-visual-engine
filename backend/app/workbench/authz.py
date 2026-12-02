@@ -55,6 +55,7 @@ REVIEWER_WRITE_PREFIXES = (
 REVIEWER_WRITE_SUFFIXES = (
     "/approve",
     "/reject",
+    "/resolve",
 )
 
 

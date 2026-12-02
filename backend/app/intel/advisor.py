@@ -443,7 +443,11 @@ def build_suggestions(
                 rule="unknown_release",
                 severity="high",
                 title="有上架结果未知的发布申请",
-                detail="平台回执不确定：只允许只读复核，禁止重发，否则可能造成重复上架。",
+                detail=(
+                    "平台回执不确定：只允许只读复核，禁止重发，否则可能造成重复上架。"
+                    "去平台后台核对后，用 POST /api/commerce/listing/{id}/resolve 记录结论"
+                    "（确认已创建要带 external_ref，确认被拒要写原因）；记录后这条就不会再出现。"
+                ),
                 evidence={"release_id": release_id, "platform": release.get("platform"), "attempts": release.get("attempts")},
                 action=None,
                 impact="重发会造成平台侧重复商品",

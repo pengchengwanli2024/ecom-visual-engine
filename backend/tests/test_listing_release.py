@@ -441,3 +441,180 @@ def test_freeze_cannot_launder_an_unknown_result():
 
     asyncio.run(flow())
 
+
+class UnknownPublisher:
+    async def publish(self, draft, *, idempotency_key=""):
+        raise RuntimeError("network down after send")
+
+
+async def _unknown_release(svc):
+    release = await frozen(svc)
+    await svc.approve(
+        WORKSPACE,
+        release.id,
+        actor_id=APPROVER,
+        expected_sha=release.preview_sha256,
+        idempotency_key="u-approve",
+    )
+    result = await svc.submit(
+        WORKSPACE,
+        release.id,
+        actor_id=OPERATOR,
+        expected_sha=release.preview_sha256,
+        payload=DRAFT,
+        idempotency_key="u-submit",
+    )
+    assert result.status == STATUS_UNKNOWN
+    return result
+
+
+def test_unknown_can_be_resolved_after_manual_check():
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await _unknown_release(svc)
+        resolved = await svc.resolve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            resolved_status="confirmed",
+            idempotency_key="u-resolve-1",
+            external_ref="ozon-123456",
+            note="后台已见该商品",
+        )
+        assert resolved.status == STATUS_CONFIRMED
+        assert resolved.external_ref == "ozon-123456"
+        assert resolved.result["outcome"] == "resolved_by_operator"
+        assert resolved.result["resolved_by"] == APPROVER
+        # 解析后不能再解析（状态已不是 UNKNOWN）
+        with pytest.raises(ReleaseError, match="state_invalid"):
+            await svc.resolve(
+                WORKSPACE,
+                release.id,
+                actor_id=APPROVER,
+                resolved_status="rejected",
+                idempotency_key="u-resolve-2",
+                note="x",
+            )
+
+    asyncio.run(flow())
+
+
+def test_resolve_to_rejected_unblocks_the_next_freeze():
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await _unknown_release(svc)
+        resolved = await svc.resolve(
+            WORKSPACE,
+            release.id,
+            actor_id=APPROVER,
+            resolved_status="REJECTED",
+            idempotency_key="u-resolve-reject",
+            note="后台确认没有该商品，是提交前就断线",
+        )
+        assert resolved.status == STATUS_REJECTED
+        assert resolved.rejection_reason.startswith("后台确认")
+        again = await svc.freeze(
+            workspace_id=WORKSPACE,
+            actor_id=CREATOR,
+            platform="amazon",
+            store_ref="store-1",
+            market="DE",
+            draft=DRAFT,
+            idempotency_key="freeze-after-resolve",
+        )
+        assert again.id != release.id
+        assert again.status == STATUS_FROZEN
+
+    asyncio.run(flow())
+
+
+def test_resolve_requires_evidence():
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await _unknown_release(svc)
+        with pytest.raises(ReleaseError, match="external_ref_required"):
+            await svc.resolve(
+                WORKSPACE, release.id, actor_id=APPROVER,
+                resolved_status="CONFIRMED", idempotency_key="r1",
+            )
+        with pytest.raises(ReleaseError, match="rejection_reason_required"):
+            await svc.resolve(
+                WORKSPACE, release.id, actor_id=APPROVER,
+                resolved_status="REJECTED", idempotency_key="r2",
+            )
+        with pytest.raises(ReleaseError, match="resolution_status_invalid"):
+            await svc.resolve(
+                WORKSPACE, release.id, actor_id=APPROVER,
+                resolved_status="MAYBE", idempotency_key="r3",
+            )
+
+    asyncio.run(flow())
+
+
+def test_resolve_is_idempotent():
+    svc = make(UnknownPublisher())
+
+    async def flow():
+        release = await _unknown_release(svc)
+        first = await svc.resolve(
+            WORKSPACE, release.id, actor_id=APPROVER,
+            resolved_status="CONFIRMED", idempotency_key="same-key",
+            external_ref="ozon-1",
+        )
+        second = await svc.resolve(
+            WORKSPACE, release.id, actor_id=APPROVER,
+            resolved_status="CONFIRMED", idempotency_key="same-key",
+            external_ref="ozon-1",
+        )
+        assert first.id == second.id == release.id
+        assert second.status == STATUS_CONFIRMED
+
+    asyncio.run(flow())
+
+
+def test_resolve_only_accepts_unknown():
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        with pytest.raises(ReleaseError, match="state_invalid"):
+            await svc.resolve(
+                WORKSPACE, release.id, actor_id=APPROVER,
+                resolved_status="CONFIRMED", idempotency_key="r-only",
+                external_ref="x-1",
+            )
+
+    asyncio.run(flow())
+
+def test_confirmed_content_blocks_a_duplicate_freeze():
+    """平台侧已创建成功的内容再冻结同一份，必须返回既有 release 而不是新建。"""
+    svc = make()
+
+    async def flow():
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE, release.id, actor_id=APPROVER,
+            expected_sha=release.preview_sha256, idempotency_key="c-approve",
+        )
+        done = await svc.submit(
+            WORKSPACE, release.id, actor_id=OPERATOR,
+            expected_sha=release.preview_sha256, payload=DRAFT, idempotency_key="c-submit",
+        )
+        assert done.status == STATUS_SIMULATED
+        # 用 CONFIRMED 模拟真实发布成功
+        from dataclasses import replace as _replace
+
+        confirmed = _replace(done, status=STATUS_CONFIRMED, external_ref="ozon-1")
+        assert await svc.store.update(confirmed, expected_status=STATUS_SIMULATED)
+        again = await svc.freeze(
+            workspace_id=WORKSPACE, actor_id=CREATOR, platform="amazon",
+            store_ref="store-1", market="DE", draft=DRAFT,
+            idempotency_key="c-refreeze",
+        )
+        assert again.id == release.id
+        assert again.status == STATUS_CONFIRMED
+
+    asyncio.run(flow())

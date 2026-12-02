@@ -51,6 +51,8 @@ _STATUS = {
     "listing_draft_too_large": 413,
     "listing_release_invalid_page": 400,
     "listing_release_rejection_reason_required": 400,
+    "listing_release_resolution_status_invalid": 400,
+    "listing_release_external_ref_required": 400,
     "workspace_required": 400,
     "actor_required": 400,
 }
@@ -230,6 +232,39 @@ async def reject(
             expected_sha=body.expected_sha,
             idempotency_key=body.idempotency_key,
             reason=body.reason,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return release.public()
+
+
+class ResolveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(min_length=1, max_length=16)
+    idempotency_key: str = Field(min_length=1, max_length=160)
+    external_ref: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=1000)
+
+
+@router.post("/{release_id}/resolve")
+async def resolve(
+    release_id: str,
+    body: ResolveBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """人工核实后把 UNKNOWN 落成 CONFIRMED / REJECTED；系统不会自动重发。"""
+    workspace_id, user_id = _principal(request)
+    try:
+        release = await _service(session).resolve(
+            workspace_id,
+            release_id,
+            actor_id=user_id,
+            resolved_status=body.status,
+            idempotency_key=body.idempotency_key,
+            external_ref=body.external_ref,
+            note=body.note,
         )
     except ReleaseError as exc:
         raise _fail(exc) from exc
