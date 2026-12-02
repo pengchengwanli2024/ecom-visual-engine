@@ -395,6 +395,25 @@ DRILL OK
 下半屏（[intel-cost-2026-12-02.png](intel-cost-2026-12-02.png)）：执行效果 4 个重试任务 / 回收 0 / 回收率 0.0%、
 经营未接入、成本档案 7 个 SKU 全部「未填」、运营日报可推送。
 
+成本档案已支持 CSV 往返（[intel-cost-csv-2026-12-02.png](intel-cost-csv-2026-12-02.png) 右上角「导出 / 导入 CSV」）。
+
+### 8.4.2 第一次无人值守日报（2026-12-02 08:00，自动）
+
+worker 日志：`08:00:00 → cron:generate_daily_intel_reports()` / `0.19s ←`。
+库中新增 `by=system` 报告（2080 字符，`delivery=skipped`，因为未配置 webhook）：
+
+```
+# 运营简报 · 2026-12-02 00:00
+- 完成 6 / 失败 4 / 进行中 0
+- 质检通过率 60%（阈值 7.5）· 平均分 7.536 · 低于阈值 4 个
+- 较前 24 小时：完成 -36 · 失败 +4 · 通过率 -40.0pp
+- 上架：冻结 4 / 待审超 24h 2 / 未知 1 / 拒绝 3
+- 经营：未接入（缺 sales_snapshot、inventory_snapshot）
+- 今日建议 13 条
+```
+
+这是"观察 → 建议"链路第一次**在没有人触发的情况下**自己跑完并落库。
+
 同一次走查还手跑了部署环境的日报 cron：删除旧报告后执行
 `generate_daily_intel_reports`，写回 1 份 `created_by=system`、24 小时、1500 字符的报告，
 `delivery={status: skipped, reason: intel_digest_webhook_not_configured}`——无人值守链路是通的。
