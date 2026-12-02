@@ -26,6 +26,7 @@ from app.commerce.collection_routes import router as commerce_collection_router
 from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.routes import router as commerce_router
 from app.agent.router import mcp_router, router as agent_router
+from app.ai.routes import bridge_router as ai_bridge_router, router as ai_router
 from app.database import AsyncSessionLocal, engine, get_db_session
 from app.intel.routes import router as intel_router
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
@@ -163,6 +164,8 @@ app.include_router(commerce_collection_router)
 app.include_router(intel_router)
 app.include_router(agent_router)
 app.include_router(mcp_router)
+app.include_router(ai_router)
+app.include_router(ai_bridge_router)
 app.include_router(router)
 
 
@@ -207,8 +210,12 @@ async def enforce_workbench_access(request, call_next):
                 status_code=413,
             )
     protected = path.startswith("/api/") or path == "/media" or path.startswith("/media/")
+    # The bridge authenticates with a service token, not a user session; the route
+    # itself fails closed when AI_BRIDGE_TOKEN is unset.
+    bridge_call = path.startswith("/api/ai/bridge")
     if (
         not protected
+        or bridge_call
         or request.method.upper() == "OPTIONS"
         or path in PUBLIC_API_PATHS
     ):

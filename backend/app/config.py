@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     intel_digest_webhook: str = ""
     intel_digest_token: str = ""
     intel_digest_timeout_seconds: float = 10
+    # 共享记忆/技能桥：chat hub 用这个 token 读写同一套数据
+    ai_bridge_token: str = ""
     arq_max_jobs: int = 1
     qa_pass_score: float = 7.5
     qa_max_retries: int = 2
