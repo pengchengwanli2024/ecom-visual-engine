@@ -109,7 +109,10 @@ def ozon_preflight_errors(
         if number <= 0:
             errors.append(f"listing_ozon_{key}_missing")
     images = payload.get("images")
-    if not isinstance(images, list) or not images:
+    # images_manual: 运营在 Ozon 后台手动上传图，API 只负责建卡。
+    # 已验证：不传 images 时 Ozon 仍会创建商品卡（只报 missing_dimension）。
+    manual_images = bool(payload.get("images_manual"))
+    if not manual_images and (not isinstance(images, list) or not images):
         errors.append("listing_ozon_images_required")
     dimensions = payload.get("dimensions")
     if dimensions is not None:
@@ -206,6 +209,7 @@ class OzonSellerPublisher:
         images = payload.get("images")
         if isinstance(images, list) and images:
             item["images"] = [str(u) for u in images][:15]
+        # images_manual 时故意不带 images：卡片建好后由运营在 Seller 后台上图。
         if payload.get("description"):
             item["description"] = str(payload["description"])[:6000]
         if isinstance(payload.get("attributes"), list):

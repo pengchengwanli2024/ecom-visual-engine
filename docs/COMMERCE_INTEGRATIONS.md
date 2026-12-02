@@ -106,6 +106,32 @@ lookup "платок"-> type_id 93181 / 97171
 补属性（6181834315 / 6181845907）、尺寸探针（6181851914 / 6181854707 skipped）。
 临时隧道地址不是长期方案；换公网 https 存储后把 `S3_PUBLIC_BASE_URL` 换掉即可。
 
+### 1.1.3 手动上传图片（已实测可行，2026-12-02）
+
+不想暴露公网图床也可以：**平台负责建卡，图片由运营在 Ozon Seller 后台上传**。
+
+实测：`POST /v3/product/import` 不带 `images` 时，Ozon 依然创建商品卡
+（product_id 正常返回，只报 `missing_dimension`），因此这条路径成立。
+
+用法：
+
+```json
+{
+  "offer_id": "SKU-XXX",
+  "name": "商品名",
+  "price": 129.0,
+  "currency": "CNY",
+  "description_category_id": 41777465,
+  "type_id": 93263,
+  "images_manual": true,
+  "attributes": [ "…四个必填属性…" ]
+}
+```
+
+- `images_manual: true` 时预检不再要求 `images`，提交也不会带图片字段；
+- 建卡后到 Seller 后台该 offer_id 的卡片里上传图片、填尺寸重量；
+- 平台可用 `POST /v4/product/info/attributes` 读回卡片当前的 `images` 数量做核对。
+
 **为什么本机不能直接当图床（2026-12-02 实测）**：这台机器出口 IP 是
 `14.113.138.38`，但它在 192.168.3.1 的 NAT 后面。用两个独立外部代理分别访问
 `:80 / :443 / :8000 / :8096 / :8099 / :9000` 全部超时或 522 —— **入站不可达**。
