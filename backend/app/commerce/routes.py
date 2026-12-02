@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictFloat, StrictInt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,6 +112,77 @@ async def list_sku_costs(session: AsyncSession = Depends(get_db_session)) -> dic
                               "marketplace_writes": False},
             })
     return {"items": items}
+
+
+class CostCsvBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    csv: str
+
+
+@router.get("/sku-costs/export")
+async def export_sku_costs(session: AsyncSession = Depends(get_db_session)) -> Response:
+    """把当前工作区所有 SKU 的成本档案导出成 CSV（未填的行留空，可直接回填）。"""
+    from fastapi.responses import PlainTextResponse
+
+    from app.commerce.cost_csv import to_csv
+
+    rows = (
+        await session.execute(
+            select(SkuProject)
+            .where(SkuProject.workspace_id == current_workspace_id())
+            .order_by(SkuProject.sku_code)
+            .limit(2000)
+        )
+    ).scalars()
+    items = [{"sku_code": sku.sku_code, "cost_profile": dict(sku.cost_profile or {})} for sku in rows]
+    return PlainTextResponse(
+        to_csv(items),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="sku-costs.csv"'},
+    )
+
+
+@router.post("/sku-costs/import")
+async def import_sku_costs(
+    body: CostCsvBody,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """按 sku_code 批量写入成本档案；坏行逐条报告，不影响好行。"""
+    from app.commerce.cost_csv import CostCsvError, parse_rows
+
+    try:
+        parsed = parse_rows(body.csv)
+    except CostCsvError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    rows = (
+        await session.execute(
+            select(SkuProject).where(SkuProject.workspace_id == current_workspace_id())
+        )
+    ).scalars()
+    by_code: dict[str, SkuProject] = {}
+    for sku in rows:
+        by_code.setdefault(sku.sku_code, sku)
+
+    applied = 0
+    results: list[dict[str, Any]] = []
+    for item in parsed:
+        if item["error"]:
+            results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": False,
+                            "error": item["error"]})
+            continue
+        sku = by_code.get(item["sku_code"])
+        if sku is None:
+            results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": False,
+                            "error": "sku_not_found"})
+            continue
+        sku.cost_profile = item["profile"] or None
+        applied += 1
+        results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": True,
+                        "error": None})
+    await session.commit()
+    return {"applied": applied, "total": len(results), "rows": results}
 
 
 @router.get("/sku-costs/{sku_id}")

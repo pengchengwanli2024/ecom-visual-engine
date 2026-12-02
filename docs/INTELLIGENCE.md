@@ -51,6 +51,26 @@
 | GET | `/api/intel/effect?days=7` | 过去 N 天每次执行建议的回收率（按规则聚合） |
 | GET | `/api/intel/readiness` | 哪些能力被缺配置挡住、缺哪个环境变量、补上后能做什么 |
 | GET/PUT/DELETE | `/api/commerce/sku-costs/{sku_id}` | SKU 成本档案（售价/成本/费率），毛利建议的数据来源 |
+| GET | `/api/commerce/sku-costs/export` | 导出全部 SKU 成本档案 CSV（未填的留空可回填） |
+| POST | `/api/commerce/sku-costs/import` | 按 `sku_code` 批量导入 CSV；坏行逐条报告，好行照常生效 |
+
+### 3.2 成本 CSV 批量导入
+
+逐个 SKU 点 11 个字段不现实，所以成本档案支持 CSV 往返：
+
+```csv
+sku_code,currency,price,purchase_cost,domestic_shipping,packaging,fulfillment_cost,electronic_fee,commission_rate,payment_rate,return_rate,ad_rate
+CSV-A,EUR,19.9,8,1.5,0.4,2,0.3,0.15,0.02,0.03,0.1
+CSV-B,EUR,,,,,,,,,,
+```
+
+规则：
+
+- 表头必须含 `sku_code`，未知列**直接拒绝**（防拼写错误静默丢数据）；
+- 空格子 = 该字段不填（**不是 0**），因此不完整档案照样可以存，只是会算 HOLD；
+- 每一行都过与单条保存相同的校验（`validate_partial`）；坏行返回 `{line, sku_code, error}`，
+  **不影响其它行**；
+- 导出包含全部 SKU（未填的行留空），改完直接导回即可。
 | POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
 | GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
