@@ -30,6 +30,14 @@ CAPABILITIES: tuple[dict[str, Any], ...] = (
         "blocked_effect": "无人值守闭环缺最后一跳",
     },
     {
+        "id": "ai_bridge",
+        "title": "共享记忆/技能桥（chat hub）",
+        "any_of": (("AI_BRIDGE_TOKEN",),),
+        "unlocks": "chat hub 与工作台共用同一套记忆与技能，一处置改两处生效",
+        "blocked": "hub 只能用自己的 SQLite，记忆/技能两边各一份",
+        "blocked_effect": "两个项目的数据无法合并",
+    },
+    {
         "id": "commerce_data",
         "title": "经营数据（销售 / 库存快照）",
         "any_of": (("COMMERCE_DATA_GATEWAY_URL", "COMMERCE_DATA_GATEWAY_TOKEN"),),

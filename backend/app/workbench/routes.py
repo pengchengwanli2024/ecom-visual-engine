@@ -1700,50 +1700,69 @@ def _collection_create(name: str, body: dict) -> dict:
 
 
 @router.get("/api/skills")
-async def list_skills() -> list:
-    return load()["skills"]
+async def list_skills(session: AsyncSession = Depends(get_db_session)) -> list:
+    """共享技能库（ai_skill）：工作台与 chat hub 读同一份数据。"""
+    from app.ai import service as ai_service
+    from app.ai.compat import skill_view
+
+    rows = await ai_service.list_skills(session, current_workspace_id())
+    return [skill_view(ai_service.skill_to_dict(row)) for row in rows]
+
+
+async def _shared_skill(session: AsyncSession, skill_id: str):
+    from sqlalchemy import select as _select
+
+    from app.models import AiSkill
+
+    return (
+        await session.execute(
+            _select(AiSkill).where(
+                AiSkill.workspace_id == current_workspace_id(), AiSkill.id == skill_id
+            )
+        )
+    ).scalar_one_or_none()
 
 
 @router.post("/api/skills")
 async def post_skill(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    skill = {
-        "id": f"skill_{uuid.uuid4().hex[:8]}",
-        "slug": body.get("slug") or uuid.uuid4().hex[:8],
-        "name": body.get("name") or "未命名技能",
-        "category": body.get("category") or "visual",
-        "version": "1.0.0",
-        "description": body.get("description") or "",
-        "instructions": body.get("instructions") or "",
-        "trigger_keywords": body.get("trigger_keywords") or [],
-        "enabled": True,
-        "isBuiltin": False,
-        "usage_count": 0,
-        "optimized_count": 0,
-        "updated_at": now_iso(),
-    }
-    document["skills"].insert(0, skill)
-    save(document)
-    return await _publish(session, skill, 201)
+    from app.ai import service as ai_service
+    from app.ai.compat import skill_payload, skill_view
+
+    skill = await ai_service.upsert_skill(
+        session, current_workspace_id(), skill_payload(body), actor_id=current_user_id()
+    )
+    return await _publish(session, skill_view(ai_service.skill_to_dict(skill)), 201)
 
 
 @router.patch("/api/skills/{skill_id}")
 async def patch_skill(skill_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    skill = next((item for item in document["skills"] if item["id"] == skill_id), None)
-    if not skill:
+    from app.ai import service as ai_service
+    from app.ai.compat import skill_view
+
+    skill = await _shared_skill(session, skill_id)
+    if skill is None:
         return _fail(404, "技能不存在")
-    skill.update({key: value for key, value in body.items() if key != "id"})
-    skill["updated_at"] = now_iso()
-    save(document)
-    return await _publish(session, skill)
+    if body.get("name"):
+        skill.name = str(body["name"])[:120]
+    if "description" in body:
+        skill.description = str(body["description"] or "")
+    if "instructions" in body:
+        skill.body = str(body["instructions"] or "")
+    if "trigger_keywords" in body:
+        skill.tags = [str(tag) for tag in (body["trigger_keywords"] or [])]
+    if "enabled" in body:
+        skill.enabled = bool(body["enabled"])
+    await session.commit()
+    await session.refresh(skill)
+    return await _publish(session, skill_view(ai_service.skill_to_dict(skill)))
 
 
 @router.delete("/api/skills/{skill_id}")
 async def remove_skill(skill_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    document["skills"] = [item for item in document["skills"] if item["id"] != skill_id]
-    save(document)
+    from app.ai import service as ai_service
+
+    if not await ai_service.delete_skill(session, current_workspace_id(), skill_id):
+        return _fail(404, "技能不存在")
     return await _publish(session, {"ok": True})
 
 
@@ -1760,70 +1779,87 @@ def _bump_version(version: str) -> str:
 
 @router.post("/api/skills/{skill_id}/optimize")
 async def optimize_skill(skill_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    skill = next((item for item in document["skills"] if item["id"] == skill_id), None)
-    if not skill:
+    from app.ai import service as ai_service
+    from app.ai.compat import skill_view
+
+    skill = await _shared_skill(session, skill_id)
+    if skill is None:
         return _fail(404, "技能不存在")
     goal = str(body.get("goal") or "更适合留白排版").strip()
-    revised = await optimize_copy(skill, goal)
-    skill["version"] = _bump_version(str(skill.get("version") or "1.0.0"))
+    current = skill_view(ai_service.skill_to_dict(skill))
+    revised = await optimize_copy(current, goal)
     if revised.get("description"):
-        skill["description"] = revised["description"]
-    skill["instructions"] = revised["instructions"]
-    skill["optimized_count"] = int(skill.get("optimized_count") or 0) + 1
-    skill["updated_at"] = now_iso()
-    save(document)
-    payload = {"skill": skill, "changelog": revised["changelog"], "source": revised["source"]}
-    await hub.publish_invalidate(
-        current_workspace_id(),
-        reason="skill_evolution",
-    )
+        skill.description = revised["description"]
+    skill.body = revised["instructions"]
+    await session.commit()
+    await session.refresh(skill)
+    payload = {
+        "skill": skill_view(ai_service.skill_to_dict(skill)),
+        "changelog": revised["changelog"],
+        "source": revised["source"],
+    }
+    await hub.publish_invalidate(current_workspace_id(), reason="skill_evolution")
     return JSONResponse(payload)
 
 
 @router.get("/api/memories")
-async def list_memories() -> list:
-    return load()["memories"]
+async def list_memories(session: AsyncSession = Depends(get_db_session)) -> list:
+    """共享记忆库（ai_memory）：工作台与 chat hub 读写同一份数据。"""
+    from app.ai import service as ai_service
+    from app.ai.compat import memory_view
+
+    rows = await ai_service.list_memories(session, current_workspace_id(), 200)
+    return [memory_view(ai_service.memory_to_dict(row)) for row in rows]
 
 
 @router.post("/api/memories")
 async def post_memory(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    item = {
-        "id": f"mem_{uuid.uuid4().hex[:8]}",
-        "tier": body.get("tier") or "semantic",
-        "scope": body.get("scope") or "global",
-        "scope_label": body.get("scope_label") or "",
-        "title": body.get("title") or "未命名记忆",
-        "content": body.get("content") or "",
-        "confidence": 0.7,
-        "source": "user",
-        "pinned": bool(body.get("pinned")),
-        "created_at": now_iso(),
-        "updated_at": now_iso(),
-    }
-    document["memories"].insert(0, item)
-    save(document)
-    return await _publish(session, item, 201)
+    from app.ai import service as ai_service
+    from app.ai.compat import memory_content, memory_view
+
+    content = memory_content(body)
+    if not content:
+        return _fail(400, "记忆内容不能为空")
+    memory, _created = await ai_service.add_memory(
+        session, current_workspace_id(), content, kind=str(body.get("kind") or "fact")[:20],
+        source="workbench", actor_id=current_user_id(),
+    )
+    return await _publish(session, memory_view(ai_service.memory_to_dict(memory)), 201)
 
 
 @router.patch("/api/memories/{memory_id}")
 async def patch_memory(memory_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    item = next((row for row in document["memories"] if row["id"] == memory_id), None)
-    if not item:
+    from sqlalchemy import select as _select
+
+    from app.ai import core as ai_core
+    from app.ai import service as ai_service
+    from app.ai.compat import memory_view
+    from app.models import AiMemory
+
+    memory = (
+        await session.execute(
+            _select(AiMemory).where(
+                AiMemory.workspace_id == current_workspace_id(), AiMemory.id == memory_id
+            )
+        )
+    ).scalar_one_or_none()
+    if memory is None:
         return _fail(404, "记忆不存在")
-    item.update({key: value for key, value in body.items() if key != "id"})
-    item["updated_at"] = now_iso()
-    save(document)
-    return await _publish(session, item)
+    new_content = str(body.get("content") or "").strip()
+    if new_content:
+        memory.content = ai_core.normalize_content(new_content)
+        memory.content_hash = ai_core.content_hash(memory.content)
+    await session.commit()
+    await session.refresh(memory)
+    return await _publish(session, memory_view(ai_service.memory_to_dict(memory)))
 
 
 @router.delete("/api/memories/{memory_id}")
 async def remove_memory(memory_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
-    document["memories"] = [item for item in document["memories"] if item["id"] != memory_id]
-    save(document)
+    from app.ai import service as ai_service
+
+    if not await ai_service.delete_memory(session, current_workspace_id(), memory_id):
+        return _fail(404, "记忆不存在")
     return await _publish(session, {"ok": True})
 
 
