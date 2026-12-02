@@ -104,6 +104,8 @@ let effectResponder: FetchResponder;
 let readinessResponder: FetchResponder;
 let skuCostsResponder: FetchResponder;
 let skuCostWriteResponder: FetchResponder;
+let exportSkuCostsResponder: FetchResponder;
+let importSkuCostsResponder: FetchResponder;
 let pushResponder: FetchResponder;
 let briefCalls = 0;
 let requests: Array<{ url: string; init?: RequestInit }> = [];
@@ -173,6 +175,13 @@ beforeEach(() => {
   skuCostsResponder = () => jsonResponse({ items: [] });
   skuCostWriteResponder = () =>
     jsonResponse({ detail: 'unexpected_sku_cost_write' }, 500);
+  exportSkuCostsResponder = () =>
+    new Response('sku_code,currency\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/csv' },
+    });
+  importSkuCostsResponder = () =>
+    jsonResponse({ applied: 0, total: 0, rows: [] });
   pushResponder = () =>
     jsonResponse({
       ok: true,
@@ -207,6 +216,12 @@ beforeEach(() => {
       }
       if (url.includes('/api/intel/effect')) return effectResponder(init);
       if (url.includes('/api/intel/readiness')) return readinessResponder(init);
+      if (url.includes('/api/commerce/sku-costs/export')) {
+        return exportSkuCostsResponder(init);
+      }
+      if (url.includes('/api/commerce/sku-costs/import')) {
+        return importSkuCostsResponder(init);
+      }
       if (url.includes('/api/commerce/sku-costs')) {
         if (init?.method === 'PUT' || init?.method === 'DELETE') {
           return skuCostWriteResponder(init);
@@ -1222,5 +1237,153 @@ describe('OpsIntelPanel', () => {
 
     const alert = container.querySelector('[data-testid="intel-cost-save-error"]');
     expect(alert?.textContent).toContain('sku_cost_invalid: invalid_price');
+  });
+
+  it('downloads the CSV export as sku-costs.csv with credentials', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    exportSkuCostsResponder = () =>
+      new Response('sku_code,currency\nSKU-001,EUR\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
+      });
+    const createObjectURL = vi.fn(() => 'blob:mock-csv');
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    const anchorInfo = { href: '', download: '' };
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        anchorInfo.href = this.href;
+        anchorInfo.download = this.download;
+      });
+
+    await render();
+    await waitForText('SKU-001');
+    await clickButton('导出 CSV');
+    for (let attempt = 0; attempt < 40 && !anchorInfo.download; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+
+    const exportCall = requests.find((item) =>
+      item.url.includes('/api/commerce/sku-costs/export')
+    );
+    expect(exportCall).toBeTruthy();
+    expect(exportCall?.init?.credentials).toBe('include');
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(anchorInfo.download).toBe('sku-costs.csv');
+    clickSpy.mockRestore();
+  });
+
+  it('imports a CSV and shows applied/total with the first failures', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    importSkuCostsResponder = () =>
+      jsonResponse({
+        applied: 1,
+        total: 3,
+        rows: [
+          { line: 2, sku_code: 'SKU-001', ok: true, error: null },
+          { line: 3, sku_code: 'SKU-002', ok: false, error: 'sku_not_found' },
+          { line: 4, sku_code: 'SKU-003', ok: false, error: 'invalid_price' },
+        ],
+      });
+    await render();
+    await waitForText('SKU-001');
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    const file = new File(['sku_code,price\nSKU-001,10'], 'costs.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    await waitForText('已应用 1 / 共 3 行');
+    expect(container.textContent).toContain('第 3 行 SKU-002: sku_not_found');
+    expect(container.textContent).toContain('第 4 行 SKU-003: invalid_price');
+    expect(container.textContent).not.toContain('第 5 行');
+
+    const importCall = requests.find((item) =>
+      item.url.includes('/api/commerce/sku-costs/import')
+    );
+    expect(importCall?.init?.method).toBe('POST');
+    expect(JSON.parse(String(importCall?.init?.body))).toEqual({
+      csv: 'sku_code,price\nSKU-001,10',
+    });
+  });
+
+  it('shows the backend detail when a CSV import is rejected', async () => {
+    skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
+    importSkuCostsResponder = () =>
+      jsonResponse({ detail: 'csv_unknown_columns: foo,bar' }, 400);
+    await render();
+    await waitForText('SKU-001');
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['sku_code,foo\nSKU-001,1'], 'costs.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    await waitForText('csv_unknown_columns: foo,bar');
+    const banner = container.querySelector('[data-testid="intel-cost-file-error"]');
+    expect(banner?.textContent).toContain('csv_unknown_columns: foo,bar');
+  });
+
+  it('disables the CSV buttons while an import is in flight', async () => {
+    let resolveImport: (response: Response) => void = () => {};
+    importSkuCostsResponder = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render();
+    await waitForText('成本档案');
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['sku_code,price\nSKU-001,10'], 'costs.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const exportButton = container.querySelector(
+      '[data-testid="intel-cost-export"]'
+    ) as HTMLButtonElement | null;
+    const importButton = container.querySelector(
+      '[data-testid="intel-cost-import"]'
+    ) as HTMLButtonElement | null;
+    expect(exportButton?.disabled).toBe(true);
+    expect(importButton?.disabled).toBe(true);
+
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (requests.some((item) => item.url.includes('/sku-costs/import'))) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    await act(async () => {
+      resolveImport(jsonResponse({ applied: 1, total: 1, rows: [] }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(importButton?.disabled).toBe(false);
   });
 });

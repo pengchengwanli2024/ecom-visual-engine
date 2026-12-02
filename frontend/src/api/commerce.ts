@@ -91,3 +91,33 @@ export function deleteSkuCost(skuId: string): Promise<SkuCostDeleteResult> {
     { method: "DELETE" }
   );
 }
+
+export type SkuCostImportRow = {
+  line: number;
+  sku_code: string;
+  ok: boolean;
+  error: string | null;
+};
+
+export type SkuCostImportResult = {
+  applied: number;
+  total: number;
+  rows: SkuCostImportRow[];
+};
+
+/** 导出成本档案 CSV 文本。后端按工作区读数据，必须带 Cookie。 */
+export async function exportSkuCostsCsv(): Promise<string> {
+  const res = await fetch(base + "/api/commerce/sku-costs/export", {
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.text();
+}
+
+/** 导入整段 CSV；坏行逐条返回，不阻断好行。 */
+export function importSkuCostsCsv(csv: string): Promise<SkuCostImportResult> {
+  return request<SkuCostImportResult>(
+    "/api/commerce/sku-costs/import",
+    jsonBody("POST", { csv })
+  );
+}

@@ -1,4 +1,11 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -37,8 +44,11 @@ import {
 } from '../api/intel';
 import {
   deleteSkuCost,
+  exportSkuCostsCsv,
+  importSkuCostsCsv,
   listSkuCosts,
   saveSkuCost,
+  type SkuCostImportResult,
   type SkuCostItem,
   type SkuCostProfile,
 } from '../api/commerce';
@@ -737,20 +747,38 @@ function costRateView(item: SkuCostItem): { text: string; tone: string } {
   return { text, tone: 'text-[#86EFAC]' };
 }
 
+/** 浏览器有 File.text()（jsdom 没有），统一兜底到 FileReader。 */
+function readCsvFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('读取 CSV 文件失败'));
+    reader.readAsText(file);
+  });
+}
+
 function SkuCostSection({
   items,
   error,
   onItemChange,
+  onReload,
 }: {
   items: SkuCostItem[] | null;
   error: string;
   onItemChange: (item: SkuCostItem) => void;
+  onReload: () => void;
 }) {
   const [expandedId, setExpandedId] = useState('');
   const [form, setForm] = useState<CostForm>({});
   const [savingId, setSavingId] = useState('');
   const [deletingId, setDeletingId] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const [importResult, setImportResult] = useState<SkuCostImportResult | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateForm = (key: string, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -815,9 +843,61 @@ function SkuCostSection({
     }
   };
 
+  const exportCsv = async () => {
+    setExporting(true);
+    setFileError('');
+    setImportResult(null);
+    try {
+      const csvText = await exportSkuCostsCsv();
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+      const objectUrl =
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(blob)
+          : '';
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = 'sku-costs.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    } catch (reason) {
+      setFileError(reason instanceof Error ? reason.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const pickCsvFile = () => {
+    setFileError('');
+    fileInputRef.current?.click();
+  };
+
+  const importCsv = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    setImporting(true);
+    setFileError('');
+    setImportResult(null);
+    try {
+      const csv = await readCsvFileText(file);
+      const result = await importSkuCostsCsv(csv);
+      setImportResult(result);
+      onReload();
+    } catch (reason) {
+      setFileError(reason instanceof Error ? reason.message : '导入失败');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const fileBusy = exporting || importing;
+
   return (
     <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CircleDollarSign className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-[#F3F4F6]">成本档案</h2>
@@ -825,10 +905,76 @@ function SkuCostSection({
             留空表示不填；缺参数会算 HOLD，不会当成 0
           </span>
         </div>
-        <span className="text-[9px] text-[#6B7280]">
-          {items == null ? '—' : `${items.length} 个 SKU`}
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[9px] text-[#6B7280]">
+            {items == null ? '—' : `${items.length} 个 SKU`}
+          </span>
+          <button
+            type="button"
+            data-testid="intel-cost-export"
+            onClick={() => void exportCsv()}
+            disabled={fileBusy}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[10px] text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:cursor-wait disabled:opacity-50"
+          >
+            {exporting ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : null}
+            {exporting ? '导出中…' : '导出 CSV'}
+          </button>
+          <button
+            type="button"
+            data-testid="intel-cost-import"
+            onClick={pickCsvFile}
+            disabled={fileBusy}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 text-[10px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+          >
+            {importing ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : null}
+            {importing ? '导入中…' : '导入 CSV'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            aria-label="选择成本 CSV 文件"
+            className="hidden"
+            onChange={(event) => void importCsv(event)}
+          />
+        </div>
       </div>
+
+      {fileError && (
+        <p
+          data-testid="intel-cost-file-error"
+          role="alert"
+          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+        >
+          {fileError}
+        </p>
+      )}
+
+      {importResult && (
+        <div
+          data-testid="intel-cost-import-result"
+          className="mt-3 rounded-xl border border-[#22C55E]/25 bg-[#22C55E]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#86EFAC]"
+        >
+          <p className="font-semibold">
+            已应用 {importResult.applied} / 共 {importResult.total} 行
+          </p>
+          {(importResult.rows ?? [])
+            .filter((row) => !row.ok)
+            .slice(0, 3)
+            .map((row) => (
+              <p
+                key={`${row.line}-${row.sku_code}`}
+                className="mt-1 text-[10px] text-[#FCA5A5]"
+              >
+                第 {row.line} 行 {row.sku_code}: {row.error ?? '未知错误'}
+              </p>
+            ))}
+        </div>
+      )}
 
       {error ? (
         <p
@@ -1617,6 +1763,7 @@ export function OpsIntelPanel() {
                     : current
                 )
               }
+              onReload={() => void loadSkuCosts()}
             />
 
             <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
