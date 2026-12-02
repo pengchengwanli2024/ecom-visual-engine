@@ -101,3 +101,40 @@ def test_bridge_token_check_is_constant_time_compatible():
         require_bridge_token(Request())  # no raise
     finally:
         ai_routes.get_settings = original
+
+def test_bridge_skill_push_requires_the_token(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.ai import routes as ai_routes
+
+    class NoToken:
+        ai_bridge_token = ""
+
+    monkeypatch.setattr(ai_routes, "get_settings", lambda: NoToken())
+    app = FastAPI()
+    app.dependency_overrides[ai_routes.get_db_session] = lambda: object()
+    app.include_router(bridge_router)
+    response = TestClient(app).post(
+        "/api/ai/bridge/skills",
+        json={"slug": "x", "name": "X"},
+    )
+    assert response.status_code == 503
+
+
+def test_bridge_delete_memory_requires_the_token(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.ai import routes as ai_routes
+
+    class WithToken:
+        ai_bridge_token = "secret"
+
+    monkeypatch.setattr(ai_routes, "get_settings", lambda: WithToken())
+    app = FastAPI()
+    app.dependency_overrides[ai_routes.get_db_session] = lambda: object()
+    app.include_router(bridge_router)
+    response = TestClient(app).delete(
+        "/api/ai/bridge/memory/m1", headers={"X-Bridge-Token": "wrong"})
+    assert response.status_code == 401

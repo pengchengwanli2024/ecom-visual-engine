@@ -46,6 +46,12 @@
 3. **不改 hub 的 app.py**：另一个 workstream 正在改它，所以用 `hub_main.py` 包装入口，
    import 后原地替换两个函数；系统服务改 `uvicorn hub_main:app`。
 
+另外，工作台 UI 的列表来自 `/api/state`（不是 `/api/skills`），所以
+`build_state` 里也把 `skills` / `memories` 换成共享库（读不到时回退文档，保证工作台能打开）。
+左侧导航的计数随之变成「技能与插件 10 / 记忆与进化 2」：
+
+![工作台设置页里的共享技能](shared-skills-in-workbench-2026-12-02.png)
+
 ---
 
 ## 3. 数据模型
@@ -130,7 +136,7 @@ hub POST /api/memories     -> ai_memory 出现 source=hub:manual 的同一内容
 
 | 限制 | 说明 | 下一步 |
 |---|---|---|
-| hub 的技能编辑仍写文件 | hub 的 `/api/skills` CRUD 操作 `skills/*.md`；共享库以 EcomFlow 为准 | 让 hub 的技能页只读，或改成写 bridge |
+| hub 的技能编辑仍写文件 | hub 的 `/api/skills` CRUD 操作 `skills/*.md`；共享库以 EcomFlow 为准 | 用 `scripts/sync_hub_skills.py` 把 md 差异推进共享库（已提供，可 `--dry-run`）；或让 hub 技能页只读 |
 | hub 删除记忆只删本地 | hub 的 DELETE 改的是自己 SQLite；共享库那条还在 | 给桥加 DELETE，或 hub 记忆页改调共享接口 |
 | hub 列表读本地表 | 靠**双写**保持一致；历史数据靠回填 | 可改为直接读桥的 GET |
 | 桥不可用即回退 | hub 连不上 EcomFlow 时用本地 SQLite，聊天不中断（最终一致） | 恢复后由回填补齐 |

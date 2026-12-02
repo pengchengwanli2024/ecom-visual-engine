@@ -204,6 +204,45 @@ async def bridge_memory(
     return {"created": created, "memory": service.memory_to_dict(memory)}
 
 
+class BridgeSkillBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    name: str
+    description: str = ""
+    when_to_use: str = ""
+    body: str = ""
+    tags: list[str] = []
+    enabled: bool = True
+
+
+@bridge_router.post("/skills")
+async def bridge_upsert_skill(
+    request: Request,
+    body: BridgeSkillBody,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Push one skill from the hub's markdown files into the shared store."""
+    require_bridge_token(request)
+    payload = body.model_dump()
+    payload["source"] = "hub"
+    skill = await service.upsert_skill(session, current_workspace_id(), payload)
+    return service.skill_to_dict(skill)
+
+
+@bridge_router.delete("/memory/{memory_id}")
+async def bridge_delete_memory(
+    request: Request,
+    memory_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Let the hub delete the shared row too (its own table may be the mirror)."""
+    require_bridge_token(request)
+    if not await service.delete_memory(session, current_workspace_id(), memory_id):
+        raise HTTPException(status_code=404, detail="ai_memory_not_found")
+    return {"deleted": True, "id": memory_id}
+
+
 @bridge_router.get("/skills")
 async def bridge_skills(
     request: Request,

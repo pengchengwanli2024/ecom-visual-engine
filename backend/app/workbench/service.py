@@ -609,6 +609,21 @@ async def build_state(
             for item in workspace_accesses
         ],
     }
+    # 记忆与技能以共享库（ai_*）为准；文档里的旧数组只作回退，避免两个前端看到两份数据。
+    try:
+        from app.ai import service as ai_service
+        from app.ai.compat import memory_view, skill_view
+
+        state["skills"] = [
+            skill_view(ai_service.skill_to_dict(row))
+            for row in await ai_service.list_skills(session, workspace_id)
+        ]
+        state["memories"] = [
+            memory_view(ai_service.memory_to_dict(row))
+            for row in await ai_service.list_memories(session, workspace_id, 200)
+        ]
+    except Exception:  # 共享库不可用时退回文档，工作台不能因此打不开
+        pass
     return await sign_media_refs(state)
 
 
