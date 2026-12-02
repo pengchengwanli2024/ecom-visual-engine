@@ -17,12 +17,48 @@ import {
   freezeListingRelease,
   refreshListingRelease,
   rejectListingRelease,
+  resolveListingRelease,
   submitListingRelease,
   type ListingRelease,
   type ListingReleaseList,
   type ListingReleaseStatus,
+  type ListingResolutionStatus,
 } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+
+const RESOLVE_ERROR_LABELS: Record<string, string> = {
+  listing_release_external_ref_required: '已创建必须填平台商品 ID',
+  listing_release_rejection_reason_required: '未创建必须填核对到的原因',
+  listing_release_resolution_status_invalid: '核对结果只能是「已创建」或「未创建」',
+  listing_release_state_invalid: '这份申请已不是「结果未知」，请刷新后重试',
+  listing_release_conflict: '该申请已被其他人处理，请刷新后重试',
+  listing_release_not_found: '找不到这份上架申请，请刷新列表',
+  listing_release_idempotency_conflict: '请求重复或参数冲突，请刷新后重试',
+  invalid_note: '备注太长或格式不正确',
+  invalid_idempotency_key: '幂等键不合法，请重试',
+};
+
+/** 把后端错误码/403 JSON 折叠成运营能看懂的中文。 */
+function resolveErrorMessage(message: string): string {
+  const text = message.trim();
+  const direct = RESOLVE_ERROR_LABELS[text];
+  if (direct) return direct;
+  const matched = Object.keys(RESOLVE_ERROR_LABELS).find((code) => text.includes(code));
+  if (matched) return RESOLVE_ERROR_LABELS[matched];
+  if (text.includes('required_role') || text.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown; required_role?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        return parsed.required_role
+          ? `${parsed.error}（需要 ${String(parsed.required_role)} 及以上角色）`
+          : parsed.error;
+      }
+    } catch {
+      /* not JSON */
+    }
+  }
+  return text;
+}
 
 const STATUS_LABELS: Record<ListingReleaseStatus, string> = {
   FROZEN: '已冻结，待批准',
@@ -85,6 +121,14 @@ export function ListingReleasePanel() {
   const [note, setNote] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const [resolveStatus, setResolveStatus] =
+    useState<ListingResolutionStatus>('CONFIRMED');
+  const [resolveExternalRef, setResolveExternalRef] = useState('');
+  const [resolveReason, setResolveReason] = useState('');
+  const [resolveNote, setResolveNote] = useState('');
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState('');
 
   const sku = useMemo(
     () => skus.find((item) => item.id === skuId) || skus[0] || null,
@@ -123,6 +167,16 @@ export function ListingReleasePanel() {
   useEffect(() => {
     if (sku) setTitle(sku.product_name);
   }, [sku]);
+
+  useEffect(() => {
+    // 切换申请时收起并清空上一次的核对结论草稿。
+    setResolveOpen(false);
+    setResolveStatus('CONFIRMED');
+    setResolveExternalRef('');
+    setResolveReason('');
+    setResolveNote('');
+    setResolveError('');
+  }, [selectedId]);
 
   const run = async (name: string, operation: () => Promise<ListingRelease>) => {
     setBusy(name);
@@ -208,6 +262,62 @@ export function ListingReleasePanel() {
       })
     );
   };
+
+  const recordResolution = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selected || selected.status !== 'UNKNOWN') return;
+    const externalRef = resolveExternalRef.trim();
+    const reason = resolveReason.trim();
+    const extraNote = resolveNote.trim();
+    if (resolveStatus === 'CONFIRMED' && !externalRef) {
+      setResolveError('已创建必须填平台商品 ID');
+      return;
+    }
+    if (resolveStatus === 'REJECTED' && !reason) {
+      setResolveError('未创建必须填核对到的原因');
+      return;
+    }
+    // 后端 REJECTED 的 note 就是拒绝原因；选填备注拼在后面。
+    const notePayload =
+      resolveStatus === 'REJECTED'
+        ? extraNote
+          ? `${reason}\n备注：${extraNote}`
+          : reason
+        : extraNote;
+    setResolving(true);
+    setResolveError('');
+    try {
+      const result = await resolveListingRelease(selected.id, {
+        status: resolveStatus,
+        idempotency_key: actionKey('resolve'),
+        ...(resolveStatus === 'CONFIRMED' ? { external_ref: externalRef } : {}),
+        ...(notePayload ? { note: notePayload.slice(0, 1000) } : {}),
+      });
+      setResolveOpen(false);
+      setResolveExternalRef('');
+      setResolveReason('');
+      setResolveNote('');
+      setSelectedId(result.id);
+      await load(true);
+      setNotice?.({
+        type: 'info',
+        text: `${releaseSku(result)}：${STATUS_LABELS[result.status]}`,
+      });
+    } catch (reason) {
+      setResolveError(
+        resolveErrorMessage(
+          reason instanceof Error ? reason.message : '记录核对结果失败'
+        )
+      );
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  const canRecordResolution =
+    resolveStatus === 'CONFIRMED'
+      ? resolveExternalRef.trim().length > 0
+      : resolveReason.trim().length > 0;
 
   const submit = () => {
     if (!selected) return;
@@ -536,9 +646,154 @@ export function ListingReleasePanel() {
                 </p>
               )}
               {selected.status === 'UNKNOWN' && (
-                <div className="mt-3 flex gap-2 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] leading-5 text-[#FCA5A5]">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  平台结果未知。请先查询原申请或平台任务，系统禁止用新幂等键自动重发。
+                <div className="mt-3 space-y-3">
+                  <div className="flex gap-2 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] leading-5 text-[#FCA5A5]">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      平台结果未知。请先查询原申请或平台任务，系统禁止用新幂等键自动重发；
+                      核对后可以把结论记回来，避免内容被永久冻结。
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResolveError('');
+                        setResolveOpen((current) => !current);
+                      }}
+                      aria-expanded={resolveOpen}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-3 text-xs font-semibold text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15"
+                    >
+                      {resolveOpen ? (
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      记录核对结果
+                    </button>
+                    <span className="text-[10px] leading-4 text-[#6B7280]">
+                      系统不会重发；这里只记录你在平台后台核对到的事实。
+                    </span>
+                  </div>
+                  {resolveOpen && (
+                    <form
+                      onSubmit={recordResolution}
+                      className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0D1016] p-3.5"
+                    >
+                      <fieldset>
+                        <legend className="text-[11px] text-[#AEB5C2]">核对结果</legend>
+                        <div className="mt-2 flex flex-wrap gap-3">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E5E7EB]">
+                            <input
+                              type="radio"
+                              name="listing-resolve-status"
+                              value="CONFIRMED"
+                              aria-label="已创建"
+                              checked={resolveStatus === 'CONFIRMED'}
+                              onChange={() => setResolveStatus('CONFIRMED')}
+                              className="accent-[#E5A93C]"
+                            />
+                            已创建（平台有商品 ID）
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E5E7EB]">
+                            <input
+                              type="radio"
+                              name="listing-resolve-status"
+                              value="REJECTED"
+                              aria-label="未创建"
+                              checked={resolveStatus === 'REJECTED'}
+                              onChange={() => setResolveStatus('REJECTED')}
+                              className="accent-[#E5A93C]"
+                            />
+                            未创建（平台没有这份商品）
+                          </label>
+                        </div>
+                      </fieldset>
+                      {resolveStatus === 'CONFIRMED' ? (
+                        <label className="block">
+                          <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                            平台商品 ID（必填）
+                          </span>
+                          <input
+                            aria-label="平台商品 ID"
+                            value={resolveExternalRef}
+                            maxLength={200}
+                            onChange={(event) => setResolveExternalRef(event.target.value)}
+                            placeholder="例如 Ozon product_id / 平台商品编号"
+                            className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                          />
+                          {!resolveExternalRef.trim() && (
+                            <span className="mt-1 block text-[10px] text-[#F59E0B]">
+                              已创建必须填平台商品 ID
+                            </span>
+                          )}
+                        </label>
+                      ) : (
+                        <label className="block">
+                          <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                            核对到的事实 / 拒绝原因（必填）
+                          </span>
+                          <textarea
+                            aria-label="未创建原因"
+                            rows={2}
+                            maxLength={800}
+                            value={resolveReason}
+                            onChange={(event) => setResolveReason(event.target.value)}
+                            placeholder="例如平台返回库存同步失败，未创建商品"
+                            className="w-full resize-none rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                          />
+                          {!resolveReason.trim() && (
+                            <span className="mt-1 block text-[10px] text-[#F59E0B]">
+                              未创建必须填原因
+                            </span>
+                          )}
+                        </label>
+                      )}
+                      <label className="block">
+                        <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                          备注（选填）
+                        </span>
+                        <input
+                          aria-label="核对备注"
+                          value={resolveNote}
+                          maxLength={200}
+                          onChange={(event) => setResolveNote(event.target.value)}
+                          className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                        />
+                      </label>
+                      {resolveError && (
+                        <p
+                          role="alert"
+                          data-testid="listing-resolve-error"
+                          className="rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#FCA5A5]"
+                        >
+                          {resolveError}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={!canRecordResolution || resolving}
+                          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {resolving ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {resolving ? '提交中…' : '提交核对结果'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResolveOpen(false)}
+                          disabled={resolving}
+                          className="inline-flex h-9 items-center rounded-lg border border-white/[0.1] px-3 text-xs text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:opacity-50"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
             </div>

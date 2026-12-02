@@ -306,6 +306,28 @@ export function rejectListingRelease(
   );
 }
 
+export type ListingResolutionStatus = 'CONFIRMED' | 'REJECTED';
+
+/** 人工核对 UNKNOWN 后把结论记回来（系统不会重发）。 */
+export function resolveListingRelease(
+  releaseId: string,
+  payload: {
+    status: ListingResolutionStatus;
+    idempotency_key: string;
+    external_ref?: string;
+    note?: string;
+  }
+) {
+  return request<ListingRelease>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/resolve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
 export function submitListingRelease(
   releaseId: string,
   payload: {
