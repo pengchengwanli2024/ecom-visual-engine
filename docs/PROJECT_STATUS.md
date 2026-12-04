@@ -1,6 +1,6 @@
 # EcomFlow 项目状态报告
 
-> 生成时间：2026-11-30 23:45 · 环境：PVE 虚拟机 192.168.3.101 · 依据：运行时实测 + 代码清单
+> 生成时间：2026-11-30 23:45 · 环境：PVE 虚拟机 deployment.example.com · 依据：运行时实测 + 代码清单
 
 ---
 
@@ -307,7 +307,7 @@ ComfyUI 日志：Prompt executed in 28.7 / 28.9 / 29.1 秒（连续 4 次）
 
 `@
 freeze(admin)            -> FROZEN
-approve(reviewer@local)  -> APPROVED   (approved_by=user_6ce9f697)
+approve(<reviewer-email>)  -> APPROVED   (approved_by=<user-id>)
 submit(admin)            -> CONFIRMED  external_ref=OZON-MOCK-42 attempts=1
 mock 收到: Authorization: Bearer ***, Idempotency-Key: qs-***, body={price,sku,title}
 `@
@@ -325,7 +325,7 @@ mock 收到: Authorization: Bearer ***, Idempotency-Key: qs-***, body={price,sku
 
 ### 4. 新增 reviewer 账号
 
-`reviewer@local / review2026`（role=reviewer），用于满足职责分离。
+创建了独立审核员账号（role=reviewer），用于满足职责分离。
 
 ### 仍未完成
 
@@ -824,7 +824,7 @@ volume 默认监听 **8080**，与 llama-server 冲突 → 服务起来后立刻
 
 `@
 S3 根路径          200
-put_bytes          -> http://192.168.3.101:9000/ecom-assets/probe/hello.txt
+put_bytes          -> http://deployment.example.com:9000/ecom-assets/probe/hello.txt
 load_media_bytes   -> b'hello-ecomflow'
 公共读             200（内容正确）
 /api/ready         {"database":true,"redis":true,"object_storage":true}
@@ -836,7 +836,7 @@ ecomflow_s3_up     1
 开启后新的渲染产物直接写入 S3：
 
 `@
-output_url = http://192.168.3.101:9000/ecom-assets/renders/<hash>.png
+output_url = http://deployment.example.com:9000/ecom-assets/renders/<hash>.png
 `@
 
 质检能直接读回该 URL 打分，公开访问返回 200 且图片内容正确（1024×1024 灰色围巾）。
@@ -940,9 +940,9 @@ SKU 下拉 7 个选项
 ### 界面全链路验证（双账号）
 
 `@
-管理员 admin@local   : 选择 SKU -> 冻结快照 -> 4 条 FROZEN
-审核人 reviewer@local: 看到同一批 FROZEN -> 点批准 -> APPROVED（无报错）
-管理员 admin@local   : 刷新后看到 APPROVED -> 点提交 -> CONFIRMED
+管理员 <admin-email>   : 选择 SKU -> 冻结快照 -> 4 条 FROZEN
+审核人 <reviewer-email>: 看到同一批 FROZEN -> 点批准 -> APPROVED（无报错）
+管理员 <admin-email>   : 刷新后看到 APPROVED -> 点提交 -> CONFIRMED
 `@
 
 这是第 3 项从「只有 API」到「运营可完整操作」的关键一步，四眼原则在界面上真实生效。
@@ -1204,7 +1204,7 @@ b9af8083  scene   6.47 -> 7.48  FAILED（差 0.02）
 
 ### 7.48 的根因不是渲染质量
 
-反馈里写着「货源图不可读，几何保真度仅给中性分」。查库确认：该 SKU（`SKU-SRV-FBDA`，运行测试时用 API 直建）
+反馈里写着「货源图不可读，几何保真度仅给中性分」。查库确认：该 SKU（`SKU-EXAMPLE`，运行测试时用 API 直建）
 `sku_projects.source_images` 为空。没有货源图时本地像素质检给几何中性分 2.0/4，
 按 0.65/0.35 混合后天花板正好落在 ~7.5，于是永远差一点点。
 
@@ -1549,7 +1549,7 @@ release attempts=1（只发布一次）
 `@
 后端 /media 代理（无凭据）      -> 401  ✓
 对象存储直链（无任何凭据）      -> 200，返回完整 1.73MB 文件  ✗
-SeaweedFS 监听                  -> 192.168.3.101:9000（局域网可达）
+SeaweedFS 监听                  -> deployment.example.com:9000（局域网可达）
 `@
 
 即：数据库里存的是对象存储**绝对 URL**，前端直接用它加载图片，绕过了带鉴权的 `/media` 代理。
@@ -1633,7 +1633,7 @@ RSS 129MB -> 130MB                            （修复前 194MB -> 312MB）
 ### 实测
 
 `@
-响应中的媒体地址        原来是 http://192.168.3.101:9000/...，现在是 /api/media/raw/...
+响应中的媒体地址        原来是 http://deployment.example.com:9000/...，现在是 /api/media/raw/...
 代理（带 Cookie）        200，1,035,853 / 1,417,198 字节（与源文件一致）
 代理（无 Cookie）        401
 跨工作区访问             404（对象不存在）
@@ -1646,7 +1646,7 @@ RSS 129MB -> 130MB                            （修复前 194MB -> 312MB）
 1. 中间件里 `call_next` 返回的是流式响应，没有 `.body` —— 改写必须消费 `body_iterator` 再重建；
 2. 改写后 URL 仍带 S3 预签名查询串，代理端点需先剥掉 `?X-Amz-...`；
 3. 改写时剥掉了 bucket 前缀，取对象 404；
-4. 存储收回本机后，取对象仍用公网基址 `192.168.3.101:9000`，连接被拒。
+4. 存储收回本机后，取对象仍用公网基址 `deployment.example.com:9000`，连接被拒。
 
 ### 已知取舍
 

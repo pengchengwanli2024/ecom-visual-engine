@@ -29,3 +29,10 @@ inkling-hub/**/__pycache__/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Deployment evidence kept locally
+/docs/gateway-portmap-2026-12-02.png
+/docs/intel-panel-2026-12-01.png
+/docs/intel-cost-2026-12-02.png
+/docs/intel-cost-csv-2026-12-02.png
+/docs/shared-skills-in-workbench-2026-12-02.png

@@ -31,7 +31,7 @@
 
 1. 环境：Node 24 + pnpm + pnpm install（后台进行）。
 2. 构建：pnpm run build:artifacts（tsc + tsdown + vite，首次较慢）。
-3. 配置 profile：模型指向 http://127.0.0.1:8080/v1（llama.cpp，OpenAI 兼容），模型名 inkling-2-mini-uncensored；MCP 登记 mcp_server.py，环境变量 INKLING_MCP_USER=<邮箱>；端口 8100（避开 8096）。
+3. 配置 profile：模型指向 http://127.0.0.1:8080/v1（llama.cpp，OpenAI 兼容），模型名 inkling-2-mini-uncensored；MCP 登记 mcp_server.py，在部署副本中将 `INKLING_MCP_USER` 设为实际 Hub 账号邮箱；端口 8100（避开 8096）。
 4. 并行运行：8096 继续提供账号/知识库/ComfyUI 管理；8100 的 DSH 负责聊天与工具调用。
 5. 切换：DSH 稳定后，把 8096 收敛为后台管理台（或只保留 /api 与 /v1）。
 
@@ -54,11 +54,11 @@
 ## 2026-12-01 21:32 状态：DSH 已在本机跑起来
 
 - 安装：Node 24.23 + pnpm 10.34.9，`pnpm install` 9m33s；`pnpm run build:artifacts` 通过（8 gates / 408 client artifacts）。
-- 启动：`dsh --profile web --host 192.168.1.9 --port 8100 --no-open`，叠加两个 overlay：
+- 启动：`dsh --profile web --host deployment.example.com --port 8100 --no-open`，叠加两个 overlay：
   - `inkling-hub/dsh-config/inkling-model.yml`（在 `llm-pi-ai` 上加 `inkling` 路由，指向 llama.cpp `:8080/v1`）；
   - `inkling-hub/dsh-config/inkling-mcp.yml`（stdio MCP，指向 `mcp_server.py`）。
 - 启动日志零告警（`did not activate` 为 0），说明两个 overlay 均已生效。
-- 访问：`http://192.168.1.9:8100/?token=...`（token 见 `/var/log/dsh-web.log`）。
+- 访问 DSH 实例时，使用部署环境生成的登录令牌。
 
 ### 待验证
 

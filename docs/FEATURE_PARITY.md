@@ -66,8 +66,8 @@
 
 ## E. 现状证据
 
-- DSH：`http://192.168.3.101:8100`，官方 UI；Inkling 模型已接通（实测 11s 回复）；MCP 进程在线且 `tools/list` 有记录；
-- Hub：`http://192.168.3.101:8096`，2 个用户、1 个从未使用的 API Key、2 段对话；无外部调用迹象；
+- DSH：`http://deployment.example.com:8100`，官方 UI；Inkling 模型已接通（实测 11s 回复）；MCP 进程在线且 `tools/list` 有记录；
+- Hub：`http://deployment.example.com:8096`，2 个用户、1 个从未使用的 API Key、2 段对话；无外部调用迹象；
 - 工具调用：MCP 已注册，但 Inkling 在工具提示下只输出思考、不产生 `tool_calls`（见 MIGRATION_TO_DSH.md）。
 ## F. 退出开关（已实现）
 

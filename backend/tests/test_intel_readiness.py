@@ -48,7 +48,7 @@ def test_settings_adapter_reads_lowercase_fields():
         ai_bridge_token = ""
         commerce_data_gateway_url = ""
         commerce_data_gateway_token = ""
-        s3_public_base_url = "http://192.168.3.101:9000/ecom-assets"
+        s3_public_base_url = "http://10.0.0.3:9000/ecom-assets"
 
     result = readiness.evaluate_settings(Settings())
     assert {item["id"] for item in result["configured"]} == {"listing_publish", "digest_delivery"}
@@ -93,7 +93,7 @@ def test_https_media_url_satisfies_the_capability():
 
 def test_http_media_url_is_reported_as_filled_but_wrong():
     result = readiness.evaluate({
-        "S3_PUBLIC_BASE_URL": "http://192.168.3.101:9000/ecom-assets",
+        "S3_PUBLIC_BASE_URL": "http://10.0.0.3:9000/ecom-assets",
     })
     media = next(item for item in result["blocked"] if item["id"] == "ozon_media_https")
     assert media["reason"] == "requires_https"

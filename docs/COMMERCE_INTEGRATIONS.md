@@ -64,7 +64,7 @@ Content-Type: application/json
 已配置到 `/opt/ecomflow/.env`（`chmod 600`，密钥不入库、不写入任何报告）：
 
 ```text
-LISTING_OZON_CLIENT_ID=4983887
+LISTING_OZON_CLIENT_ID=<client-id>
 LISTING_OZON_API_KEY=<uuid>
 LISTING_OZON_CURRENCY=RUB
 ```
@@ -86,50 +86,28 @@ lookup "платок"-> type_id 93181 / 97171
 - 情报就绪条：`listing_publish` 已配置。
 
 **仍缺的一环：商品图必须是公网 https 且平台能抓到。**
-当前 `S3_PUBLIC_BASE_URL=http://192.168.3.101:9000/ecom-assets`（局域网 http），
+当前 `S3_PUBLIC_BASE_URL=http://deployment.example.com:9000/ecom-assets`（局域网 http），
 生产模式下预检会直接报 `listing_ozon_https_images_required`。就绪条已经把这条单列为
 `ozon_media_https`（`reason=requires_https`），不会再假装"上架已就绪"。
 
 ### 1.1.2 首次真实上架记录（2026-12-02）
 
-用平台自己的流程把一张本地生成的图推上了 Ozon（选品沿用已渲染的 SKU-SRV-FBDA）：
+用平台自己的流程把一张本地生成的图推上了 Ozon：
 
 | 步骤 | 结果 |
 |---|---|
 | 图片外链 | 本机只有内网 http，Ozon 抓不到 → 临时用 serveo SSH 隧道暴露 4 张 jpg（仅这个目录） |
 | 币种 | 第一次用 RUB 被拒：`currency_differs_from_contract`；账户契约币种是 **CNY**，改后通过 |
 | 必填属性 | Пол=Женский(22881)、Цвет=серый(61576)、Тип=Шарф(93263)、Бренд=Нет бренда(126745801) |
-| 落库结果 | **Ozon product_id 7208162821**，卡片含 4 张图、名称、价格、类目 41777465/类型 93263 |
+| 落库结果 | Ozon 返回商品编号，卡片含 4 张图、名称、价格、类目 41777465/类型 93263 |
 | 仍缺 | ОВХ（卡片 depth/width/height 仍为 0）。v3 与 v1 import 都不写这三个字段（v1 已 404），需在 Seller 后台补填尺寸重量 |
 
-平台侧留下了完整审计链：RUB 被拒（task 6181826892）、CNY OK（6181829183）、
-补属性（6181834315 / 6181845907）、尺寸探针（6181851914 / 6181854707 skipped）。
+平台回执记录了币种校验、属性补全和包装尺寸检查。
 临时隧道地址不是长期方案；换公网 https 存储后把 `S3_PUBLIC_BASE_URL` 换掉即可。
 
-### 1.1.2.1 公网映射的实测结论（2026-12-02，重要）
+### 公网映射的实测结论
 
-网关（天翼网关 HG5585F-EPON）上已经加好两条虚拟主机映射：
-
-| 网络连接 | 外部端口 | 协议 | 内部 IP | 内部端口 | 状态 |
-|---|---|---|---|---|---|
-| 3_INTERNET_R_VID_ | 80 | TCP | 192.168.1.9 | 80 | 已启用 |
-| 3_INTERNET_R_VID_ | 443 | TCP | 192.168.1.9 | 443 | 已启用 |
-
-但**外网仍然进不来**，原因在网关「网络侧信息」页：
-
-```
-3_INTERNET_R_VID_  PPPoE  100.68.47.235/32  网关 100.68.47.1     <- IPv4 是 CGNAT
-IPv6 前缀 240e:3b4:f16f:6960::/60（已委派）；LAN 设备有公网 IPv6
-```
-
-![网关虚拟主机映射](gateway-portmap-2026-12-02.png)
-
-- IPv4 的 `100.68.x.x` 是运营商级 NAT，**不是公网地址**，端口映射无法被外网访问；
-- IPv6 虽然有公网地址，但 Let's Encrypt HTTP-01 从公网连 `:80` 超时
-  （网关 IPv6 入站被过滤，用户账号没有可改的 IPv6 防火墙开关）。
-
-结论：**要让这台机当图床，需要运营商给公网 IPv4**（电信 10000 可申请动态公网 IP），
-或改用隧道 / 对象存储。映射本身不用重做——公网 IP 一到位立即生效。
+测试环境的 IPv4 出口使用运营商级 NAT，网关端口映射无法接收公网连接。IPv6 入站连接同样超时，图片发布改用公网 HTTPS 对象存储或手动上传。
 
 ### 1.1.3 手动上传图片（已实测可行，2026-12-02）
 
@@ -165,17 +143,7 @@ IPv6 前缀 240e:3b4:f16f:6960::/60（已委派）；LAN 设备有公网 IPv6
 - `POST /api/commerce/listing/ozon/attribute-values`：入参 `description_category_id`、`type_id`、`attribute_id`、`query`、`limit`，分别调用 `/v1/description-category/attribute/values/search` 或 `/values` 返回字典候选项供工作台一键回填 `dictionary_value_id`；
 - `GET /api/commerce/listing/{release_id}/ozon-card`：按冻结草稿中的 `offer_id` 调用 `/v4/product/info/attributes`，汇总返回 `product_id`、当前已上传 `images_count`、包装尺寸/重量完整度与 `missing_on_card`。
 
-**为什么本机不能直接当图床（2026-12-02 实测）**：这台机器出口 IP 是
-`14.113.138.38`，但它在 192.168.3.1 的 NAT 后面。用两个独立外部代理分别访问
-`:80 / :443 / :8000 / :8096 / :8099 / :9000` 全部超时或 522 —— **入站不可达**。
-Ozon 抓图需要"公网能访问的 https URL"，所以不是缺云服务器，而是缺这两样中的任意一个：
-
-1. **路由器端口转发 + 证书**（推荐，永久）：转发 80/443 到本机，用
-   `14-113-138-38.sslip.io` 这类免费域名 + Let's Encrypt，本机即成为图床；
-2. **隧道**（零配置，临时）：`scripts/media_public.sh` 一行起 https 入口，只暴露图片目录；
-3. **对象存储/CDN**：换 `S3_PUBLIC_BASE_URL` 即可。
-
-运营商是否封 80/443 要在转发后实测；封掉的话用方案 2 或 3。
+自动上传需要从公网可访问的 HTTPS 图片地址。可将 `S3_PUBLIC_BASE_URL` 配置为对象存储或 CDN 的公网地址，也可以使用手动上传流程。
 
 ### 1.2 Ozon Seller 直连
 

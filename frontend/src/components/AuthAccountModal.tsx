@@ -354,7 +354,7 @@ export function AuthAccountModal() {
                 list="workspace-user-emails"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
+                placeholder="you@example.com"
                 className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
               />
               <datalist id="workspace-user-emails">

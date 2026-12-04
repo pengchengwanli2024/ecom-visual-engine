@@ -23,12 +23,12 @@ function jsonResponse(data: unknown, status = 200): Response {
 function makeSku(patch: Partial<SkuProject> = {}): SkuProject {
   return {
     id: 'sku-test-1',
-    sku_code: 'SKU-SRV-FBDA',
+    sku_code: 'SKU-EXAMPLE-01',
     brand_id: 'brand-1',
     product_name: '羊绒围巾',
     selling_points: ['柔软亲肤'],
     target_lang: 'ru',
-    source_images: ['http://192.168.1.9:9000/ecom-assets/source.jpg'],
+    source_images: ['http://10.0.0.2:9000/ecom-assets/source.jpg'],
     cutout_image_url: '',
     competitor_images: [],
     canvas_json: { nodes: [], edges: [] },
@@ -160,7 +160,7 @@ beforeEach(() => {
       card: {
         found: true,
         offer_id: 'SKU-001',
-        product_id: 7208162821,
+        product_id: 123456789,
         name: 'Шарф',
         images_count: 4,
         primary_image: 'https://cdn.example.com/1.jpg',
@@ -532,10 +532,10 @@ describe('ListingReleasePanel Ozon lookup, preflight and manual images', () => {
     await render();
     await waitForText('核对 Ozon 卡片');
     await clickButton('核对 Ozon 卡片');
-    await waitForText('7208162821');
+    await waitForText('123456789');
 
     const cardResult = container.querySelector('[data-testid="listing-ozon-card-result"]');
-    expect(cardResult?.textContent).toContain('7208162821');
+    expect(cardResult?.textContent).toContain('123456789');
     expect(cardResult?.textContent).toContain('已上传 4 张');
     expect(cardResult?.textContent).toContain('未补全');
   });
@@ -553,7 +553,7 @@ describe('ListingReleasePanel Ozon lookup, preflight and manual images', () => {
         store_ref: 'ozon-cn-store',
         note: '旧申请重开',
         frozen: {
-          sku: 'SKU-SRV-FBDA',
+          sku: 'SKU-EXAMPLE-01',
           title: '定制羊绒围巾标题',
           price: 199,
           currency: 'CNY',

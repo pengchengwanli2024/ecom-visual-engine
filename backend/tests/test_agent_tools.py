@@ -442,7 +442,7 @@ def test_readiness_and_ozon_tools_are_registered_and_fail_closed(monkeypatch, au
     for name, args in (
         ("listing.ozon_lookup", {"query": "шарф"}),
         ("listing.ozon_attributes", {"description_category_id": 41777465, "type_id": 93263}),
-        ("listing.ozon_card", {"offer_id": "SKU-SRV-FBDA"}),
+        ("listing.ozon_card", {"offer_id": "SKU-EXAMPLE-01"}),
     ):
         res = run(invoke_tool(name, args))
         assert res["ok"] is True
@@ -471,7 +471,7 @@ def test_ozon_tools_return_ok_with_mocked_client(monkeypatch, audit_calls):
         return [{"id": 10096, "name": "Цвет", "is_required": True, "dictionary_id": 4388}]
 
     async def fake_card(cid, key, offer_id, *, base_url="https://api-seller.ozon.ru"):
-        return {"found": True, "offer_id": offer_id, "product_id": 7208162821, "images_count": 4}
+        return {"found": True, "offer_id": offer_id, "product_id": 123456789, "images_count": 4}
 
     monkeypatch.setattr(ozon_publisher, "fetch_type_rows", fake_rows)
     monkeypatch.setattr(ozon_publisher, "fetch_category_attributes", fake_attrs)
@@ -486,9 +486,9 @@ def test_ozon_tools_return_ok_with_mocked_client(monkeypatch, audit_calls):
     assert attrs["status"] == "ok"
     assert attrs["items"][0]["id"] == 10096
 
-    card = run(invoke_tool("listing.ozon_card", {"offer_id": "SKU-SRV-FBDA"}))["result"]
+    card = run(invoke_tool("listing.ozon_card", {"offer_id": "SKU-EXAMPLE-01"}))["result"]
     assert card["status"] == "ok"
-    assert card["card"]["product_id"] == 7208162821
+    assert card["card"]["product_id"] == 123456789
 
 
 def test_queue_capacity_and_admin_retention_preview_tools(monkeypatch, audit_calls):

@@ -94,8 +94,8 @@ def test_summarize_ozon_product_card_handles_object_and_string_images_and_missin
     card_with_objects = {
         "result": [
             {
-                "id": 7208162821,
-                "offer_id": "SKU-SRV-FBDA",
+                "id": 123456789,
+                "offer_id": "SKU-EXAMPLE-01",
                 "name": "Шарф кашемировый",
                 "images": [
                     {"file_name": "https://cdn.example.com/1.jpg", "default": True},
@@ -110,9 +110,9 @@ def test_summarize_ozon_product_card_handles_object_and_string_images_and_missin
             }
         ]
     }
-    summary = summarize_ozon_product_card(card_with_objects, offer_id="SKU-SRV-FBDA")
+    summary = summarize_ozon_product_card(card_with_objects, offer_id="SKU-EXAMPLE-01")
     assert summary["found"] is True
-    assert summary["product_id"] == 7208162821
+    assert summary["product_id"] == 123456789
     assert summary["images_count"] == 2
     assert summary["dimensions_complete"] is False
     assert summary["weight_complete"] is False

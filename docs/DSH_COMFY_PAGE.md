@@ -14,7 +14,7 @@ ComfyUI 没有 `--base-path`，前端资源全部是 `/assets/...`、`/api/...`�
 1. 新建包 `packages/client/ui-inkling-comfy`：
    - `package.json`：`name: @deepseek-ai/dsh-client-ui-inkling-comfy`，`exports[\"./client\"]`，`dsh.client.inject` 至少含 `@deepseek-ai/dsh-client-ui-sidebar-right`；
    - `src/client/definition.tsx`：返回 `SidebarRightTabDefinition { id, kind:'comfy', multiple:false, title, guide }`；
-   - `src/client/index.ts`：`ctx.sidebarRightTabs.register(definition)` + 在 `sidebar.right.pane.tab` 注册 body（iframe `src=http://192.168.1.9:8096/#comfy`）；
+   - `src/client/index.ts`：`ctx.sidebarRightTabs.register(definition)` + 在 `sidebar.right.pane.tab` 注册 body（iframe `src=http://deployment.example.com:8096/#comfy`）；
    - `locale/zh.json`、`locale/en.json`：标题与说明文案（`verify-client-ui-i18n` 要求）。
 2. 在 Web profile 组合里登记该插件（参考现有 `ui-sidebar-browser` 的登记位置）。
 3. 服务器 `/opt/dsh` 上：`pnpm install`（链接新包）→ `pnpm run build:artifacts`（重建 client bundle）→ 重启 `bash /root/dsh-restart.sh`。
@@ -38,8 +38,8 @@ DSH 里对助手说「ComfyUI 工作台地址」→ `comfy_workspace` 工具返�
 ## 实现结果（2026-12-02 12:5x，已完成）
 
 - 新包 `packages/client/ui-inkling-comfy` 已创建、注册进 web profile、构建通过（`build:artifacts` 8 gates / 410 artifacts），DSH 重启后右侧栏出现 **ComfyUI** 卡片。
-- iframe 指向 **http://192.168.1.9:8188/**（ComfyUI 本体，无需 Hub 登录），而不是 `/#comfy`；原因是 Hub 没有 hash 路由且需要登录。
-- CDP 验证：`Page.getFrameTree` 子框架为 `http://192.168.1.9:8188/`，页面渲染出完整工作流画布（UNet/CLIP/采样器/Manager/运行/队列）。
+- iframe 指向 **http://deployment.example.com:8188/**（ComfyUI 本体，无需 Hub 登录），而不是 `/#comfy`；原因是 Hub 没有 hash 路由且需要登录。
+- CDP 验证：`Page.getFrameTree` 子框架为 `http://deployment.example.com:8188/`，页面渲染出完整工作流画布（UNet/CLIP/采样器/Manager/运行/队列）。
 - 截图：`inkling-hub/screenshots/dsh-comfy-pane.png`。
 
 ### 回滚
@@ -65,7 +65,7 @@ DSH 里对助手说「ComfyUI 工作台地址」→ `comfy_workspace` 工具返�
 STATUS_ROUTE 200 {"enabled":true,...,"online":true}
 PANEL_MODE native
 CLICK_GEN ok
-IMG_LOADED true [1, 512, 'http://192.168.1.9:8100/inkling/comfy/file?name=...png']
+IMG_LOADED true [1, 512, 'http://deployment.example.com:8100/inkling/comfy/file?name=...png']
 ```
 
 截图：`inkling-hub/screenshots/dsh-comfy-native.png`（面板 + 实际生成结果）。
@@ -123,7 +123,7 @@ CHAT_IMAGE true
 
 ### 编辑器模式
 
-- 「编辑器」标签内嵌 `http://192.168.1.9:8188/`，节点画布、参数、队列都可操作；
+- 「编辑器」标签内嵌 `http://deployment.example.com:8188/`，节点画布、参数、队列都可操作；
 - 另给「新标签打开」链接，方便大屏编辑。
 
 截图：`dsh-comfy-chat.png`、`dsh-comfy-editor.png`。

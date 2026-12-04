@@ -213,8 +213,8 @@ def test_fetch_ozon_product_card_parses_and_fails_closed():
             json={
                 "result": [
                     {
-                        "id": 7208162821,
-                        "offer_id": "SKU-SRV-FBDA",
+                        "id": 123456789,
+                        "offer_id": "SKU-EXAMPLE-01",
                         "images": [{"file_name": "https://cdn.example.com/1.jpg"}],
                         "depth": 0,
                         "width": 0,
@@ -229,13 +229,13 @@ def test_fetch_ozon_product_card_parses_and_fails_closed():
         fetch_ozon_product_card(
             "cid",
             "key",
-            "SKU-SRV-FBDA",
+            "SKU-EXAMPLE-01",
             base_url="http://ozon.test",
             client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         )
     )
     assert card["found"] is True
-    assert card["product_id"] == 7208162821
+    assert card["product_id"] == 123456789
     assert card["images_count"] == 1
     assert card["missing_on_card"] == ["dimensions", "weight"]
 
@@ -247,7 +247,7 @@ def test_fetch_ozon_product_card_parses_and_fails_closed():
             fetch_ozon_product_card(
                 "cid",
                 "key",
-                "SKU-SRV-FBDA",
+                "SKU-EXAMPLE-01",
                 base_url="http://ozon.test",
                 client=httpx.AsyncClient(transport=httpx.MockTransport(fail_handler)),
             )

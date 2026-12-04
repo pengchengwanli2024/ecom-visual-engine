@@ -1,10 +1,10 @@
 # EcomFlow 交付验收报告
 
-> 说明：本报告对应 `192.168.3.101` 的独立交付候选环境，记录该机器上的真实模型、
+> 说明：本报告对应 `deployment.example.com` 的独立交付候选环境，记录该机器上的真实模型、
 > 视频和服务状态。跨环境代码验收以
 > [`PRODUCT_REQUIREMENTS_AUDIT.md`](../PRODUCT_REQUIREMENTS_AUDIT.md) 与 CI 为准。
 
-> 最近核验：2026-12-01 18:50 · 环境：PVE VM 192.168.3.101 · 依据：运行时实测数据
+> 最近核验：2026-12-01 18:50 · 环境：PVE VM deployment.example.com · 依据：运行时实测数据
 > 核验方式：逐项从运行中的系统取值，不用历史记录复述
 
 ---

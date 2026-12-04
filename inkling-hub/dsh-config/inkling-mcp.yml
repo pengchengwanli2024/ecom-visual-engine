@@ -10,5 +10,6 @@
           - /opt/inkling-hub/mcp_server.py
         cwd: /opt/inkling-hub
         env:
-          INKLING_MCP_USER: tomset@126.com
+          # Replace the example email in the deployment copy of this file.
+          INKLING_MCP_USER: mcp-user@example.com
         toolLoading: eager

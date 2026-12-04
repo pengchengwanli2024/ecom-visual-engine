@@ -1,4 +1,4 @@
-# 原生部署的可观测性（本机 192.168.3.101）
+# 原生部署的可观测性（本机 deployment.example.com）
 
 本目录的 `prometheus/` 子目录是**原生 systemd 部署**的配置；上级目录的
 `prometheus.yml` / `alerts.yml` 是给 docker-compose 用的（目标名 `api:8000`、

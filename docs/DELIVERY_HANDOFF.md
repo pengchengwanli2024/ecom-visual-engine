@@ -1,7 +1,7 @@
 # EcomFlow 交付说明（Handoff）
 
 > 面向接手的人：这里说明**现在是什么状态、怎么验证、还差什么**。
-> 全部结论来自 2026-12-01 在 `192.168.3.101` 上的实测，不是设计意图。
+> 全部结论来自 2026-12-01 在 `deployment.example.com` 上的实测，不是设计意图。
 
 ---
 
@@ -26,7 +26,7 @@
 ## 三、怎么验证（可直接复制）
 
 ```bash
-ssh root@192.168.3.101
+ssh "$DEPLOYMENT_USER@deployment.example.com"
 
 # 服务与就绪
 systemctl is-active postgresql redis-server ecom-api ecom-worker comfyui llama-inkling \

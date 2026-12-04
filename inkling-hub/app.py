@@ -40,7 +40,7 @@ DB_PATH = DATA_DIR / "hub.sqlite3"
 LLAMA_BASE = os.environ.get("HUB_LLAMA_BASE", "http://127.0.0.1:8080").rstrip("/")
 COMFY_BASE = os.environ.get("HUB_COMFY_BASE", "http://127.0.0.1:8188").rstrip("/")
 COMFY_ENABLED = os.environ.get("HUB_COMFY_ENABLED", "0") != "0"
-HUB_PUBLIC_URL = os.environ.get("HUB_PUBLIC_URL", "http://192.168.3.101:8096").rstrip("/")
+HUB_PUBLIC_URL = os.environ.get("HUB_PUBLIC_URL", "http://127.0.0.1:8096").rstrip("/")
 MODEL_ID = os.environ.get("HUB_MODEL_ID", "inkling-2-mini")
 MODEL_LABEL = os.environ.get("HUB_MODEL_LABEL", "Inkling-2-Mini")
 COOKIE = "hub_session"

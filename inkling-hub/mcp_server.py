@@ -27,7 +27,7 @@ import httpx
 
 DB = Path(os.environ.get("HUB_DATA_DIR", BASE / "data")) / "hub.sqlite3"
 EMBED_BASE = os.environ.get("HUB_EMBED_BASE", "http://127.0.0.1:8098").rstrip("/")
-USER_EMAIL = os.environ.get("INKLING_MCP_USER", "tomset@126.com")
+USER_EMAIL = os.environ.get("INKLING_MCP_USER", "").strip()
 
 import comfy as comfytool  # noqa: E402
 import web as webtool  # noqa: E402
@@ -41,10 +41,12 @@ def db():
 
 
 def user_id() -> str:
+    if not USER_EMAIL:
+        raise RuntimeError("INKLING_MCP_USER must be configured for account-scoped tools")
     with db() as conn:
         row = conn.execute("SELECT id FROM users WHERE email = ?", (USER_EMAIL,)).fetchone()
     if row is None:
-        raise RuntimeError("unknown INKLING_MCP_USER: %s" % USER_EMAIL)
+        raise RuntimeError("No Hub user matches the configured INKLING_MCP_USER")
     return row["id"]
 
 

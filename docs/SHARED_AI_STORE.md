@@ -50,7 +50,6 @@
 `build_state` 里也把 `skills` / `memories` 换成共享库（读不到时回退文档，保证工作台能打开）。
 左侧导航的计数随之变成「技能与插件 10 / 记忆与进化 2」：
 
-![工作台设置页里的共享技能](shared-skills-in-workbench-2026-12-02.png)
 
 ---
 

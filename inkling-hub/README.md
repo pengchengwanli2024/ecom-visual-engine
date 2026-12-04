@@ -1,6 +1,6 @@
 # Inkling Hub
 
-本地 Inkling 模型的 **聊天 + 智能体 + 知识库 + OpenAI 兼容网关**，部署在 192.168.1.9。
+本地 Inkling 模型的 **聊天 + 智能体 + 知识库 + OpenAI 兼容网关**，可部署到本机或内网服务器。
 
 ## 服务
 
@@ -54,6 +54,8 @@
 | HUB_MODEL_ID | inkling-2-mini-uncensored | 对外模型名 |
 | HUB_EMBED_BASE | http://127.0.0.1:8098 | 向量服务 |
 | HUB_APPROVAL_MODE | write | off / write / all |
+| HUB_PUBLIC_URL | http://127.0.0.1:8096 | 远程部署时填客户端可访问的 Hub 地址 |
+| INKLING_MCP_USER | 无 | MCP 所用的 Hub 账号邮箱，在部署环境配置 |
 | HUB_APPROVAL_TIMEOUT | 120 | 审批等待秒数 |
 | HUB_FETCH_ALLOWLIST | 空 | 逗号分隔域名白名单（空=不限公网） |
 | HUB_USER_MAX_RUNNING | 2 | 每用户并发的 agent 数 |
@@ -320,5 +322,5 @@ llama-server 已加载 mmproj（vision/video 均支持）。DSH 侧需要在模�
 ## 2026-12-02 20:0x：网络切换与自动恢复
 
 - VM 改为 DHCP 获取地址（不再静态绑定旧网段）；DSH 启动脚本用 `hostname -I` 动态取当前 IP 绑定；`dsh-web.service` 已 enable，随系统自启。
-- Hub `HUB_PUBLIC_URL` 随当前 IP 更新；PVE 宿主机上有 `/root/find-vm-ip.sh`，按 VM 网卡 MAC `bc:24:11:52:f9:3d` 从 ARP 表找回 VM 的 IP。
-- 如需固定 IP，在网关（192.168.1.1）里给该 MAC 做 DHCP 静态分配即可。
+- 将 Hub 的 `HUB_PUBLIC_URL` 配置为客户端可访问的地址。
+- 如需固定地址，可在网关配置 DHCP 地址保留。
