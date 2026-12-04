@@ -28,6 +28,10 @@ def test_write_role_policy_covers_content_and_admin_operations() -> None:
         required_write_role("POST", "/api/commerce/listing/release-1/reject")
         == "reviewer"
     )
+    assert (
+        required_write_role("POST", "/api/maintenance/retention/cleanup")
+        == "admin"
+    )
 
 
 def test_role_rank_allows_only_required_or_higher() -> None:

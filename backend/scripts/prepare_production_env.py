@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEMPLATE = ROOT / ".env.production.example"
 DEFAULT_OUTPUT = ROOT / ".env.production"
 GENERATED_KEYS = {
+    "POSTGRES_PASSWORD",
     "OAUTH_TOKEN_ENCRYPTION_KEY",
     "METRICS_TOKEN",
     "GRAFANA_ADMIN_PASSWORD",
@@ -29,7 +30,7 @@ def _line_value(line: str) -> tuple[str, str] | None:
 def generate_secret(key: str) -> str:
     if key == "OAUTH_TOKEN_ENCRYPTION_KEY":
         return Fernet.generate_key().decode("ascii")
-    if key == "METRICS_TOKEN":
+    if key in {"METRICS_TOKEN", "POSTGRES_PASSWORD"}:
         return secrets.token_urlsafe(32)
     if key == "GRAFANA_ADMIN_PASSWORD":
         return secrets.token_urlsafe(24)

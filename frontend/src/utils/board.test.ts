@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { Asset, QueueStats, RenderTask, SkuProject } from "../types/workbench";
 import {
+  applyTaskPatchDelta,
   canApproveScene,
+  derivedAssetsForSkus,
   groupApprovedScenesBySku,
   groupFilesBySkuFolder,
+  mergePaginatedStateDelta,
+  mergeRefreshedSkusDelta,
   parseSellingPoints,
   qaTone,
 } from "./board";
@@ -109,5 +114,114 @@ describe("parseSellingPoints", () => {
       "全场景长效耐用",
     ]);
     expect(parseSellingPoints("  ")).toEqual([]);
+  });
+});
+
+describe("workbench state delta merges", () => {
+  const baseSku = (id: string, code: string, sourceImages: string[]): SkuProject =>
+    ({
+      id,
+      sku_code: code,
+      product_name: code,
+      selling_points: [],
+      source_images: sourceImages,
+      competitor_images: [],
+      cutout_image_url: null,
+      status: "DRAFT",
+      created_at: "2026-12-03T00:00:00Z",
+    }) as unknown as SkuProject;
+
+  const baseTask = (id: string, skuId: string, status: RenderTask["status"]): RenderTask =>
+    ({
+      id,
+      sku_id: skuId,
+      node_id: `n-${id}`,
+      slot_index: 0,
+      task_type: "main",
+      title: id,
+      workflow_key: "wf_relight_main",
+      prompt_payload: {},
+      status,
+      retry_count: 0,
+      qa_score: null,
+      qa_feedback: null,
+      output_url: null,
+      updated_at: "2026-12-03T00:00:00Z",
+    }) as unknown as RenderTask;
+
+  const baseQueue: QueueStats = { activeJobs: 0, queuedJobs: 0, maxJobs: 2 };
+
+  it("merges paginated SKUs, tasks, and deduplicated derived assets", () => {
+    const sku1 = baseSku("s1", "SKU-1", ["/media/a.png"]);
+    const sku2 = baseSku("s2", "SKU-2", ["/media/b.png"]);
+    const merged = mergePaginatedStateDelta(
+      {
+        skus: [sku1],
+        tasks: [baseTask("t1", "s1", "PENDING")],
+        assets: derivedAssetsForSkus([sku1]),
+        queue: baseQueue,
+        statePagination: { offset: 0, limit: 1, total: 2, has_more: true },
+      },
+      {
+        skus: [sku2],
+        tasks: [baseTask("t2", "s2", "RENDERING")],
+        pagination: { offset: 1, limit: 1, total: 2, has_more: false },
+      },
+    );
+    expect(merged.skus.map((s) => s.id)).toEqual(["s1", "s2"]);
+    expect(merged.tasks.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(merged.assets.map((a) => a.url)).toEqual(["/media/a.png", "/media/b.png"]);
+    expect(merged.statePagination?.has_more).toBe(false);
+  });
+
+  it("replaces refreshed SKU tasks and derived assets without touching library assets", () => {
+    const sku1 = baseSku("s1", "SKU-1", ["/media/old.png"]);
+    const sku1Updated = baseSku("s1", "SKU-1", ["/media/new.png"]);
+    const manualAsset = {
+      id: "asset-lib-1",
+      asset_type: "source",
+      url: "/media/lib.png",
+      label: "lib",
+      sku_code: "SKU-1",
+      tags: [],
+      created_at: "2026-12-03T00:00:00Z",
+    } as Asset;
+
+    const refreshed = mergeRefreshedSkusDelta(
+      {
+        skus: [sku1],
+        tasks: [baseTask("t-old", "s1", "PENDING"), baseTask("t-other", "s2", "COMPLETED")],
+        assets: [manualAsset, ...derivedAssetsForSkus([sku1])],
+        queue: baseQueue,
+      },
+      ["s1"],
+      {
+        skus: [sku1Updated],
+        tasks: [baseTask("t-new", "s1", "COMPLETED")],
+      },
+    );
+    expect(refreshed.tasks.map((t) => t.id)).toEqual(["t-other", "t-new"]);
+    expect(refreshed.assets.map((a) => a.url)).toEqual(["/media/lib.png", "/media/new.png"]);
+  });
+
+  it("applies lightweight SSE task patches and recalculates queue watermarks", () => {
+    const state = {
+      skus: [baseSku("s1", "SKU-1", [])],
+      tasks: [baseTask("t1", "s1", "PENDING"), baseTask("t2", "s1", "PENDING")],
+      queue: baseQueue,
+    };
+    const next = applyTaskPatchDelta(
+      state,
+      { id: "t1", sku_id: "s1", status: "RENDERING", qa_score: undefined },
+      "RUNNING",
+      "2026-12-03T01:00:00Z",
+    );
+    expect(next).not.toBeNull();
+    expect(next!.tasks[0].status).toBe("RENDERING");
+    expect(next!.queue).toEqual({ activeJobs: 1, queuedJobs: 1, maxJobs: 2 });
+    expect(next!.skus[0].status).toBe("RUNNING");
+    expect(
+      applyTaskPatchDelta(state, { id: "missing", sku_id: "s1", status: "COMPLETED" }),
+    ).toBeNull();
   });
 });

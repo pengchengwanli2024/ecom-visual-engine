@@ -1,15 +1,50 @@
 services:
   postgres:
     ports: !reset []
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ecom_user}
+      POSTGRES_DB: ${POSTGRES_DB:-ecom_visual}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
 
   redis:
     ports: !reset []
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
 
   minio:
     ports: !reset []
+    profiles: ["dev-object-storage"]
+
+  minio-init:
+    profiles: ["dev-object-storage"]
+
+  migrate:
+    env_file: !override ["${ENV_FILE:?ENV_FILE must point to the production environment file}"]
 
   api:
     ports: !reset []
+    restart: unless-stopped
+    env_file: !override ["${ENV_FILE:?ENV_FILE must point to the production environment file}"]
+    environment:
+      TRUST_FORWARDED_FOR: "true"
+    depends_on:
+      minio-init: !reset null
+
+  arq_worker:
+    restart: unless-stopped
+    env_file: !override ["${ENV_FILE:?ENV_FILE must point to the production environment file}"]
+    depends_on:
+      minio-init: !reset null
+    healthcheck:
+      test: ["CMD", "arq", "app.worker.WorkerSettings", "--check"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
 
   prometheus:
     ports: !reset []
@@ -25,6 +60,7 @@ services:
 
   frontend:
     ports: !reset []
+    restart: unless-stopped
 
   caddy:
     image: caddy:2.8-alpine
@@ -32,6 +68,7 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required}
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-33554432}
     ports:
       - "80:80"
       - "443:443"
@@ -45,5 +82,6 @@ services:
         condition: service_started
 
 volumes:
+  redis_data:
   caddy_data:
   caddy_config:

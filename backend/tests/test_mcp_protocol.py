@@ -191,3 +191,31 @@ def test_audit_records_carry_the_fields_the_writer_needs():
         assert isinstance(record["duration_ms"], int)
         assert "tool" in record
     assert [r["status_code"] for r in AUDIT] == [200, 403]
+
+
+def test_http_mcp_lists_and_calls_readiness_and_ozon_card(client, monkeypatch):
+    from types import SimpleNamespace
+
+    list_resp = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 41, "method": "tools/list"})
+    tool_names = {tool["name"] for tool in list_resp.json()["result"]["tools"]}
+    assert {"intel.readiness", "listing.ozon_lookup", "listing.ozon_attributes", "listing.ozon_card"} <= tool_names
+
+    readiness_resp = client.post("/api/mcp", json={
+        "jsonrpc": "2.0", "id": 42, "method": "tools/call",
+        "params": {"name": "intel.readiness", "arguments": {}},
+    })
+    readiness_payload = readiness_resp.json()["result"]
+    assert readiness_payload["isError"] is False
+    assert "marketplace_writes" in readiness_payload["content"][0]["text"]
+
+    monkeypatch.setattr(
+        "app.config.get_settings",
+        lambda: SimpleNamespace(listing_ozon_client_id="", listing_ozon_api_key="", listing_ozon_base_url=""),
+    )
+    card_resp = client.post("/api/mcp", json={
+        "jsonrpc": "2.0", "id": 43, "method": "tools/call",
+        "params": {"name": "listing.ozon_card", "arguments": {"offer_id": "SKU-1"}},
+    })
+    card_payload = card_resp.json()["result"]
+    assert card_payload["isError"] is False
+    assert "listing_ozon_credentials_missing" in card_payload["content"][0]["text"]

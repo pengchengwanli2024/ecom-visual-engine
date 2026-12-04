@@ -106,9 +106,14 @@ def render_markdown(brief: dict[str, Any]) -> str:
     lines.append("")
     lines.append("## 上架与采集")
     lines.append("")
+    expired_suffix = (
+        f" / 批准过期 {_fmt_num(release.get('expired_approved'))}"
+        if release.get("expired_approved") is not None
+        else ""
+    )
     lines.append(
         f"- 冻结 {_fmt_num(release.get('frozen'))} / 待审超 24h {_fmt_num(release.get('stale_frozen'))} / "
-        f"未知 {_fmt_num(release.get('unknown'))} / 拒绝 {_fmt_num(release.get('rejected'))}"
+        f"未知 {_fmt_num(release.get('unknown'))} / 拒绝 {_fmt_num(release.get('rejected'))}{expired_suffix}"
     )
     lines.append(
         f"- 采集运行 {_fmt_num(collection.get('running'))} / 失败 {_fmt_num(collection.get('failed'))} / "

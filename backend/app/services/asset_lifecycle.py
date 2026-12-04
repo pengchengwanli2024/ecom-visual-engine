@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import (
+    AIPatchEvent,
     Asset,
+    AuditEvent,
     BrandPreset,
+    CollectionJob,
+    CommerceSnapshot,
+    IntelReport,
     RenderTask,
     SkuArtifact,
     SkuProject,
@@ -22,7 +28,7 @@ from app.models import (
     WorkflowRun,
     utc_now,
 )
-from app.services.storage import MEDIA_ROOT, object_storage_reachable
+from app.services.storage import MEDIA_PROXY_PREFIX, MEDIA_ROOT, managed_object_key, object_storage_reachable
 
 settings = get_settings()
 
@@ -38,7 +44,7 @@ class OrphanObject:
 
 def _collect_strings(value: Any, output: set[str]) -> None:
     if isinstance(value, str):
-        if value.startswith(("/media/", "http://", "https://")):
+        if value.startswith(("/media/", MEDIA_PROXY_PREFIX, "http://", "https://")):
             output.add(value)
     elif isinstance(value, list):
         for item in value:
@@ -54,17 +60,7 @@ def _object_key(url: str) -> str | None:
     if url.startswith("/media/"):
         name = Path(unquote(url)).name
         return f"media/{name}" if name else None
-    parsed = urlparse(url)
-    public = urlparse(settings.s3_public_base_url)
-    prefix = public.path.rstrip("/") + "/"
-    if (
-        parsed.hostname
-        and parsed.hostname == public.hostname
-        and parsed.port == public.port
-        and parsed.path.startswith(prefix)
-    ):
-        return unquote(parsed.path[len(prefix) :])
-    return None
+    return managed_object_key(url)
 
 
 async def referenced_object_keys(session: AsyncSession) -> set[str]:
@@ -239,4 +235,243 @@ async def delete_orphan_objects(
         "errors": errors,
         "older_than_hours": max(1, older_than_hours),
         "key_prefix": key_prefix,
+    }
+
+
+PRUNABLE_RETENTION_TARGETS = ("workflow_runs", "collection_jobs")
+APPEND_ONLY_RETENTION_TARGETS = (
+    "audit_events",
+    "ai_patch_events",
+    "commerce_snapshots",
+)
+TERMINAL_WORKFLOW_RUN_STATUSES = frozenset(
+    {"COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"}
+)
+TERMINAL_COLLECTION_JOB_STATUSES = frozenset(
+    {"SUCCEEDED", "FAILED", "CANCELLED"}
+)
+
+
+def _ensure_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def normalize_retention_targets(
+    targets: Iterable[str] | None,
+) -> list[str]:
+    """Validate requested retention cleanup targets; fail closed on audit tables."""
+    if targets is None:
+        return list(PRUNABLE_RETENTION_TARGETS)
+    normalized: list[str] = []
+    for raw in targets:
+        key = str(raw or "").strip()
+        if not key:
+            continue
+        if key in APPEND_ONLY_RETENTION_TARGETS:
+            raise ValueError(f"{key} 为追加式审计或不可变快照，禁止清理")
+        if key not in PRUNABLE_RETENTION_TARGETS:
+            raise ValueError(f"不支持的数据保留目标：{key}")
+        if key not in normalized:
+            normalized.append(key)
+    if not normalized:
+        raise ValueError("请至少选择一项可清理的历史记录类型")
+    return normalized
+
+
+def classify_retention_candidates(
+    *,
+    workflow_runs: Iterable[Any],
+    collection_jobs: Iterable[Any],
+    cutoff: datetime,
+) -> dict[str, Any]:
+    """Pure classifier separating expired terminal records from active/protected ones."""
+    cutoff_utc = _ensure_utc(cutoff) or utc_now()
+    run_list = list(workflow_runs)
+    job_list = list(collection_jobs)
+
+    protected_parent_run_ids = {
+        str(parent_id)
+        for run in run_list
+        if str(getattr(run, "status", "")) not in TERMINAL_WORKFLOW_RUN_STATUSES
+        and (parent_id := getattr(run, "resumed_from_run_id", None))
+    }
+
+    prunable_workflow_run_ids: list[str] = []
+    active_workflow_runs = 0
+    for run in run_list:
+        status = str(getattr(run, "status", ""))
+        if status not in TERMINAL_WORKFLOW_RUN_STATUSES:
+            active_workflow_runs += 1
+            continue
+        run_id = str(getattr(run, "id", ""))
+        if not run_id or run_id in protected_parent_run_ids:
+            continue
+        stamp = _ensure_utc(
+            getattr(run, "finished_at", None) or getattr(run, "started_at", None)
+        )
+        if stamp is not None and stamp < cutoff_utc:
+            prunable_workflow_run_ids.append(run_id)
+
+    prunable_collection_job_ids: list[str] = []
+    active_collection_jobs = 0
+    for job in job_list:
+        status = str(getattr(job, "status", ""))
+        if status not in TERMINAL_COLLECTION_JOB_STATUSES:
+            active_collection_jobs += 1
+            continue
+        job_id = str(getattr(job, "id", ""))
+        if not job_id:
+            continue
+        stamp = _ensure_utc(
+            getattr(job, "updated_at", None) or getattr(job, "created_at", None)
+        )
+        if stamp is not None and stamp < cutoff_utc:
+            prunable_collection_job_ids.append(job_id)
+
+    return {
+        "prunable_workflow_run_ids": prunable_workflow_run_ids,
+        "prunable_collection_job_ids": prunable_collection_job_ids,
+        "active_workflow_runs": active_workflow_runs,
+        "active_collection_jobs": active_collection_jobs,
+        "total_workflow_runs": len(run_list),
+        "total_collection_jobs": len(job_list),
+    }
+
+
+async def _workspace_count(
+    session: AsyncSession, model: Any, workspace_id: str
+) -> int:
+    result = await session.execute(
+        select(func.count()).select_from(model).where(model.workspace_id == workspace_id)
+    )
+    return int(result.scalar_one() or 0)
+
+
+async def preview_data_retention(
+    session: AsyncSession,
+    *,
+    workspace_id: str,
+    older_than_days: int = 30,
+) -> dict[str, Any]:
+    days = max(1, min(3650, int(older_than_days)))
+    cutoff = utc_now() - timedelta(days=days)
+    runs = (
+        await session.execute(
+            select(WorkflowRun).where(WorkflowRun.workspace_id == workspace_id)
+        )
+    ).scalars()
+    jobs = (
+        await session.execute(
+            select(CollectionJob).where(CollectionJob.workspace_id == workspace_id)
+        )
+    ).scalars()
+    classified = classify_retention_candidates(
+        workflow_runs=runs,
+        collection_jobs=jobs,
+        cutoff=cutoff,
+    )
+    audit_count = await _workspace_count(session, AuditEvent, workspace_id)
+    ai_patch_count = await _workspace_count(session, AIPatchEvent, workspace_id)
+    snapshot_count = await _workspace_count(session, CommerceSnapshot, workspace_id)
+    report_count = await _workspace_count(session, IntelReport, workspace_id)
+    prunable_runs = len(classified["prunable_workflow_run_ids"])
+    prunable_jobs = len(classified["prunable_collection_job_ids"])
+    return {
+        "workspace_id": workspace_id,
+        "older_than_days": days,
+        "cutoff_at": cutoff.isoformat(),
+        "prunable": {
+            "workflow_runs": prunable_runs,
+            "collection_jobs": prunable_jobs,
+            "total": prunable_runs + prunable_jobs,
+        },
+        "totals": {
+            "workflow_runs": classified["total_workflow_runs"],
+            "collection_jobs": classified["total_collection_jobs"],
+        },
+        "protected": {
+            "active_workflow_runs": classified["active_workflow_runs"],
+            "active_collection_jobs": classified["active_collection_jobs"],
+            "audit_events": audit_count,
+            "ai_patch_events": ai_patch_count,
+            "commerce_snapshots": snapshot_count,
+            "intel_reports": report_count,
+        },
+    }
+
+
+async def cleanup_expired_records(
+    session: AsyncSession,
+    *,
+    workspace_id: str,
+    older_than_days: int = 30,
+    targets: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    normalized_targets = normalize_retention_targets(targets)
+    days = max(1, min(3650, int(older_than_days)))
+    cutoff = utc_now() - timedelta(days=days)
+    runs = (
+        await session.execute(
+            select(WorkflowRun).where(WorkflowRun.workspace_id == workspace_id)
+        )
+    ).scalars()
+    jobs = (
+        await session.execute(
+            select(CollectionJob).where(CollectionJob.workspace_id == workspace_id)
+        )
+    ).scalars()
+    classified = classify_retention_candidates(
+        workflow_runs=runs,
+        collection_jobs=jobs,
+        cutoff=cutoff,
+    )
+
+    deleted_workflow_runs = 0
+    deleted_collection_jobs = 0
+    run_ids = classified["prunable_workflow_run_ids"]
+    job_ids = classified["prunable_collection_job_ids"]
+
+    if "workflow_runs" in normalized_targets and run_ids:
+        await session.execute(
+            update(WorkflowRun)
+            .where(
+                WorkflowRun.workspace_id == workspace_id,
+                WorkflowRun.resumed_from_run_id.in_(run_ids),
+            )
+            .values(resumed_from_run_id=None)
+        )
+        await session.execute(
+            delete(WorkflowRun).where(
+                WorkflowRun.workspace_id == workspace_id,
+                WorkflowRun.id.in_(run_ids),
+            )
+        )
+        deleted_workflow_runs = len(run_ids)
+
+    if "collection_jobs" in normalized_targets and job_ids:
+        await session.execute(
+            delete(CollectionJob).where(
+                CollectionJob.workspace_id == workspace_id,
+                CollectionJob.id.in_(job_ids),
+            )
+        )
+        deleted_collection_jobs = len(job_ids)
+
+    if deleted_workflow_runs or deleted_collection_jobs:
+        await session.commit()
+
+    return {
+        "workspace_id": workspace_id,
+        "older_than_days": days,
+        "cutoff_at": cutoff.isoformat(),
+        "targets": normalized_targets,
+        "deleted": {
+            "workflow_runs": deleted_workflow_runs,
+            "collection_jobs": deleted_collection_jobs,
+            "total": deleted_workflow_runs + deleted_collection_jobs,
+        },
     }

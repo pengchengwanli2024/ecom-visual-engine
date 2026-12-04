@@ -109,11 +109,16 @@ def test_release_counts_and_stale_frozen():
         {"id": "r2", "status": "FROZEN", "created_at": NOW - timedelta(hours=2),
          "updated_at": NOW - timedelta(hours=2), "approved_at": None},
         {"id": "r3", "status": "UNKNOWN", "created_at": NOW, "updated_at": NOW},
+        {"id": "r4", "status": "APPROVED", "approval_expires_at": NOW - timedelta(minutes=15)},
+        {"id": "r5", "status": "APPROVED", "approval_expires_at": NOW + timedelta(hours=8)},
+        {"id": "r6", "status": "APPROVED", "approval_expires_at": None},
     ]
     snap = snapshot([], releases=releases)
     assert snap["release"]["frozen"] == 2
     assert snap["release"]["unknown"] == 1
     assert snap["release"]["stale_frozen"] == 1
+    assert snap["release"]["approved"] == 3
+    assert snap["release"]["expired_approved"] == 1
 
 
 def test_collection_stalled_requires_expired_lease():

@@ -166,6 +166,8 @@ async def _maybe_persist(url: str, persist: bool) -> str:
 
         return await persist_remote_asset(url)
     except Exception as exc:
+        if settings.app_env.strip().lower() == "production":
+            raise
         logger.info("keep origin render url after persist miss: %s", exc)
         return url
 

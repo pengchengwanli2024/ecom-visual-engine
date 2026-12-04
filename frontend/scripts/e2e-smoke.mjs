@@ -24,6 +24,7 @@ const browser = await chromium.launch({
 const context = await browser.newContext({
   viewport: { width: 1680, height: 1050 },
   deviceScaleFactor: 1,
+  ignoreHTTPSErrors: process.env.E2E_LOCAL_TLS === "1" && new URL(baseUrl).hostname === "localhost",
 });
 const page = await context.newPage();
 const pageErrors = [];

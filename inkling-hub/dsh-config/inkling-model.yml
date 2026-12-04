@@ -1,0 +1,16 @@
+# 在已安装的 pi-ai 适配器上追加 llama.cpp 路由（覆盖而非新增插件）
+- id: llm-pi-ai
+  config:
+    providers:
+      inkling:
+        displayName: Inkling 本地
+        api: openai-completions
+        baseURL: http://127.0.0.1:8080/v1
+        apiKeyEnv: INKLING_API_KEY
+        models:
+          - id: inkling-2-mini-uncensored
+            name: Inkling 2 Mini
+            contextWindow: 32768
+            maxTokens: 8192
+            input: [text, image]
+            reasoningEfforts: false

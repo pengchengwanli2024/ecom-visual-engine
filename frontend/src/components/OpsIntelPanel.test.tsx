@@ -102,6 +102,7 @@ let applyResponder: FetchResponder;
 let createReportResponder: FetchResponder;
 let effectResponder: FetchResponder;
 let readinessResponder: FetchResponder;
+let agentToolsResponder: FetchResponder;
 let skuCostsResponder: FetchResponder;
 let skuCostWriteResponder: FetchResponder;
 let exportSkuCostsResponder: FetchResponder;
@@ -172,6 +173,25 @@ beforeEach(() => {
       blocked_count: 0,
       configured_count: 1,
     });
+  agentToolsResponder = () =>
+    jsonResponse({
+      tools: [
+        {
+          name: 'intel.readiness',
+          title: '配置就绪检查',
+          description: '检查哪些平台能力已配置、哪些环境变量缺失及解锁效果；只读不改配置。',
+          required_role: 'viewer',
+          readonly: true,
+        },
+        {
+          name: 'listing.ozon_card',
+          title: 'Ozon 商品卡只读核对',
+          description: '按 offer_id 只读核对 Ozon 后台商品卡的 product_id、图片数量与包装尺寸/重量。',
+          required_role: 'viewer',
+          readonly: true,
+        },
+      ],
+    });
   skuCostsResponder = () => jsonResponse({ items: [] });
   skuCostWriteResponder = () =>
     jsonResponse({ detail: 'unexpected_sku_cost_write' }, 500);
@@ -216,6 +236,7 @@ beforeEach(() => {
       }
       if (url.includes('/api/intel/effect')) return effectResponder(init);
       if (url.includes('/api/intel/readiness')) return readinessResponder(init);
+      if (url.includes('/api/agent/tools')) return agentToolsResponder(init);
       if (url.includes('/api/commerce/sku-costs/export')) {
         return exportSkuCostsResponder(init);
       }
@@ -1385,5 +1406,44 @@ describe('OpsIntelPanel', () => {
     });
 
     expect(importButton?.disabled).toBe(false);
+  });
+
+  it('shows the MCP/Agent readonly tool catalog and expands tool details on click', async () => {
+    await render();
+    await waitForText('2 个只读工具');
+
+    expect(container.querySelector('[data-testid="intel-mcp-tools-list"]')).toBeNull();
+    const toggle = container.querySelector('[data-testid="intel-mcp-tools-toggle"]') as HTMLButtonElement | null;
+    expect(toggle).toBeTruthy();
+    expect(toggle?.textContent).toContain('POST /api/mcp');
+
+    await act(async () => {
+      toggle?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const list = container.querySelector('[data-testid="intel-mcp-tools-list"]');
+    expect(list?.textContent).toContain('intel.readiness');
+    expect(list?.textContent).toContain('listing.ozon_card');
+    expect(list?.textContent).toContain('只读');
+  });
+
+  it('degrades gracefully when the agent tool catalog endpoint fails', async () => {
+    agentToolsResponder = () => jsonResponse({ detail: 'catalog_unavailable' }, 503);
+    await render();
+    await waitForText('待处理建议');
+
+    const errorBar = container.querySelector('[data-testid="intel-mcp-tools-error"]');
+    expect(errorBar?.textContent).toContain('MCP / Agent 工具目录加载失败');
+  });
+
+  it('shows the expired_approved risk chip count from brief.release', async () => {
+    const expiredBrief = makeBrief();
+    expiredBrief.release.expired_approved = 3;
+    briefResponder = () => jsonResponse(expiredBrief);
+    await render();
+    await waitForText('批准已过期');
+
+    expect(container.textContent).toContain('批准已过期3');
   });
 });

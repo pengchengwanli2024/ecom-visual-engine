@@ -77,3 +77,32 @@ def test_structured_moq_is_source():
     assert result["role"] == "source"
     assert result["confidence"] >= 0.7
 
+
+def test_extract_html_media_items_deduplicates_and_detects_video():
+    from app.workbench.research_search import extract_html_media_items
+
+    html = """
+    <html>
+      <head><title>  Wool Scarf   Store </title></head>
+      <body>
+        <img src="/media/a.jpg" data-src="https://cdn.shop.test/media/a.jpg"
+             srcset="/media/a.jpg 1x, https://cdn.shop.test/media/b.webp 2x" />
+        <img src="data:image/png;base64,AAAA" />
+        <video poster="/media/b.webp" src="/videos/demo.mp4?v=1"></video>
+      </body>
+    </html>
+    """
+    page = extract_html_media_items(
+        "https://cdn.shop.test/products/scarf",
+        html,
+        allow_url_fn=lambda u: u,
+    )
+    assert page["page_title"] == "Wool Scarf Store"
+    assert page["suggested_role"] == "competitor"
+    urls = [(item["url"], item["media_type"]) for item in page["items"]]
+    assert urls == [
+        ("https://cdn.shop.test/media/a.jpg", "image"),
+        ("https://cdn.shop.test/media/b.webp", "image"),
+        ("https://cdn.shop.test/videos/demo.mp4?v=1", "video"),
+    ]
+

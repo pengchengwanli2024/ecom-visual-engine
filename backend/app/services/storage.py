@@ -5,12 +5,15 @@ import re
 import socket
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import get_settings
+from app.workbench.workspaces import current_user_id, current_workspace_id
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -19,6 +22,34 @@ MEDIA_ROOT = Path(__file__).resolve().parents[2] / "data" / "uploads"
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _object_storage_down_at: float = 0.0
 _OBJECT_STORAGE_RETRY_SECONDS = 30.0
+MEDIA_PROXY_PREFIX = "/api/media/raw/"
+WORKSPACE_OBJECT_PREFIX = "workspaces/"
+
+
+@asynccontextmanager
+async def _s3_client(*, read_timeout: int = 3):
+    import aioboto3
+    from botocore.config import Config
+
+    async with aioboto3.Session().client(
+        "s3",
+        endpoint_url=settings.s3_endpoint_url,
+        aws_access_key_id=settings.s3_access_key,
+        aws_secret_access_key=settings.s3_secret_key,
+        region_name="us-east-1",
+        config=Config(connect_timeout=1, read_timeout=read_timeout, retries={"total_max_attempts": 1}),
+    ) as client:
+        yield client
+
+
+async def object_storage_ready() -> bool:
+    try:
+        async with _s3_client() as client:
+            await client.head_bucket(Bucket=settings.s3_bucket_name)
+    except (BotoCoreError, ClientError, OSError, ValueError) as exc:
+        logger.info("object storage bucket check failed: %s", type(exc).__name__)
+        return False
+    return True
 
 
 def object_storage_reachable() -> bool:
@@ -75,6 +106,21 @@ def join_public_url(base: str, key: str) -> str:
     return f"{base.rstrip('/')}/{key.lstrip('/')}"
 
 
+def managed_object_key(url: str) -> str | None:
+    parsed = urlparse(url)
+    if not parsed.netloc and parsed.path.startswith(MEDIA_PROXY_PREFIX):
+        return unquote(parsed.path[len(MEDIA_PROXY_PREFIX):])
+    public_base = urlparse(settings.s3_public_base_url)
+    prefix = public_base.path.rstrip("/") + "/"
+    if public_base.netloc and parsed.netloc == public_base.netloc and parsed.path.startswith(prefix):
+        return unquote(parsed.path[len(prefix):])
+    return None
+
+
+def workspace_object_prefix(workspace_id: str) -> str:
+    return f"{WORKSPACE_OBJECT_PREFIX}{workspace_id}/"
+
+
 def decode_data_url(url: str) -> tuple[bytes, str] | None:
     if not url.startswith("data:"):
         return None
@@ -121,48 +167,20 @@ async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[byt
         ext = mime.split("/")[-1] or "bin"
         return content, mime, safe_filename(f"inline.{ext}")
 
+    key = managed_object_key(url)
+    if key is not None:
+        if current_user_id() and key.startswith(WORKSPACE_OBJECT_PREFIX) and not key.startswith(
+            workspace_object_prefix(current_workspace_id())
+        ):
+            return None
+        loaded = await load_object_bytes(key, max_bytes=max_bytes)
+        if loaded is None:
+            return None
+        content, mime = loaded
+        return content, mime, safe_filename(Path(key).name or "asset.bin")
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         return None
-    public_base = urlparse(settings.s3_public_base_url)
-    if (
-        public_base.hostname
-        and parsed.hostname == public_base.hostname
-        and parsed.port == public_base.port
-        and parsed.path.startswith(public_base.path.rstrip("/") + "/")
-    ):
-        key = unquote(parsed.path[len(public_base.path.rstrip("/") + "/") :])
-        try:
-            import aioboto3
-            from botocore.config import Config
-
-            session = aioboto3.Session()
-            async with session.client(
-                "s3",
-                endpoint_url=settings.s3_endpoint_url,
-                aws_access_key_id=settings.s3_access_key,
-                aws_secret_access_key=settings.s3_secret_key,
-                region_name="us-east-1",
-                config=Config(
-                    connect_timeout=2,
-                    read_timeout=10,
-                    retries={"max_attempts": 1},
-                ),
-            ) as client:
-                response = await client.get_object(
-                    Bucket=settings.s3_bucket_name, Key=key
-                )
-                content = await response["Body"].read()
-                if len(content) > max_bytes:
-                    return None
-                return (
-                    content,
-                    str(response.get("ContentType") or "application/octet-stream"),
-                    safe_filename(Path(parsed.path).name or "asset.bin"),
-                )
-        except Exception as exc:
-            logger.info("skip unreadable S3 object %s: %s", url, exc)
-            return None
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             resp = await client.get(url)
@@ -182,24 +200,29 @@ async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[byt
 async def load_object_bytes(
     key: str, *, max_bytes: int = 200_000_000
 ) -> tuple[bytes, str] | None:
-    """按对象键读取对象存储内容（内部使用，前端不直接访问存储）。"""
-    # s3_public_base_url 形如 http://host:9000/bucket，key 里已含 bucket，
-    # 因此只取 origin 再拼 key，避免出现 bucket 前缀重复。
-    # 对象存储只监听本机，取对象必须走 endpoint（127.0.0.1），不能用公网基址。
-    origin = urlparse(settings.s3_endpoint_url or settings.s3_public_base_url)
-    bucket = urlparse(settings.s3_public_base_url).path.strip("/")
-    # 代理路径里的 key 不含 bucket（URL 改写时被剥掉），这里补回来。
-    prefix = f"{bucket}/" if bucket and not key.lstrip("/").startswith(f"{bucket}/") else ""
-    target = f"{origin.scheme}://{origin.netloc}/{prefix}{key.lstrip('/')}"
-    loaded = await load_binary_ref(target, max_bytes=max_bytes)
-    if loaded is None:
+    """Read an object from the configured private bucket using its storage key."""
+    try:
+        async with _s3_client(read_timeout=10) as client:
+            response = await client.get_object(Bucket=settings.s3_bucket_name, Key=key)
+            body = response["Body"]
+            async with body:
+                if response.get("ContentLength", 0) > max_bytes:
+                    return None
+                content = await body.read()
+    except (BotoCoreError, ClientError, OSError) as exc:
+        logger.info("skip unreadable S3 object %s: %s", key, type(exc).__name__)
         return None
-    content, mime, _ = loaded
-    return content, mime
+    if len(content) > max_bytes:
+        return None
+    return content, str(response.get("ContentType") or "application/octet-stream")
 
 
 async def sign_media_ref(url: str) -> str:
-    """Return a short-lived presigned URL for a managed S3 object."""
+    """Build a browser reference for a managed object."""
+    if settings.app_env.strip().lower() == "production":
+        key = managed_object_key(url)
+        if key and key.startswith(WORKSPACE_OBJECT_PREFIX):
+            return f"{MEDIA_PROXY_PREFIX}{quote(key)}"
     if not url or "X-Amz-Signature=" in url or not url.startswith(("http://", "https://")):
         return url
     parsed = urlparse(url)
@@ -251,23 +274,14 @@ async def sign_media_refs(value):
 
 
 async def put_bytes(key: str, content: bytes, content_type: str) -> str:
-    import aioboto3
-
-    from botocore.config import Config
-
-    session = aioboto3.Session()
-    async with session.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url,
-        aws_access_key_id=settings.s3_access_key,
-        aws_secret_access_key=settings.s3_secret_key,
-        region_name="us-east-1",
-        config=Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 1}),
-    ) as client:
-        try:
-            await client.head_bucket(Bucket=settings.s3_bucket_name)
-        except Exception:
-            await client.create_bucket(Bucket=settings.s3_bucket_name)
+    async with _s3_client(read_timeout=5) as client:
+        if settings.app_env.strip().lower() != "production":
+            try:
+                await client.head_bucket(Bucket=settings.s3_bucket_name)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") not in {"404", "NoSuchBucket"}:
+                    raise
+                await client.create_bucket(Bucket=settings.s3_bucket_name)
         await client.put_object(
             Bucket=settings.s3_bucket_name,
             Key=key,
@@ -284,9 +298,11 @@ def write_local_media(filename: str, content: bytes) -> str:
     return f"/media/{stored}"
 
 
-async def store_bytes(filename: str, content: bytes, content_type: str) -> str:
+async def store_bytes(filename: str, content: bytes, content_type: str, *, workspace_id: str | None = None) -> str:
     global _object_storage_down_at
     key = f"uploads/{uuid.uuid4().hex}_{safe_filename(filename)}"
+    if settings.app_env.strip().lower() == "production":
+        return await put_bytes(workspace_object_prefix(workspace_id or current_workspace_id()) + key, content, content_type)
     if not object_storage_reachable():
         return write_local_media(filename, content)
     try:
@@ -307,6 +323,8 @@ async def persist_remote_asset(source_url: str, *, key_prefix: str = "renders") 
         ext = mimetypes.guess_extension(mime) or ".bin"
         filename = f"render{ext}"
     key = f"{key_prefix}/{uuid.uuid4().hex}{ext}"
+    if settings.app_env.strip().lower() == "production":
+        return await put_bytes(workspace_object_prefix(current_workspace_id()) + key, content, mime)
     global _object_storage_down_at
     if not object_storage_reachable():
         return write_local_media(filename, content)

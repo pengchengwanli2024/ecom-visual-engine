@@ -50,10 +50,19 @@ import type { NodeVariableBinding } from './CanvasExtraNodes';
 import { SafeImage } from './SafeImage';
 import { taskStatusLabel } from '../utils/statusLabel';
 import {
-  variableBindingKey,
+  buildNextVariableBinding,
+  collectUpstreamNodes,
+  supportsNodeVariableBindings,
   variablePathOptions,
   variableReferenceToken,
 } from '../utils/variableReferences';
+import {
+  TASK_PATCH_FIELDS,
+  buildAiPatchRecordInput,
+  captureAiPatchBaseline,
+  detectAiPatchConflicts,
+  splitHistoryRevertPatch,
+} from '../utils/workflowGraph';
 
 const EDGE_COLORS = [
   '#E5A93C',
@@ -70,18 +79,6 @@ const EDGE_TYPES: Array<{ id: string; label: string }> = [
   { id: 'straight', label: '直线' },
   { id: 'step', label: '直角折线' },
 ];
-const TASK_PATCH_FIELDS = [
-  'positive_prompt',
-  'camera_movement',
-  'safe_area',
-  'aspect_ratio',
-  'overlay_copy_title',
-  'overlay_copy_sub',
-] as const;
-
-function samePatchValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
-}
 
 type NodeChatMessage = {
   id: string;
@@ -329,24 +326,10 @@ export function CanvasInspectorPanel({
   const incomingConnections = selectedNode
     ? allEdges.filter((edge) => edge.target === selectedNode.id)
     : [];
-  const upstreamNodes = useMemo(() => {
-    if (!selectedNode) return [];
-    const found = new Set<string>();
-    const stack = allEdges
-      .filter((edge) => edge.target === selectedNode.id)
-      .map((edge) => edge.source);
-    while (stack.length > 0) {
-      const sourceId = stack.pop();
-      if (!sourceId || found.has(sourceId)) continue;
-      found.add(sourceId);
-      stack.push(
-        ...allEdges
-          .filter((edge) => edge.target === sourceId)
-          .map((edge) => edge.source)
-      );
-    }
-    return allNodes.filter((node) => found.has(node.id));
-  }, [allEdges, allNodes, selectedNode]);
+  const upstreamNodes = useMemo(
+    () => collectUpstreamNodes(selectedNode?.id, allNodes, allEdges),
+    [allEdges, allNodes, selectedNode?.id]
+  );
 
   // --- Edge Inspector Mode ---
   if (selectedEdge && !selectedNode) {
@@ -553,43 +536,19 @@ export function CanvasInspectorPanel({
     inspectorTask?.title || selectedNode.data.label || selectedNode.type || '节点';
   const nodeMessages = chatByNode[selectedNode.id] || [];
   const variableBindings = selectedNode.data.variableBindings || [];
-  const supportsVariableBindings = [
-    'llmNode',
-    'promptNode',
-    'customNode',
-    'conditionNode',
-    'codeNode',
-    'mergeNode',
-    'httpNode',
-    'translateNode',
-  ].includes(selectedNode.type || '');
+  const supportsVariableBindings = supportsNodeVariableBindings(
+    selectedNode.type
+  );
   const updateVariableBindings = (next: NodeVariableBinding[]) => {
     onUpdateNodeData(selectedNode.id, { variableBindings: next });
   };
   const addVariableBinding = () => {
-    const source = upstreamNodes[0];
-    if (!source) return;
-    const path = variablePathOptions(source)[0]?.value || '';
-    const existingKeys = new Set(variableBindings.map((binding) => binding.key));
-    let sequence = variableBindings.length + 1;
-    let key = variableBindingKey(path || `upstream_${sequence}`);
-    while (existingKeys.has(key)) {
-      sequence += 1;
-      key = `${variableBindingKey(path || 'upstream')}_${sequence}`;
-    }
-    updateVariableBindings([
-      ...variableBindings,
-      {
-        id:
-          typeof crypto !== 'undefined' && 'randomUUID' in crypto
-            ? crypto.randomUUID()
-            : `binding-${Date.now()}-${sequence}`,
-        key,
-        sourceNodeId: source.id,
-        path,
-        required: true,
-      },
-    ]);
+    const nextBinding = buildNextVariableBinding(
+      variableBindings,
+      upstreamNodes
+    );
+    if (!nextBinding) return;
+    updateVariableBindings([...variableBindings, nextBinding]);
   };
 
   const quickChips =
@@ -700,22 +659,12 @@ export function CanvasInspectorPanel({
       if (res) {
         const nodePatch = res.node_data_patch || null;
         const taskPatch = res.task_patch || null;
-        const nodeBefore = nodePatch
-          ? Object.fromEntries(
-              Object.keys(nodePatch).map((key) => [
-                key,
-                selectedNode.data[key as keyof CustomNodeData],
-              ])
-            )
-          : undefined;
-        const taskBefore =
-          taskPatch && inspectorTask
-            ? Object.fromEntries(
-                TASK_PATCH_FIELDS
-                  .filter((key) => key in taskPatch)
-                  .map((key) => [key, inspectorTask.prompt_payload[key]])
-              )
-            : undefined;
+        const { nodeBefore, taskBefore } = captureAiPatchBaseline(
+          selectedNode.data,
+          inspectorTask?.prompt_payload,
+          nodePatch,
+          taskPatch
+        );
         const botMsg: NodeChatMessage = {
           id: `b_${Date.now().toString(36)}`,
           role: 'assistant',
@@ -745,33 +694,17 @@ export function CanvasInspectorPanel({
     msg: NodeChatMessage,
     action: 'APPLIED' | 'REVERTED'
   ) => {
-    if (!msg.patch_id) return null;
-    const before = {
-      ...(msg.task_before || {}),
-      ...(msg.node_data_before || {}),
-    };
-    const after = {
-      ...Object.fromEntries(
-        Object.entries(msg.task_patch || {}).filter(([key]) => key !== 'enqueue')
-      ),
-      ...(msg.node_data_patch || {}),
-    };
-    if (Object.keys(before).length === 0 && Object.keys(after).length === 0) {
-      return null;
-    }
-    const event = await recordAiPatch(sku.id, {
-      node_id: selectedNode.id,
-      patch_id: msg.patch_id,
+    const payload = buildAiPatchRecordInput({
+      nodeId: selectedNode.id,
+      patchId: msg.patch_id,
       action,
-      source_type:
-        msg.task_patch && msg.node_data_patch
-          ? 'node_and_task'
-          : msg.task_patch
-            ? 'task'
-            : 'node',
-      before,
-      after,
+      taskPatch: msg.task_patch,
+      nodeDataPatch: msg.node_data_patch,
+      taskBefore: msg.task_before,
+      nodeDataBefore: msg.node_data_before,
     });
+    if (!payload) return null;
+    const event = await recordAiPatch(sku.id, payload);
     if (event) {
       setPatchHistory((current) => [
         event,
@@ -793,34 +726,12 @@ export function CanvasInspectorPanel({
     force = false
   ) => {
     if (!force && msg.patch_state !== 'applied') {
-      const conflicts: string[] = [];
-      for (const [key, original] of Object.entries(
-        msg.task_before || {}
-      )) {
-        if (
-          inspectorTask &&
-          !samePatchValue(
-            inspectorTask.prompt_payload[
-              key as keyof RenderTask['prompt_payload']
-            ],
-            original
-          )
-        ) {
-          conflicts.push(`task.${key}`);
-        }
-      }
-      for (const [key, original] of Object.entries(
-        msg.node_data_before || {}
-      )) {
-        if (
-          !samePatchValue(
-            selectedNode.data[key as keyof CustomNodeData],
-            original
-          )
-        ) {
-          conflicts.push(`node.${key}`);
-        }
-      }
+      const conflicts = detectAiPatchConflicts({
+        taskBefore: msg.task_before,
+        nodeBefore: msg.node_data_before,
+        currentTaskPayload: inspectorTask?.prompt_payload,
+        currentNodeData: selectedNode.data,
+      });
       if (conflicts.length > 0) {
         setChatByNode((prev) => ({
           ...prev,
@@ -906,15 +817,7 @@ export function CanvasInspectorPanel({
   };
 
   const handleRevertHistoryEvent = async (event: AIPatchEvent) => {
-    const taskUpdate: Record<string, unknown> = {};
-    const nodeUpdate: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(event.before)) {
-      if ((TASK_PATCH_FIELDS as readonly string[]).includes(key)) {
-        taskUpdate[key] = value;
-      } else {
-        nodeUpdate[key] = value;
-      }
-    }
+    const { taskUpdate, nodeUpdate } = splitHistoryRevertPatch(event.before);
     if (inspectorTask && Object.keys(taskUpdate).length > 0) {
       await updateTask(
         inspectorTask.id,

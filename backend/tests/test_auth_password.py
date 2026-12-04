@@ -39,6 +39,18 @@ def _document() -> dict:
     return document
 
 
+def test_public_admin_claim_is_closed_in_production(monkeypatch) -> None:
+    monkeypatch.setattr(routes.settings, "app_env", "production")
+
+    def unexpected_load():
+        raise AssertionError("Public requests must never initialize a production administrator")
+
+    monkeypatch.setattr(routes, "load", unexpected_load)
+    response = asyncio.run(routes.claim_admin({"password": "new-password"}, _request(), None))
+
+    assert response.status_code == 403
+
+
 def test_change_password_updates_hash_and_rotates_sessions(monkeypatch) -> None:
     document = _document()
     saved: list[dict] = []

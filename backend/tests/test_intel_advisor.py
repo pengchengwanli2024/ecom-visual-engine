@@ -130,6 +130,30 @@ def test_stale_frozen_release_mentions_four_eyes():
     assert "四眼" in item["detail"] or "另一位成员" in item["detail"]
 
 
+def test_approved_release_expiry_suggestions():
+    items = suggest([], releases=[
+        {"id": "r-expired", "status": "APPROVED", "platform": "ozon",
+         "approval_expires_at": NOW - timedelta(minutes=30)},
+        {"id": "r-soon", "status": "APPROVED", "platform": "ozon",
+         "approval_expires_at": NOW + timedelta(hours=2)},
+        {"id": "r-fresh", "status": "APPROVED", "platform": "ozon",
+         "approval_expires_at": NOW + timedelta(hours=10)},
+    ])
+    mapped = by_id(items)
+    expired = mapped["expired_approved_release:r-expired"]
+    assert expired["severity"] == "high"
+    assert expired["action"] is None
+    assert "过期" in expired["title"]
+
+    soon = mapped["expiring_approved_release:r-soon"]
+    assert soon["severity"] == "medium"
+    assert soon["action"] is None
+    assert "过期" in soon["title"]
+
+    assert "expired_approved_release:r-fresh" not in mapped
+    assert "expiring_approved_release:r-fresh" not in mapped
+
+
 def test_suggestions_are_sorted_by_severity():
     items = suggest(
         [task(id="a", qa_score=7.48)],

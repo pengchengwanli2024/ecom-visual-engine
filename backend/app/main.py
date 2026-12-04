@@ -91,6 +91,8 @@ async def lifespan(app: FastAPI):
     try:
         await asyncio.to_thread(run_alembic_upgrade)
     except Exception:
+        if settings.app_env.strip().lower() == "production":
+            raise
         logger.exception("alembic upgrade failed, falling back to create_all")
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -265,9 +267,10 @@ async def enforce_workbench_access(request, call_next):
     )
     try:
         response = await call_next(request)
-        response = await _rewrite_media_urls(
-            response, getattr(settings, "s3_public_base_url", "")
-        )
+        if not path.startswith("/api/commerce/"):
+            response = await _rewrite_media_urls(
+                response, getattr(settings, "s3_public_base_url", "")
+            )
         if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and not getattr(
             request.state, "audit_written", False
         ):

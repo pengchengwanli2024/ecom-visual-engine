@@ -67,37 +67,16 @@ import {
 } from '../constants/models';
 import { BUILTIN_NODE_MODULES } from '../constants/nodeModules';
 import type { NodeModuleDefinition as NodeModuleDefinitionForMerge } from '../types/workbench';
+import {
+  applyTaskPatchDelta,
+  mergePaginatedStateDelta,
+  mergeRefreshedSkusDelta,
+} from '../utils/board';
 
 function mergeNodeModules(remote: NodeModuleDefinitionForMerge[]): NodeModuleDefinitionForMerge[] {
   const map = new Map(BUILTIN_NODE_MODULES.map((item) => [item.key, item]));
   for (const item of remote) map.set(item.key, item);
   return [...map.values()];
-}
-
-function derivedAssetsForSkus(skus: SkuProject[]): Asset[] {
-  const assets: Asset[] = [];
-  for (const sku of skus) {
-    const groups: Array<[Asset['asset_type'], string[]]> = [
-      ['source', sku.source_images || []],
-      ['competitor', sku.competitor_images || []],
-      ['cutout', sku.cutout_image_url ? [sku.cutout_image_url] : []],
-    ];
-    for (const [assetType, urls] of groups) {
-      urls.forEach((url, index) => {
-        if (!url) return;
-        assets.push({
-          id: `derived_${sku.id}_${assetType}_${index}`,
-          asset_type: assetType,
-          url,
-          label: sku.sku_code,
-          sku_code: sku.sku_code,
-          tags: [assetType],
-          created_at: sku.created_at,
-        });
-      });
-    }
-  }
-  return assets;
 }
 
 export type WorkbenchView =
@@ -144,6 +123,7 @@ interface WorkbenchStore {
   comments: CollabComment[];
   activityLog: ActivityLogItem[];
   adminClaimed: boolean;
+  adminClaimAllowed: boolean;
   skills: AgentSkill[];
   memories: MemoryItem[];
   evolutionProposals: EvolutionProposal[];
@@ -795,6 +775,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   comments: [],
   activityLog: [],
   adminClaimed: false,
+  adminClaimAllowed: true,
   skills: [],
   memories: [],
   evolutionProposals: [],
@@ -1033,23 +1014,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       );
       if (!res.ok) throw new Error(await responseError(res, '加载更多 SKU 失败'));
       const data = (await res.json()) as WorkbenchStatePayload;
-      set((state) => {
-        const skuMap = new Map(state.skus.map((sku) => [sku.id, sku]));
-        for (const sku of data.skus) skuMap.set(sku.id, sku);
-        const taskMap = new Map(state.tasks.map((task) => [task.id, task]));
-        for (const task of data.tasks) taskMap.set(task.id, task);
-        const assetMap = new Map(state.assets.map((asset) => [asset.url, asset]));
-        for (const asset of derivedAssetsForSkus(data.skus)) {
-          assetMap.set(asset.url, asset);
-        }
-        return {
-          skus: [...skuMap.values()],
-          tasks: [...taskMap.values()],
-          assets: [...assetMap.values()],
-          queue: data.queue || state.queue,
-          statePagination: data.pagination ?? state.statePagination,
-        };
-      });
+      set((state) => mergePaginatedStateDelta(state, data));
     } catch (error) {
       showError(set, error, '加载更多 SKU 失败');
     }
@@ -1067,31 +1032,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       );
       if (!res.ok) throw new Error(await responseError(res, '刷新 SKU 失败'));
       const data = (await res.json()) as WorkbenchStatePayload;
-      set((state) => {
-        const skuMap = new Map(state.skus.map((sku) => [sku.id, sku]));
-        for (const sku of data.skus) skuMap.set(sku.id, sku);
-        const idSet = new Set(ids);
-        const tasks = state.tasks.filter(
-          (task) => !idSet.has(task.sku_id)
-        );
-        tasks.push(...data.tasks);
-        const refreshedCodes = new Set(data.skus.map((sku) => sku.sku_code));
-        const assets = state.assets.filter(
-          (asset) =>
-            !(
-              asset.id.startsWith('derived_') &&
-              asset.sku_code &&
-              refreshedCodes.has(asset.sku_code)
-            )
-        );
-        assets.push(...derivedAssetsForSkus(data.skus));
-        return {
-          skus: [...skuMap.values()],
-          tasks,
-          assets,
-          queue: data.queue || state.queue,
-        };
-      });
+      set((state) => mergeRefreshedSkusDelta(state, ids, data));
     } catch (error) {
       showError(set, error, '刷新 SKU 失败');
     }
@@ -1203,39 +1144,16 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         ) {
           return state;
         }
-        const existing = state.tasks.find((task) => task.id === patch.id);
-        if (!existing) {
+        const nextDelta = applyTaskPatchDelta(
+          state,
+          patch as Partial<RenderTask> & { id: string; sku_id: string },
+          data.skuStatus
+        );
+        if (!nextDelta) {
           void get().refreshSkus([patch.sku_id as string]);
           return state;
         }
-        const updatedTask = {
-          ...existing,
-          ...Object.fromEntries(
-            Object.entries(patch).filter(([, value]) => value !== undefined)
-          ),
-          updated_at: new Date().toISOString(),
-        } as RenderTask;
-        const tasks = state.tasks.map((task) =>
-          task.id === updatedTask.id ? updatedTask : task
-        );
-        return {
-          tasks,
-          queue: {
-            ...state.queue,
-            activeJobs: tasks.filter(
-              (task) =>
-                task.status === 'RENDERING' || task.status === 'QA_CHECK'
-            ).length,
-            queuedJobs: tasks.filter((task) => task.status === 'PENDING').length,
-          },
-          skus: data.skuStatus
-            ? state.skus.map((sku) =>
-                sku.id === patch.sku_id
-                  ? { ...sku, status: data.skuStatus as SkuProject['status'] }
-                  : sku
-              )
-            : state.skus,
-        };
+        return nextDelta;
       });
     });
 
@@ -3154,12 +3072,14 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       const data = (await res.json()) as {
         user: WorkspaceUser | null;
         adminClaimed: boolean;
+        adminClaimAllowed?: boolean;
         workspaces: WorkspaceSummary[];
         currentWorkspaceId: string | null;
       };
       set((state) => ({
         currentUser: data.user ?? null,
         adminClaimed: Boolean(data.adminClaimed),
+        adminClaimAllowed: data.adminClaimAllowed !== false,
         authToken: data.user ? state.authToken : null,
         workspaces: Array.isArray(data.workspaces)
           ? data.workspaces

@@ -1,5 +1,19 @@
 import type { Node } from '@xyflow/react';
-import type { CustomNodeData } from '../components/CanvasExtraNodes';
+import type {
+  CustomNodeData,
+  NodeVariableBinding,
+} from '../components/CanvasExtraNodes';
+
+export const VARIABLE_BINDING_NODE_TYPES = [
+  'llmNode',
+  'promptNode',
+  'customNode',
+  'conditionNode',
+  'codeNode',
+  'mergeNode',
+  'httpNode',
+  'translateNode',
+] as const;
 
 export type VariablePathOption = {
   value: string;
@@ -107,4 +121,69 @@ export function variablePathOptions(
 
 export function variableReferenceToken(key: string): string {
   return `{{${key}}}`;
+}
+
+export function supportsNodeVariableBindings(
+  nodeType?: string | null
+): boolean {
+  return Boolean(
+    nodeType &&
+      (VARIABLE_BINDING_NODE_TYPES as readonly string[]).includes(nodeType)
+  );
+}
+
+export function collectUpstreamNodes<T extends { id: string }>(
+  targetNodeId: string | null | undefined,
+  allNodes: T[],
+  allEdges: Array<{ source: string; target: string }>
+): T[] {
+  if (!targetNodeId) return [];
+  const found = new Set<string>();
+  const stack = allEdges
+    .filter((edge) => edge.target === targetNodeId)
+    .map((edge) => edge.source);
+  while (stack.length > 0) {
+    const sourceId = stack.pop();
+    if (!sourceId || sourceId === targetNodeId || found.has(sourceId)) continue;
+    found.add(sourceId);
+    stack.push(
+      ...allEdges
+        .filter((edge) => edge.target === sourceId)
+        .map((edge) => edge.source)
+    );
+  }
+  return allNodes.filter((node) => found.has(node.id));
+}
+
+export function buildNextVariableBinding(
+  existingBindings: NodeVariableBinding[],
+  upstreamNodes: Node<CustomNodeData>[],
+  idFactory?: (sequence: number) => string
+): NodeVariableBinding | null {
+  const source = upstreamNodes[0];
+  if (!source) return null;
+  const path = variablePathOptions(source)[0]?.value || '';
+  const existingKeys = new Set(existingBindings.map((binding) => binding.key));
+  const baseKey = variableBindingKey(
+    path || `upstream_${existingBindings.length + 1}`
+  );
+  let key = baseKey;
+  let suffix = 2;
+  while (existingKeys.has(key)) {
+    key = `${variableBindingKey(path || 'upstream')}_${suffix}`;
+    suffix += 1;
+  }
+  const sequence = existingBindings.length + 1;
+  const id = idFactory
+    ? idFactory(sequence)
+    : typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `binding-${Date.now()}-${sequence}`;
+  return {
+    id,
+    key,
+    sourceNodeId: source.id,
+    path,
+    required: true,
+  };
 }

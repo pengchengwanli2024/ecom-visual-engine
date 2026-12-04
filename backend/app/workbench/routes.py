@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,8 +18,10 @@ from app.database import get_db_session
 from app.models import AuditEvent, WorkspaceMember
 from app.services.storage import sign_media_refs
 from app.services.asset_lifecycle import (
+    cleanup_expired_records,
     delete_orphan_objects,
     find_orphan_objects,
+    preview_data_retention,
 )
 from app.workbench.dialog import (
     architect_dialog,
@@ -169,6 +172,29 @@ async def _publish(session: AsyncSession, payload: Any, status: int = 200) -> JS
     return JSONResponse(await sign_media_refs(payload), status_code=status)
 
 
+async def _mutate_and_publish(
+    session: AsyncSession,
+    coro: Awaitable[Any],
+    status: int = 200,
+) -> JSONResponse:
+    try:
+        payload = await coro
+    except WorkbenchError as exc:
+        return _fail(exc.status, exc.message)
+    return await _publish(session, payload, status)
+
+
+async def _json_or_fail(
+    coro: Awaitable[Any],
+    status: int = 200,
+) -> JSONResponse:
+    try:
+        payload = await coro
+    except WorkbenchError as exc:
+        return _fail(exc.status, exc.message)
+    return JSONResponse(payload, status_code=status)
+
+
 def _arq(request: Request) -> Any:
     return getattr(request.app.state, "arq_pool", None)
 
@@ -316,20 +342,12 @@ async def upload_media(body: dict) -> JSONResponse:
 
 @router.post("/api/brands")
 async def post_brand(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        brand = await create_brand(session, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, brand, 201)
+    return await _mutate_and_publish(session, create_brand(session, body), 201)
 
 
 @router.patch("/api/brands/{brand_id}")
 async def patch_brand(brand_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        brand = await update_brand(session, brand_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, brand)
+    return await _mutate_and_publish(session, update_brand(session, brand_id, body))
 
 
 @router.delete("/api/brands/{brand_id}")
@@ -422,74 +440,42 @@ async def post_skus(
     items = body if isinstance(body, list) else body.get("items") or [body]
     if not items:
         return _fail(400, "请提供至少一个 SKU")
-    try:
-        created = await create_skus(session, items)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, created, 201)
+    return await _mutate_and_publish(session, create_skus(session, items), 201)
 
 
 @router.patch("/api/skus/{sku_id}/profile")
 async def patch_profile(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        sku = await update_profile(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, sku)
+    return await _mutate_and_publish(session, update_profile(session, sku_id, body))
 
 
 @router.post("/api/skus/{sku_id}/folder-media")
 async def post_folder_media(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await add_folder_media(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result, 201)
+    return await _mutate_and_publish(session, add_folder_media(session, sku_id, body), 201)
 
 
 @router.delete("/api/skus/{sku_id}/folder-media")
 async def delete_folder_media(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        sku = await remove_folder_media(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, sku)
+    return await _mutate_and_publish(session, remove_folder_media(session, sku_id, body))
 
 
 @router.patch("/api/skus/{sku_id}/brand")
 async def patch_sku_brand(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        sku = await bind_brand(session, sku_id, body.get("brand_id"))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, sku)
+    return await _mutate_and_publish(session, bind_brand(session, sku_id, body.get("brand_id")))
 
 
 @router.patch("/api/skus/{sku_id}/production")
 async def patch_production(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        sku = await update_production(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, sku)
+    return await _mutate_and_publish(session, update_production(session, sku_id, body))
 
 
 @router.patch("/api/skus/{sku_id}/localization")
 async def patch_sku_locale(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        sku = await update_localization(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, sku)
+    return await _mutate_and_publish(session, update_localization(session, sku_id, body))
 
 
 @router.post("/api/skus/{sku_id}/localize")
 async def post_localize(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await localize_sku(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, localize_sku(session, sku_id, body))
 
 
 @router.patch("/api/skus/{sku_id}/canvas")
@@ -499,11 +485,7 @@ async def patch_canvas(
     session: AsyncSession = Depends(get_db_session),
     canvas_revision: int | None = Header(default=None, alias="X-Canvas-Revision"),
 ) -> JSONResponse:
-    try:
-        result = await save_canvas(session, sku_id, body, canvas_revision)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(save_canvas(session, sku_id, body, canvas_revision))
 
 
 @router.post("/api/skus/{sku_id}/workflow/validate")
@@ -511,11 +493,7 @@ async def validate_workflow_route(
     sku_id: str,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await validate_sku_workflow(session, sku_id)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(validate_sku_workflow(session, sku_id))
 
 
 @router.post("/api/skus/{sku_id}/workflow/runs")
@@ -554,11 +532,7 @@ async def get_workflow_run_route(
     run_id: str,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await get_workflow_run(session, run_id)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(get_workflow_run(session, run_id))
 
 
 @router.post("/api/workflow/runs/{run_id}/cancel")
@@ -567,15 +541,13 @@ async def cancel_workflow_run_route(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await cancel_workflow_run(
+    return await _json_or_fail(
+        cancel_workflow_run(
             session,
             run_id,
             getattr(request.state, "workbench_user", None),
         )
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    )
 
 
 @router.post("/api/skus/{sku_id}/ai-patches")
@@ -607,16 +579,9 @@ async def list_ai_patch_route(
     limit: int = 100,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await list_ai_patch_events(
-            session,
-            sku_id,
-            node_id=node_id,
-            limit=limit,
-        )
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(
+        list_ai_patch_events(session, sku_id, node_id=node_id, limit=limit)
+    )
 
 
 @router.get("/api/skus/{sku_id}/workflow/runs")
@@ -625,11 +590,7 @@ async def list_workflow_runs_route(
     limit: int = 20,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await list_workflow_runs(session, sku_id, limit=limit)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(list_workflow_runs(session, sku_id, limit=limit))
 
 
 @router.patch("/api/workflow/runs/{run_id}")
@@ -638,11 +599,7 @@ async def update_workflow_run_route(
     body: dict,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await update_workflow_run(session, run_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(update_workflow_run(session, run_id, body))
 
 
 @router.post("/api/skus/{sku_id}/workflow/publish")
@@ -664,29 +621,17 @@ async def discard_workflow_route(
     sku_id: str,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        result = await discard_sku_workflow_draft(session, sku_id)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, discard_sku_workflow_draft(session, sku_id))
 
 
 @router.post("/api/skus/{sku_id}/tasks")
 async def post_task(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await create_task_node(session, sku_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result, 201)
+    return await _mutate_and_publish(session, create_task_node(session, sku_id, body), 201)
 
 
 @router.delete("/api/skus/{sku_id}/tasks/{task_id}")
 async def remove_task(sku_id: str, task_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await delete_task_node(session, sku_id, task_id)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, delete_task_node(session, sku_id, task_id))
 
 
 @router.post("/api/skus/{sku_id}/plan")
@@ -705,20 +650,15 @@ async def post_blueprint(sku_id: str, body: dict, request: Request, session: Asy
     spec = blueprint_spec(str(body.get("blueprintId") or ""))
     if not spec:
         return _fail(404, "没有这个工作流模板")
-    try:
-        result = await commit_workflow(session, sku_id, spec, str(body.get("mode") or "replace"), bool(body.get("autoEnqueue")), _arq(request))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(
+        session,
+        commit_workflow(session, sku_id, spec, str(body.get("mode") or "replace"), bool(body.get("autoEnqueue")), _arq(request)),
+    )
 
 
 @router.post("/api/skus/{sku_id}/workflow/generate")
 async def post_generate(sku_id: str, body: dict, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await generate_workflow(session, sku_id, body, _arq(request))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, generate_workflow(session, sku_id, body, _arq(request)))
 
 
 @router.post("/api/skus/{sku_id}/workflow/architect-chat")
@@ -767,20 +707,15 @@ async def post_videos(body: dict | None, request: Request, session: AsyncSession
 
 @router.patch("/api/tasks/{task_id}")
 async def patch_task(task_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        task = await update_task(session, task_id, body)
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, task)
+    return await _mutate_and_publish(session, update_task(session, task_id, body))
 
 
 @router.post("/api/tasks/{task_id}/enqueue")
 async def post_enqueue(task_id: str, body: dict | None, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        task = await enqueue_task(session, task_id, _arq(request), reset=bool((body or {}).get("resetRetry", True)))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, task)
+    return await _mutate_and_publish(
+        session,
+        enqueue_task(session, task_id, _arq(request), reset=bool((body or {}).get("resetRetry", True))),
+    )
 
 
 @router.post("/api/tasks/{task_id}/cancel")
@@ -789,42 +724,25 @@ async def cancel_task_route(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
-    try:
-        task = await cancel_task(
-            session,
-            task_id,
-            getattr(request.state, "workbench_user", None),
-        )
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, task)
+    return await _mutate_and_publish(
+        session,
+        cancel_task(session, task_id, getattr(request.state, "workbench_user", None)),
+    )
 
 
 @router.post("/api/tasks/{task_id}/inpaint")
 async def post_inpaint(task_id: str, body: dict, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await submit_inpaint(session, task_id, body, _arq(request))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, submit_inpaint(session, task_id, body, _arq(request)))
 
 
 @router.post("/api/tasks/{task_id}/outpaint")
 async def post_outpaint(task_id: str, body: dict, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await submit_outpaint(session, task_id, body, _arq(request))
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return await _publish(session, result)
+    return await _mutate_and_publish(session, submit_outpaint(session, task_id, body, _arq(request)))
 
 
 @router.post("/api/tasks/{task_id}/ocr")
 async def post_ocr(task_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    try:
-        result = await detect_task_text(session, task_id, body or {})
-    except WorkbenchError as exc:
-        return _fail(exc.status, exc.message)
-    return JSONResponse(result)
+    return await _json_or_fail(detect_task_text(session, task_id, body or {}))
 
 
 @router.post("/api/translate")
@@ -874,10 +792,13 @@ async def list_audit_events(
 
 @router.get("/api/maintenance/orphan-assets")
 async def preview_orphan_assets(
+    request: Request,
     older_than_hours: int = Query(default=24, ge=1, le=24 * 365),
     prefix: str = Query(default="", max_length=200),
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
+    if getattr(request.state, "workspace_role", "") != "admin":
+        return _fail(403, "仅管理员可以查看孤立资产预览")
     candidates = await find_orphan_objects(
         session,
         older_than_hours=older_than_hours,
@@ -915,6 +836,56 @@ async def cleanup_orphan_assets(
         older_than_hours=int(body.get("olderThanHours") or 24),
         key_prefix=str(body.get("prefix") or ""),
     )
+    return JSONResponse(result)
+
+
+@router.get("/api/maintenance/retention")
+async def preview_retention_route(
+    request: Request,
+    older_than_days: int = Query(default=30, ge=1, le=3650),
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    if getattr(request.state, "workspace_role", "") != "admin":
+        return _fail(403, "仅管理员可以查看数据保留策略统计")
+    summary = await preview_data_retention(
+        session,
+        workspace_id=current_workspace_id(),
+        older_than_days=older_than_days,
+    )
+    return JSONResponse(summary)
+
+
+@router.post("/api/maintenance/retention/cleanup")
+async def cleanup_retention_route(
+    body: dict,
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    if body.get("confirm") is not True:
+        return _fail(400, "历史记录清理需要显式 confirm=true")
+    raw_days = body.get("olderThanDays", body.get("older_than_days", 30))
+    if isinstance(raw_days, bool):
+        return _fail(400, "olderThanDays 必须为正整数")
+    try:
+        older_than_days = int(raw_days)
+    except (TypeError, ValueError):
+        return _fail(400, "olderThanDays 必须为正整数")
+    if older_than_days < 1 or older_than_days > 3650:
+        return _fail(400, "olderThanDays 必须在 1 到 3650 天之间")
+    raw_targets = body.get("targets")
+    if raw_targets is not None and (
+        not isinstance(raw_targets, list)
+        or not all(isinstance(item, str) for item in raw_targets)
+    ):
+        return _fail(400, "targets 必须为字符串数组")
+    try:
+        result = await cleanup_expired_records(
+            session,
+            workspace_id=current_workspace_id(),
+            older_than_days=older_than_days,
+            targets=raw_targets,
+        )
+    except ValueError as exc:
+        return _fail(400, str(exc))
     return JSONResponse(result)
 
 
@@ -1290,6 +1261,7 @@ async def auth_me(
     return {
         "user": public_user(user, document["password_hashes"]) if user else None,
         "adminClaimed": bool(document.get("adminClaimed")),
+        "adminClaimAllowed": settings.app_env.strip().lower() != "production",
         "workspaces": workspaces,
         "currentWorkspaceId": current if user else None,
     }
@@ -1301,6 +1273,8 @@ async def claim_admin(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
+    if settings.app_env.strip().lower() == "production":
+        return _fail(403, "生产管理员须由运维人员在服务器上初始化")
     document = load()
     if document.get("adminClaimed"):
         return _fail(409, "管理员密码已经设置过了")

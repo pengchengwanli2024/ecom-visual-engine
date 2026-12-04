@@ -1,5 +1,7 @@
 """Operations intelligence: unattended daily report scheduling."""
-from app.worker import WorkerSettings, generate_daily_intel_reports
+from datetime import datetime, timedelta, timezone
+
+from app.worker import WorkerSettings, generate_daily_intel_reports, intel_day_start
 
 
 def test_daily_report_cron_is_registered():
@@ -16,6 +18,13 @@ def test_daily_report_runs_once_in_the_morning():
     assert job.unique is True
     # 不在启动时补跑：否则每次重启都会写一份日报
     assert job.run_at_startup is False
+    assert WorkerSettings.timezone.utcoffset(None) == timedelta(hours=8)
+
+
+def test_daily_report_boundary_uses_the_shanghai_calendar_day():
+    assert intel_day_start(datetime(2026, 12, 3, 1, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 2, 16, tzinfo=timezone.utc
+    )
 
 
 def test_reports_are_not_generated_on_import():

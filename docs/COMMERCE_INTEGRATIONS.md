@@ -157,6 +157,14 @@ IPv6 前缀 240e:3b4:f16f:6960::/60（已委派）；LAN 设备有公网 IPv6
 - 建卡后到 Seller 后台该 offer_id 的卡片里上传图片、填尺寸重量；
 - 平台可用 `POST /v4/product/info/attributes` 读回卡片当前的 `images` 数量做核对。
 
+### 1.1.4 必填属性查询与建卡后只读核对（已接入前后端）
+
+针对 §1.1.2 与 §1.1.3 的属性字典和建卡核对需求，平台已提供三个只读接口（均标明 `marketplace_writes: false`，缺凭据返回 503）：
+
+- `POST /api/commerce/listing/ozon/attributes`：入参 `description_category_id`、`type_id`、`required_only`（默认 `true`），拉取 Ozon `/v1/description-category/attribute` 并归一化返回必填属性及 `dictionary_id`；
+- `POST /api/commerce/listing/ozon/attribute-values`：入参 `description_category_id`、`type_id`、`attribute_id`、`query`、`limit`，分别调用 `/v1/description-category/attribute/values/search` 或 `/values` 返回字典候选项供工作台一键回填 `dictionary_value_id`；
+- `GET /api/commerce/listing/{release_id}/ozon-card`：按冻结草稿中的 `offer_id` 调用 `/v4/product/info/attributes`，汇总返回 `product_id`、当前已上传 `images_count`、包装尺寸/重量完整度与 `missing_on_card`。
+
 **为什么本机不能直接当图床（2026-12-02 实测）**：这台机器出口 IP 是
 `14.113.138.38`，但它在 192.168.3.1 的 NAT 后面。用两个独立外部代理分别访问
 `:80 / :443 / :8000 / :8096 / :8099 / :9000` 全部超时或 522 —— **入站不可达**。

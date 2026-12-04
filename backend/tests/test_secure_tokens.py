@@ -25,6 +25,15 @@ def test_production_rejects_missing_or_default_secrets() -> None:
             s3_secret_key="strong-secret",
         )
 
+    with pytest.raises(ValueError, match="Fernet"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            oauth_token_encryption_key="invalid-key",
+            s3_access_key="strong-access",
+            s3_secret_key="strong-secret",
+        )
+
     with pytest.raises(ValueError, match="default S3 access key"):
         Settings(
             _env_file=None,

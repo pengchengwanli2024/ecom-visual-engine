@@ -569,3 +569,76 @@ def test_workflow_validation_rejects_invalid_variable_sources() -> None:
     codes = {issue["code"] for issue in issues}
     assert "variable_source_missing" in codes
     assert "duplicate_variable_key" in codes
+
+
+def test_studio_projections_preserve_defaults_and_unpublished_flags() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.workbench.shape import brand_to_studio, sku_to_studio, task_to_studio
+
+    stamp = datetime(2026, 12, 3, 8, 0, tzinfo=timezone.utc)
+    task = SimpleNamespace(
+        id="t-1",
+        sku_id="s-1",
+        node_id="n-1",
+        task_type="main",
+        slot_index=0,
+        workflow_key="wf_relight_main",
+        prompt_payload={"title": "主图"},
+        status="PENDING",
+        retry_count=0,
+        qa_score=None,
+        qa_feedback=None,
+        output_url=None,
+        source_frame_task_id=None,
+        timeout_seconds=None,
+        queue_generation=2,
+        cancel_requested_at=None,
+        started_at=None,
+        heartbeat_at=None,
+        finished_at=None,
+        updated_at=stamp,
+    )
+    projected_task = task_to_studio(task)
+    assert projected_task["prompt_payload"]["safe_area"] == "left"
+    assert projected_task["timeout_seconds"] == 600
+    assert projected_task["queue_generation"] == 2
+
+    canvas = {"nodes": [{"id": "src", "type": "sourceNode", "position": {"x": 10, "y": 20}, "data": {"skuId": "s-1"}}], "edges": []}
+    sku = SimpleNamespace(
+        id="s-1",
+        sku_code="SKU-1",
+        brand_id=None,
+        product_name="羊绒围巾",
+        selling_points=["保暖"],
+        source_images=[],
+        cutout_image_url=None,
+        competitor_images=[],
+        competitor_analysis=None,
+        canvas_json=canvas,
+        published_canvas_json=canvas,
+        canvas_revision=3,
+        canvas_version=1,
+        canvas_published_at=stamp,
+        status="COMPLETED",
+        created_at=stamp,
+    )
+    projected_sku = sku_to_studio(sku, {})
+    assert projected_sku["workflow_has_unpublished_changes"] is False
+
+    sku.published_canvas_json = None
+    assert sku_to_studio(sku, {})["workflow_has_unpublished_changes"] is True
+
+    brand = SimpleNamespace(
+        id="b-1",
+        name="Brand",
+        color_palette={"primary": "#abcdef", "accent": "not-a-hex"},
+        lighting_style="soft",
+        camera_lens="50mm",
+        negative_prompts="",
+        moodboard_urls=[],
+        created_at=stamp,
+    )
+    projected_brand = brand_to_studio(brand, {})
+    assert projected_brand["color_palette"]["primary"] == "#ABCDEF"
+    assert projected_brand["color_palette"]["accent"] == "#E5A93C"

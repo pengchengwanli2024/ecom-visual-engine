@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import random
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -36,6 +36,7 @@ from app.telemetry import configure_telemetry, shutdown_telemetry
 logger = logging.getLogger(__name__)
 settings = get_settings()
 RENDER_CONTROL_POLL_SECONDS = 5.0
+INTEL_TIMEZONE = timezone(timedelta(hours=8), "Asia/Shanghai")
 
 
 async def _evaluate_render_qa_with_retry(**kwargs: Any):
@@ -287,7 +288,9 @@ async def plan_sku_project(ctx: dict[str, Any], sku_id: str) -> None:
             try:
                 raw = await load_media_bytes(sku.source_images[0])
                 if raw:
-                    sku.cutout_image_url = await store_bytes("cutout.png", extract_cutout_png(raw), "image/png")
+                    sku.cutout_image_url = await store_bytes(
+                        "cutout.png", extract_cutout_png(raw), "image/png", workspace_id=sku.workspace_id
+                    )
             except Exception as exc:
                 logger.info("cutout skipped for %s: %s", sku.sku_code, exc)
 
@@ -821,6 +824,11 @@ async def recover_collection_jobs(ctx: dict[str, Any]) -> None:
         logger.warning("marked %s interrupted collection jobs UNKNOWN", recovered)
 
 
+def intel_day_start(now: datetime) -> datetime:
+    local = now.astimezone(INTEL_TIMEZONE)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
 async def generate_daily_intel_reports(ctx: dict[str, Any]) -> None:
     """Write one operations brief per workspace, at most once per calendar day.
 
@@ -829,7 +837,7 @@ async def generate_daily_intel_reports(ctx: dict[str, Any]) -> None:
     """
     from app.intel.collect import create_report
 
-    today_start = utc_now().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = intel_day_start(utc_now())
     async with AsyncSessionLocal() as session:
         workspace_ids = [row[0] for row in (await session.execute(select(Workspace.id))).all()]
         written = 0
@@ -868,6 +876,8 @@ class WorkerSettings:
     functions = [plan_sku_project, execute_render_task, execute_collection_job]
     on_startup = startup
     on_shutdown = shutdown
+    health_check_interval = 10
+    timezone = INTEL_TIMEZONE
     max_jobs = settings.arq_max_jobs
     job_timeout = max(
         300,

@@ -1,4 +1,6 @@
 from functools import lru_cache
+
+from cryptography.fernet import Fernet
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -97,6 +99,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires OAUTH_TOKEN_ENCRYPTION_KEY"
             )
+        try:
+            Fernet(self.oauth_token_encryption_key.strip().encode("ascii"))
+        except ValueError:
+            raise ValueError("production OAUTH_TOKEN_ENCRYPTION_KEY must be a Fernet key") from None
         if (
             not usable_secret(self.s3_access_key)
             or self.s3_access_key.strip().lower() in {"minioadmin", "admin"}

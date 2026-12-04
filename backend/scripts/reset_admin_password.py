@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from app.database import AsyncSessionLocal
 from app.models import AppSetting, AppUser, AuthSession, utc_now
-from app.workbench.extras import _hash_password
+from app.workbench.extras import _hash_password, load
 
 
 def read_password() -> str:
@@ -28,11 +28,12 @@ async def reset(email: str | None) -> str:
     password = read_password()
     if len(password) < 8:
         raise SystemExit("password must contain at least 8 characters")
+    await asyncio.to_thread(load)
     async with AsyncSessionLocal() as session:
         users = list((await session.execute(select(AppUser))).scalars())
         if email:
             user = next(
-                (item for item in users if item.email.lower() == email.lower()),
+                (item for item in users if item.role == "admin" and item.email.lower() == email.lower()),
                 None,
             )
         else:

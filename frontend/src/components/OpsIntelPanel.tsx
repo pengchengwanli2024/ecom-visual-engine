@@ -26,6 +26,7 @@ import {
 import {
   applySuggestion,
   createReport,
+  fetchAgentTools,
   fetchBrief,
   fetchEffect,
   fetchReadiness,
@@ -33,6 +34,7 @@ import {
   fetchReports,
   fetchSuggestions,
   pushReport,
+  type AgentToolDescriptor,
   type Brief,
   type BriefCommerce,
   type EffectReport,
@@ -530,6 +532,92 @@ function ReadinessBar({
           <p className="text-[9px] leading-4 text-[#FCD34D]/60">
             配置环境变量后需要重启后端服务才会生效。
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AgentToolPlaneBar({
+  tools,
+  error,
+}: {
+  tools: AgentToolDescriptor[] | null;
+  error: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (error) {
+    return (
+      <div
+        data-testid="intel-mcp-tools-error"
+        className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#9CA3AF]"
+      >
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" aria-hidden="true" />
+        MCP / Agent 工具目录加载失败：{error}
+      </div>
+    );
+  }
+  if (tools == null) {
+    return (
+      <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#596273]">
+        正在加载 MCP / Agent 只读工具目录…
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D1016]">
+      <button
+        type="button"
+        onClick={() => setExpanded((current) => !current)}
+        aria-expanded={expanded}
+        data-testid="intel-mcp-tools-toggle"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2 text-left text-[11px] text-[#D1D5DB] transition-colors hover:bg-white/[0.03]"
+      >
+        <Zap className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" aria-hidden="true" />
+        <span className="font-semibold text-[#F3F4F6]">MCP / Agent 工具面</span>
+        <span className="rounded border border-[#60A5FA]/25 bg-[#60A5FA]/10 px-1.5 py-0.5 font-mono-tabular text-[9px] text-[#BFDBFE]">
+          {tools.length} 个只读工具
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono-tabular text-[10px] text-[#6B7280]">
+          POST /api/mcp · GET /api/agent/tools
+        </span>
+        {expanded ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+        )}
+      </button>
+      {expanded && (
+        <div
+          data-testid="intel-mcp-tools-list"
+          className="grid gap-2 border-t border-white/[0.07] px-3.5 py-2.5 sm:grid-cols-2"
+        >
+          {tools.map((tool) => (
+            <div
+              key={tool.name}
+              className="rounded-lg border border-white/[0.06] bg-[#11141B] px-3 py-2"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <code className="font-mono-tabular text-[10px] font-semibold text-[#93C5FD]">
+                  {tool.name}
+                </code>
+                <span className="text-[10px] text-[#E5E7EB]">{tool.title}</span>
+                <span className="ml-auto rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[9px] text-[#9CA3AF]">
+                  {tool.required_role}
+                </span>
+                {tool.readonly && (
+                  <span className="rounded border border-[#22C55E]/25 bg-[#22C55E]/10 px-1.5 py-0.5 text-[9px] text-[#86EFAC]">
+                    只读
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[10px] leading-4 text-[#7C8496]">
+                {tool.description}
+              </p>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -1322,6 +1410,8 @@ export function OpsIntelPanel() {
   const [pushFeedback, setPushFeedback] = useState<Record<string, PushFeedback>>({});
   const [readiness, setReadiness] = useState<ReadinessReport | null>(null);
   const [readinessError, setReadinessError] = useState('');
+  const [agentTools, setAgentTools] = useState<AgentToolDescriptor[] | null>(null);
+  const [agentToolsError, setAgentToolsError] = useState('');
   const [costItems, setCostItems] = useState<SkuCostItem[] | null>(null);
   const [costError, setCostError] = useState('');
 
@@ -1343,6 +1433,16 @@ export function OpsIntelPanel() {
     }
   }, []);
 
+  const loadAgentTools = useCallback(async () => {
+    try {
+      const data = await fetchAgentTools();
+      setAgentTools(Array.isArray(data?.tools) ? data.tools : []);
+      setAgentToolsError('');
+    } catch (reason) {
+      setAgentToolsError(reason instanceof Error ? reason.message : '未知错误');
+    }
+  }, []);
+
   const loadSkuCosts = useCallback(async () => {
     try {
       const data = await listSkuCosts();
@@ -1356,9 +1456,10 @@ export function OpsIntelPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    // 效果统计 / 配置就绪 / 成本档案与简报并行请求；它们失败只影响自己的区块，不阻塞首屏。
+    // 效果统计 / 配置就绪 / 工具目录 / 成本档案与简报并行请求；它们失败只影响自己的区块，不阻塞首屏。
     const effectPromise = loadEffect();
     const readinessPromise = loadReadiness();
+    const agentToolsPromise = loadAgentTools();
     const costPromise = loadSkuCosts();
     try {
       const [nextBrief, suggestionList, reportList] = await Promise.all([
@@ -1374,8 +1475,8 @@ export function OpsIntelPanel() {
     } finally {
       setLoading(false);
     }
-    await Promise.all([effectPromise, readinessPromise, costPromise]);
-  }, [loadEffect, loadReadiness, loadSkuCosts]);
+    await Promise.all([effectPromise, readinessPromise, agentToolsPromise, costPromise]);
+  }, [loadAgentTools, loadEffect, loadReadiness, loadSkuCosts]);
 
   useEffect(() => {
     void load();
@@ -1669,6 +1770,7 @@ export function OpsIntelPanel() {
               <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
               <RiskChip label="上架结果未知" value={formatCount(brief.release?.unknown)} />
               <RiskChip label="长期冻结" value={formatCount(brief.release?.stale_frozen)} />
+              <RiskChip label="批准已过期" value={formatCount(brief.release?.expired_approved)} />
               <RiskChip label="采集中断" value={formatCount(brief.collection?.stalled)} />
               <RiskChip
                 label="缺货源图 SKU"
@@ -1804,6 +1906,8 @@ export function OpsIntelPanel() {
                 )}
               </div>
             </section>
+
+            <AgentToolPlaneBar tools={agentTools} error={agentToolsError} />
           </>
         ) : null}
       </div>

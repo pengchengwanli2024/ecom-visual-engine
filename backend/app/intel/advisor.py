@@ -32,6 +32,7 @@ NEAR_MISS_GAP = 0.3
 MAX_TASK_IDS_PER_SUGGESTION = 10
 QUALITY_DROP_FLOOR = 0.6
 QUALITY_DROP_MIN_SAMPLE = 5
+APPROVAL_EXPIRING_SOON_HOURS = 4
 
 
 def _suggestion(
@@ -467,6 +468,50 @@ def build_suggestions(
                     evidence={"release_id": release_id, "platform": release.get("platform"), "age_hours": round(age / 60, 2)},
                     action=None,
                     impact="长期冻结会让快照内容与当前商品信息脱节",
+                ))
+        elif status == "APPROVED":
+            expires_at = aware(release.get("approval_expires_at"))
+            if expires_at is None:
+                continue
+            remaining_seconds = (expires_at - now).total_seconds()
+            if remaining_seconds <= 0:
+                items.append(_suggestion(
+                    suggestion_id=f"expired_approved_release:{release_id}",
+                    rule="expired_approved_release",
+                    severity="high",
+                    title="发布申请的批准已过期，无法直接提交",
+                    detail=(
+                        "24 小时批准有效期已过，直接提交会被后端拒绝；"
+                        "请在「上架审批」中载入原草稿重新冻结并由另一成员重新批准。"
+                    ),
+                    evidence={
+                        "release_id": release_id,
+                        "platform": release.get("platform"),
+                        "approval_expires_at": expires_at.isoformat(),
+                    },
+                    action=None,
+                    impact="过期申请会阻塞该商品卡按计划上架",
+                ))
+            elif remaining_seconds <= APPROVAL_EXPIRING_SOON_HOURS * 3600:
+                remaining_minutes = remaining_seconds / 60.0
+                window_text = (
+                    f"{max(1, int(round(remaining_minutes)))} 分钟"
+                    if remaining_minutes < 60
+                    else f"{remaining_minutes / 60:.1f} 小时"
+                )
+                items.append(_suggestion(
+                    suggestion_id=f"expiring_approved_release:{release_id}",
+                    rule="expiring_approved_release",
+                    severity="medium",
+                    title=f"发布申请的批准将在 {window_text}内过期",
+                    detail="请尽快核对并点击「提交冻结内容」，逾期需重新冻结并由另一成员审批。",
+                    evidence={
+                        "release_id": release_id,
+                        "platform": release.get("platform"),
+                        "remaining_minutes": round(remaining_minutes, 1),
+                    },
+                    action=None,
+                    impact="逾期将失去提交资格并需重走四眼审批",
                 ))
 
     # --- collection -----------------------------------------------------------

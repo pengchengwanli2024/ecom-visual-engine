@@ -413,3 +413,147 @@ def test_validate_arguments_helper_reports_required_and_enum():
     assert validate_arguments(schema, {}) == ["$.mode: required"]
     assert "value_not_allowed" in " ".join(validate_arguments(schema, {"mode": "c"}))
     assert "below_minimum" in " ".join(validate_arguments(schema, {"mode": "a", "count": 0}))
+
+
+def test_readiness_and_ozon_tools_are_registered_and_fail_closed(monkeypatch, audit_calls):
+    from types import SimpleNamespace
+
+    names = {item["name"] for item in list_tool_definitions()}
+    assert {
+        "intel.readiness",
+        "listing.ozon_lookup",
+        "listing.ozon_attributes",
+        "listing.ozon_card",
+    } <= names
+    for tool_name in ("intel.readiness", "listing.ozon_lookup", "listing.ozon_attributes", "listing.ozon_card"):
+        assert TOOLS[tool_name].readonly is True
+        assert TOOLS[tool_name].required_role == "viewer"
+
+    readiness_res = run(invoke_tool("intel.readiness", {}))
+    assert readiness_res["ok"] is True
+    assert readiness_res["result"]["marketplace_writes"] is False
+    assert isinstance(readiness_res["result"]["configured"], list)
+    assert isinstance(readiness_res["result"]["blocked"], list)
+
+    monkeypatch.setattr(
+        "app.config.get_settings",
+        lambda: SimpleNamespace(listing_ozon_client_id="", listing_ozon_api_key="", listing_ozon_base_url=""),
+    )
+    for name, args in (
+        ("listing.ozon_lookup", {"query": "шарф"}),
+        ("listing.ozon_attributes", {"description_category_id": 41777465, "type_id": 93263}),
+        ("listing.ozon_card", {"offer_id": "SKU-SRV-FBDA"}),
+    ):
+        res = run(invoke_tool(name, args))
+        assert res["ok"] is True
+        assert res["result"]["status"] == "not_ready"
+        assert res["result"]["reason"] == "listing_ozon_credentials_missing"
+        assert res["result"]["marketplace_writes"] is False
+
+
+def test_ozon_tools_return_ok_with_mocked_client(monkeypatch, audit_calls):
+    from types import SimpleNamespace
+    from app.commerce import ozon_publisher
+
+    monkeypatch.setattr(
+        "app.config.get_settings",
+        lambda: SimpleNamespace(
+            listing_ozon_client_id="cid",
+            listing_ozon_api_key="key",
+            listing_ozon_base_url="http://ozon.test",
+        ),
+    )
+
+    async def fake_rows(cid, key, base):
+        return [{"description_category_id": 41777465, "type_id": 93263, "type_name": "Шарф", "path": ["Аксессуары", "Шарф"]}]
+
+    async def fake_attrs(cid, key, cat_id, type_id, base, *, required_only=True):
+        return [{"id": 10096, "name": "Цвет", "is_required": True, "dictionary_id": 4388}]
+
+    async def fake_card(cid, key, offer_id, *, base_url="https://api-seller.ozon.ru"):
+        return {"found": True, "offer_id": offer_id, "product_id": 7208162821, "images_count": 4}
+
+    monkeypatch.setattr(ozon_publisher, "fetch_type_rows", fake_rows)
+    monkeypatch.setattr(ozon_publisher, "fetch_category_attributes", fake_attrs)
+    monkeypatch.setattr(ozon_publisher, "fetch_ozon_product_card", fake_card)
+
+    lookup = run(invoke_tool("listing.ozon_lookup", {"query": "шарф", "limit": 5}))["result"]
+    assert lookup["status"] == "ok"
+    assert lookup["count"] == 1
+    assert lookup["items"][0]["type_id"] == 93263
+
+    attrs = run(invoke_tool("listing.ozon_attributes", {"description_category_id": 41777465, "type_id": 93263}))["result"]
+    assert attrs["status"] == "ok"
+    assert attrs["items"][0]["id"] == 10096
+
+    card = run(invoke_tool("listing.ozon_card", {"offer_id": "SKU-SRV-FBDA"}))["result"]
+    assert card["status"] == "ok"
+    assert card["card"]["product_id"] == 7208162821
+
+
+def test_queue_capacity_and_admin_retention_preview_tools(monkeypatch, audit_calls):
+    from contextlib import asynccontextmanager
+    from app.agent.tools import _evaluate_queue_capacity
+
+    assert TOOLS["system.queue_capacity"].readonly is True
+    assert TOOLS["system.queue_capacity"].required_role == "viewer"
+    assert TOOLS["maintenance.retention_preview"].readonly is True
+    assert TOOLS["maintenance.retention_preview"].required_role == "admin"
+
+    assert _evaluate_queue_capacity(
+        active_jobs=0,
+        queued_jobs=0,
+        active_workflow_runs=0,
+        active_collection_jobs=0,
+        configured_max_jobs=2,
+    )["capacity_level"] == "idle"
+    assert _evaluate_queue_capacity(
+        active_jobs=1,
+        queued_jobs=1,
+        active_workflow_runs=1,
+        active_collection_jobs=0,
+        configured_max_jobs=2,
+    )["capacity_level"] == "healthy"
+    saturated = _evaluate_queue_capacity(
+        active_jobs=2,
+        queued_jobs=4,
+        active_workflow_runs=1,
+        active_collection_jobs=1,
+        configured_max_jobs=2,
+    )
+    assert saturated["capacity_level"] == "saturated"
+    assert saturated["utilization_ratio"] == 1.0
+
+    # Editor cannot invoke admin-only retention preview tool.
+    with pytest.raises(HTTPException) as exc:
+        run(invoke_tool("maintenance.retention_preview", {"older_than_days": 30}))
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "agent_tool_forbidden"
+
+    @asynccontextmanager
+    async def fake_session_cm():
+        yield object()
+
+    async def fake_preview(session, *, workspace_id: str, older_than_days: int):
+        return {
+            "workspace_id": workspace_id,
+            "older_than_days": older_than_days,
+            "prunable": {"workflow_runs": 4, "collection_jobs": 1, "total": 5},
+            "protected": {"audit_events": 9},
+        }
+
+    monkeypatch.setattr("app.database.AsyncSessionLocal", fake_session_cm)
+    monkeypatch.setattr(
+        "app.services.asset_lifecycle.preview_data_retention", fake_preview
+    )
+
+    tokens = _set_role("admin")
+    try:
+        res = run(invoke_tool("maintenance.retention_preview", {"older_than_days": 60}))
+        assert res["ok"] is True
+        assert res["result"]["status"] == "ok"
+        assert res["result"]["older_than_days"] == 60
+        assert res["result"]["prunable"]["total"] == 5
+        assert res["result"]["marketplace_writes"] is False
+    finally:
+        reset_workspace_context(tokens)

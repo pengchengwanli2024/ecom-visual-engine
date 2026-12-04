@@ -263,6 +263,29 @@ export function SettingsAdminView() {
   } | null>(null);
   const [scanningOrphans, setScanningOrphans] = useState(false);
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(30);
+  const [retentionPreview, setRetentionPreview] = useState<{
+    older_than_days: number;
+    prunable: {
+      workflow_runs: number;
+      collection_jobs: number;
+      total: number;
+    };
+    totals: {
+      workflow_runs: number;
+      collection_jobs: number;
+    };
+    protected: {
+      active_workflow_runs: number;
+      active_collection_jobs: number;
+      audit_events: number;
+      ai_patch_events: number;
+      commerce_snapshots: number;
+      intel_reports: number;
+    };
+  } | null>(null);
+  const [scanningRetention, setScanningRetention] = useState(false);
+  const [cleaningRetention, setCleaningRetention] = useState(false);
   const [auditEvents, setAuditEvents] = useState<AuditEventItem[]>([]);
 
   // --- Node module editor modal ---
@@ -402,6 +425,60 @@ export function SettingsAdminView() {
     }
   };
 
+  const previewRetentionPolicy = async (daysOverride?: number) => {
+    const days = daysOverride ?? retentionDays;
+    setScanningRetention(true);
+    try {
+      const response = await fetch(
+        `/api/maintenance/retention?older_than_days=${encodeURIComponent(String(days))}`
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || '数据保留统计获取失败');
+      setRetentionPreview(data);
+      setNotice({
+        type: 'info',
+        text: data.prunable?.total
+          ? `发现 ${data.prunable.total} 条超过 ${days} 天的终态历史运行记录可清理`
+          : `当前没有超过 ${days} 天的可清理终态历史运行记录`,
+      });
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '数据保留统计获取失败',
+      });
+    } finally {
+      setScanningRetention(false);
+    }
+  };
+
+  const cleanupRetentionRecords = async () => {
+    setCleaningRetention(true);
+    try {
+      const response = await fetch('/api/maintenance/retention/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          confirm: true,
+          olderThanDays: retentionDays,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || '历史运行记录清理失败');
+      await previewRetentionPolicy(retentionDays);
+      setNotice({
+        type: 'info',
+        text: `已按 ${retentionDays} 天策略清理 ${data.deleted?.total || 0} 条终态历史运行记录`,
+      });
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '历史运行记录清理失败',
+      });
+    } finally {
+      setCleaningRetention(false);
+    }
+  };
+
   const loadAuditEvents = useCallback(async () => {
     if (currentUser?.role !== 'admin') return;
     try {
@@ -412,6 +489,11 @@ export function SettingsAdminView() {
       // The activity feed remains available if the audit panel cannot load.
     }
   }, [currentUser?.role, currentWorkspaceId]);
+
+  useEffect(() => {
+    setOrphanPreview(null);
+    setRetentionPreview(null);
+  }, [currentWorkspaceId]);
 
   useEffect(() => {
     void loadOAuthStatus();
@@ -823,6 +905,86 @@ export function SettingsAdminView() {
                     <div className="mt-3 text-[11px] text-[#9CA3AF]">
                       当前候选 {orphanPreview.count} 个，共{' '}
                       {(orphanPreview.total_bytes / 1024 / 1024).toFixed(2)} MB
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {isAdmin && (
+                <div
+                  className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4"
+                  data-testid="admin-retention-panel"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-[#D1D5DB]">
+                        历史运行数据保留策略
+                      </div>
+                      <div className="mt-1 text-[11px] text-[#7C8496]">
+                        仅清理当前工作区超过保留窗口的终态工作流运行与电商采集任务；追加式审计、AI 补丁历史与经营快照永久受保护。
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="数据保留天数"
+                        value={retentionDays}
+                        onChange={(e) => {
+                          const next = Number(e.target.value) || 30;
+                          setRetentionDays(next);
+                          setRetentionPreview(null);
+                        }}
+                        className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      >
+                        {[7, 30, 90, 180].map((days) => (
+                          <option key={days} value={days}>
+                            保留 {days} 天
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={scanningRetention}
+                        onClick={() => void previewRetentionPolicy()}
+                        className="rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB] disabled:opacity-45"
+                      >
+                        {scanningRetention ? '统计中…' : '预览保留统计'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          cleaningRetention ||
+                          !retentionPreview ||
+                          retentionPreview.prunable.total === 0
+                        }
+                        onClick={() => void cleanupRetentionRecords()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-200 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {cleaningRetention ? '清理中…' : '清理过期运行记录'}
+                      </button>
+                    </div>
+                  </div>
+                  {retentionPreview && (
+                    <div className="mt-3 space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0B0D12] px-3 py-2.5 text-[11px] text-[#9CA3AF]">
+                      <div>
+                        可清理终态记录{' '}
+                        <span className="font-mono-tabular text-[#FDE68A]">
+                          {retentionPreview.prunable.total}
+                        </span>{' '}
+                        条（工作流运行 {retentionPreview.prunable.workflow_runs}/
+                        {retentionPreview.totals.workflow_runs} · 采集任务{' '}
+                        {retentionPreview.prunable.collection_jobs}/
+                        {retentionPreview.totals.collection_jobs}）
+                      </div>
+                      <div className="text-[#6B7280]">
+                        受保护不清理：活跃工作流{' '}
+                        {retentionPreview.protected.active_workflow_runs} · 活跃采集{' '}
+                        {retentionPreview.protected.active_collection_jobs} · 审计事件{' '}
+                        {retentionPreview.protected.audit_events} · AI 补丁{' '}
+                        {retentionPreview.protected.ai_patch_events} · 经营快照{' '}
+                        {retentionPreview.protected.commerce_snapshots} · 智能简报{' '}
+                        {retentionPreview.protected.intel_reports}
+                      </div>
                     </div>
                   )}
                 </div>

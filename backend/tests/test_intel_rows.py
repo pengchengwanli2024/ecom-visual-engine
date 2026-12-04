@@ -44,6 +44,7 @@ def test_sku_release_and_collection_rows_are_plain_dicts():
     release_row = _release_row(release)
     assert release_row["status"] == "FROZEN"
     assert release_row["attempts"] == 0
+    assert "approval_expires_at" in release_row
 
     job = CollectionJob(
         id="c1", workspace_id="w", platform="ozon", store_ref="s", kind="sales",

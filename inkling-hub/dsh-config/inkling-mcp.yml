@@ -1,0 +1,14 @@
+# Inkling Hub 能力（搜索/抓取/知识库/记忆/ComfyUI）以 MCP 工具接入
+- insert:
+    - id: inkling-hub-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: inkling
+        transport: stdio
+        command: /opt/inkling-hub/venv/bin/python
+        args:
+          - /opt/inkling-hub/mcp_server.py
+        cwd: /opt/inkling-hub
+        env:
+          INKLING_MCP_USER: tomset@126.com
+        toolLoading: eager

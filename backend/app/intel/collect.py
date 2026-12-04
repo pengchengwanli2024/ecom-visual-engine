@@ -79,6 +79,7 @@ def _release_row(release: ListingRelease) -> dict[str, Any]:
         "created_at": release.created_at,
         "updated_at": release.updated_at,
         "approved_at": release.approved_at,
+        "approval_expires_at": release.approval_expires_at,
     }
 
 

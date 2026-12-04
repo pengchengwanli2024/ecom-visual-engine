@@ -30,10 +30,14 @@ from app.models import (
 from app.services.image_geometry import outpaint_plan
 from app.services.ocr_service import recognize_text
 from app.services.storage import (
+    WORKSPACE_OBJECT_PREFIX,
     decode_data_url,
+    join_public_url,
     load_binary_ref,
+    managed_object_key,
     sign_media_refs,
     store_bytes,
+    workspace_object_prefix,
 )
 from app.schemas import ProductClaimEvidence
 from app.services.task_control import (
@@ -57,6 +61,11 @@ from app.workbench.extras import (
     save,
 )
 from app.workbench.presence import snapshot as presence_snapshot
+from app.workbench.research_search import (
+    extract_html_media_items,  # noqa: F401
+    extract_media,  # noqa: F401
+    infer_asset_role,
+)
 from app.workbench.workflow import validate_workflow
 from app.workbench.workspaces import (
     current_user_id,
@@ -66,150 +75,21 @@ from app.workbench.workspaces import (
 from app.workbench.shape import (
     WORKFLOW_KEY,
     assert_public_http_url,
+    brand_meta_from_body as _brand_meta_from,
+    brand_to_studio,
+    format_stamp as _stamp,
     layout_to_studio,
+    normalize_brand_palette as _palette,
+    normalize_hex_color as _hex,
     now_iso,
+    sku_to_studio,
     studio_canvas,
+    task_to_studio,
     upgrade_canvas,
 )
 
 _IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
-_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
-_TAG = re.compile(r"<(img|source|video)\b[^>]*>", re.I | re.S)
-_SRC = re.compile(
-    r"""(?:src|data-src|poster)\s*=\s*["']([^"']+)["']""",
-    re.I,
-)
-_SRCSET = re.compile(r"""srcset\s*=\s*["']([^"']+)["']""", re.I)
-_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 settings = get_settings()
-
-_SUPPLIER_HOST_SUFFIXES = (
-    "1688.com",
-    "alibaba.com",
-    "aliexpress.com",
-    "made-in-china.com",
-    "globalsources.com",
-    "taobao.com",
-)
-_COMPETITOR_HOST_SUFFIXES = (
-    "amazon.",
-    "ozon.ru",
-    "wildberries.ru",
-    "temu.com",
-    "etsy.com",
-    "ebay.",
-    "shopify.com",
-)
-_SOURCE_URL_WORDS = (
-    "wholesale",
-    "supplier",
-    "factory",
-    "manufacturer",
-    "oem",
-    "odm",
-    "bulk",
-    "1688",
-    "批发",
-    "货源",
-    "工厂",
-)
-_COMPETITOR_URL_WORDS = (
-    "/product/",
-    "/products/",
-    "/item/",
-    "/dp/",
-    "/collections/",
-    "review",
-    "rating",
-)
-
-
-def infer_asset_role(
-    url: str,
-    *,
-    title: str = "",
-    html: str = "",
-) -> dict[str, Any]:
-    """Suggest source vs competitor without treating the guess as authoritative."""
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    path = f"{parsed.path}?{parsed.query}".lower()
-    text = f"{title}\n{html[:500_000]}".lower()
-    if any(host == suffix or host.endswith("." + suffix) for suffix in _SUPPLIER_HOST_SUFFIXES):
-        return {
-            "role": "source",
-            "confidence": 0.96,
-            "reason": f"{host} 是常见货源/批发平台域名",
-        }
-    if any(host == suffix.rstrip(".") or suffix in host for suffix in _COMPETITOR_HOST_SUFFIXES):
-        return {
-            "role": "competitor",
-            "confidence": 0.92,
-            "reason": f"{host} 是常见零售/竞品平台域名",
-        }
-    path_source_hits = [word for word in _SOURCE_URL_WORDS if word in path]
-    if path_source_hits:
-        return {
-            "role": "source",
-            "confidence": 0.82,
-            "reason": "URL 出现货源信号：" + "、".join(path_source_hits[:3]),
-        }
-    # 页面显式证据（起订量/批发/OEM、结构化数据）比通用 URL 词更可信，
-    # 两者冲突时不能硬猜，交给人工确认。
-    source_hits = [
-        word
-        for word in ("minimum order", "min. order", "wholesale", "oem", "odm", "起订量", "批发")
-        if word in text
-    ]
-    moq_structured = bool(
-        re.search(r'"minimum(?:OrderQuantity|_order_quantity)"\s*:', html, re.I)
-    )
-    competitor_hits = [word for word in _COMPETITOR_URL_WORDS if word in path]
-    structured_product = bool(
-        re.search(r'"@type"\s*:\s*"Product"', html, re.I)
-        or re.search(r'<meta\b[^>]*property=["\']og:type["\'][^>]*content=["\']product["\']', html, re.I)
-        or re.search(r'<meta\b[^>]*content=["\']product["\'][^>]*property=["\']og:type["\']', html, re.I)
-    )
-    if (source_hits or moq_structured) and competitor_hits:
-        return {
-            "role": "unknown",
-            "confidence": 0.0,
-            "reason": (
-                "URL 呈零售结构（" + "、".join(competitor_hits[:2]) + "），"
-                "但页面出现起订量/批发信号（"
-                + "、".join((source_hits or ["最小起订量"])[:2])
-                + "），证据冲突，请人工确认"
-            ),
-        }
-    if source_hits:
-        return {
-            "role": "source",
-            "confidence": 0.65,
-            "reason": "页面正文出现货源信号：" + "、".join(source_hits[:3]),
-        }
-    if moq_structured:
-        return {
-            "role": "source",
-            "confidence": 0.72,
-            "reason": "页面结构化数据包含最小起订量",
-        }
-    if competitor_hits:
-        return {
-            "role": "competitor",
-            "confidence": 0.68,
-            "reason": "URL 呈商品详情/零售结构：" + "、".join(competitor_hits[:3]),
-        }
-    if structured_product:
-        return {
-            "role": "competitor",
-            "confidence": 0.62,
-            "reason": "页面包含结构化商品/OpenGraph Product 信号",
-        }
-    return {
-        "role": "unknown",
-        "confidence": 0.0,
-        "reason": "没有足够证据自动判断，请人工确认",
-    }
 
 
 class WorkbenchError(Exception):
@@ -217,17 +97,6 @@ class WorkbenchError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
-
-
-def _stamp(value: Any) -> str:
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    return str(value or now_iso())
-
-
-def _hex(value: Any, fallback: str) -> str:
-    text = str(value or "").strip()
-    return text.upper() if _HEX.match(text) else fallback
 
 
 def _log(document: dict, action: str, target_type: str, label: str, user: dict | None = None) -> None:
@@ -246,122 +115,6 @@ def _log(document: dict, action: str, target_type: str, label: str, user: dict |
         },
     )
     document["activityLog"] = document["activityLog"][:80]
-
-
-def task_to_studio(task: RenderTask) -> dict:
-    payload = dict(task.prompt_payload or {})
-    payload.setdefault("positive_prompt", "")
-    payload.setdefault("safe_area", "left")
-    payload.setdefault("overlay_copy_title", "")
-    payload.setdefault("overlay_copy_sub", "")
-    payload.setdefault("camera_movement", None)
-    payload.setdefault("seed", 42100)
-    return {
-        "id": task.id,
-        "sku_id": task.sku_id,
-        "node_id": task.node_id,
-        "task_type": task.task_type,
-        "slot_index": task.slot_index,
-        "title": payload.get("title") or task.task_type,
-        "workflow_key": task.workflow_key,
-        "prompt_payload": payload,
-        "status": task.status,
-        "retry_count": task.retry_count,
-        "qa_score": task.qa_score,
-        "qa_feedback": task.qa_feedback,
-        "output_url": task.output_url,
-        "source_frame_task_id": task.source_frame_task_id,
-        "timeout_seconds": int(task.timeout_seconds or 600),
-        "queue_generation": int(task.queue_generation or 0),
-        "cancel_requested_at": (
-            _stamp(task.cancel_requested_at) if task.cancel_requested_at else None
-        ),
-        "started_at": _stamp(task.started_at) if task.started_at else None,
-        "heartbeat_at": _stamp(task.heartbeat_at) if task.heartbeat_at else None,
-        "finished_at": _stamp(task.finished_at) if task.finished_at else None,
-        "updated_at": _stamp(task.updated_at),
-    }
-
-
-def sku_to_studio(sku: SkuProject, meta: dict) -> dict:
-    draft_canvas = upgrade_canvas(sku.canvas_json or {}, sku.id)
-    published_canvas = (
-        upgrade_canvas(sku.published_canvas_json, sku.id)
-        if sku.published_canvas_json
-        else None
-    )
-    has_unpublished_changes = (
-        published_canvas is None
-        or json.dumps(draft_canvas, sort_keys=True, separators=(",", ":"))
-        != json.dumps(published_canvas, sort_keys=True, separators=(",", ":"))
-    )
-    return {
-        "id": sku.id,
-        "sku_code": sku.sku_code,
-        "brand_id": sku.brand_id or "",
-        "product_name": sku.product_name,
-        "model_number": meta.get("model_number") or "",
-        "category": meta.get("category") or "",
-        "supplier_url": meta.get("supplier_url") or "",
-        "notes": meta.get("notes") or "",
-        "folder_path": meta.get("folder_path") or sku.sku_code,
-        "variants": meta.get("variants") or [],
-        "logo_urls": meta.get("logo_urls") or [],
-        "extra_videos": meta.get("extra_videos") or [],
-        "selling_points": list(sku.selling_points or []),
-        "target_lang": meta.get("target_lang") or "zh",
-        "copy_style": meta.get("copy_style") or "luxury_minimal",
-        "marketplace_profile": profile_to_meta(meta.get("marketplace_profile")),
-        "claim_evidence": meta.get("claim_evidence") or [],
-        "delivery_checks": meta.get("delivery_checks") or [],
-        "production_mode": meta.get("production_mode") or "image_and_video",
-        "image_model": meta.get("image_model") or "",
-        "video_model": meta.get("video_model") or "",
-        "localized_copy": meta.get("localized_copy") or {},
-        "source_images": list(sku.source_images or []),
-        "cutout_image_url": sku.cutout_image_url or "",
-        "competitor_images": list(sku.competitor_images or []),
-        "competitor_layout_analysis": sku.competitor_analysis or "",
-        "product_material_features": meta.get("product_material_features") or "",
-        "canvas_json": draft_canvas,
-        "canvas_revision": int(sku.canvas_revision or 0),
-        "workflow_version": int(sku.canvas_version or 0),
-        "workflow_published_at": _stamp(sku.canvas_published_at)
-        if sku.canvas_published_at
-        else None,
-        "workflow_has_unpublished_changes": has_unpublished_changes,
-        "status": sku.status,
-        "created_at": _stamp(sku.created_at),
-    }
-
-
-def brand_to_studio(brand: BrandPreset, meta: dict) -> dict:
-    palette = dict(brand.color_palette or {})
-    return {
-        "id": brand.id,
-        "name": brand.name,
-        "tagline": meta.get("tagline") or "",
-        "target_audience": meta.get("target_audience") or "",
-        "voice_tone": meta.get("voice_tone") or [],
-        "logo_url": meta.get("logo_url") or "",
-        "logo_dark_url": meta.get("logo_dark_url") or "",
-        "display_font": meta.get("display_font") or "Plus Jakarta Sans",
-        "body_font": meta.get("body_font") or "DM Sans",
-        "color_palette": {
-            "primary": _hex(palette.get("primary"), "#16181D"),
-            "accent": _hex(palette.get("accent"), "#E5A93C"),
-            "bg": _hex(palette.get("bg"), "#EAE4DC"),
-            "secondary": _hex(palette.get("secondary"), "#2B2F3A"),
-            "text": _hex(palette.get("text"), "#F3F4F6"),
-        },
-        "lighting_style": brand.lighting_style or "",
-        "camera_lens": brand.camera_lens or "",
-        "material_keywords": meta.get("material_keywords") or [],
-        "visual_guidelines": meta.get("visual_guidelines") or "",
-        "negative_prompts": brand.negative_prompts or "",
-        "moodboard_urls": list(brand.moodboard_urls or []),
-        "updated_at": meta.get("updated_at") or _stamp(brand.created_at),
-    }
 
 
 async def build_state(
@@ -643,33 +396,12 @@ async def materialize_url(value: str, prefix: str = "upload") -> str:
             raise WorkbenchError(400, "只接受图片或视频")
         ext = _IMAGE_TYPES.get(mime, ".mp4" if mime.startswith("video/") else ".png")
         return await store_bytes(f"{prefix}{ext}", content, mime)
+    key = managed_object_key(value)
+    if key and key.startswith(WORKSPACE_OBJECT_PREFIX):
+        if not key.startswith(workspace_object_prefix(current_workspace_id())):
+            raise WorkbenchError(404, "素材不存在或不属于当前工作区")
+        return join_public_url(settings.s3_public_base_url, key)
     return value
-
-
-def _palette(body: dict) -> dict[str, str]:
-    raw = body.get("color_palette") if isinstance(body.get("color_palette"), dict) else {}
-    return {
-        "primary": _hex(raw.get("primary"), "#16181D"),
-        "accent": _hex(raw.get("accent"), "#E5A93C"),
-        "bg": _hex(raw.get("bg"), "#EAE4DC"),
-        "secondary": _hex(raw.get("secondary"), "#2B2F3A"),
-        "text": _hex(raw.get("text"), "#F3F4F6"),
-    }
-
-
-def _brand_meta_from(body: dict) -> dict:
-    return {
-        "tagline": body.get("tagline") or "",
-        "target_audience": body.get("target_audience") or "",
-        "voice_tone": body.get("voice_tone") or [],
-        "logo_url": body.get("logo_url") or "",
-        "logo_dark_url": body.get("logo_dark_url") or "",
-        "display_font": body.get("display_font") or "Plus Jakarta Sans",
-        "body_font": body.get("body_font") or "DM Sans",
-        "material_keywords": body.get("material_keywords") or [],
-        "visual_guidelines": body.get("visual_guidelines") or "",
-        "updated_at": now_iso(),
-    }
 
 
 async def create_brand(session: AsyncSession, body: dict) -> dict:
@@ -833,7 +565,9 @@ async def create_skus(session: AsyncSession, items: list[dict]) -> dict:
         sources = [source] if source else [await materialize_url(url, "source") for url in item.get("source_images") or []]
         sources = [url for url in sources if url]
         competitor = await materialize_url(str(item.get("competitor_image_url") or ""), "competitor")
-        competitors = [competitor] if competitor else list(item.get("competitor_images") or [])
+        competitors = [competitor] if competitor else [
+            await materialize_url(url, "competitor") for url in item.get("competitor_images") or []
+        ]
         sku = SkuProject(
             workspace_id=workspace_id,
             sku_code=str(item.get("sku_code") or f"SKU-{uuid.uuid4().hex[:4]}").strip()[:100],
@@ -1924,77 +1658,6 @@ async def generate_workflow(session: AsyncSession, sku_id: str, body: dict, arq:
         bool(body.get("autoEnqueue")),
         arq,
     )
-
-
-async def extract_media(urls: list[str]) -> dict:
-    pages = []
-    async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
-        for raw in urls[:8]:
-            try:
-                url = assert_public_http_url(str(raw))
-                response = await client.get(url, headers={"User-Agent": "JaazStudio/1.0"})
-                if response.status_code >= 400:
-                    raise ValueError(f"页面返回 {response.status_code}")
-                html = response.text[:1_500_000]
-                title_match = _TITLE.search(html)
-                title = re.sub(r"\s+", " ", title_match.group(1)).strip()[:120] if title_match else url
-                role = infer_asset_role(url, title=title, html=html)
-                items = []
-                seen_media: set[str] = set()
-                for tag_match in _TAG.finditer(html):
-                    tag_name = tag_match.group(1).lower()
-                    tag = tag_match.group(0)
-                    sources = [*_SRC.findall(tag)]
-                    for srcset in _SRCSET.findall(tag):
-                        sources.extend(
-                            part.strip().split(" ", 1)[0]
-                            for part in srcset.split(",")
-                            if part.strip()
-                        )
-                    for src in sources:
-                        if src.startswith("data:"):
-                            continue
-                        absolute = urljoin(url, src)
-                        if absolute in seen_media:
-                            continue
-                        try:
-                            assert_public_http_url(absolute)
-                        except ValueError:
-                            continue
-                        is_video = tag_name == "video" or bool(
-                            re.search(r"\.(mp4|webm|m3u8)(\?|$)", absolute, re.I)
-                        )
-                        kind = "video" if is_video else "image"
-                        seen_media.add(absolute)
-                        items.append(
-                            {
-                                "id": hashlib.sha256(absolute.encode()).hexdigest()[:12],
-                                "url": absolute,
-                                "media_type": kind,
-                                "source_page": url,
-                                "alt": "",
-                                "role": role["role"],
-                                "role_confidence": role["confidence"],
-                                "role_reason": role["reason"],
-                            }
-                        )
-                        if len(items) >= 24:
-                            break
-                    if len(items) >= 24:
-                        break
-                pages.append(
-                    {
-                        "source_url": url,
-                        "page_title": title,
-                        "suggested_role": role["role"],
-                        "role_confidence": role["confidence"],
-                        "role_reason": role["reason"],
-                        "items": items,
-                    }
-                )
-            except Exception as exc:
-                pages.append({"source_url": str(raw), "page_title": "", "items": [], "error": str(exc)})
-    return {"pages": pages}
 
 
 async def import_extracted(session: AsyncSession, body: dict) -> dict:

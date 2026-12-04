@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import re
 import socket
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
+
+from app.services.ozon_product_image import profile_to_meta
+
+_HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 WORKFLOW_KEY = {
     "main": "wf_relight_main",
@@ -563,3 +570,156 @@ def checkup(tasks: list[dict]) -> dict:
     score = max(0, 100 - len(issues) * 8)
     summary = "这一版可以往下做。" if not issues else f"发现 {len(issues)} 个需要处理的点。"
     return {"score": score, "summary": summary, "issues": issues}
+
+
+def format_stamp(value: Any) -> str:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value or now_iso())
+
+
+def normalize_hex_color(value: Any, fallback: str) -> str:
+    text = str(value or "").strip()
+    return text.upper() if _HEX_COLOR.match(text) else fallback
+
+
+def normalize_brand_palette(body: dict) -> dict[str, str]:
+    raw = body.get("color_palette") if isinstance(body.get("color_palette"), dict) else {}
+    return {
+        "primary": normalize_hex_color(raw.get("primary"), "#16181D"),
+        "accent": normalize_hex_color(raw.get("accent"), "#E5A93C"),
+        "bg": normalize_hex_color(raw.get("bg"), "#EAE4DC"),
+        "secondary": normalize_hex_color(raw.get("secondary"), "#2B2F3A"),
+        "text": normalize_hex_color(raw.get("text"), "#F3F4F6"),
+    }
+
+
+def brand_meta_from_body(body: dict) -> dict:
+    return {
+        "tagline": body.get("tagline") or "",
+        "target_audience": body.get("target_audience") or "",
+        "voice_tone": body.get("voice_tone") or [],
+        "logo_url": body.get("logo_url") or "",
+        "logo_dark_url": body.get("logo_dark_url") or "",
+        "display_font": body.get("display_font") or "Plus Jakarta Sans",
+        "body_font": body.get("body_font") or "DM Sans",
+        "material_keywords": body.get("material_keywords") or [],
+        "visual_guidelines": body.get("visual_guidelines") or "",
+        "updated_at": now_iso(),
+    }
+
+
+def task_to_studio(task: Any) -> dict:
+    payload = dict(task.prompt_payload or {})
+    payload.setdefault("positive_prompt", "")
+    payload.setdefault("safe_area", "left")
+    payload.setdefault("overlay_copy_title", "")
+    payload.setdefault("overlay_copy_sub", "")
+    payload.setdefault("camera_movement", None)
+    payload.setdefault("seed", 42100)
+    return {
+        "id": task.id,
+        "sku_id": task.sku_id,
+        "node_id": task.node_id,
+        "task_type": task.task_type,
+        "slot_index": task.slot_index,
+        "title": payload.get("title") or task.task_type,
+        "workflow_key": task.workflow_key,
+        "prompt_payload": payload,
+        "status": task.status,
+        "retry_count": task.retry_count,
+        "qa_score": task.qa_score,
+        "qa_feedback": task.qa_feedback,
+        "output_url": task.output_url,
+        "source_frame_task_id": task.source_frame_task_id,
+        "timeout_seconds": int(task.timeout_seconds or 600),
+        "queue_generation": int(task.queue_generation or 0),
+        "cancel_requested_at": (
+            format_stamp(task.cancel_requested_at) if task.cancel_requested_at else None
+        ),
+        "started_at": format_stamp(task.started_at) if task.started_at else None,
+        "heartbeat_at": format_stamp(task.heartbeat_at) if task.heartbeat_at else None,
+        "finished_at": format_stamp(task.finished_at) if task.finished_at else None,
+        "updated_at": format_stamp(task.updated_at),
+    }
+
+
+def sku_to_studio(sku: Any, meta: dict) -> dict:
+    draft_canvas = upgrade_canvas(sku.canvas_json or {}, sku.id)
+    published_canvas = (
+        upgrade_canvas(sku.published_canvas_json, sku.id)
+        if sku.published_canvas_json
+        else None
+    )
+    has_unpublished_changes = (
+        published_canvas is None
+        or json.dumps(draft_canvas, sort_keys=True, separators=(",", ":"))
+        != json.dumps(published_canvas, sort_keys=True, separators=(",", ":"))
+    )
+    return {
+        "id": sku.id,
+        "sku_code": sku.sku_code,
+        "brand_id": sku.brand_id or "",
+        "product_name": sku.product_name,
+        "model_number": meta.get("model_number") or "",
+        "category": meta.get("category") or "",
+        "supplier_url": meta.get("supplier_url") or "",
+        "notes": meta.get("notes") or "",
+        "folder_path": meta.get("folder_path") or sku.sku_code,
+        "variants": meta.get("variants") or [],
+        "logo_urls": meta.get("logo_urls") or [],
+        "extra_videos": meta.get("extra_videos") or [],
+        "selling_points": list(sku.selling_points or []),
+        "target_lang": meta.get("target_lang") or "zh",
+        "copy_style": meta.get("copy_style") or "luxury_minimal",
+        "marketplace_profile": profile_to_meta(meta.get("marketplace_profile")),
+        "claim_evidence": meta.get("claim_evidence") or [],
+        "delivery_checks": meta.get("delivery_checks") or [],
+        "production_mode": meta.get("production_mode") or "image_and_video",
+        "image_model": meta.get("image_model") or "",
+        "video_model": meta.get("video_model") or "",
+        "localized_copy": meta.get("localized_copy") or {},
+        "source_images": list(sku.source_images or []),
+        "cutout_image_url": sku.cutout_image_url or "",
+        "competitor_images": list(sku.competitor_images or []),
+        "competitor_layout_analysis": sku.competitor_analysis or "",
+        "product_material_features": meta.get("product_material_features") or "",
+        "canvas_json": draft_canvas,
+        "canvas_revision": int(sku.canvas_revision or 0),
+        "workflow_version": int(sku.canvas_version or 0),
+        "workflow_published_at": format_stamp(sku.canvas_published_at)
+        if sku.canvas_published_at
+        else None,
+        "workflow_has_unpublished_changes": has_unpublished_changes,
+        "status": sku.status,
+        "created_at": format_stamp(sku.created_at),
+    }
+
+
+def brand_to_studio(brand: Any, meta: dict) -> dict:
+    palette = dict(brand.color_palette or {})
+    return {
+        "id": brand.id,
+        "name": brand.name,
+        "tagline": meta.get("tagline") or "",
+        "target_audience": meta.get("target_audience") or "",
+        "voice_tone": meta.get("voice_tone") or [],
+        "logo_url": meta.get("logo_url") or "",
+        "logo_dark_url": meta.get("logo_dark_url") or "",
+        "display_font": meta.get("display_font") or "Plus Jakarta Sans",
+        "body_font": meta.get("body_font") or "DM Sans",
+        "color_palette": {
+            "primary": normalize_hex_color(palette.get("primary"), "#16181D"),
+            "accent": normalize_hex_color(palette.get("accent"), "#E5A93C"),
+            "bg": normalize_hex_color(palette.get("bg"), "#EAE4DC"),
+            "secondary": normalize_hex_color(palette.get("secondary"), "#2B2F3A"),
+            "text": normalize_hex_color(palette.get("text"), "#F3F4F6"),
+        },
+        "lighting_style": brand.lighting_style or "",
+        "camera_lens": brand.camera_lens or "",
+        "material_keywords": meta.get("material_keywords") or [],
+        "visual_guidelines": meta.get("visual_guidelines") or "",
+        "negative_prompts": brand.negative_prompts or "",
+        "moodboard_urls": list(brand.moodboard_urls or []),
+        "updated_at": meta.get("updated_at") or format_stamp(brand.created_at),
+    }

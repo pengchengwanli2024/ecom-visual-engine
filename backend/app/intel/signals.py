@@ -177,7 +177,14 @@ def build_snapshot(
         and (minutes_between(_latest(r.get("approved_at"), r.get("updated_at"), r.get("created_at")), now) or 0)
         > STALE_FROZEN_HOURS * 60
     ]
+    expired_approved = [
+        r for r in releases
+        if status_of(r) == "APPROVED"
+        and aware(r.get("approval_expires_at")) is not None
+        and aware(r.get("approval_expires_at")) <= now
+    ]
     release_counts["stale_frozen"] = len(stale_frozen)
+    release_counts["expired_approved"] = len(expired_approved)
 
     collection_counts = {
         "running": sum(1 for c in collections if status_of(c) == "RUNNING"),

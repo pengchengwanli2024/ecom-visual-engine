@@ -352,6 +352,149 @@ export function refreshListingRelease(releaseId: string) {
   );
 }
 
+export interface ListingPreflightResponse {
+  ok: boolean;
+  platform: string;
+  errors: string[];
+}
+
+export interface OzonCategoryMatch {
+  description_category_id: number;
+  type_id: number;
+  type_name: string;
+  path: string[];
+}
+
+export interface OzonCategoryLookupResponse {
+  query: string;
+  total_types: number;
+  count: number;
+  items: OzonCategoryMatch[];
+  marketplace_writes: boolean;
+  platform: string;
+  publisher_mode: string;
+}
+
+export function preflightListingDraft(payload: {
+  platform: string;
+  draft: Record<string, unknown>;
+}) {
+  return request<ListingPreflightResponse>('/api/commerce/listing/preflight', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function lookupOzonCategories(payload: {
+  query: string;
+  limit?: number;
+}) {
+  return request<OzonCategoryLookupResponse>('/api/commerce/listing/ozon/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface OzonCategoryAttribute {
+  id: number;
+  name: string;
+  description: string;
+  type: string;
+  is_required: boolean;
+  is_collection: boolean;
+  dictionary_id: number;
+}
+
+export interface OzonCategoryAttributesResponse {
+  description_category_id: number;
+  type_id: number;
+  required_only: boolean;
+  total: number;
+  count: number;
+  items: OzonCategoryAttribute[];
+  marketplace_writes: boolean;
+  platform: string;
+}
+
+export interface OzonAttributeValueOption {
+  id: number;
+  value: string;
+  info: string;
+}
+
+export interface OzonAttributeValuesResponse {
+  attribute_id: number;
+  query: string;
+  count: number;
+  items: OzonAttributeValueOption[];
+  marketplace_writes: boolean;
+  platform: string;
+}
+
+export interface OzonProductCardSummary {
+  found: boolean;
+  offer_id: string;
+  product_id: number | null;
+  name: string;
+  images_count: number;
+  primary_image: string;
+  dimensions: { depth: number; width: number; height: number };
+  dimensions_complete: boolean;
+  weight: number;
+  weight_complete: boolean;
+  attributes_count: number;
+  missing_on_card: string[];
+}
+
+export interface OzonCardInspectResponse {
+  release_id: string;
+  offer_id: string;
+  images_manual: boolean;
+  card: OzonProductCardSummary;
+  marketplace_writes: boolean;
+  platform: string;
+}
+
+export function fetchOzonCategoryAttributes(payload: {
+  description_category_id: number;
+  type_id: number;
+  required_only?: boolean;
+}) {
+  return request<OzonCategoryAttributesResponse>(
+    '/api/commerce/listing/ozon/attributes',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchOzonAttributeValues(payload: {
+  description_category_id: number;
+  type_id: number;
+  attribute_id: number;
+  query?: string;
+  limit?: number;
+}) {
+  return request<OzonAttributeValuesResponse>(
+    '/api/commerce/listing/ozon/attribute-values',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function inspectOzonReleaseCard(releaseId: string) {
+  return request<OzonCardInspectResponse>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/ozon-card`
+  );
+}
+
 export type CollectionJobStatus =
   | 'QUEUED'
   | 'RUNNING'

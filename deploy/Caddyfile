@@ -5,7 +5,16 @@
 
 {$APP_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy frontend:80
+	@backend path /api/* /media/* /ws/*
+	handle @backend {
+		request_body {
+			max_size {$MAX_REQUEST_BYTES:33554432}
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy frontend:80
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

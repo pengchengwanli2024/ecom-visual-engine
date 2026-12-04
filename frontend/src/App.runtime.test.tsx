@@ -287,6 +287,7 @@ describe('workbench runtime', () => {
   let aiPatchActions: string[];
   let lastStartWorkflowBody: Record<string, unknown> | null;
   let authAdminClaimed: boolean;
+  let authAdminClaimAllowed: boolean;
   let authProbeDelayMs: number;
   let authUser: WorkspaceUser | null;
   let lastPasswordChange:
@@ -300,6 +301,7 @@ describe('workbench runtime', () => {
     aiPatchActions = [];
     lastStartWorkflowBody = null;
     authAdminClaimed = false;
+    authAdminClaimAllowed = true;
     authProbeDelayMs = 0;
     authUser = null;
     lastPasswordChange = null;
@@ -487,6 +489,7 @@ describe('workbench runtime', () => {
           return jsonResponse({
             user: authUser,
             adminClaimed: authAdminClaimed,
+            adminClaimAllowed: authAdminClaimAllowed,
             workspaces: authUser ? fixture().workspaces : [],
             currentWorkspaceId: authUser ? fixture().currentWorkspaceId : null,
           });
@@ -1416,6 +1419,18 @@ describe('workbench runtime', () => {
     }
     expect(container.textContent).toContain('管理员已完成初始化');
     expect(container.textContent).not.toContain('首次安全初始化');
+  });
+
+  it('shows an operator setup message before the production administrator is initialized', async () => {
+    authAdminClaimAllowed = false;
+    useWorkbenchStore.setState({ isAuthModalOpen: true });
+
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('生产环境首次使用请联系运维人员初始化管理员账号。');
+    });
+
+    expect(container.querySelector('#claim-admin-password')).toBeNull();
   });
 
   it('changes the signed-in user password with a JSON request', async () => {

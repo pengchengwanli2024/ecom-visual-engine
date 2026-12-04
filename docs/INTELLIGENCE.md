@@ -73,7 +73,7 @@ CSV-B,EUR,,,,,,,,,,
   **不影响其它行**；
 - 导出包含全部 SKU（未填的行留空），改完直接导回即可。
 | POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
-| GET | `/api/agent/tools` | 工具目录（7 个工具，只读） |
+| GET | `/api/agent/tools` | 工具目录（13 个只读工具，含 `intel.readiness`、`listing.ozon_*`、`system.queue_capacity` 与管理员只读 `maintenance.retention_preview`） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
 | POST | `/api/mcp` | **真 MCP 端点**（JSON-RPC 2.0，见 3.1） |
 
@@ -203,7 +203,7 @@ MCP CLIENT OK
 
 ## 6. 自动化与推送
 
-`backend/app/worker.py` 新增 cron：`generate_daily_intel_reports`，每天 **08:00** 执行一次。
+`backend/app/worker.py` 通过 `generate_daily_intel_reports` 在每天 **北京时间 08:00** 出报，并以北京时间的日期判断当天是否已生成日报。
 
 - 每个工作区写一份 24 小时日报（`intel_report` 表，含 Markdown 与结构化 payload）。
 - **幂等**：当天已有报告就跳过；`run_at_startup=False`，重启不会补写。

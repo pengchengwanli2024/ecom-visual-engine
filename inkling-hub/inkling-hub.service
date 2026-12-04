@@ -1,0 +1,18 @@
+[Unit]
+Description=Inkling Hub - chat UI and OpenAI-compatible gateway
+After=network-online.target llama-inkling.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/inkling-hub
+Environment=HUB_DATA_DIR=/opt/inkling-hub/data
+Environment=HUB_LLAMA_BASE=http://127.0.0.1:8080
+Environment=HUB_MODEL_ID=inkling-2-mini-uncensored
+Environment=HUB_MODEL_LABEL=Inkling-2-Mini-Uncensored-AD
+ExecStart=/opt/inkling-hub/venv/bin/uvicorn app:app --host 0.0.0.0 --port 8096 --no-proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

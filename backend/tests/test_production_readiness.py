@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+from cryptography.fernet import Fernet
+
 from scripts import production_readiness
 
 
@@ -10,15 +12,26 @@ VALID = {
     "APP_DOMAIN": "studio.acme.test",
     "APP_PUBLIC_URL": "https://studio.acme.test",
     "ACME_EMAIL": "ops@acme.test",
-    "DATABASE_URL": "postgresql+asyncpg://user:strong@postgres/app",
+    "POSTGRES_USER": "user",
+    "POSTGRES_DB": "app",
+    "POSTGRES_PASSWORD": "strong-database-password",
+    "DATABASE_URL": "postgresql+asyncpg://user:strong-database-password@postgres/app",
+    "REDIS_URL": "redis://redis:6379/0",
     "CORS_ORIGINS": "https://studio.acme.test",
-    "OAUTH_TOKEN_ENCRYPTION_KEY": "strong-fernet-equivalent",
+    "OAUTH_TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
     "METRICS_TOKEN": "strong-metrics",
     "GRAFANA_ADMIN_PASSWORD": "strong-grafana",
     "DEEPSEEK_API_KEY": "strong-deepseek",
     "S3_ACCESS_KEY": "strong-s3-access",
     "S3_SECRET_KEY": "strong-s3-secret",
+    "S3_ENDPOINT_URL": "https://storage.acme.test",
+    "S3_BUCKET_NAME": "ecom-assets",
+    "S3_PUBLIC_BASE_URL": "https://storage.acme.test/ecom-assets",
     "LOCAL_VLM_QA_ENABLED": "true",
+    "LOCAL_VLM_BASE_URL": "http://qa.acme.test/v1",
+    "COMFYUI_MODE": "serverless",
+    "COMFYUI_SERVERLESS_URL": "https://image.acme.test",
+    "COMFYUI_API_KEY": "strong-image",
     "COMFYUI_VIDEO_MODE": "serverless",
     "COMFYUI_VIDEO_SERVERLESS_URL": "https://video.acme.test",
     "COMFYUI_VIDEO_API_KEY": "strong-video",
@@ -114,3 +127,35 @@ def test_direct_ozon_credentials_replace_listing_gateway(
     assert production_readiness.main() == 0
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is True
+
+
+def test_preflight_rejects_configuration_that_cannot_run_in_compose(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "invalid.env", {
+        "DATABASE_URL": "postgresql+asyncpg://user:wrong@postgres/app",
+        "S3_ENDPOINT_URL": None,
+        "COMFYUI_API_KEY": None,
+        "COMFYUI_SERVERLESS_URL": "https://",
+        "LOCAL_VLM_BASE_URL": "http://127.0.0.1:1234/v1",
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+
+    assert production_readiness.main() == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    for field in ("DATABASE_URL", "S3_ENDPOINT_URL", "COMFYUI_SERVERLESS_URL", "COMFYUI_API_KEY", "LOCAL_VLM_BASE_URL"):
+        assert any(field in error for error in errors)
+
+
+def test_local_comfyui_is_valid_for_images_and_video(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "local.env", {
+        "COMFYUI_MODE": "local",
+        "COMFYUI_VIDEO_MODE": "local",
+        "COMFYUI_BASE_URL": "http://gpu.internal:8188",
+        "COMFYUI_SERVERLESS_URL": None,
+        "COMFYUI_API_KEY": None,
+        "COMFYUI_VIDEO_SERVERLESS_URL": None,
+        "COMFYUI_VIDEO_API_KEY": None,
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+
+    assert production_readiness.main() == 0
+    assert json.loads(capsys.readouterr().out)["ready"] is True

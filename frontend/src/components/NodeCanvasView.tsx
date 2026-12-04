@@ -106,7 +106,14 @@ import { SafeImage } from './SafeImage';
 import { StoryboardTableView } from './StoryboardTableView';
 import { WorkflowArchitectModal } from './WorkflowArchitectModal';
 import { WorkflowTraceList } from './WorkflowTraceList';
-import { topologicalWorkflowOrder } from '../utils/workflowGraph';
+import {
+  buildEdgeLabelProps,
+  cloneCanvasSnapshot as cloneSnapshot,
+  defaultEdgeColor,
+  serializeCanvasJson,
+  topologicalWorkflowOrder,
+  type CanvasHistorySnapshot as HistorySnapshot,
+} from '../utils/workflowGraph';
 import {
   handlesAreCompatible,
   insertableModulesForEdge,
@@ -149,76 +156,7 @@ const nodeTypes = {
   customNode: CustomModuleNode,
 };
 
-function defaultEdgeColor(sourceHandle?: string | null): string {
-  if (
-    sourceHandle === 'brand-out' ||
-    sourceHandle === 'translate-out' ||
-    sourceHandle === 'llm-out'
-  ) {
-    return '#E5A93C';
-  }
-  if (
-    sourceHandle === 'image-out' ||
-    sourceHandle === 'merge-out' ||
-    sourceHandle === 'http-out'
-  ) {
-    return '#38BDF8';
-  }
-  if (sourceHandle === 'prompt-out' || sourceHandle === 'code-out') {
-    return '#A78BFA';
-  }
-  if (
-    sourceHandle === 'render-out' ||
-    sourceHandle === 'flow-out' ||
-    sourceHandle === 'true-out'
-  ) {
-    return '#22C55E';
-  }
-  if (sourceHandle === 'false-out') {
-    return '#EF4444';
-  }
-  return '#4B5563';
-}
-
-function buildEdgeLabelProps(label?: string) {
-  if (!label) return {};
-  return {
-    label,
-    labelStyle: { fill: '#F3F4F6', fontSize: 11, fontWeight: 500 },
-    labelBgStyle: {
-      fill: '#13151C',
-      fillOpacity: 0.94,
-      stroke: 'rgba(255,255,255,0.14)',
-      strokeWidth: 1,
-    },
-    labelBgPadding: [6, 4] as [number, number],
-    labelBgBorderRadius: 6,
-  };
-}
-
-type HistorySnapshot = {
-  nodes: Node<CustomNodeData>[];
-  edges: Edge[];
-};
-
 const MAX_HISTORY = 40;
-
-function cloneSnapshot(
-  nodes: Node<CustomNodeData>[],
-  edges: Edge[]
-): HistorySnapshot {
-  return {
-    nodes: nodes.map((n) => ({
-      ...n,
-      position: { ...n.position },
-      data: { ...n.data },
-    })),
-    edges: edges.map((e) => ({
-      ...e,
-      style: e.style ? { ...e.style } : undefined,
-    })),
-  };
-}
 
 function NodeCanvasInner() {
   const {
@@ -492,60 +430,7 @@ function NodeCanvasInner() {
       skuId: string,
       nodeList: Node<CustomNodeData>[],
       edgeList: Edge[]
-    ): CanvasJson => ({
-      nodes: nodeList.map((n) => ({
-        id: n.id,
-        type: (n.type as CanvasJson['nodes'][number]['type']) || 'renderNode',
-        position: {
-          x: Math.round(n.position.x * 100) / 100,
-          y: Math.round(n.position.y * 100) / 100,
-        },
-        data: {
-          skuId,
-          ...(n.data.taskId ? { taskId: n.data.taskId } : {}),
-          ...(n.data.label ? { label: n.data.label } : {}),
-          ...(n.data.badge ? { badge: n.data.badge } : {}),
-          ...(n.data.accentColor ? { accentColor: n.data.accentColor } : {}),
-          ...(n.data.moduleKey ? { moduleKey: n.data.moduleKey } : {}),
-          ...(n.data.promptText !== undefined ? { promptText: n.data.promptText } : {}),
-          ...(n.data.targetLang ? { targetLang: n.data.targetLang } : {}),
-          ...(n.data.copyStyle ? { copyStyle: n.data.copyStyle } : {}),
-          ...(n.data.exportProvider ? { exportProvider: n.data.exportProvider } : {}),
-          ...(n.data.planMapping
-            ? { planMapping: n.data.planMapping }
-            : {}),
-          ...(n.data.triggerMode ? { triggerMode: n.data.triggerMode } : {}),
-          ...(n.data.cronExpr ? { cronExpr: n.data.cronExpr } : {}),
-          ...(n.data.modelId ? { modelId: n.data.modelId } : {}),
-          ...(n.data.systemPrompt !== undefined ? { systemPrompt: n.data.systemPrompt } : {}),
-          ...(n.data.userTemplate !== undefined ? { userTemplate: n.data.userTemplate } : {}),
-          ...(n.data.field !== undefined ? { field: n.data.field } : {}),
-          ...(n.data.operator !== undefined ? { operator: n.data.operator } : {}),
-          ...(n.data.value !== undefined ? { value: n.data.value } : {}),
-          ...(n.data.codeBody !== undefined ? { codeBody: n.data.codeBody } : {}),
-          ...(n.data.mergeMode ? { mergeMode: n.data.mergeMode } : {}),
-          ...(n.data.method ? { method: n.data.method } : {}),
-          ...(n.data.endpointUrl !== undefined ? { endpointUrl: n.data.endpointUrl } : {}),
-          ...(n.data.authEnvVar !== undefined ? { authEnvVar: n.data.authEnvVar } : {}),
-          ...(n.data.customFields ? { customFields: n.data.customFields } : {}),
-          ...(n.data.variableBindings
-            ? { variableBindings: n.data.variableBindings }
-            : {}),
-        },
-      })),
-      edges: edgeList.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle ?? null,
-        targetHandle: e.targetHandle ?? null,
-        label: typeof e.label === 'string' && e.label.trim() ? e.label : undefined,
-        strokeColor:
-          typeof e.style?.stroke === 'string' ? e.style.stroke : undefined,
-        type: e.type ?? 'smoothstep',
-        animated: Boolean(e.animated),
-      })),
-    }),
+    ): CanvasJson => serializeCanvasJson(skuId, nodeList, edgeList),
     []
   );
 

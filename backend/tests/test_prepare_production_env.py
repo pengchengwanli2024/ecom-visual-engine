@@ -8,6 +8,7 @@ def test_generated_keys_replace_placeholders_only():
         [
             "APP_ENV=production",
             "APP_DOMAIN=studio.example.com",
+            "POSTGRES_PASSWORD=CHANGE_ME",
             "OAUTH_TOKEN_ENCRYPTION_KEY=CHANGE_ME_FERNET_KEY",
             "METRICS_TOKEN=CHANGE_ME",
             "GRAFANA_ADMIN_PASSWORD=CHANGE_ME",

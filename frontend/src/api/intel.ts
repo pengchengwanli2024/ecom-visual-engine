@@ -78,6 +78,7 @@ export type BriefRelease = {
   unknown: number | null;
   rejected: number | null;
   stale_frozen: number | null;
+  expired_approved?: number | null;
 };
 
 export type BriefCollection = {
@@ -220,6 +221,23 @@ export type ReadinessReport = {
 
 export function fetchReadiness(): Promise<ReadinessReport> {
   return request<ReadinessReport>("/api/intel/readiness");
+}
+
+/** GET /api/agent/tools 返回的单个 MCP / Agent 工具描述。 */
+export type AgentToolDescriptor = {
+  name: string;
+  title: string;
+  description: string;
+  required_role: string;
+  readonly: boolean;
+};
+
+export type AgentToolCatalog = {
+  tools: AgentToolDescriptor[];
+};
+
+export function fetchAgentTools(): Promise<AgentToolCatalog> {
+  return request<AgentToolCatalog>("/api/agent/tools");
 }
 
 export function fetchBrief(windowHours = 24): Promise<Brief> {

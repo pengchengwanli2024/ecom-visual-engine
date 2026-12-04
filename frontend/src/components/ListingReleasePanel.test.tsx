@@ -4,14 +4,42 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ListingReleasePanel } from './ListingReleasePanel';
+import {
+  draftFromSku,
+  parseFrozenOzonAttributes,
+  serializeOzonAttributes,
+} from '../api/listing';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { ListingRelease } from '../api/client';
+import type { SkuProject } from '../types/workbench';
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+function makeSku(patch: Partial<SkuProject> = {}): SkuProject {
+  return {
+    id: 'sku-test-1',
+    sku_code: 'SKU-SRV-FBDA',
+    brand_id: 'brand-1',
+    product_name: '羊绒围巾',
+    selling_points: ['柔软亲肤'],
+    target_lang: 'ru',
+    source_images: ['http://192.168.1.9:9000/ecom-assets/source.jpg'],
+    cutout_image_url: '',
+    competitor_images: [],
+    canvas_json: { nodes: [], edges: [] },
+    canvas_revision: 1,
+    workflow_version: 1,
+    workflow_published_at: null,
+    workflow_has_unpublished_changes: false,
+    status: 'COMPLETED',
+    created_at: '2026-12-02T08:00:00Z',
+    ...patch,
+  };
 }
 
 function makeRelease(patch: Partial<ListingRelease> = {}): ListingRelease {
@@ -49,6 +77,12 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let listingItems: ListingRelease[];
 let resolveResponder: FetchResponder;
+let lookupResponder: FetchResponder;
+let preflightResponder: FetchResponder;
+let freezeResponder: FetchResponder;
+let attributesResponder: FetchResponder;
+let attributeValuesResponder: FetchResponder;
+let ozonCardResponder: FetchResponder;
 let requests: Array<{ url: string; init?: RequestInit }> = [];
 
 beforeEach(() => {
@@ -59,6 +93,87 @@ beforeEach(() => {
     jsonResponse(
       makeRelease({ status: 'CONFIRMED', external_ref: 'OZON-123', approved_by: 'user-reviewer' })
     );
+  lookupResponder = () =>
+    jsonResponse({
+      query: 'шарф',
+      total_types: 7362,
+      count: 1,
+      items: [
+        {
+          description_category_id: 41777465,
+          type_id: 93263,
+          type_name: 'Шарф',
+          path: ['Аксессуары', 'Шарф'],
+        },
+      ],
+      marketplace_writes: false,
+      platform: 'ozon',
+      publisher_mode: 'ozon',
+    });
+  preflightResponder = () =>
+    jsonResponse({ ok: true, platform: 'ozon', errors: [] });
+  freezeResponder = (init) => {
+    const body = JSON.parse(String(init?.body || '{}')) as { draft?: Record<string, unknown> };
+    return jsonResponse(
+      makeRelease({
+        id: 'release-frozen-1',
+        status: 'FROZEN',
+        frozen: body.draft || {},
+      })
+    );
+  };
+  attributesResponder = () =>
+    jsonResponse({
+      description_category_id: 41777465,
+      type_id: 93263,
+      required_only: true,
+      total: 2,
+      count: 1,
+      items: [
+        {
+          id: 10096,
+          name: 'Цвет',
+          description: '',
+          type: 'String',
+          is_required: true,
+          is_collection: true,
+          dictionary_id: 4388,
+        },
+      ],
+      marketplace_writes: false,
+      platform: 'ozon',
+    });
+  attributeValuesResponder = () =>
+    jsonResponse({
+      attribute_id: 10096,
+      query: 'сер',
+      count: 1,
+      items: [{ id: 61576, value: 'серый', info: '' }],
+      marketplace_writes: false,
+      platform: 'ozon',
+    });
+  ozonCardResponder = () =>
+    jsonResponse({
+      release_id: 'release-unknown',
+      offer_id: 'SKU-001',
+      images_manual: true,
+      card: {
+        found: true,
+        offer_id: 'SKU-001',
+        product_id: 7208162821,
+        name: 'Шарф',
+        images_count: 4,
+        primary_image: 'https://cdn.example.com/1.jpg',
+        dimensions: { depth: 0, width: 0, height: 0 },
+        dimensions_complete: false,
+        weight: 0,
+        weight_complete: false,
+        attributes_count: 4,
+        missing_on_card: ['dimensions', 'weight'],
+      },
+      marketplace_writes: false,
+      platform: 'ozon',
+    });
 
   useWorkbenchStore.setState({
     skus: [],
@@ -84,6 +199,29 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       requests.push({ url, init });
+      if (url.includes('/ozon/lookup') && init?.method === 'POST') {
+        return lookupResponder(init);
+      }
+      if (url.includes('/ozon/attribute-values') && init?.method === 'POST') {
+        return attributeValuesResponder(init);
+      }
+      if (url.includes('/ozon/attributes') && init?.method === 'POST') {
+        return attributesResponder(init);
+      }
+      if (url.includes('/ozon-card')) {
+        return ozonCardResponder(init);
+      }
+      if (url.includes('/preflight') && init?.method === 'POST') {
+        return preflightResponder(init);
+      }
+      if (url.includes('/freeze') && init?.method === 'POST') {
+        const response = await freezeResponder(init);
+        if (response.ok) {
+          const created = (await response.clone().json()) as ListingRelease;
+          listingItems = [created, ...listingItems];
+        }
+        return response;
+      }
       if (url.includes('/resolve') && init?.method === 'POST') {
         const response = await resolveResponder(init);
         if (response.ok) {
@@ -254,6 +392,292 @@ describe('ListingReleasePanel resolve UNKNOWN', () => {
     });
     await clickButton('提交核对结果');
     await waitForText('已创建必须填平台商品 ID');
+  });
+});
+
+describe('ListingReleasePanel Ozon lookup, preflight and manual images', () => {
+  it('looks up Ozon categories and fills category and type ids on selection', async () => {
+    useWorkbenchStore.setState({ skus: [makeSku()] });
+    await render();
+    await waitForText('创建上架申请');
+
+    await act(async () => {
+      setInput('Ozon 类目搜索关键词', 'шарф');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await clickButton('查类目');
+    await waitForText('Аксессуары / Шарф');
+
+    const matchButton = Array.from(container.querySelectorAll('button')).find((item) =>
+      item.textContent?.includes('Аксессуары / Шарф')
+    );
+    expect(matchButton).toBeTruthy();
+    await act(async () => {
+      matchButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const catInput = container.querySelector<HTMLInputElement>('[aria-label="Ozon 类目 ID"]');
+    const typeInput = container.querySelector<HTMLInputElement>('[aria-label="Ozon 类型 ID"]');
+    expect(catInput?.value).toBe('41777465');
+    expect(typeInput?.value).toBe('93263');
+  });
+
+  it('freezes with images_manual and omits images array when manual upload is checked', async () => {
+    useWorkbenchStore.setState({ skus: [makeSku()] });
+    await render();
+    await waitForText('创建上架申请');
+
+    const checkbox = container.querySelector<HTMLInputElement>(
+      '[aria-label="在 Ozon 后台手动上传图片"]'
+    );
+    expect(checkbox).toBeTruthy();
+    await act(async () => {
+      setInput('上架售价', '129');
+      setInput('Ozon 类目 ID', '41777465');
+      setInput('Ozon 类型 ID', '93263');
+      checkbox?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await clickButton('冻结上架草稿');
+    await waitForText('图片模式：Ozon Seller 后台手动上传');
+
+    const freezeCall = requests.find(
+      (item) => item.url.includes('/freeze') && item.init?.method === 'POST'
+    );
+    expect(freezeCall).toBeTruthy();
+    const body = JSON.parse(String(freezeCall?.init?.body)) as {
+      draft: Record<string, unknown>;
+    };
+    expect(body.draft.images_manual).toBe(true);
+    expect('images' in body.draft).toBe(false);
+    expect(container.querySelector('[data-testid="listing-images-manual-badge"]')).toBeTruthy();
+  });
+
+  it('translates preflight error codes into Chinese messages', async () => {
+    useWorkbenchStore.setState({ skus: [makeSku()] });
+    preflightResponder = () =>
+      jsonResponse({
+        ok: false,
+        platform: 'ozon',
+        errors: [
+          'listing_ozon_description_category_id_missing',
+          'listing_ozon_https_images_required',
+        ],
+      });
+
+    await render();
+    await waitForText('创建上架申请');
+    await clickButton('提交前预检');
+    await waitForText('缺少有效的 Ozon 类目 ID');
+
+    const resultBox = container.querySelector('[data-testid="listing-preflight-result"]');
+    expect(resultBox?.textContent).toContain('缺少有效的 Ozon 类目 ID');
+    expect(resultBox?.textContent).toContain(
+      '生产直连要求商品图为公网 HTTPS 链接（或改用「在 Ozon 后台手动上传图片」）'
+    );
+  });
+
+  it('loads Ozon required attributes, fills dictionary value and freezes attributes', async () => {
+    useWorkbenchStore.setState({ skus: [makeSku()] });
+    await render();
+    await waitForText('创建上架申请');
+
+    await act(async () => {
+      setInput('上架售价', '129');
+      setInput('Ozon 类目 ID', '41777465');
+      setInput('Ozon 类型 ID', '93263');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await clickButton('加载必填属性');
+    await waitForText('#10096');
+
+    await act(async () => {
+      setInput('字典搜索 Цвет', 'сер');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await clickButton('查字典值');
+    await waitForText('серый (#61576)');
+
+    const optionBtn = Array.from(container.querySelectorAll('button')).find((item) =>
+      item.textContent?.includes('серый (#61576)')
+    );
+    expect(optionBtn).toBeTruthy();
+    await act(async () => {
+      optionBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await clickButton('冻结上架草稿');
+    await waitForText('已冻结，待批准');
+
+    const freezeCall = requests.find(
+      (item) => item.url.includes('/freeze') && item.init?.method === 'POST'
+    );
+    const body = JSON.parse(String(freezeCall?.init?.body)) as {
+      draft: { attributes?: Array<{ id: number; complex_id: number; values: Array<{ dictionary_value_id?: number; value: string }> }> };
+    };
+    expect(body.draft.attributes).toEqual([
+      {
+        id: 10096,
+        complex_id: 0,
+        values: [{ dictionary_value_id: 61576, value: 'серый' }],
+      },
+    ]);
+  });
+
+  it('inspects the Ozon product card in read-only mode', async () => {
+    await render();
+    await waitForText('核对 Ozon 卡片');
+    await clickButton('核对 Ozon 卡片');
+    await waitForText('7208162821');
+
+    const cardResult = container.querySelector('[data-testid="listing-ozon-card-result"]');
+    expect(cardResult?.textContent).toContain('7208162821');
+    expect(cardResult?.textContent).toContain('已上传 4 张');
+    expect(cardResult?.textContent).toContain('未补全');
+  });
+
+  it('loads a historical release back into the creation form and freezes cleanly', async () => {
+    useWorkbenchStore.setState({
+      skus: [makeSku({ id: 'sku-other', sku_code: 'SKU-OTHER', product_name: '其他商品' }), makeSku()],
+    });
+    listingItems = [
+      makeRelease({
+        id: 'release-rejected',
+        status: 'REJECTED',
+        platform: 'ozon',
+        market: 'RU',
+        store_ref: 'ozon-cn-store',
+        note: '旧申请重开',
+        frozen: {
+          sku: 'SKU-SRV-FBDA',
+          title: '定制羊绒围巾标题',
+          price: 199,
+          currency: 'CNY',
+          description_category_id: 41777465,
+          type_id: 93263,
+          images_manual: true,
+          dimensions: { depth: 40, width: 300, height: 300 },
+          weight: 450,
+          attributes: [
+            {
+              id: 10096,
+              complex_id: 0,
+              values: [{ dictionary_value_id: 61576, value: 'серый' }],
+            },
+          ],
+        },
+      }),
+    ];
+
+    await render();
+    await waitForText('载入到创建表单');
+    await clickButton('载入到创建表单');
+    await waitForText('#10096');
+
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="上架售价"]')?.value
+    ).toBe('199');
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="Ozon 类目 ID"]')?.value
+    ).toBe('41777465');
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="Ozon 类型 ID"]')?.value
+    ).toBe('93263');
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="在 Ozon 后台手动上传图片"]')
+        ?.checked
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="包装长度 (mm)"]')?.value
+    ).toBe('40');
+    expect(
+      container.querySelector<HTMLInputElement>('[aria-label="包装重量 (g)"]')?.value
+    ).toBe('450');
+
+    await clickButton('冻结上架草稿');
+    await waitForText('已冻结，待批准');
+
+    const freezeCall = requests.find(
+      (item) => item.url.includes('/freeze') && item.init?.method === 'POST'
+    );
+    const body = JSON.parse(String(freezeCall?.init?.body)) as {
+      draft: Record<string, unknown>;
+    };
+    expect(body.draft.title).toBe('定制羊绒围巾标题');
+    expect(body.draft.images_manual).toBe(true);
+    expect('images' in body.draft).toBe(false);
+    expect(body.draft.dimensions).toEqual({ depth: 40, width: 300, height: 300 });
+    expect(body.draft.weight).toBe(450);
+    expect(body.draft.attributes).toEqual([
+      {
+        id: 10096,
+        complex_id: 0,
+        values: [{ dictionary_value_id: 61576, value: 'серый' }],
+      },
+    ]);
+  });
+
+  it('shows an expiration alert for APPROVED releases past approval_expires_at', async () => {
+    listingItems = [
+      makeRelease({
+        id: 'release-expired',
+        status: 'APPROVED',
+        approval_expires_at: '2020-01-01T00:00:00Z',
+      }),
+    ];
+
+    await render();
+    await waitForText('24 小时批准有效期已过');
+    const banner = container.querySelector('[data-testid="listing-approval-expired"]');
+    expect(banner?.textContent).toContain('载入到创建表单');
+  });
+});
+
+describe('listing helpers in api/listing.ts', () => {
+  it('draftFromSku extracts rendered images from store tasks, honors currency and imagesManual', () => {
+    const sku = makeSku();
+    const tasks = [
+      { sku_id: 'other-sku', task_type: 'main', output_url: 'https://cdn.example.com/other.jpg', slot_index: 0 },
+      { sku_id: sku.id, task_type: 'scene', output_url: 'https://cdn.example.com/scene2.jpg', slot_index: 2 },
+      { sku_id: sku.id, task_type: 'main', output_url: '/media/main.png', slot_index: 0 },
+      { sku_id: sku.id, task_type: 'detail', output_url: 'https://cdn.example.com/detail.jpg', slot_index: 3 },
+    ];
+
+    const draftWithImages = draftFromSku(sku, 129, { tasks, currency: 'rub' });
+    expect(draftWithImages.currency).toBe('RUB');
+    expect(draftWithImages.images).toEqual([
+      `${window.location.origin}/media/main.png`,
+      'https://cdn.example.com/scene2.jpg',
+    ]);
+
+    const manualDraft = draftFromSku(sku, 129, { tasks, imagesManual: true });
+    expect(manualDraft.currency).toBe('CNY');
+    expect(manualDraft.images_manual).toBe(true);
+    expect('images' in manualDraft).toBe(false);
+  });
+
+  it('round-trips Ozon attributes between frozen JSON and draft editor rows', () => {
+    const frozen = [
+      {
+        id: 10096,
+        complex_id: 0,
+        values: [{ dictionary_value_id: 61576, value: 'серый' }],
+      },
+      {
+        id: 9048,
+        complex_id: 0,
+        values: [{ value: 'Scarf Pro' }],
+      },
+    ];
+    const parsed = parseFrozenOzonAttributes(frozen);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].dictionaryValueId).toBe('61576');
+    expect(parsed[1].dictionaryValueId).toBe('');
+    expect(serializeOzonAttributes(parsed)).toEqual(frozen);
   });
 });
 

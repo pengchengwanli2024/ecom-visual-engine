@@ -145,6 +145,135 @@ async def _intel_effect(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
 
+def _intel_readiness(payload: dict[str, Any]) -> dict[str, Any]:
+    """Configuration readiness report; read-only and safe without DB."""
+    from app.config import get_settings
+    from app.intel.readiness import evaluate_settings
+
+    report = evaluate_settings(get_settings())
+    return {**report, "marketplace_writes": False}
+
+
+def _ozon_tool_credentials() -> tuple[str, str, str] | None:
+    from app.config import get_settings
+
+    settings = get_settings()
+    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
+    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
+    if not client_id or not api_key:
+        return None
+    base_url = str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru")
+    return client_id, api_key, base_url
+
+
+def _ozon_not_ready() -> dict[str, Any]:
+    return {
+        "status": "not_ready",
+        "reason": "listing_ozon_credentials_missing",
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
+def _ozon_unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "reason": reason,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
+async def _listing_ozon_lookup(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read-only Ozon category/type lookup."""
+    from app.commerce import ozon_publisher
+    from app.commerce.listing_release import ReleaseError
+
+    creds = _ozon_tool_credentials()
+    if creds is None:
+        return _ozon_not_ready()
+    client_id, api_key, base_url = creds
+    query = str(payload.get("query") or "")
+    limit = int(payload.get("limit") or 20)
+    try:
+        rows = await ozon_publisher.fetch_type_rows(client_id, api_key, base_url)
+    except ReleaseError as exc:
+        return _ozon_unavailable(str(exc))
+    matches = ozon_publisher.search_type_rows(rows, query, limit)
+    return {
+        "status": "ok",
+        "query": query,
+        "total_types": len(rows),
+        "count": len(matches),
+        "items": matches,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
+async def _listing_ozon_attributes(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read-only Ozon category attribute schema lookup."""
+    from app.commerce import ozon_publisher
+    from app.commerce.listing_release import ReleaseError
+
+    creds = _ozon_tool_credentials()
+    if creds is None:
+        return _ozon_not_ready()
+    client_id, api_key, base_url = creds
+    cat_id = int(payload["description_category_id"])
+    type_id = int(payload["type_id"])
+    required_only = bool(payload.get("required_only", True))
+    try:
+        items = await ozon_publisher.fetch_category_attributes(
+            client_id,
+            api_key,
+            cat_id,
+            type_id,
+            base_url,
+            required_only=required_only,
+        )
+    except ReleaseError as exc:
+        return _ozon_unavailable(str(exc))
+    return {
+        "status": "ok",
+        "description_category_id": cat_id,
+        "type_id": type_id,
+        "required_only": required_only,
+        "count": len(items),
+        "items": items,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
+async def _listing_ozon_card(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read-only Ozon Seller product card status inspection."""
+    from app.commerce import ozon_publisher
+    from app.commerce.listing_release import ReleaseError
+
+    creds = _ozon_tool_credentials()
+    if creds is None:
+        return _ozon_not_ready()
+    client_id, api_key, base_url = creds
+    offer_id = str(payload["offer_id"]).strip()
+    try:
+        card = await ozon_publisher.fetch_ozon_product_card(
+            client_id,
+            api_key,
+            offer_id,
+            base_url=base_url,
+        )
+    except ReleaseError as exc:
+        return _ozon_unavailable(str(exc))
+    return {
+        "status": "ok",
+        "offer_id": offer_id,
+        "card": card,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
 def _app_version() -> str:
     try:
         from importlib.metadata import version
@@ -163,6 +292,139 @@ def _system_health(payload: dict[str, Any]) -> dict[str, Any]:
         "database": "not_checked",
         "tool_count": len(TOOLS),
     }
+
+
+def _evaluate_queue_capacity(
+    *,
+    active_jobs: int,
+    queued_jobs: int,
+    active_workflow_runs: int,
+    active_collection_jobs: int,
+    configured_max_jobs: int,
+) -> dict[str, Any]:
+    """Pure queue watermark calculation for capacity observability."""
+    max_jobs = max(1, int(configured_max_jobs or 1))
+    utilization = round(active_jobs / max_jobs, 3)
+    if active_jobs == 0 and queued_jobs == 0 and active_workflow_runs == 0 and active_collection_jobs == 0:
+        level = "idle"
+    elif active_jobs >= max_jobs or queued_jobs >= max_jobs * 2:
+        level = "saturated"
+    else:
+        level = "healthy"
+    return {
+        "status": "ok",
+        "capacity_level": level,
+        "active_jobs": active_jobs,
+        "queued_jobs": queued_jobs,
+        "active_workflow_runs": active_workflow_runs,
+        "active_collection_jobs": active_collection_jobs,
+        "configured_max_jobs": max_jobs,
+        "utilization_ratio": utilization,
+        "marketplace_writes": False,
+    }
+
+
+async def _system_queue_capacity(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read-only workspace render/workflow/collection queue watermark."""
+    try:
+        from sqlalchemy import func, select
+
+        from app.config import get_settings
+        from app.database import AsyncSessionLocal
+        from app.models import CollectionJob, RenderTask, SkuProject, WorkflowRun
+        from app.workbench.extras import load
+        from app.workbench.workspaces import current_workspace_id
+    except (ImportError, AttributeError):
+        return {"status": "not_ready", "reason": "queue_capacity_module_not_available", "marketplace_writes": False}
+
+    workspace_id = current_workspace_id()
+    document = load()
+    engine_max = int((document.get("engineConfig") or {}).get("max_concurrent_jobs") or 0)
+    configured_max = engine_max or int(getattr(get_settings(), "arq_max_jobs", 1) or 1)
+    try:
+        async with AsyncSessionLocal() as session:
+            active_jobs = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(RenderTask)
+                    .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+                    .where(
+                        SkuProject.workspace_id == workspace_id,
+                        RenderTask.status.in_(("RENDERING", "QA_CHECK")),
+                    )
+                )
+                or 0
+            )
+            queued_jobs = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(RenderTask)
+                    .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+                    .where(
+                        SkuProject.workspace_id == workspace_id,
+                        RenderTask.status == "PENDING",
+                    )
+                )
+                or 0
+            )
+            active_workflow_runs = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(WorkflowRun)
+                    .where(
+                        WorkflowRun.workspace_id == workspace_id,
+                        WorkflowRun.status.in_(("RUNNING", "CANCELLING")),
+                    )
+                )
+                or 0
+            )
+            active_collection_jobs = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(CollectionJob)
+                    .where(
+                        CollectionJob.workspace_id == workspace_id,
+                        CollectionJob.status.in_(("QUEUED", "RUNNING")),
+                    )
+                )
+                or 0
+            )
+    except Exception:
+        return {"status": "not_ready", "reason": "queue_capacity_db_unavailable", "marketplace_writes": False}
+
+    return {
+        "workspace_id": workspace_id,
+        **_evaluate_queue_capacity(
+            active_jobs=active_jobs,
+            queued_jobs=queued_jobs,
+            active_workflow_runs=active_workflow_runs,
+            active_collection_jobs=active_collection_jobs,
+            configured_max_jobs=configured_max,
+        ),
+    }
+
+
+async def _maintenance_retention_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    """Admin-only read-only workspace retention preview; never mutates records."""
+    try:
+        from app.database import AsyncSessionLocal
+        from app.services.asset_lifecycle import preview_data_retention
+        from app.workbench.workspaces import current_workspace_id
+    except (ImportError, AttributeError):
+        return {"status": "not_ready", "reason": "retention_module_not_available", "marketplace_writes": False}
+
+    older_than_days = int(payload.get("older_than_days") or 30)
+    try:
+        async with AsyncSessionLocal() as session:
+            summary = await preview_data_retention(
+                session,
+                workspace_id=current_workspace_id(),
+                older_than_days=older_than_days,
+            )
+    except Exception:
+        return {"status": "not_ready", "reason": "retention_db_unavailable", "marketplace_writes": False}
+
+    return {"status": "ok", **summary, "marketplace_writes": False}
 
 
 _V1_TOOLS: tuple[AgentTool, ...] = (
@@ -281,6 +543,94 @@ _V1_TOOLS: tuple[AgentTool, ...] = (
         required_role="viewer",
         readonly=True,
         handler=_intel_effect,
+    ),
+    AgentTool(
+        name="intel.readiness",
+        title="配置就绪检查",
+        description="检查哪些平台能力已配置、哪些环境变量缺失及解锁效果；只读不改配置。",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        required_role="viewer",
+        readonly=True,
+        handler=_intel_readiness,
+    ),
+    AgentTool(
+        name="listing.ozon_lookup",
+        title="Ozon 类目查询",
+        description="按关键词只读检索 Ozon 官方类目树的 description_category_id 与 type_id。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 120, "description": "品类关键词，如 шарф / scarf。"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "最大返回条数，默认 20。"},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_listing_ozon_lookup,
+    ),
+    AgentTool(
+        name="listing.ozon_attributes",
+        title="Ozon 类目属性查询",
+        description="只读查询 Ozon 指定类目与类型的必填/全部商品属性及 dictionary_id。",
+        input_schema={
+            "type": "object",
+            "required": ["description_category_id", "type_id"],
+            "properties": {
+                "description_category_id": {"type": "integer", "minimum": 1},
+                "type_id": {"type": "integer", "minimum": 1},
+                "required_only": {"type": "boolean", "description": "是否只返回必填属性，默认 true。"},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_listing_ozon_attributes,
+    ),
+    AgentTool(
+        name="listing.ozon_card",
+        title="Ozon 商品卡只读核对",
+        description="按 offer_id 只读核对 Ozon 后台商品卡的 product_id、图片数量与包装尺寸/重量。",
+        input_schema={
+            "type": "object",
+            "required": ["offer_id"],
+            "properties": {
+                "offer_id": {"type": "string", "minLength": 1, "maxLength": 120},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_listing_ozon_card,
+    ),
+    AgentTool(
+        name="system.queue_capacity",
+        title="队列与并发容量水位",
+        description="只读查询当前工作区的渲染任务、工作流运行与采集队列活跃水位及并发上限利用率。",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        required_role="viewer",
+        readonly=True,
+        handler=_system_queue_capacity,
+    ),
+    AgentTool(
+        name="maintenance.retention_preview",
+        title="历史数据保留策略预览",
+        description="管理员只读统计当前工作区超过保留窗口的可清理终态运行数与受保护审计/快照计数，不执行删除。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "older_than_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3650,
+                    "description": "保留窗口（天），默认 30。",
+                }
+            },
+            "additionalProperties": False,
+        },
+        required_role="admin",
+        readonly=True,
+        handler=_maintenance_retention_preview,
     ),
     AgentTool(
         name="system.health",

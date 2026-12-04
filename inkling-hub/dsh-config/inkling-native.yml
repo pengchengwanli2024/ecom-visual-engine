@@ -1,0 +1,5 @@
+# 原生工具插件：直接注册 web_search / kb_* / image_generate 等工具（不再走 MCP）
+- insert:
+    - id: inkling-native-tools
+      name: '/opt/dsh/plugins/inkling/src/index.ts'
+      config: {}

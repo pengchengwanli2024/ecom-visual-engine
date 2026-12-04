@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 from html import unescape
-from urllib.parse import parse_qs, urlparse
+from typing import Any, Callable
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -191,3 +193,218 @@ async def search_public(keyword: str, market: str, platform: str) -> dict:
     except Exception as exc:
         note = f"公开检索没有完成：{exc}"
     return report_from_rows(keyword, market, platform, [], note)
+
+
+_MEDIA_TAG = re.compile(r"<(img|source|video)\b[^>]*>", re.I | re.S)
+_MEDIA_SRC = re.compile(
+    r"""(?:src|data-src|poster)\s*=\s*["']([^"']+)["']""",
+    re.I,
+)
+_MEDIA_SRCSET = re.compile(r"""srcset\s*=\s*["']([^"']+)["']""", re.I)
+_PAGE_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+
+_SUPPLIER_HOST_SUFFIXES = (
+    "1688.com",
+    "alibaba.com",
+    "aliexpress.com",
+    "made-in-china.com",
+    "globalsources.com",
+    "taobao.com",
+)
+_COMPETITOR_HOST_SUFFIXES = (
+    "amazon.",
+    "ozon.ru",
+    "wildberries.ru",
+    "temu.com",
+    "etsy.com",
+    "ebay.",
+    "shopify.com",
+)
+_SOURCE_URL_WORDS = (
+    "wholesale",
+    "supplier",
+    "factory",
+    "manufacturer",
+    "oem",
+    "odm",
+    "bulk",
+    "1688",
+    "批发",
+    "货源",
+    "工厂",
+)
+_COMPETITOR_URL_WORDS = (
+    "/product/",
+    "/products/",
+    "/item/",
+    "/dp/",
+    "/collections/",
+    "review",
+    "rating",
+)
+
+
+def infer_asset_role(
+    url: str,
+    *,
+    title: str = "",
+    html: str = "",
+) -> dict[str, Any]:
+    """Suggest source vs competitor without treating the guess as authoritative."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = f"{parsed.path}?{parsed.query}".lower()
+    text = f"{title}\n{html[:500_000]}".lower()
+    if any(host == suffix or host.endswith("." + suffix) for suffix in _SUPPLIER_HOST_SUFFIXES):
+        return {
+            "role": "source",
+            "confidence": 0.96,
+            "reason": f"{host} 是常见货源/批发平台域名",
+        }
+    if any(host == suffix.rstrip(".") or suffix in host for suffix in _COMPETITOR_HOST_SUFFIXES):
+        return {
+            "role": "competitor",
+            "confidence": 0.92,
+            "reason": f"{host} 是常见零售/竞品平台域名",
+        }
+    path_source_hits = [word for word in _SOURCE_URL_WORDS if word in path]
+    if path_source_hits:
+        return {
+            "role": "source",
+            "confidence": 0.82,
+            "reason": "URL 出现货源信号：" + "、".join(path_source_hits[:3]),
+        }
+    source_hits = [
+        word
+        for word in ("minimum order", "min. order", "wholesale", "oem", "odm", "起订量", "批发")
+        if word in text
+    ]
+    moq_structured = bool(
+        re.search(r'"minimum(?:OrderQuantity|_order_quantity)"\s*:', html, re.I)
+    )
+    competitor_hits = [word for word in _COMPETITOR_URL_WORDS if word in path]
+    structured_product = bool(
+        re.search(r'"@type"\s*:\s*"Product"', html, re.I)
+        or re.search(r'<meta\b[^>]*property=["\']og:type["\'][^>]*content=["\']product["\']', html, re.I)
+        or re.search(r'<meta\b[^>]*content=["\']product["\'][^>]*property=["\']og:type["\']', html, re.I)
+    )
+    if (source_hits or moq_structured) and competitor_hits:
+        return {
+            "role": "unknown",
+            "confidence": 0.0,
+            "reason": (
+                "URL 呈零售结构（" + "、".join(competitor_hits[:2]) + "），"
+                "但页面出现起订量/批发信号（"
+                + "、".join((source_hits or ["最小起订量"])[:2])
+                + "），证据冲突，请人工确认"
+            ),
+        }
+    if source_hits:
+        return {
+            "role": "source",
+            "confidence": 0.65,
+            "reason": "页面正文出现货源信号：" + "、".join(source_hits[:3]),
+        }
+    if moq_structured:
+        return {
+            "role": "source",
+            "confidence": 0.72,
+            "reason": "页面结构化数据包含最小起订量",
+        }
+    if competitor_hits:
+        return {
+            "role": "competitor",
+            "confidence": 0.68,
+            "reason": "URL 呈商品详情/零售结构：" + "、".join(competitor_hits[:3]),
+        }
+    if structured_product:
+        return {
+            "role": "competitor",
+            "confidence": 0.62,
+            "reason": "页面包含结构化商品/OpenGraph Product 信号",
+        }
+    return {
+        "role": "unknown",
+        "confidence": 0.0,
+        "reason": "没有足够证据自动判断，请人工确认",
+    }
+
+
+def extract_html_media_items(
+    url: str,
+    html: str,
+    *,
+    allow_url_fn: Callable[[str], str] = assert_public_http_url,
+    max_items: int = 24,
+) -> dict[str, Any]:
+    """从单页 HTML 提取并去重媒体资源，附带货源/竞品建议角色。"""
+    clipped = html[:1_500_000]
+    title_match = _PAGE_TITLE.search(clipped)
+    title = re.sub(r"\s+", " ", title_match.group(1)).strip()[:120] if title_match else url
+    role = infer_asset_role(url, title=title, html=clipped)
+    items: list[dict[str, Any]] = []
+    seen_media: set[str] = set()
+    for tag_match in _MEDIA_TAG.finditer(clipped):
+        tag_name = tag_match.group(1).lower()
+        tag = tag_match.group(0)
+        sources = [*_MEDIA_SRC.findall(tag)]
+        for srcset in _MEDIA_SRCSET.findall(tag):
+            sources.extend(
+                part.strip().split(" ", 1)[0]
+                for part in srcset.split(",")
+                if part.strip()
+            )
+        for src in sources:
+            if src.startswith("data:"):
+                continue
+            absolute = urljoin(url, src)
+            if absolute in seen_media:
+                continue
+            try:
+                allow_url_fn(absolute)
+            except ValueError:
+                continue
+            is_video = tag_name == "video" or bool(
+                re.search(r"\.(mp4|webm|m3u8)(\?|$)", absolute, re.I)
+            )
+            kind = "video" if is_video else "image"
+            seen_media.add(absolute)
+            items.append(
+                {
+                    "id": hashlib.sha256(absolute.encode()).hexdigest()[:12],
+                    "url": absolute,
+                    "media_type": kind,
+                    "source_page": url,
+                    "alt": "",
+                    "role": role["role"],
+                    "role_confidence": role["confidence"],
+                    "role_reason": role["reason"],
+                }
+            )
+            if len(items) >= max_items:
+                break
+        if len(items) >= max_items:
+            break
+    return {
+        "source_url": url,
+        "page_title": title,
+        "suggested_role": role["role"],
+        "role_confidence": role["confidence"],
+        "role_reason": role["reason"],
+        "items": items,
+    }
+
+
+async def extract_media(urls: list[str]) -> dict:
+    pages = []
+    async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+        for raw in urls[:8]:
+            try:
+                url = assert_public_http_url(str(raw))
+                response = await client.get(url, headers={"User-Agent": "JaazStudio/1.0"})
+                if response.status_code >= 400:
+                    raise ValueError(f"页面返回 {response.status_code}")
+                pages.append(extract_html_media_items(url, response.text))
+            except Exception as exc:
+                pages.append({"source_url": str(raw), "page_title": "", "items": [], "error": str(exc)})
+    return {"pages": pages}

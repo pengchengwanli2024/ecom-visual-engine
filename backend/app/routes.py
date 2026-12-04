@@ -25,10 +25,14 @@ from app.schemas import (
 from app.services.export_bundle import build_sku_archive_with_media
 from app.workbench.service import WorkbenchError
 from app.services.storage import (
+    WORKSPACE_OBJECT_PREFIX,
+    load_object_bytes,
     object_storage_reachable,
+    object_storage_ready,
     safe_filename,
     sign_media_ref,
     store_bytes,
+    workspace_object_prefix,
 )
 from app.workbench.service import materialize_url
 from app.workbench.workspaces import current_workspace_id
@@ -66,10 +70,9 @@ async def readiness(
         checks["redis"] = bool(await request.app.state.arq_pool.ping())
     except Exception:
         pass
-    checks["object_storage"] = object_storage_reachable()
-    ready = checks["database"] and checks["redis"]
-    if settings.app_env.strip().lower() == "production":
-        ready = ready and checks["object_storage"]
+    production = settings.app_env.strip().lower() == "production"
+    checks["object_storage"] = await object_storage_ready() if production else object_storage_reachable()
+    ready = checks["database"] and checks["redis"] and (not production or checks["object_storage"])
     return JSONResponse(
         {"ready": ready, "checks": checks},
         status_code=200 if ready else 503,
@@ -121,7 +124,7 @@ async def metrics(
         f"ecomflow_redis_up {redis_up}",
         "# HELP ecomflow_s3_up Configured S3 endpoint reachability.",
         "# TYPE ecomflow_s3_up gauge",
-        f"ecomflow_s3_up {1 if object_storage_reachable() else 0}",
+        f"ecomflow_s3_up {int(await object_storage_ready())}",
         "# HELP ecomflow_workspaces Workspace count.",
         "# TYPE ecomflow_workspaces gauge",
         f"ecomflow_workspaces {await db.scalar(select(func.count()).select_from(Workspace)) or 0}",
@@ -246,30 +249,28 @@ async def media_raw(key: str, request: Request, session: AsyncSession = Depends(
     workspace_id = str(getattr(request.state, "workspace_id", "") or "")
     if not workspace_id:
         raise HTTPException(status_code=401, detail="请先登录")
-    suffix = "%" + key
-
-    owned = await session.scalar(
-        select(RenderTask.id)
-        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-        .where(
-            SkuProject.workspace_id == workspace_id,
-            RenderTask.output_url.like(suffix),
-        )
-        .limit(1)
-    )
-    if owned is None:
+    if key.startswith(WORKSPACE_OBJECT_PREFIX):
+        if not key.startswith(workspace_object_prefix(workspace_id)):
+            raise HTTPException(status_code=404, detail="对象不存在")
+    else:
+        stored_url = f"{settings.s3_public_base_url.rstrip('/')}/{key}"
         owned = await session.scalar(
-            select(SkuArtifact.id)
+            select(RenderTask.id)
+            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
             .where(
-                SkuArtifact.workspace_id == workspace_id,
-                SkuArtifact.url.like(suffix),
+                SkuProject.workspace_id == workspace_id,
+                RenderTask.output_url == stored_url,
             )
             .limit(1)
         )
-    if owned is None:
-        raise HTTPException(status_code=404, detail="对象不存在")
-
-    from app.services.storage import load_object_bytes
+        if owned is None:
+            owned = await session.scalar(
+                select(SkuArtifact.id)
+                .where(SkuArtifact.workspace_id == workspace_id, SkuArtifact.url == stored_url)
+                .limit(1)
+            )
+        if owned is None:
+            raise HTTPException(status_code=404, detail="对象不存在")
 
     loaded = await load_object_bytes(key)
     if loaded is None:

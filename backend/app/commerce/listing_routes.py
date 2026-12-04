@@ -53,6 +53,8 @@ _STATUS = {
     "listing_release_rejection_reason_required": 400,
     "listing_release_resolution_status_invalid": 400,
     "listing_ozon_categories_unavailable": 502,
+    "listing_ozon_attributes_unavailable": 502,
+    "listing_ozon_card_unavailable": 502,
     "listing_release_external_ref_required": 400,
     "workspace_required": 400,
     "actor_required": 400,
@@ -255,31 +257,48 @@ class OzonLookupBody(BaseModel):
     limit: int = Field(default=20, ge=1, le=50)
 
 
+class OzonAttributesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description_category_id: int = Field(gt=0)
+    type_id: int = Field(gt=0)
+    required_only: bool = True
+
+
+class OzonAttributeValuesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description_category_id: int = Field(gt=0)
+    type_id: int = Field(gt=0)
+    attribute_id: int = Field(gt=0)
+    query: str = Field(default="", max_length=120)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+def _ozon_credentials() -> tuple[str, str, str]:
+    from app.config import get_settings
+
+    settings = get_settings()
+    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
+    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
+    if not client_id or not api_key:
+        raise HTTPException(status_code=503, detail="listing_ozon_credentials_missing")
+    base_url = str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru")
+    return client_id, api_key, base_url
+
+
 @router.post("/ozon/lookup")
 async def ozon_lookup(
     body: OzonLookupBody,
     request: Request,
 ) -> dict[str, Any]:
     """只读查询 Ozon 类目/类型 id，帮运营补齐冻结前的 description_category_id 与 type_id。"""
-    from app.commerce.ozon_publisher import (
-        OzonSellerPublisher,
-        fetch_type_rows,
-        search_type_rows,
-    )
-    from app.config import get_settings
+    from app.commerce.ozon_publisher import fetch_type_rows, search_type_rows
 
     _principal(request)
-    settings = get_settings()
-    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
-    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
-    if not client_id or not api_key:
-        raise HTTPException(status_code=503, detail="listing_ozon_credentials_missing")
+    client_id, api_key, base_url = _ozon_credentials()
     try:
-        rows = await fetch_type_rows(
-            client_id,
-            api_key,
-            str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru"),
-        )
+        rows = await fetch_type_rows(client_id, api_key, base_url)
     except ReleaseError as exc:
         raise _fail(exc) from exc
     matches = search_type_rows(rows, body.query, body.limit)
@@ -291,6 +310,73 @@ async def ozon_lookup(
         "marketplace_writes": False,
         "platform": "ozon",
         "publisher_mode": _publisher_mode(),
+    }
+
+
+@router.post("/ozon/attributes")
+async def ozon_attributes(
+    body: OzonAttributesBody,
+    request: Request,
+) -> dict[str, Any]:
+    """只读查询 Ozon 指定类目的必填/全部属性定义。"""
+    from app.commerce.ozon_publisher import fetch_category_attributes
+
+    _principal(request)
+    client_id, api_key, base_url = _ozon_credentials()
+    try:
+        all_items = await fetch_category_attributes(
+            client_id,
+            api_key,
+            body.description_category_id,
+            body.type_id,
+            base_url,
+            required_only=False,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    items = [item for item in all_items if item["is_required"]] if body.required_only else all_items
+    return {
+        "description_category_id": body.description_category_id,
+        "type_id": body.type_id,
+        "required_only": body.required_only,
+        "total": len(all_items),
+        "count": len(items),
+        "items": items,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }
+
+
+@router.post("/ozon/attribute-values")
+async def ozon_attribute_values(
+    body: OzonAttributeValuesBody,
+    request: Request,
+) -> dict[str, Any]:
+    """只读查询 Ozon 类目属性可选字典值，供前端属性编辑器下拉回填。"""
+    from app.commerce.ozon_publisher import fetch_attribute_values
+
+    _principal(request)
+    client_id, api_key, base_url = _ozon_credentials()
+    try:
+        items = await fetch_attribute_values(
+            client_id,
+            api_key,
+            body.description_category_id,
+            body.type_id,
+            body.attribute_id,
+            query=body.query,
+            limit=body.limit,
+            base_url=base_url,
+        )
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return {
+        "attribute_id": body.attribute_id,
+        "query": body.query,
+        "count": len(items),
+        "items": items,
+        "marketplace_writes": False,
+        "platform": "ozon",
     }
 
 
@@ -362,3 +448,38 @@ async def refresh(
 ) -> dict[str, Any]:
     """Read-only reconciliation endpoint; never resubmits an UNKNOWN result."""
     return await get_release(release_id, request, session)
+
+
+@router.get("/{release_id}/ozon-card")
+async def ozon_card(
+    release_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """只读读取 Ozon 后台商品卡当前图片与尺寸重量状态，辅助核对手动传图。"""
+    from app.commerce.ozon_publisher import fetch_ozon_product_card
+
+    workspace_id, _ = _principal(request)
+    try:
+        release = await _service(session).refresh(workspace_id, release_id)
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    if release.platform != "ozon":
+        raise HTTPException(status_code=409, detail="listing_publisher_platform_unsupported")
+    frozen = release.frozen or {}
+    offer_id = str(frozen.get("offer_id") or frozen.get("sku") or "").strip()
+    if not offer_id:
+        raise HTTPException(status_code=400, detail="listing_ozon_offer_id_missing")
+    client_id, api_key, base_url = _ozon_credentials()
+    try:
+        card = await fetch_ozon_product_card(client_id, api_key, offer_id, base_url=base_url)
+    except ReleaseError as exc:
+        raise _fail(exc) from exc
+    return {
+        "release_id": release.id,
+        "offer_id": offer_id,
+        "images_manual": bool(frozen.get("images_manual")),
+        "card": card,
+        "marketplace_writes": False,
+        "platform": "ozon",
+    }

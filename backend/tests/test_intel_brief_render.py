@@ -45,3 +45,11 @@ def test_trend_line_marks_unavailable_comparison():
 def test_no_trend_means_no_line():
     text = render_markdown(dict(BASE))
     assert "较前" not in text
+    assert "批准过期" not in text
+
+
+def test_release_line_includes_expired_approved_when_present():
+    brief = dict(BASE)
+    brief["release"] = {**BASE["release"], "expired_approved": 2}
+    text = render_markdown(brief)
+    assert "批准过期 2" in text

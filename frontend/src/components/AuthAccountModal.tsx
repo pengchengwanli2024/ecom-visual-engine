@@ -22,6 +22,7 @@ export function AuthAccountModal() {
     currentUser,
     users,
     adminClaimed,
+    adminClaimAllowed,
     authReady,
     authError,
     loginUser,
@@ -296,7 +297,13 @@ export function AuthAccountModal() {
             </div>
           )}
 
-          {authReady && !adminClaimed && (
+          {authReady && !adminClaimed && !adminClaimAllowed && (
+            <p role="status" className="rounded-lg border border-white/[0.08] bg-white/[0.035] px-3 py-2.5 text-[11px] leading-5 text-[#9CA3AF]">
+              生产环境首次使用请联系运维人员初始化管理员账号。
+            </p>
+          )}
+
+          {authReady && !adminClaimed && adminClaimAllowed && (
             <div className="rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/10 p-3">
               <div className="flex items-center gap-1.5 font-medium text-[#FDE68A]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />

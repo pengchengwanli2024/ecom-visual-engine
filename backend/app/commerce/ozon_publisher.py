@@ -296,6 +296,183 @@ def _safe_json(resp: httpx.Response) -> dict[str, Any]:
 
 
 _TREE_CACHE: dict[str, Any] = {"at": 0.0, "rows": None}
+_ATTR_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+
+def _non_negative_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return parsed if parsed > 0 else 0
+
+
+def _ozon_headers(client_id: str, api_key: str) -> dict[str, str]:
+    return {
+        "Client-Id": client_id,
+        "Api-Key": api_key,
+        "Content-Type": "application/json",
+    }
+
+
+def normalize_category_attributes(
+    raw: Any,
+    *,
+    required_only: bool = False,
+) -> list[dict[str, Any]]:
+    """归一化 Ozon 类目属性列表，必填属性优先并按 id 升序排列。"""
+    source = raw.get("result") if isinstance(raw, dict) else raw
+    if not isinstance(source, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for entry in source:
+        if not isinstance(entry, dict):
+            continue
+        attr_id = _non_negative_int(entry.get("id"))
+        if attr_id <= 0:
+            continue
+        is_required = bool(entry.get("is_required"))
+        if required_only and not is_required:
+            continue
+        items.append({
+            "id": attr_id,
+            "name": str(entry.get("name") or f"属性 {attr_id}").strip(),
+            "description": str(entry.get("description") or "").strip(),
+            "type": str(entry.get("type") or "").strip(),
+            "is_required": is_required,
+            "is_collection": bool(entry.get("is_collection")),
+            "dictionary_id": _non_negative_int(entry.get("dictionary_id")),
+        })
+    items.sort(key=lambda item: (not item["is_required"], item["id"]))
+    return items
+
+
+def normalize_attribute_values(
+    raw: Any,
+    *,
+    query: str = "",
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """归一化 Ozon 属性字典值列表并按关键词过滤截断。"""
+    source = raw.get("result") if isinstance(raw, dict) else raw
+    if not isinstance(source, list):
+        return []
+    needle = (query or "").strip().lower()
+    cap = max(1, limit)
+    items: list[dict[str, Any]] = []
+    for entry in source:
+        if not isinstance(entry, dict):
+            continue
+        value_id = _non_negative_int(entry.get("id"))
+        if value_id <= 0:
+            continue
+        text = str(entry.get("value") or "").strip()
+        info = str(entry.get("info") or "").strip()
+        if needle and needle not in text.lower() and needle not in info.lower():
+            continue
+        items.append({
+            "id": value_id,
+            "value": text,
+            "info": info,
+        })
+        if len(items) >= cap:
+            break
+    return items
+
+
+def summarize_ozon_product_card(raw: Any, *, offer_id: str) -> dict[str, Any]:
+    """解析 /v4/product/info/attributes 返回，只读汇总图片数量与包装尺寸/重量。"""
+    target = offer_id.strip()
+    empty = {
+        "found": False,
+        "offer_id": target,
+        "product_id": None,
+        "name": "",
+        "images_count": 0,
+        "primary_image": "",
+        "dimensions": {"depth": 0, "width": 0, "height": 0},
+        "dimensions_complete": False,
+        "weight": 0,
+        "weight_complete": False,
+        "attributes_count": 0,
+        "missing_on_card": ["card_not_found"],
+    }
+    rows: Any = raw
+    if isinstance(raw, dict):
+        result = raw.get("result")
+        if isinstance(result, dict):
+            rows = result.get("items") or result.get("result") or []
+        elif isinstance(result, list):
+            rows = result
+        else:
+            rows = raw.get("items") or []
+    if not isinstance(rows, list):
+        return empty
+
+    matched = next(
+        (row for row in rows if isinstance(row, dict) and str(row.get("offer_id") or "") == target),
+        None,
+    )
+    if matched is None and len(rows) == 1 and isinstance(rows[0], dict):
+        candidate = str(rows[0].get("offer_id") or "").strip()
+        if candidate.lower() == target.lower():
+            matched = rows[0]
+    if matched is None:
+        return empty
+
+    extracted_images: list[str] = []
+    seen_images: set[str] = set()
+    raw_images = matched.get("images")
+    if isinstance(raw_images, list):
+        for entry in raw_images:
+            url = ""
+            if isinstance(entry, str):
+                url = entry.strip()
+            elif isinstance(entry, dict):
+                url = str(entry.get("file_name") or entry.get("url") or "").strip()
+            if url and url not in seen_images:
+                seen_images.add(url)
+                extracted_images.append(url)
+
+    primary_image = str(matched.get("primary_image") or "").strip()
+    if not primary_image and extracted_images:
+        primary_image = extracted_images[0]
+    images_count = len(extracted_images) if extracted_images else (1 if primary_image else 0)
+
+    nested_dims = matched.get("dimensions") if isinstance(matched.get("dimensions"), dict) else {}
+    depth = _non_negative_int(matched.get("depth") if matched.get("depth") is not None else nested_dims.get("depth"))
+    width = _non_negative_int(matched.get("width") if matched.get("width") is not None else nested_dims.get("width"))
+    height = _non_negative_int(matched.get("height") if matched.get("height") is not None else nested_dims.get("height"))
+    weight = _non_negative_int(matched.get("weight"))
+
+    dimensions_complete = depth > 0 and width > 0 and height > 0
+    weight_complete = weight > 0
+    missing_on_card: list[str] = []
+    if images_count == 0:
+        missing_on_card.append("images")
+    if not dimensions_complete:
+        missing_on_card.append("dimensions")
+    if not weight_complete:
+        missing_on_card.append("weight")
+
+    product_id = _non_negative_int(matched.get("id") or matched.get("product_id"))
+    raw_attrs = matched.get("attributes")
+    return {
+        "found": True,
+        "offer_id": str(matched.get("offer_id") or target),
+        "product_id": product_id if product_id > 0 else None,
+        "name": str(matched.get("name") or "").strip(),
+        "images_count": images_count,
+        "primary_image": primary_image,
+        "dimensions": {"depth": depth, "width": width, "height": height},
+        "dimensions_complete": dimensions_complete,
+        "weight": weight,
+        "weight_complete": weight_complete,
+        "attributes_count": len(raw_attrs) if isinstance(raw_attrs, list) else 0,
+        "missing_on_card": missing_on_card,
+    }
 
 
 async def fetch_type_rows(
@@ -314,7 +491,7 @@ async def fetch_type_rows(
     try:
         response = await http.post(
             f"{base_url.rstrip('/')}/v1/description-category/tree",
-            headers={"Client-Id": client_id, "Api-Key": api_key},
+            headers=_ozon_headers(client_id, api_key),
             json={"language": "DEFAULT"},
         )
         if response.status_code != 200:
@@ -324,6 +501,141 @@ async def fetch_type_rows(
         _TREE_CACHE["rows"] = rows
         _TREE_CACHE["at"] = now
         return rows
+    finally:
+        if owns:
+            await http.aclose()
+
+
+async def fetch_category_attributes(
+    client_id: str,
+    api_key: str,
+    description_category_id: int,
+    type_id: int,
+    base_url: str = "https://api-seller.ozon.ru",
+    *,
+    required_only: bool = False,
+    client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """只读拉取 Ozon 类目属性定义（带 1 小时进程缓存）。"""
+    base = base_url.rstrip("/")
+    cache_key = (base, int(description_category_id), int(type_id))
+    now = time.time()
+    if client is None:
+        cached = _ATTR_CACHE.get(cache_key)
+        if cached and now - float(cached.get("at", 0.0)) < 3600:
+            all_rows = cached["rows"]
+            return [row for row in all_rows if row["is_required"]] if required_only else list(all_rows)
+    owns = client is None
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        try:
+            response = await http.post(
+                f"{base}/v1/description-category/attribute",
+                headers=_ozon_headers(client_id, api_key),
+                json={
+                    "description_category_id": int(description_category_id),
+                    "type_id": int(type_id),
+                    "language": "DEFAULT",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise ReleaseError("listing_ozon_attributes_unavailable") from exc
+        if response.status_code != 200:
+            raise ReleaseError("listing_ozon_attributes_unavailable")
+        payload = _safe_json(response)
+        all_rows = normalize_category_attributes(payload.get("result"), required_only=False)
+        if client is None:
+            _ATTR_CACHE[cache_key] = {"at": now, "rows": all_rows}
+        return [row for row in all_rows if row["is_required"]] if required_only else all_rows
+    finally:
+        if owns:
+            await http.aclose()
+
+
+async def fetch_attribute_values(
+    client_id: str,
+    api_key: str,
+    description_category_id: int,
+    type_id: int,
+    attribute_id: int,
+    *,
+    query: str = "",
+    limit: int = 20,
+    base_url: str = "https://api-seller.ozon.ru",
+    client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """只读查询 Ozon 属性字典值；有关键词走 values/search，无关键词走 values。"""
+    base = base_url.rstrip("/")
+    needle = (query or "").strip()
+    cap = max(1, min(limit, 50))
+    owns = client is None
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        try:
+            if needle:
+                response = await http.post(
+                    f"{base}/v1/description-category/attribute/values/search",
+                    headers=_ozon_headers(client_id, api_key),
+                    json={
+                        "attribute_id": int(attribute_id),
+                        "description_category_id": int(description_category_id),
+                        "type_id": int(type_id),
+                        "value": needle,
+                        "limit": cap,
+                    },
+                )
+            else:
+                response = await http.post(
+                    f"{base}/v1/description-category/attribute/values",
+                    headers=_ozon_headers(client_id, api_key),
+                    json={
+                        "attribute_id": int(attribute_id),
+                        "description_category_id": int(description_category_id),
+                        "type_id": int(type_id),
+                        "language": "DEFAULT",
+                        "last_value_id": 0,
+                        "limit": cap,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise ReleaseError("listing_ozon_attributes_unavailable") from exc
+        if response.status_code != 200:
+            raise ReleaseError("listing_ozon_attributes_unavailable")
+        payload = _safe_json(response)
+        return normalize_attribute_values(payload.get("result"), query=needle, limit=cap)
+    finally:
+        if owns:
+            await http.aclose()
+
+
+async def fetch_ozon_product_card(
+    client_id: str,
+    api_key: str,
+    offer_id: str,
+    base_url: str = "https://api-seller.ozon.ru",
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """只读读取 Ozon Seller 商品卡属性，核对图片数量和尺寸重量。"""
+    base = base_url.rstrip("/")
+    owns = client is None
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        try:
+            response = await http.post(
+                f"{base}/v4/product/info/attributes",
+                headers=_ozon_headers(client_id, api_key),
+                json={
+                    "filter": {"offer_id": [offer_id], "visibility": "ALL"},
+                    "limit": 10,
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise ReleaseError("listing_ozon_card_unavailable") from exc
+        if response.status_code != 200:
+            raise ReleaseError("listing_ozon_card_unavailable")
+        payload = _safe_json(response)
+        return summarize_ozon_product_card(payload, offer_id=offer_id)
     finally:
         if owns:
             await http.aclose()

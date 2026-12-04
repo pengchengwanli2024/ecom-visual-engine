@@ -6,6 +6,7 @@ import {
   fetchReleases,
   freezeRelease,
   preflightDraft,
+  preflightErrorLabel,
   refreshRelease,
   rejectRelease,
   submitRelease,
@@ -20,20 +21,6 @@ const STATUS_TONE: Record<string, string> = {
   CONFIRMED: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
   REJECTED: "border-rose-400/40 bg-rose-400/10 text-rose-300",
   UNKNOWN: "border-orange-400/40 bg-orange-400/10 text-orange-300",
-};
-
-const PREFLIGHT_LABELS: Record<string, string> = {
-  listing_ozon_offer_id_missing: "缺少货号 offer_id",
-  listing_ozon_title_missing: "缺少标题",
-  listing_ozon_price_invalid: "价格无效",
-  listing_ozon_currency_invalid: "币种无效",
-  listing_ozon_description_category_id_missing: "缺少类目 ID",
-  listing_ozon_type_id_missing: "缺少类型 ID",
-  listing_ozon_images_required: "缺少图片",
-  listing_ozon_dimensions_invalid: "尺寸无效（长宽高需为正整数毫米）",
-  listing_ozon_weight_invalid: "重量无效（需为正整数克）",
-  listing_ozon_https_images_required: "生产环境图片必须为 https",
-  listing_publisher_platform_unsupported: "该平台暂不支持",
 };
 
 function newKey(): string {
@@ -61,6 +48,8 @@ export function ListingReleaseButton() {
 
 function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const skus = useWorkbenchStore((s) => s.skus);
+  const tasks = useWorkbenchStore((s) => s.tasks);
+  const setActiveView = useWorkbenchStore((s) => s.setActiveView);
   const [items, setItems] = useState<ListingRelease[]>([]);
   const [mode, setMode] = useState("");
   const [error, setError] = useState("");
@@ -68,6 +57,8 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [skuId, setSkuId] = useState("");
   const [price, setPrice] = useState("19.90");
+  const [currency, setCurrency] = useState("CNY");
+  const [imagesManual, setImagesManual] = useState(false);
   const [storeRef, setStoreRef] = useState("store-1");
   const [market, setMarket] = useState("RU");
   const [categoryId, setCategoryId] = useState("");
@@ -108,7 +99,11 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
       setError("Ozon 直连提交必须填写类目 ID 和类型 ID");
       return;
     }
-    const draft = draftFromSku(selected, p);
+    const draft = draftFromSku(selected, p, {
+      tasks,
+      currency,
+      imagesManual,
+    });
     if (mode === "ozon") {
       draft.description_category_id = categoryId.trim();
       draft.type_id = typeId.trim();
@@ -139,9 +134,21 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
               发布器: {mode || "…"}
             </span>
           </div>
-          <button type="button" onClick={onClose} className="rounded-md p-1 text-[#8B92A1] hover:bg-white/10 hover:text-white" aria-label="关闭">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView("commerce");
+                onClose();
+              }}
+              className="rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-[#D1D5DB] hover:bg-white/10 hover:text-white"
+            >
+              完整上架台
+            </button>
+            <button type="button" onClick={onClose} className="rounded-md p-1 text-[#8B92A1] hover:bg-white/10 hover:text-white" aria-label="关闭">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="space-y-4 p-5">
@@ -150,11 +157,11 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
           )}
           {warning.length > 0 && (
             <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
-              平台预检未通过（提交会被平台拒绝）：{warning.map((code) => PREFLIGHT_LABELS[code] ?? code).join("；")}
+              平台预检未通过（提交会被平台拒绝）：{warning.map((code) => preflightErrorLabel(code)).join("；")}
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.08] p-3 sm:grid-cols-5">
+          <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.08] p-3 sm:grid-cols-6">
             <select
               value={skuId}
               onChange={(e) => setSkuId(e.target.value)}
@@ -165,9 +172,20 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
                 <option key={s.id} value={s.id}>{s.sku_code} · {s.product_name}</option>
               ))}
             </select>
-            <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="价格" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
-            <input value={storeRef} onChange={(e) => setStoreRef(e.target.value)} placeholder="店铺" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
-            <input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="市场" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input aria-label="上架价格" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="价格" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input aria-label="上架币种" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="币种" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 font-mono text-xs uppercase text-[#D1D5DB]" />
+            <input aria-label="上架店铺" value={storeRef} onChange={(e) => setStoreRef(e.target.value)} placeholder="店铺" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <input aria-label="上架市场" value={market} onChange={(e) => setMarket(e.target.value.toUpperCase())} placeholder="市场" className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB]" />
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#D1D5DB] sm:col-span-6">
+              <input
+                type="checkbox"
+                aria-label="在 Ozon 后台手动上传图片"
+                checked={imagesManual}
+                onChange={(e) => setImagesManual(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[#E5A93C]"
+              />
+              <span>在 Ozon 后台手动上传图片（无需公网 HTTPS 图床）</span>
+            </label>
             {mode === "ozon" && (
               <>
                 <input
@@ -175,18 +193,18 @@ function ListingReleaseModal({ onClose }: { onClose: () => void }) {
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
                   placeholder="Ozon 类目 ID"
-                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
+                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-3"
                 />
                 <input
                   aria-label="Ozon 类型 ID"
                   value={typeId}
                   onChange={(e) => setTypeId(e.target.value)}
                   placeholder="Ozon 类型 ID"
-                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-2"
+                  className="rounded-md border border-white/10 bg-[#0E1116] px-2 py-1.5 text-xs text-[#D1D5DB] sm:col-span-3"
                 />
               </>
             )}
-            <button type="button" disabled={busy} onClick={onFreeze} className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#090A0D] disabled:opacity-50 sm:col-span-5">
+            <button type="button" disabled={busy} onClick={onFreeze} className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-semibold text-[#090A0D] disabled:opacity-50 sm:col-span-6">
               冻结快照（生成 sha256）
             </button>
           </div>

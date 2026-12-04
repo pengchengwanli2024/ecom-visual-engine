@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem("hub-theme")||(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+<title>Inkling Hub · 本地大模型服务</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<button class="icon-btn auth-theme" id="themeToggleAuth" title="切换浅色 / 深色">☾</button>
+<section id="auth" class="auth">
+  <div class="auth-brand">
+    <div class="mark-lg" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="44" height="44"><rect x="3" y="3" width="42" height="42" rx="13" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 33V15m0 10 11-10m-11 10 12 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="34" cy="15" r="2.6" fill="currentColor"/></svg>
+    </div>
+    <h1>Inkling Hub</h1>
+    <p class="brand-sub">本地部署的多模态大模型，聊天与 API 一套给你。</p>
+    <ul class="brand-points">
+      <li><b>聊天</b><span>流式输出、看图、多轮上下文</span></li>
+      <li><b>接口</b><span>OpenAI 兼容，一个 Key 接通 IDE 和智能体</span></li>
+      <li><b>自建</b><span>A6000 48G 本地推理，数据不出机房</span></li>
+    </ul>
+    <div class="brand-status" id="brandStatus"><span class="dot"></span><span id="brandStatusText">检测模型状态…</span></div>
+  </div>
+
+  <div class="auth-panel">
+    <div class="auth-card">
+      <div class="tabs" role="tablist">
+        <button class="tab is-active" data-mode="login" type="button">登录</button>
+        <button class="tab" data-mode="register" type="button">注册</button>
+      </div>
+      <form id="authForm">
+        <label class="field">
+          <span>邮箱</span>
+          <input id="email" type="email" autocomplete="username" placeholder="you@example.com" required>
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="password" type="password" autocomplete="current-password" placeholder="至少 8 位" required>
+        </label>
+        <p class="form-error" id="authError" hidden></p>
+        <button class="btn-primary" id="authSubmit" type="submit">登录</button>
+      </form>
+      <p class="auth-note">账号只存在这台服务器上；注册后即可创建自己的 API Key。</p>
+    </div>
+  </div>
+</section>
+
+<div id="app" class="app" hidden>
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <button class="icon-btn brand-btn" id="brandBtn" title="展开 / 收起">
+        <svg viewBox="0 0 48 48" width="22" height="22"><rect x="3" y="3" width="42" height="42" rx="13" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 33V15m0 10 11-10m-11 10 12 8" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <span class="side-title">Inkling Hub</span>
+      <button class="icon-btn side-collapse" id="sideCollapse" title="收起侧栏">‹</button>
+      <button class="icon-btn side-close" id="sideClose" title="收起">×</button>
+    </div>
+
+    <button class="btn-new" id="newChat"><span>＋</span><b>新建对话</b></button>
+
+    <button class="menu-item solo-nav" id="openComfy" title="ComfyUI 工作台">
+      <i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="m5 17 4.5-4.5 3 3 3-3L20 17"/></svg></i><span>ComfyUI</span>
+    </button>
+    <div class="menu-block" id="menuBlock">
+      <button class="menu-head" id="menuToggle">
+        <span>工具</span><span class="chev">▾</span>
+      </button>
+      <div class="menu-grid" id="menuGrid">
+        <button class="menu-item" id="openSearch"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></i><span>搜历史</span></button>
+        <button class="menu-item" id="openSkills"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 14 9l5.5 2-5.5 2-2 5.5L10 13l-5.5-2L10 9z"/></svg></i><span>技能</span></button>
+        <button class="menu-item" id="openPlugins"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V4.5a2 2 0 0 1 4 0V7"/><rect x="6.5" y="7" width="11" height="9" rx="2.5"/><path d="M12 16v3.5"/></svg></i><span>插件</span></button>
+        <button class="menu-item" id="openSubs"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="8" r="2.4"/><circle cx="17" cy="8" r="2.4"/><circle cx="12" cy="17" r="2.4"/><path d="M9 9.6 11 15m4-5.4L13 15"/></svg></i><span>子代理</span></button>
+        <button class="menu-item" id="openSched"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 8v4.2l3 1.8"/></svg></i><span>定时任务</span></button>
+        <button class="menu-item" id="openMem"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4h4"/><path d="M12 8.5V12l2.5 1.6"/></svg></i><span>记忆</span></button>
+        <button class="menu-item" id="openKb"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h9.5a2 2 0 0 1 2 2V19H7a2 2 0 0 1-2-2z"/><path d="M9 5.5V19"/><path d="M12.5 9.5H16"/></svg></i><span>知识库</span></button>
+        <button class="menu-item" id="openKeys"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="3"/><path d="M11 12h9m-2.5 0v3m-3-3v2"/></svg></i><span>API 密钥</span></button>
+        <button class="menu-item" id="openDocs"><i class="mi"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6H19v5.5"/><path d="M19 6l-7 7"/><path d="M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4"/></svg></i><span>接入文档</span></button>
+      </div>
+    </div>
+
+    <div class="side-label-row"><span>对话</span><button class="side-add" id="addWorkspace" title="新建分组">＋</button></div>
+    <nav class="conv-list" id="convList"></nav>
+
+    <div class="side-foot">
+      <div class="user-row">
+        <button class="avatar" id="openSettings" title="账号与设置">T</button>
+        <span class="user-email" id="userEmail" title=""></span>
+        <button class="icon-btn" id="themeToggle" title="切换浅色 / 深色">☾</button>
+        <button class="link" id="logout">退出</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" title="对话列表">☰</button>
+      <div class="topbar-title" id="convTitle">新对话</div>
+      <div class="main-tabs" id="mainTabs">
+        <button class="mtab is-active" data-view="chat">对话</button>
+        <button class="mtab" data-view="trace">轨迹</button>
+        <button class="mtab" data-view="stats">统计</button>
+      </div>
+      <button class="icon-btn" id="drawerToggle" title="预览面板">▤</button>
+    </header>
+
+    <div class="drop-hint" id="dropHint" hidden>松开即可添加图片</div>
+    <div class="messages" id="messages">
+      <div class="empty" id="emptyState">
+        <div class="empty-mark"><svg viewBox="0 0 48 48" width="34" height="34"><rect x="3" y="3" width="42" height="42" rx="13" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 33V15m0 10 11-10m-11 10 12 8" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h2>今天想做点什么？</h2>
+        <p>本地跑的 Inkling 2 Mini，能读文字、看图；生图在本地电脑完成。</p>
+        <div class="suggests">
+          <button data-prompt="帮我画一张商品图：极简陶瓷咖啡杯放在胡桃木桌上，柔和窗光，商业产品摄影。" data-agent="1">画一张商品图</button>
+          <button data-prompt="1688 上手机挂绳的批发价大概多少？先联网查一下再回答。" data-agent="1">查一个品类的批发价</button>
+          <button data-prompt="把这段中文翻译成地道的英文商务邮件，语气礼貌简洁：我们这边已经完成打样，预计下周可以发出。">翻译一段商务邮件</button>
+          <button data-prompt="用 Python 写一个带重试的 HTTP GET，带超时和指数退避，并解释每个参数。">写一段带重试的请求</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="comfy-view" id="comfyView" hidden>
+      <div class="comfy-bar">
+        <button class="btn-ghost" id="comfyBack">← 返回对话</button>
+        <span class="cf-chip" id="cfChip">ComfyUI</span>
+        <span class="sb-spacer"></span>
+        <button class="btn-ghost" id="comfyReload">刷新</button>
+        <a class="btn-ghost" id="comfyExternal" href="#" target="_blank" rel="noopener">新标签打开</a>
+      </div>
+      <div class="comfy-body">
+        <aside class="comfy-side">
+          <section class="cf-block">
+            <div class="cf-title">提示词</div>
+            <textarea id="cfPrompt" class="kb-text" rows="3" placeholder="描述画面，可带入对话让智能体出图"></textarea>
+            <div class="cf-actions">
+              <button class="btn-primary sm" id="cfQueue">送入 ComfyUI</button>
+              <button class="btn-ghost" id="cfToChat">带入对话</button>
+              <button class="btn-ghost" id="cfCopy">复制</button>
+            </div>
+          </section>
+
+          <section class="cf-block">
+            <div class="cf-title">生成参数</div>
+            <label class="cf-row"><span>风格</span>
+              <select id="cfStyle"><option value="product">电商产品</option><option value="lifestyle">生活场景</option><option value="cinematic">电影感</option><option value="minimal">极简</option><option value="poster">海报</option></select>
+            </label>
+            <label class="cf-row"><span>尺寸</span>
+              <select id="cfSize"><option value="768x768">768 × 768</option><option value="1024x1024">1024 × 1024</option><option value="1024x768">1024 × 768</option><option value="1344x768">1344 × 768</option></select>
+            </label>
+            <label class="cf-row"><span>步数</span><span class="cf-range"><input type="range" id="cfSteps" min="2" max="12" step="1" value="6"><b id="cfStepsVal">6</b></span></label>
+            <label class="cf-row"><span>提示词优化</span><span class="switch"><input type="checkbox" id="cfEnhance"><span></span></span></label>
+            <label class="cf-row"><span>配色跟随项目</span><span class="switch"><input type="checkbox" id="cfThemeSync" checked><span></span></span></label>
+          </section>
+
+          <section class="cf-block">
+            <div class="cf-title">最近生成 <button class="cf-refresh" id="cfRefreshGen">刷新</button></div>
+            <div class="cf-gens" id="cfGens"></div>
+          </section>
+
+          <p class="cf-note">这里的参数就是对话出图的默认值；生成时会先停 llama 腾显存，完成后再拉起。</p>
+        </aside>
+        <iframe id="comfyFrame" title="ComfyUI"></iframe>
+      </div>
+    </section>
+    <section class="view-panel" id="traceView" hidden><div class="trace-list" id="traceList"></div></section>
+    <section class="view-panel" id="statsView" hidden><div class="stats-grid" id="statsGrid"></div></section>
+    <button class="scroll-bottom" id="scrollBottom" hidden title="回到最新">↓</button>
+    <div class="composer-wrap">
+      <div class="comfy-panel" id="comfyPanel" hidden>
+        <div class="cp-head">
+          <span>生成设置</span>
+          <button class="icon-btn" id="comfyPanelClose" title="收起">×</button>
+        </div>
+        <div class="cp-row">
+          <span>出图风格</span>
+          <select id="comfyStyle">
+            <option value="product">电商产品</option>
+            <option value="lifestyle">生活场景</option>
+            <option value="cinematic">电影感</option>
+            <option value="minimal">极简</option>
+            <option value="poster">海报</option>
+          </select>
+        </div>
+        <div class="cp-row">
+          <span>尺寸</span>
+          <select id="comfySize">
+            <option value="768x768">768 × 768</option>
+            <option value="1024x1024">1024 × 1024</option>
+            <option value="1024x768">1024 × 768</option>
+            <option value="768x1024">768 × 1024</option>
+            <option value="1344x768">1344 × 768</option>
+          </select>
+        </div>
+        <div class="cp-row">
+          <span>步数</span>
+          <span class="cp-range"><input type="range" id="comfySteps" min="2" max="12" step="1" value="6"><b id="comfyStepsVal">6</b></span>
+        </div>
+        <div class="cp-row">
+          <span>提示词优化</span>
+          <label class="switch"><input type="checkbox" id="comfyEnhance"><span>扩写成 H3 提示词</span></label>
+        </div>
+        <p class="cp-note" id="comfyNote">开启后可在对话里直接出图、出视频；每次生成会先停 llama 腾显存，完成后再拉起来。</p>
+      </div>
+      <div class="thumbs" id="thumbs"></div>
+      <form class="composer" id="composer">
+        <div class="composer-input">
+          <button type="button" class="icon-btn attach" id="attach" title="添加图片">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+          </button>
+          <textarea id="input" rows="1" placeholder="给 Inkling 发消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+        </div>
+        <div class="composer-tools">
+  <span class="hint">本地推理 · 数据不出机房</span>
+          <label class="switch" title="开启后先检索网页，再把资料交给模型作答">
+            <input type="checkbox" id="webSearch">
+            <span>联网</span>
+          </label>
+          <label class="switch" title="开启后模型会自己决定调用搜索/抓取/知识库/记忆，最多 5 步">
+            <input type="checkbox" id="agentMode">
+            <span>智能体</span>
+          </label>
+          <select class="mini-select meta-select" id="modelSel" title="模型">
+            <option value="inkling-2-mini-uncensored">uncensored</option>
+            <option value="inkling-2-mini">mini</option>
+          </select>
+          <select class="mini-select meta-select" id="approvalSel" title="审批策略">
+            <option value="write">写操作需确认</option>
+            <option value="all">全部需确认</option>
+            <option value="off">自动放行</option>
+          </select>
+          <label class="switch comfy-toggle" title="开启后才能让智能体出图/出视频">
+            <input type="checkbox" id="comfyOn">
+            <span>ComfyUI</span>
+          </label>
+          <button class="icon-btn comfy-gear" id="comfyGear" title="生成设置：风格、尺寸、步数、提示词优化">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.6v2.2M12 18.2v2.2M3.6 12h2.2M18.2 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/></svg>
+          </button>
+          <label class="switch" title="开启后会先输出思考过程，更严谨但更慢">
+            <input type="checkbox" id="thinking" checked>
+            <span>深度思考</span>
+          </label>
+          <span class="sb-spacer"></span>
+          <button class="send" id="send" type="submit" title="发送">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h15M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button type="button" class="send stop" id="stop" hidden title="停止生成">■</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <aside class="dock" id="drawer" hidden>
+    <div class="dock-resize" id="dockResize"></div>
+    <div class="dock-head">
+      <div class="dock-tabs">
+        <button class="dtab is-active" data-dtab="preview"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3 3-3L20 17"/></svg><span>预览</span></button>
+        <button class="dtab" data-dtab="web"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.2 3.6 4.9 3.6 8s-1.2 5.8-3.6 8c-2.4-2.2-3.6-4.9-3.6-8S9.6 6.2 12 4z"/></svg><span>网页</span></button>
+        <button class="dtab" data-dtab="kb"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 5.5h9.5a2 2 0 0 1 2 2V19H7a2 2 0 0 1-2-2z"/><path d="M9 5.5V19M12.5 9.5H16"/></svg><span>知识库</span></button>
+      </div>
+      <div class="dock-actions">
+        <a id="drawerOpen" href="#" target="_blank" rel="noopener" class="dock-action" hidden title="在新标签打开">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M13.5 6H19v5.5"/><path d="M19 6l-7 7"/><path d="M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4"/></svg>
+        </a>
+        <button class="dock-action" id="drawerClose" title="关闭面板">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dock-body">
+      <div class="dtab-pane" data-pane="preview" id="previewPane"></div>
+      <div class="dtab-pane" data-pane="web" hidden>
+        <div class="web-bar">
+          <input id="drawerUrl" placeholder="粘贴网址，回车或点打开">
+          <button class="btn-ghost" id="drawerGo">打开</button>
+          <button class="btn-ghost" id="drawerSave">存入知识库</button>
+        </div>
+        <iframe id="drawerFrame" title="网页预览"></iframe>
+      </div>
+      <div class="dtab-pane" data-pane="kb" hidden>
+        <div class="kb-list" id="drawerKb"></div>
+        <pre id="drawerKbText" hidden></pre>
+      </div>
+    </div>
+  </aside>
+
+  <footer class="statusbar" id="statusBar">
+    <span id="stMessages">0 条消息</span>
+    <span class="sb-dot">·</span>
+    <span id="stTokens">~0 tokens</span>
+    <span class="sb-dot">·</span>
+    <span id="stTrace">0 次工具调用</span>
+    <span class="sb-spacer"></span>
+    <span id="stModel">inkling-2-mini</span>
+    <span class="sb-dot">·</span>
+    <span id="stCtx">上下文 0%</span>
+  </footer>
+</div>
+
+
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="icon-btn modal-close" data-close="settingsModal">×</button>
+    </div>
+    <div class="tabs settings-tabs">
+      <button class="tab is-active" data-tab="account">账号</button>
+      <button class="tab" data-tab="prefs">偏好</button>
+      <button class="tab" data-tab="project">项目</button>
+      <button class="tab" data-tab="data">数据</button>
+    </div>
+
+    <section class="settings-pane" data-pane="account">
+      <div class="set-row"><span>邮箱</span><b id="setEmail"></b></div>
+      <div class="set-row"><span>注册时间</span><b id="setCreated"></b></div>
+      <div class="set-block">
+        <h4>修改密码</h4>
+        <input id="pwOld" type="password" class="wide-input" placeholder="原密码" autocomplete="current-password">
+        <input id="pwNew" type="password" class="wide-input" placeholder="新密码（至少 8 位）" autocomplete="new-password">
+        <button class="btn-primary sm" id="pwSave">保存并重新登录</button>
+      </div>
+    </section>
+
+    <section class="settings-pane" data-pane="prefs" hidden>
+      <label class="set-row"><span>默认联网</span><span class="switch"><input type="checkbox" id="setWeb"><span></span></span></label>
+      <label class="set-row"><span>默认智能体</span><span class="switch"><input type="checkbox" id="setAgent"><span></span></span></label>
+      <label class="set-row"><span>默认深度思考</span><span class="switch"><input type="checkbox" id="setThinking"><span></span></span></label>
+      <label class="set-row"><span>主题</span>
+        <select id="setTheme">
+          <option value="system">跟随系统</option>
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+        </select>
+      </label>
+      <p class="cp-note">这些开关会在每次打开对话时作为初始状态。</p>
+    </section>
+
+    <section class="settings-pane" data-pane="project" hidden>
+      <label class="set-row"><span>ComfyUI 默认开启</span><span class="switch"><input type="checkbox" id="setComfyOn"><span></span></span></label>
+      <label class="set-row"><span>提示词记忆条数</span>
+        <select id="setExamples">
+          <option value="0">关闭（不参考历史）</option>
+          <option value="3">3 条</option>
+          <option value="5">5 条</option>
+        </select>
+      </label>
+      <div class="set-block">
+        <h4>提示词记忆 <button class="btn-ghost" id="pmClear">清空</button></h4>
+        <div class="key-list" id="pmList"></div>
+      </div>
+      <p class="cp-note">每次出图/出视频都会记录「原话 → 实际提示词」，下次改写时作为参考，越用越贴近你的口味。</p>
+    </section>
+
+    <section class="settings-pane" data-pane="data" hidden>
+      <div class="set-row"><span>导出全部对话 / 记忆 / 知识库 / 提示词记忆</span><button class="btn-ghost" id="exportData">下载 JSON</button></div>
+      <div class="set-block">
+        <h4>清空我的数据</h4>
+        <p class="cp-note">删除对话、记忆、知识库与提示词记忆，账号保留。输入「清空」确认。</p>
+        <input id="clearConfirm" class="wide-input" placeholder="输入 清空">
+        <button class="btn-primary sm" id="clearData">确认清空</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="modal" id="keysModal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>API 密钥</h3>
+      <button class="icon-btn modal-close" data-close="keysModal">×</button>
+    </div>
+    <p class="modal-sub">用于本地编程工具、脚本和智能体调用；每个 Key 只属于你，可随时撤销。</p>
+    <div class="key-create">
+      <input id="keyName" placeholder="给这个 Key 起个名字，例如 本机 Cursor">
+      <button class="btn-primary sm" id="createKey">创建</button>
+    </div>
+    <div class="key-new" id="keyNew" hidden>
+      <p>新密钥（只显示这一次，请立刻复制）：</p>
+      <div class="copy-row"><code id="keyValue"></code><button class="btn-ghost" id="copyKey">复制</button></div>
+    </div>
+    <div class="key-list" id="keyList"></div>
+  </div>
+</div>
+
+<div class="modal" id="schedModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>定时任务</h3>
+      <button class="icon-btn modal-close" data-close="schedModal">×</button>
+    </div>
+    <p class="modal-sub">按固定间隔跑一个子代理任务（无人值守，写操作会 fail-closed 拒绝），结果留在列表里。</p>
+    <div class="key-create">
+      <input id="schedName" placeholder="任务名">
+      <input id="schedMin" type="number" min="5" value="60" style="max-width:90px">
+      <button class="btn-primary sm" id="addSched">创建</button>
+    </div>
+    <textarea id="schedPrompt" class="kb-text" placeholder="任务内容，例如：查一下 1688 手机挂绳的批发价变化，给三条结论"></textarea>
+    <div class="key-list" id="schedList"></div>
+  </div>
+</div>
+
+<div class="modal" id="pluginsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>插件</h3>
+      <button class="icon-btn modal-close" data-close="pluginsModal">×</button>
+    </div>
+    <p class="modal-sub">把任意 HTTP 接口登记成工具，智能体可以按名字调用。调用前需要你确认，且只允许公网地址。</p>
+    <div class="key-create">
+      <input id="pluginName" placeholder="插件名，例如 汇率查询">
+      <select id="pluginMethod" class="mini-select"><option>GET</option><option>POST</option></select>
+      <button class="btn-primary sm" id="addPlugin">保存</button>
+    </div>
+    <input id="pluginUrl" class="wide-input" placeholder="https://api.example.com/rate?from={from}&to={to}">
+    <input id="pluginWhen" class="wide-input" placeholder="触发场景（可选），例如 汇率, 换算">
+    <input id="pluginArgs" class="wide-input" placeholder='参数说明 JSON，例如 {"from":"源货币","to":"目标货币"}'>
+    <textarea id="pluginBody" class="kb-text" placeholder="POST 的 JSON 体（可选），支持 {参数} 占位"></textarea>
+    <div class="key-list" id="pluginList"></div>
+  </div>
+</div>
+
+<div class="modal" id="subsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>子代理</h3>
+      <button class="icon-btn modal-close" data-close="subsModal">×</button>
+    </div>
+    <p class="modal-sub">独立上下文跑一个短任务（最多 4 步工具调用），主对话只拿结论，适合并行调研。</p>
+    <div class="key-create">
+      <input id="subPrompt" placeholder="例如：查一下 1688 手机挂绳批发价，给三条结论">
+      <button class="btn-primary sm" id="addSub">派发</button>
+    </div>
+    <div class="key-list" id="subList"></div>
+  </div>
+</div>
+
+<div class="modal" id="skillsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>技能</h3>
+      <button class="icon-btn modal-close" data-close="skillsModal">×</button>
+    </div>
+    <p class="modal-sub">技能是一段可复用的工作流（文件 + front matter）。命中时自动注入上下文，模型也可在智能体模式里主动加载。</p>
+    <div class="key-create">
+      <input id="skillName" placeholder="技能名，例如 Ozon 上架检查">
+      <input id="skillWhen" placeholder="触发词，逗号分隔">
+      <button class="btn-primary sm" id="addSkill">保存</button>
+    </div>
+    <textarea id="skillBody" class="kb-text" placeholder="技能正文：按步骤写清楚要做什么、输出什么格式"></textarea>
+    <div class="key-list" id="skillList"></div>
+  </div>
+</div>
+
+<div class="modal" id="searchModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>搜索历史对话</h3>
+      <button class="icon-btn modal-close" data-close="searchModal">×</button>
+    </div>
+    <p class="modal-sub">全文检索你聊过的内容（SQLite FTS5），点结果直接跳回那段对话。</p>
+    <div class="key-create">
+      <input id="searchInput" placeholder="输入关键词，例如 义乌 / 起订量 / Ozon">
+      <button class="btn-primary sm" id="runSearch">搜索</button>
+    </div>
+    <div class="key-list" id="searchResults"></div>
+  </div>
+</div>
+
+<div class="modal" id="memModal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>记忆</h3>
+      <button class="icon-btn modal-close" data-close="memModal">×</button>
+    </div>
+    <p class="modal-sub">关于你的长期信息，会自动从对话里抽取；每次聊天会挑相关的注入上下文。</p>
+    <div class="key-create">
+      <input id="memInput" placeholder="例如：我在做 Ozon 家居小件，回答尽量简洁">
+      <button class="btn-primary sm" id="addMem">记住</button>
+    </div>
+    <div class="key-list" id="memList"></div>
+  </div>
+</div>
+
+<div class="modal" id="kbModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>知识库</h3>
+      <button class="icon-btn modal-close" data-close="kbModal">×</button>
+    </div>
+    <p class="modal-sub">网页链接会自动抓正文入库；聊天时检索最相关的片段，并在回答里标注 [K1]。</p>
+    <div class="key-create">
+      <input id="kbUrl" placeholder="https:// 网页链接">
+      <button class="btn-primary sm" id="addKbUrl">抓取入库</button>
+    </div>
+    <textarea id="kbText" class="kb-text" placeholder="或者直接粘贴一段文字 / 文档内容…"></textarea>
+    <div class="kb-actions">
+      <input id="kbTitle" placeholder="标题（可选）">
+      <button class="btn-ghost" id="addKbText">保存文本</button>
+    </div>
+    <div class="key-list" id="kbList"></div>
+  </div>
+</div>
+
+<div class="modal" id="docsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>接入文档</h3>
+      <button class="icon-btn modal-close" data-close="docsModal">×</button>
+    </div>
+    <div class="docs">
+      <div class="doc-row"><span>Base URL</span><div class="copy-row"><code id="docBase"></code><button class="btn-ghost" data-copy="docBase">复制</button></div></div>
+      <div class="doc-row"><span>模型名</span><div class="copy-row"><code id="docModel">inkling-2-mini</code><button class="btn-ghost" data-copy="docModel">复制</button></div></div>
+      <div class="doc-row"><span>鉴权</span><div class="copy-row"><code>Authorization: Bearer sk-ink-…</code></div></div>
+      <h4>curl</h4>
+      <pre id="docCurl"></pre>
+      <h4>OpenAI Python SDK</h4>
+      <pre id="docPython"></pre>
+      <h4>本地 IDE / 智能体</h4>
+      <p class="doc-note">任何支持“自定义 OpenAI 兼容端点”的工具都可以直接用：把 Base URL 填成上面的地址，API Key 填你自己的 Key，模型名填 inkling-2-mini-uncensored。已经验证过 OpenAI SDK、LangChain、Continue、Cline 这类客户端。</p>
+      <h4>检索与抓取接口</h4>
+      <pre id="docSearch"></pre>
+      <h4>多模态</h4>
+      <p class="doc-note">消息内容支持 image_url（base64 data URL 或公网 URL），和 OpenAI 的格式一致。示例里 stream 可设为 true 走流式。</p>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="palette" id="palette" hidden>
+  <div class="palette-box">
+    <input id="paletteInput" placeholder="搜索对话，或输入命令…" autocomplete="off">
+    <div class="palette-list" id="paletteList"></div>
+    <div class="palette-foot"><span>↑ ↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span></div>
+  </div>
+</div>
+<input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+<script src="/static/app.js"></script>
+</body>
+</html>
