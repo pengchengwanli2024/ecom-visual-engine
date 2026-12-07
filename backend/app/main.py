@@ -32,6 +32,7 @@ from app.intel.routes import router as intel_router
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
 from app.realtime import ws_hub
 from app.routes import router
+from app.visual_routes import router as visual_router
 from app.workbench.routes import router as workbench_router
 from app.workbench.authz import required_write_role, role_allows
 from app.workbench.extras import load
@@ -160,6 +161,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="EcomFlow Studio API", version="0.2.0", lifespan=lifespan)
 configure_telemetry("ecomflow-api", fastapi_app=app)
 app.include_router(workbench_router)
+app.include_router(visual_router)
 app.include_router(commerce_router)
 app.include_router(commerce_listing_router)
 app.include_router(commerce_collection_router)

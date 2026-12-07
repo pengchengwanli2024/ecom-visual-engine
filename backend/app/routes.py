@@ -23,6 +23,11 @@ from app.schemas import (
     OverlayCopyUpdate,
 )
 from app.services.export_bundle import build_sku_archive_with_media
+from app.services.visual_pipeline import (
+    EVIDENCE_CLASSES,
+    VisualContractError,
+    guard_relaxed_metadata,
+)
 from app.workbench.service import WorkbenchError
 from app.services.storage import (
     WORKSPACE_OBJECT_PREFIX,
@@ -207,13 +212,32 @@ async def _require_task(db: AsyncSession, task_id: str) -> RenderTask:
 
 
 def _artifact_to_dict(artifact: SkuArtifact) -> dict:
+    metadata = dict(artifact.meta_json or {})
+    evidence = artifact.evidence_class if artifact.evidence_class in EVIDENCE_CLASSES else None
+    if evidence is None and metadata.get("evidence_class") in EVIDENCE_CLASSES:
+        evidence = metadata.get("evidence_class")
+    # content_sha256 is only a media-byte hash. Document rows (review gates,
+    # checklists) keep the column null and must not surface a payload digest.
+    content_hash = artifact.content_sha256 if evidence else None
+    if evidence and not content_hash:
+        candidate = metadata.get("content_sha256")
+        if isinstance(candidate, str) and len(candidate) == 64 and candidate.islower():
+            content_hash = candidate
+    rights_status = artifact.rights_status or (metadata.get("rights_status") if evidence else None)
+    rights_evidence = artifact.rights_evidence or (metadata.get("rights_evidence") if evidence else "") or ""
+    media_role = artifact.media_role or (metadata.get("media_role") if evidence else None)
     return {
         "id": artifact.id,
         "sku_id": artifact.sku_id,
         "artifact_type": artifact.artifact_type,
         "url": artifact.url,
         "label": artifact.label,
-        "metadata": artifact.meta_json or {},
+        "metadata": metadata,
+        "content_sha256": content_hash,
+        "rights_status": rights_status,
+        "rights_evidence": rights_evidence,
+        "media_role": media_role,
+        "evidence_class": evidence,
         "created_at": artifact.created_at.isoformat(),
     }
 
@@ -410,13 +434,26 @@ async def save_refined_artifact(
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     if not url:
         raise HTTPException(status_code=400, detail="缺少精修 PNG 数据")
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+    try:
+        metadata = guard_relaxed_metadata(url, metadata)
+    except VisualContractError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}) from exc
+    evidence_class = metadata.get("evidence_class")
+    if evidence_class not in EVIDENCE_CLASSES:
+        evidence_class = None
     artifact = SkuArtifact(
         workspace_id=sku.workspace_id,
         sku_id=sku.id,
         artifact_type="refined_png",
         url=url,
         label=str(body.get("label") or body.get("fileName") or "精修 PNG")[:200],
-        meta_json=body.get("metadata") if isinstance(body.get("metadata"), dict) else {},
+        meta_json=metadata,
+        content_sha256=metadata.get("content_sha256") if evidence_class else None,
+        rights_status=metadata.get("rights_status") if evidence_class else None,
+        rights_evidence=(metadata.get("rights_evidence") or None) if evidence_class else None,
+        media_role=metadata.get("media_role") if evidence_class else None,
+        evidence_class=evidence_class,
     )
     db.add(artifact)
     await db.commit()
