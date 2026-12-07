@@ -281,7 +281,8 @@ async def plan_sku_project(ctx: dict[str, Any], sku_id: str) -> None:
             )
             session.add(task)
             await session.flush()
-            if initial_status == "PENDING":
+            # Video stays paused. This planner enqueues only non-video PENDING.
+            if initial_status == "PENDING" and spec.task_type != "video":
                 enqueued_task_ids.append(task.id)
 
         if sku.source_images and not sku.cutout_image_url:

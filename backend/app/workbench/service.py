@@ -55,6 +55,11 @@ from app.workbench.dialog import (
 from app.workbench.node_exec import execute_node, run_canvas_node  # noqa: F401
 from app.services.vlm_planner import generate_sku_visual_plan
 from app.services.ozon_product_image import approved_localized_claims, profile_to_meta
+from app.services.visual_pipeline import (
+    VisualContractError,
+    assert_folder_media_allowed,
+    planning_enqueue_ids,
+)
 from app.workbench.extras import (
     load,
     public_user,
@@ -689,7 +694,21 @@ async def add_folder_media(session: AsyncSession, sku_id: str, body: dict) -> di
     folder = str(body.get("folderType") or "")
     if folder not in {"source", "competitor", "logo", "video"}:
         raise WorkbenchError(400, "无效的子目录类型")
-    url = await materialize_url(str(body.get("dataUrl") or body.get("url") or ""), folder)
+    raw_media = str(body.get("dataUrl") or body.get("url") or "")
+    evidence_class = body.get("evidence_class")
+    if evidence_class is not None and not isinstance(evidence_class, str):
+        raise WorkbenchError(422, "evidence_class 必须是字符串")
+    if raw_media:
+        try:
+            assert_folder_media_allowed(folder, raw_media, evidence_class)
+        except VisualContractError as exc:
+            raise WorkbenchError(422, f"{exc.code}: {exc.message}") from exc
+    url = await materialize_url(raw_media, folder)
+    if url:
+        try:
+            assert_folder_media_allowed(folder, url, evidence_class)
+        except VisualContractError as exc:
+            raise WorkbenchError(422, f"{exc.code}: {exc.message}") from exc
     if not url:
         raise WorkbenchError(400, "请提供要上传的文件")
     document = load()
@@ -1011,13 +1030,20 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
         specs = [item for item in specs if item["task_type"] != "video"]
     enqueue = mode not in {None, "none", ""}
     tasks = await _replace_tasks(session, sku, specs)
-    if mode == "video_only":
-        for task in tasks:
-            if task.task_type == "video":
-                task.status = "PENDING"
+    # Video is created as PAUSED_FOR_APPROVAL and stays there.
+    # video_only does not promote it to PENDING. plan_sku enqueues only
+    # non-video PENDING tasks. Manual /api/skus/{id}/approve-videos remains.
+    queue_ids = set(
+        planning_enqueue_ids(
+            [
+                {"id": task.id, "status": task.status, "task_type": task.task_type}
+                for task in tasks
+            ]
+        )
+    )
     if enqueue:
         for task in tasks:
-            if task.status == "PENDING":
+            if task.id in queue_ids:
                 _prepare_task_enqueue(task, reset=True)
     sku.competitor_analysis = plan.competitor_layout_analysis
     meta["product_material_features"] = plan.product_material_features
@@ -1034,7 +1060,7 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
     save(document)
     if enqueue and arq is not None:
         for task in tasks:
-            if task.status == "PENDING":
+            if task.id in queue_ids and task.status == "PENDING" and task.task_type != "video":
                 await arq.enqueue_job(
                     "execute_render_task",
                     task.id,
@@ -1097,14 +1123,14 @@ async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: 
     sku.status = "RUNNING" if tasks else sku.status
     if auto_enqueue:
         for task in created_now:
-            if task.status == "PENDING":
+            if task.status == "PENDING" and task.task_type != "video":
                 _prepare_task_enqueue(task, reset=True)
     _log(document, "编排工作流", "canvas", spec.get("workflow_name") or sku.sku_code)
     await session.commit()
     save(document)
     if auto_enqueue and arq is not None:
         for task in created_now:
-            if task.status == "PENDING":
+            if task.status == "PENDING" and task.task_type != "video":
                 await arq.enqueue_job(
                     "execute_render_task",
                     task.id,
