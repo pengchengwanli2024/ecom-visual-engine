@@ -24,7 +24,7 @@ Bearer token 走 `/run/secrets/metrics_token`）。两者不要混用。
 ## 告警去向
 
 Alertmanager 通过 webhook 投递到本机 sink，落盘 `/var/log/ecomflow-alerts.jsonl`
-（同时写 journald）。要做外部通知，把 `alertmanager.yml` 的 receiver 换成
+（同时写 journald）。本机落盘是本地记录 / 演练捕获，不是「消息已送达」；「通道已配置」也不是「消息已送达」。外部通知渠道仍待确认。要做外部通知，把 `alertmanager.yml` 的 receiver 换成
 Slack / 邮件 / 企业微信即可。
 
 ## 已验证（2026-12-01）

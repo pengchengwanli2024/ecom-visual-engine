@@ -1,0 +1,19 @@
+# Local drill receiver. This file is not a live notification channel.
+# Channel confirmation is 待确认. Feishu is not connected here.
+# A message that reaches 127.0.0.1 is a local capture, not 「消息已送达」.
+# 「通道已配置」 is not 「消息已送达」.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: drill-local-file
+  group_by: ["alertname", "severity"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: drill-local-file
+    webhook_configs:
+      - url: "http://127.0.0.1:9095/drill-alerts"
+        send_resolved: true

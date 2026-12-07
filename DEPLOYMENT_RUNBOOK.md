@@ -23,8 +23,11 @@
 | `OAUTH_TOKEN_ENCRYPTION_KEY` | Fernet 密钥 |
 | `METRICS_TOKEN` | `/api/metrics` 抓取令牌 |
 | `GRAFANA_ADMIN_PASSWORD` | Grafana 管理员密码 |
-| `ALERT_WEBHOOK_URL` | 外部告警接收地址 |
+| `ALERT_WEBHOOK_URL` | 外部告警接收地址。填写只表示目标已配置，不是「消息已送达」 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP 追踪出口 |
+| `NOTIFY_CHANNEL_CANDIDATE` | 通知渠道候选。当前只有 `feishu`，且尚未确认 |
+| `NOTIFY_CHANNEL_CONFIRMATION` | 固定为 `pending`（待确认）。环境变量不能改成已接通 |
+| `NOTIFY_TRANSPORT` | 隔离演练传输，示例为 `drill-file`。不是真实发送 |
 
 ## DNS 与证书
 
@@ -40,6 +43,14 @@
 ```
 
 脚本从 `.env.production.example` 创建 `.env.production`，生成 PostgreSQL、OAuth Fernet、指标和 Grafana 密钥。根据上表填写环境对应的地址和凭据。将 `.env.production` 保存在生产主机或密钥管理系统，现有部署继续使用原有的 PostgreSQL 密码和 Fernet 密钥。
+
+## 通知演练（隔离替身）
+
+下面这条命令只在临时目录里跑替身传输。退出码 0 只表示演练脚本跑完，不能当作通知渠道已经可达，也不能当作生产验收。Feishu 仍待确认，演练不会向外发送。`ALERT_WEBHOOK_URL` 或 `INTEL_DIGEST_WEBHOOK` 已填写、以及「通道已配置」，都不是「消息已送达」。`formal_acceptance`、`foundation_ready`、`long_term_complete` 保持为 false。
+
+```bash
+PYTHONPATH=deploy python3 -m foundation.drills notify --workdir /tmp/ecomflow-notify-drill
+```
 
 ## 启动前校验
 

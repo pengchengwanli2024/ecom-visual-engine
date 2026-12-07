@@ -77,6 +77,16 @@ def test_complete_production_configuration_passes_offline(
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is True
     assert report["errors"] == []
+    assert report["formal_acceptance"] is False
+    assert report["foundation_ready"] is False
+    assert report["long_term_complete"] is False
+    hooks = report["webhook_readiness"]
+    assert hooks["formal_acceptance"] is False
+    assert hooks["foundation_ready"] is False
+    assert hooks["long_term_complete"] is False
+    assert hooks["notifications_reachable"] is False
+    assert hooks["configured_means_delivered"] is False
+    assert "alerts.acme.test" not in json.dumps(hooks)
 
 
 def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
