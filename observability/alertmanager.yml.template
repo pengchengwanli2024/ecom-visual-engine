@@ -8,6 +8,9 @@ route:
   group_interval: 30s
   repeat_interval: 4h
 
+# The URL below means a target is configured. It does not mean 「消息已送达」.
+# Feishu is not wired. Channel confirmation remains 待确认 until the operator confirms it.
+# Do not replace this placeholder with a live Feishu webhook before that confirmation.
 receivers:
   - name: default-webhook
     webhook_configs:

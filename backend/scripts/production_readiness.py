@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,6 +17,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 ROOT = Path(__file__).resolve().parents[2]
+_DEPLOY = ROOT / "deploy"
+if str(_DEPLOY) not in sys.path:
+    sys.path.insert(0, str(_DEPLOY))
+
+from foundation.readiness import webhook_readiness  # noqa: E402
+
 DOMAIN_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 
 
@@ -81,7 +88,14 @@ def main() -> int:
 
     env_path = Path(args.env_file)
     if not env_path.is_file():
-        print(json.dumps({"ready": False, "errors": [f"缺少 {env_path}"]}, ensure_ascii=False))
+        print(json.dumps({
+            "ready": False,
+            "errors": [f"缺少 {env_path}"],
+            "formal_acceptance": False,
+            "foundation_ready": False,
+            "long_term_complete": False,
+            "webhook_readiness": webhook_readiness({}),
+        }, ensure_ascii=False))
         return 1
     values = {
         str(key): str(value) if value is not None else None
@@ -244,12 +258,20 @@ def main() -> int:
                 network[label] = type(exc).__name__
                 errors.append(f"{display_name}无法连接: {type(exc).__name__}")
 
+    hooks = webhook_readiness(values)
+    if hooks["formal_acceptance"] or hooks["foundation_ready"] or hooks["long_term_complete"]:
+        raise SystemExit("readiness flag was set")
     report = {
         "ready": not errors,
         "errors": errors,
         "warnings": warnings,
         "network": network,
         "public_url": public_url,
+        # Business preflight only. These three flags stay false and do not change `ready`.
+        "formal_acceptance": False,
+        "foundation_ready": False,
+        "long_term_complete": False,
+        "webhook_readiness": hooks,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ready"] else 1

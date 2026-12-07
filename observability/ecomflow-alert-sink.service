@@ -1,5 +1,6 @@
 [Unit]
-Description=EcomFlow alert sink (writes Alertmanager webhooks to /var/log/ecomflow-alerts.jsonl)
+# Local file capture only. This unit does not mean 「消息已送达」.
+Description=EcomFlow alert sink (local capture to /var/log/ecomflow-alerts.jsonl, not external delivery)
 After=network.target
 
 [Service]
