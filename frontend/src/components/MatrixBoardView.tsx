@@ -731,7 +731,7 @@ export function MatrixBoardView() {
                     ? '策划中...'
                     : sku.production_mode === 'video_only'
                     ? 'VLM 生视频'
-                    : 'VLM 出图'}
+                    : 'AI 出图'}
                 </button>
               </div>
             </div>
@@ -978,10 +978,10 @@ export function MatrixBoardView() {
                   {sceneSelectable && (
                     <label
                       title="勾选为视频首帧"
-                      className={`absolute left-1.5 top-1.5 z-20 flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border backdrop-blur-sm transition-colors ${
+                      className={`absolute left-1.5 top-1.5 z-20 flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border backdrop-blur-sm transition-all ${
                         sceneSelected
-                          ? 'border-[#A5B4FC] bg-[#6366F1] text-white'
-                          : 'border-white/30 bg-black/55 text-transparent hover:text-white'
+                          ? 'border-[#A5B4FC] bg-[#6366F1] text-white opacity-100'
+                          : 'border-white/40 bg-black/50 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-white'
                       }`}
                     >
                       <input
@@ -1287,7 +1287,7 @@ export function MatrixBoardView() {
             }`}
           >
             <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-            异步队列监控
+            渲染队列
           </button>
 
           <button
@@ -1375,27 +1375,42 @@ export function MatrixBoardView() {
                 ))}
               </div>
             )}
-            {(!currentUser || currentUser.role === 'admin' || currentUser.role === 'editor') && (
+            {skus.length > 0 ? (
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
-                  disabled={!currentUser}
-                  title={!currentUser ? '请先登录后再新建批次' : undefined}
-                  onClick={() => setNewSkuModalOpen(true)}
-                  className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setSearchQuery('');
+                  }}
+                  className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854]"
                 >
-                  新建首个 SKU 批次
+                  重置筛选，查看全部 {skus.length} 个批次
                 </button>
-                {currentUser && (
+              </div>
+            ) : (
+              (!currentUser || currentUser.role === 'admin' || currentUser.role === 'editor') && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => folderInputRef.current?.click()}
-                    className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                    disabled={!currentUser}
+                    title={!currentUser ? '请先登录后再新建批次' : undefined}
+                    onClick={() => setNewSkuModalOpen(true)}
+                    className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    批量导入 SKU 文件夹
+                    新建首个 SKU 批次
                   </button>
-                )}
-              </div>
+                  {currentUser && (
+                    <button
+                      type="button"
+                      onClick={() => folderInputRef.current?.click()}
+                      className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                    >
+                      批量导入 SKU 文件夹
+                    </button>
+                  )}
+                </div>
+              )
             )}
           </div>
         ) : (

@@ -323,23 +323,44 @@ function RiskChip({ label, value }: { label: string; value: string }) {
   );
 }
 
+const SUGGESTION_RULE_LABELS: Record<string, string> = {
+  commerce_not_connected: '经营数据接入',
+  cost_not_configured: '成本档案补全',
+  qa_retry_available: '质检失败可重试',
+  collection_failed: '采集任务中断',
+  listing_unknown: '上架回执待核对',
+  listing_stale_frozen: '上架审批超期',
+  listing_approval_expired: '上架批准已过期',
+  missing_source_image: '缺少货源底图',
+};
+
 function SuggestionRow({
   suggestion,
   busy,
   disabled,
   onApply,
   onOpenRelease,
+  onManualJump,
 }: {
   suggestion: Suggestion;
   busy: boolean;
   disabled: boolean;
   onApply: (suggestion: Suggestion) => void;
   onOpenRelease: (kind: CommerceReleaseKind, id: string) => void;
+  onManualJump?: (rule: string) => void;
 }) {
   const meta = severityMeta(suggestion.severity);
   const canApply = Boolean(suggestion.action);
   const impact = asText(suggestion.impact);
   const target = releaseTarget(suggestion.evidence);
+  const jumpLabel =
+    suggestion.rule === 'commerce_not_connected'
+      ? '去经营测算'
+      : suggestion.rule === 'cost_not_configured'
+      ? '去录成本'
+      : suggestion.rule === 'missing_source_image'
+      ? '去批量矩阵'
+      : null;
   return (
     <article
       data-severity={suggestion.severity}
@@ -355,14 +376,21 @@ function SuggestionRow({
               <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden="true" />
               {meta.label}优先级
             </span>
-            <span className="font-mono-tabular text-[9px] text-[#596273]">
-              {suggestion.rule}
+            <span
+              title={suggestion.rule}
+              className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#7C8496]"
+            >
+              {SUGGESTION_RULE_LABELS[suggestion.rule] ?? suggestion.rule}
             </span>
           </div>
           <h3 className="mt-1.5 text-xs font-semibold text-[#F3F4F6]">{suggestion.title}</h3>
           {target && <p className="mt-1 break-words text-[11px] text-[#A1AAB8]">{target.context}</p>}
           {suggestion.detail && (
-            <p className="mt-1 text-[11px] leading-5 text-[#9CA3AF]">{suggestion.detail}</p>
+            <p className="mt-1 text-[11px] leading-5 text-[#9CA3AF]">
+              {suggestion.detail
+                .replace(/sales_snapshot/g, '销售快照')
+                .replace(/inventory_snapshot/g, '库存快照')}
+            </p>
           )}
           {impact && (
             <p className="mt-1.5 text-[10px] leading-4 text-[#7C8496]">影响：{impact}</p>
@@ -389,12 +417,24 @@ function SuggestionRow({
             查看申请 <ChevronRight className="h-3 w-3" aria-hidden="true" />
           </button>
         ) : (
-          <span
-            className="inline-flex h-8 shrink-0 cursor-not-allowed items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-[11px] text-[#6B7280]"
-            title="该建议需要人工判断，系统不会自动执行"
-          >
-            需人工
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {jumpLabel && onManualJump && (
+              <button
+                type="button"
+                onClick={() => onManualJump(suggestion.rule)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2.5 text-[11px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/20"
+              >
+                {jumpLabel}
+                <ChevronRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+            <span
+              className="inline-flex h-8 shrink-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11px] text-[#6B7280]"
+              title="该建议需要人工判断，系统不会自动执行"
+            >
+              需人工
+            </span>
+          </div>
         )}
       </div>
     </article>
@@ -1058,7 +1098,10 @@ function SkuCostSection({
   const importFailures = (importResult?.rows ?? []).filter((row) => !row.ok);
 
   return (
-    <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+    <section
+      id="intel-cost-profiles-section"
+      className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CircleDollarSign className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
@@ -1200,17 +1243,24 @@ function SkuCostSection({
                         {rate.text}
                       </td>
                       <td className="px-3 py-2.5">
-                        <span
-                          data-testid={`intel-cost-status-${item.sku_id}`}
-                          className={`inline-block rounded-md border px-1.5 py-0.5 text-[9px] ${meta.tone}`}
-                        >
-                          {meta.label}
-                        </span>
-                        {missing.length > 0 && (
-                          <span className="mt-0.5 block text-[9px] leading-4 text-[#7C8496]">
-                            缺少：{missing.join('、')}
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span
+                              data-testid={`intel-cost-status-${item.sku_id}`}
+                              className={`inline-block rounded-md border px-1.5 py-0.5 text-[9px] ${meta.tone}`}
+                            >
+                              {meta.label}
+                            </span>
+                            {missing.length > 0 && (
+                              <span className="mt-0.5 block text-[9px] leading-4 text-[#7C8496]">
+                                缺少：{missing.join('、')}
+                              </span>
+                            )}
+                          </div>
+                          <span className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#D1D5DB]">
+                            {expanded ? '收起' : item.cost_profile ? '编辑成本' : '录入成本'}
                           </span>
-                        )}
+                        </div>
                       </td>
                     </tr>
                     {expanded && (
@@ -1932,6 +1982,17 @@ export function OpsIntelPanel() {
                       disabled={Boolean(busyId)}
                       onApply={(item) => void runSuggestion(item)}
                       onOpenRelease={openCommerceRelease}
+                      onManualJump={(rule) => {
+                        if (rule === 'commerce_not_connected') {
+                          useWorkbenchStore.getState().setActiveView('commerce');
+                        } else if (rule === 'cost_not_configured') {
+                          document
+                            .getElementById('intel-cost-profiles-section')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        } else if (rule === 'missing_source_image') {
+                          useWorkbenchStore.getState().setActiveView('matrix');
+                        }
+                      }}
                     />
                   ))
                 )}

@@ -327,6 +327,44 @@ async def build_state(
                         "created_at": _stamp(sku.created_at),
                     }
                 )
+    sku_code_by_id = {sku.id: sku.sku_code for sku in skus}
+    for task in tasks:
+        url = task.get("output_url")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        asset_kind = "video" if task.get("task_type") == "video" else "generated"
+        task_sku_code = sku_code_by_id.get(task.get("sku_id") or "")
+        task_title = task.get("title") or task.get("workflow_key") or "AI 生成图"
+        studio_assets.append(
+            {
+                "id": f"task_{task['id']}",
+                "asset_type": asset_kind,
+                "url": url,
+                "label": f"{task_sku_code} · {task_title}" if task_sku_code else task_title,
+                "sku_code": task_sku_code,
+                "tags": [asset_kind, str(task.get("status") or "DONE")],
+                "created_at": task.get("updated_at") or task.get("created_at") or _stamp(utc_now()),
+            }
+        )
+    brand_meta_map = document.get("brand_meta") or {}
+    for brand in brands:
+        bmeta = brand_meta_map.get(brand.id) or {}
+        for logo_url in (bmeta.get("logo_url"), bmeta.get("logo_dark_url")):
+            if not logo_url or logo_url in seen:
+                continue
+            seen.add(logo_url)
+            studio_assets.append(
+                {
+                    "id": f"logo_{hashlib.sha256(str(logo_url).encode()).hexdigest()[:10]}",
+                    "asset_type": "logo",
+                    "url": str(logo_url),
+                    "label": f"{brand.name} Logo",
+                    "sku_code": None,
+                    "tags": ["logo"],
+                    "created_at": _stamp(brand.created_at),
+                }
+            )
     queue = await read_workspace_queue(session, workspace_id)
     minimal_state = {
         "skus": studio_skus,

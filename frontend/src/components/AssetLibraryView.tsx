@@ -418,7 +418,25 @@ export function AssetLibraryView() {
                           <span aria-hidden="true">·</span>
                         </>
                       )}
-                      <span className="truncate">{asset.tags.join(' / ')}</span>
+                      <span className="truncate">
+                        {asset.tags
+                          .map(
+                            (tag) =>
+                              ({
+                                source: '货源图',
+                                competitor: '竞品参考',
+                                generated: 'AI 生成图',
+                                video: '视频成片',
+                                logo: 'Logo 贴图',
+                                cutout: '透明底抠图',
+                                PREVIEW: '本地预览',
+                                PASSED: '质检通过',
+                                COMPLETED: '已完成',
+                                DONE: '已完成',
+                              }[tag] || tag)
+                          )
+                          .join(' · ')}
+                      </span>
                     </div>
                   </div>
                 </div>

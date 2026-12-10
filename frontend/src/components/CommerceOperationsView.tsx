@@ -206,22 +206,48 @@ function EconomicsPanel() {
     }
   };
 
+  const fillEconomicsSample = () => {
+    setFields({
+      currency: 'EUR',
+      price: '29.90',
+      purchase_cost: '7.80',
+      domestic_shipping: '1.40',
+      packaging: '0.80',
+      fulfillment_cost: '3.20',
+      electronic_fee: '0.35',
+      commission_rate: '0.15',
+      payment_rate: '0.025',
+      return_rate: '0.04',
+      ad_rate: '0.08',
+    });
+    setError('');
+  };
+
   return (
     <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
       <form
         onSubmit={submit}
         className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
       >
-        <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-[#F3F4F6]">贡献毛利测算</h2>
             <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
               固定成本与按售价计提的费率分开输入，所有金额按同一币种计算。
             </p>
           </div>
-          <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[10px] text-[#6B7280]">
-            Decimal 精度
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={fillEconomicsSample}
+              className="rounded-md border border-[#E5A93C]/40 bg-[#E5A93C]/10 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/20"
+            >
+              填入示例试算
+            </button>
+            <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[10px] text-[#6B7280]">
+              高精度计算
+            </span>
+          </div>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -240,50 +266,57 @@ function EconomicsPanel() {
           <MoneyField
             id="commerce-price"
             label="含税售价"
+            placeholder="如 29.90"
             value={fields.price}
             onChange={(value) => update('price', value)}
           />
           <MoneyField
             id="commerce-purchase"
             label="采购成本"
+            placeholder="如 7.80"
             value={fields.purchase_cost}
             onChange={(value) => update('purchase_cost', value)}
           />
           <MoneyField
             id="commerce-shipping"
             label="国内运费"
+            placeholder="如 1.40"
             value={fields.domestic_shipping}
             onChange={(value) => update('domestic_shipping', value)}
           />
           <MoneyField
             id="commerce-packaging"
             label="包装成本"
+            placeholder="如 0.80"
             value={fields.packaging}
             onChange={(value) => update('packaging', value)}
           />
           <MoneyField
             id="commerce-fulfillment"
             label="履约成本"
+            placeholder="如 3.20"
             value={fields.fulfillment_cost}
             onChange={(value) => update('fulfillment_cost', value)}
           />
           <MoneyField
             id="commerce-electronic"
             label="电子交易费"
+            placeholder="如 0.35"
             value={fields.electronic_fee}
             onChange={(value) => update('electronic_fee', value)}
           />
           {[
-            ['commission_rate', '平台佣金率'],
-            ['payment_rate', '支付费率'],
-            ['return_rate', '退货损耗率'],
-            ['ad_rate', '广告费率'],
-          ].map(([key, label]) => (
+            ['commission_rate', '平台佣金率', '如 0.15（即 15%）'],
+            ['payment_rate', '支付费率', '如 0.025（即 2.5%）'],
+            ['return_rate', '退货损耗率', '如 0.04（即 4%）'],
+            ['ad_rate', '广告费率', '如 0.08（即 8%）'],
+          ].map(([key, label, hint]) => (
             <MoneyField
               key={key}
               id={`commerce-${key}`}
               label={label}
-              suffix="0–1"
+              suffix="0–1 小数"
+              placeholder={hint}
               step="any"
               max="1"
               value={fields[key as keyof typeof fields]}
@@ -377,12 +410,12 @@ const RESTOCK_SOURCE_ERRORS: Record<string, string> = {
 };
 
 const RESTOCK_FIELDS = [
-  { key: 'available', suffix: '件' },
-  { key: 'sold_units', suffix: '件' },
-  { key: 'window_days', suffix: '天', max: '365' },
-  { key: 'lead_time_days', suffix: '天', max: '365' },
-  { key: 'safety_days', suffix: '天', max: '365' },
-  { key: 'pack_size', suffix: '件', max: '1000000000' },
+  { key: 'available', suffix: '件', hint: '如 120' },
+  { key: 'sold_units', suffix: '件', hint: '如 90' },
+  { key: 'window_days', suffix: '天', max: '365', hint: '如 30' },
+  { key: 'lead_time_days', suffix: '天', max: '365', hint: '如 14' },
+  { key: 'safety_days', suffix: '天', max: '365', hint: '如 10' },
+  { key: 'pack_size', suffix: '件', max: '1000000000', hint: '如 20' },
 ] as const;
 
 const snapshotTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -489,25 +522,47 @@ function RestockPanel({
         onSubmit={submit}
         className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
       >
-        <div className="mb-4">
-          <h2 ref={titleRef} tabIndex={-1} className="text-sm font-semibold text-[#F3F4F6]">
-            {basis ? '按店铺快照测算补货' : '库存覆盖与补货测算'}
-          </h2>
-          <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-            {basis
-              ? '补齐交期、安全库存天数和装箱数。销量、库存和观察期来自下方快照。'
-              : '输入销量、库存和观察期，按交期与安全天数计算目标库存，再按装箱数向上取整。'}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-x-3">
-            <button type="button" onClick={onOverview} className="min-h-8 text-[11px] text-[#FCD34D] hover:underline">
-              {basis ? '返回经营概览' : '从经营概览引用快照'}
-            </button>
-            {basis && (
-              <button type="button" onClick={onManual} className="min-h-8 text-[11px] text-[#AEB5C2] hover:underline">
-                改为手动输入
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 ref={titleRef} tabIndex={-1} className="text-sm font-semibold text-[#F3F4F6]">
+              {basis ? '按店铺快照测算补货' : '库存覆盖与补货测算'}
+            </h2>
+            <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
+              {basis
+                ? '补齐交期、安全库存天数和装箱数。销量、库存和观察期来自下方快照。'
+                : '输入销量、库存和观察期，按交期与安全天数计算目标库存，再按装箱数向上取整。'}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-3">
+              <button type="button" onClick={onOverview} className="min-h-8 text-[11px] text-[#FCD34D] hover:underline">
+                {basis ? '返回经营概览' : '从经营概览引用快照'}
               </button>
-            )}
+              {basis && (
+                <button type="button" onClick={onManual} className="min-h-8 text-[11px] text-[#AEB5C2] hover:underline">
+                  改为手动输入
+                </button>
+              )}
+            </div>
           </div>
+          {!basis && (
+            <button
+              type="button"
+              onClick={() => {
+                setFields({
+                  available: '80',
+                  sold_units: '120',
+                  window_days: '30',
+                  lead_time_days: '14',
+                  safety_days: '10',
+                  pack_size: '20',
+                });
+                setError('');
+                setResult(null);
+              }}
+              className="shrink-0 rounded-md border border-[#E5A93C]/40 bg-[#E5A93C]/10 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/20"
+            >
+              填入示例试算
+            </button>
+          )}
         </div>
         {basis && <RestockSource basis={basis} />}
         <fieldset disabled={loading} className="grid gap-3 sm:grid-cols-2">
@@ -517,6 +572,7 @@ function RestockPanel({
               id={`restock-${field.key}`}
               label={fieldLabel(field.key)}
               suffix={field.suffix}
+              placeholder={field.hint}
               max={'max' in field ? field.max : undefined}
               step="1"
               value={fields[field.key]}

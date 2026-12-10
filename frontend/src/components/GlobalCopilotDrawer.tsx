@@ -532,15 +532,15 @@ export function GlobalCopilotDrawer() {
       </div>
 
       {/* Contextual Quick Prompts */}
-      <div className="border-t border-[var(--ef-border)] px-3.5 pt-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-2">
+      <div className="border-t border-[var(--ef-border)] px-3.5 py-2">
+        <div className="flex flex-wrap gap-1.5">
           {quickPrompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
               disabled={sending}
               onClick={() => void handleSend(prompt)}
-              className="shrink-0 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[10px] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C] hover:text-[var(--ef-ink)] disabled:opacity-50"
+              className="max-w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-left text-[10px] leading-snug text-[var(--ef-ink-secondary)] hover:border-[#E5A93C] hover:text-[var(--ef-ink)] disabled:opacity-50"
             >
               {prompt}
             </button>

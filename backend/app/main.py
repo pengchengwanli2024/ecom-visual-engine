@@ -358,8 +358,10 @@ async def enforce_workbench_access(request, call_next):
             response = await _rewrite_media_urls(
                 response, getattr(settings, "s3_public_base_url", "")
             )
-        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and not getattr(
-            request.state, "audit_written", False
+        if (
+            request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+            and path != "/api/collab/presence"
+            and not getattr(request.state, "audit_written", False)
         ):
             workspace_id = getattr(request.state, "workspace_id", None)
             actor = getattr(request.state, "workbench_user", None)

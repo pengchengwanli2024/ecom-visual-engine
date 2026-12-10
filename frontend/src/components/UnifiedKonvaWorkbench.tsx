@@ -32,6 +32,7 @@ export function UnifiedKonvaWorkbench() {
     brands,
     selectedSkuId,
     selectedTaskId,
+    setSelectedSkuId,
     openStudioForTask,
     setActiveView,
     setNewSkuModalOpen,
@@ -54,29 +55,51 @@ export function UnifiedKonvaWorkbench() {
   const [, refreshDraftView] = useReducer((version: number) => version + 1, 0);
   const [editorResets, setEditorResets] = useState<Record<string, number>>({});
 
-  const availableTasks = useMemo(
+  const allImageTasks = useMemo(
     () =>
       tasks.filter(
-        (task) =>
-          task.task_type !== 'video' &&
-          Boolean(task.output_url) &&
-          (!selectedSkuId || task.sku_id === selectedSkuId)
+        (task) => task.task_type !== 'video' && Boolean(task.output_url)
       ),
-    [tasks, selectedSkuId]
+    [tasks]
   );
-  const selectedImageTask = tasks.find(
-    (item) =>
-      item.id === selectedTaskId &&
-      item.task_type !== 'video' &&
-      Boolean(item.output_url)
+  const selectedSkuImageTasks = useMemo(
+    () =>
+      selectedSkuId
+        ? allImageTasks.filter((task) => task.sku_id === selectedSkuId)
+        : allImageTasks,
+    [allImageTasks, selectedSkuId]
   );
-  const liveTask = selectedImageTask || availableTasks[0] || null;
+  const selectedImageTask = allImageTasks.find(
+    (item) => item.id === selectedTaskId
+  );
+  const liveTask =
+    selectedImageTask || selectedSkuImageTasks[0] || allImageTasks[0] || null;
   const draft = liveTask ? drafts.current.get(liveTask.id) : undefined;
   const task = draft?.task ?? liveTask;
+  const availableTasks = useMemo(() => {
+    if (!task) return allImageTasks;
+    const sameSku = allImageTasks.filter((item) => item.sku_id === task.sku_id);
+    return sameSku.length > 0 ? sameSku : allImageTasks;
+  }, [allImageTasks, task]);
+  const otherSkuImageTasks = useMemo(
+    () =>
+      task ? allImageTasks.filter((item) => item.sku_id !== task.sku_id) : [],
+    [allImageTasks, task]
+  );
+  const skuById = useMemo(
+    () => new Map(skus.map((item) => [item.id, item])),
+    [skus]
+  );
   const sku =
     skus.find((item) => item.id === task?.sku_id) ||
     skus.find((item) => item.id === selectedSkuId) ||
     null;
+
+  useEffect(() => {
+    if (task && task.sku_id && task.sku_id !== selectedSkuId) {
+      setSelectedSkuId(task.sku_id);
+    }
+  }, [task?.sku_id, selectedSkuId, setSelectedSkuId]);
   const brand = brands.find((item) => item.id === sku?.brand_id) || brands[0] || null;
   const template =
     templates.find(
@@ -287,13 +310,27 @@ export function UnifiedKonvaWorkbench() {
               aria-label="切换当前 Konva 精修任务"
               value={task.id}
               onChange={(event) => openStudioForTask(event.target.value)}
-              className="max-w-xs rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              className="min-w-[180px] max-w-xs rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
             >
               {availableTasks.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.title} · {item.workflow_key}
+                  {sku ? `${sku.sku_code} · ` : ''}
+                  {item.title}
                 </option>
               ))}
+              {otherSkuImageTasks.length > 0 && (
+                <optgroup label="其他已出图 SKU">
+                  {otherSkuImageTasks.map((item) => {
+                    const itemSku = skuById.get(item.sku_id);
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {itemSku ? `${itemSku.sku_code} · ` : ''}
+                        {item.title}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              )}
             </select>
           ) : (
             <button
@@ -317,7 +354,7 @@ export function UnifiedKonvaWorkbench() {
           </span>
           <span className="hidden text-xs text-[var(--ef-ink-muted)] xl:inline">
             {task
-              ? `${sku?.sku_code} · ${task.prompt_payload.safe_area.toUpperCase()} 留白 · 图文/角标/装饰无损编辑`
+              ? `${sku?.sku_code || ''} · ${({ left: '左区留白', right: '右区留白', top: '顶部留白', bottom: '底部留白', none: '无留白' } as Record<string, string>)[task.prompt_payload.safe_area] || '智能留白'} · 图文/角标/装饰无损编辑`
               : '快速精修模式 · 支持自由添加文字、促销角标、价格卡并导出 2x PNG'}
           </span>
         </div>

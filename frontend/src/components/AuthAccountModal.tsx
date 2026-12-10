@@ -348,7 +348,15 @@ export function AuthAccountModal() {
             </div>
           )}
 
-          <div className="space-y-3">
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy && email.trim() && password.length >= 6) {
+                void handleLogin();
+              }
+            }}
+          >
             <div>
               <label
                 htmlFor="login-email"
@@ -388,24 +396,20 @@ export function AuthAccountModal() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleLogin();
-                }}
                 placeholder="输入登录密码（至少 6 位）"
                 className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
               />
             </div>
 
             <button
-              type="button"
+              type="submit"
               disabled={busy || !email.trim() || password.length < 6}
-              onClick={() => void handleLogin()}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] py-2 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:opacity-45"
             >
               <LogIn className="h-3.5 w-3.5" />
               登录 / 切换成员账号
             </button>
-          </div>
+          </form>
         </div>
       </div>
     </div>

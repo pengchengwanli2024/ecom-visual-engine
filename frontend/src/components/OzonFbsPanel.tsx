@@ -283,7 +283,18 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
       <section className={surface} aria-label="Ozon FBS 备货申请">
         <h2 className="text-base font-semibold text-[#F3F4F6]">Ozon FBS 备货申请</h2>
         <p className={`mt-2 ${muted}`}>读取待备货货件，按实物分配并测量包裹。批准后可提交备货确认。</p>
-        {!loading && !enabled && <p className="mt-2 text-xs text-[#FCD34D]">本工作区的发货写入未启用。</p>}
+        {!loading && !enabled && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs text-[#FCD34D]">
+            <span>本工作区的发货写入未启用。</span>
+            <button
+              type="button"
+              onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
+              className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-medium hover:bg-[#F59E0B]/25"
+            >
+              前往设置配置
+            </button>
+          </div>
+        )}
         <form onSubmit={readQuote} className="mt-4 space-y-2">
           <label className="block text-xs text-[#E5E7EB]">
             Ozon 货件编号

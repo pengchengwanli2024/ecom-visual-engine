@@ -124,8 +124,20 @@ export default function App() {
   };
 
   useEffect(() => {
-    void fetchAuthMe();
-    void fetchState();
+    let cancelled = false;
+    void (async () => {
+      await fetchAuthMe();
+      if (cancelled) return;
+      const st = useWorkbenchStore.getState();
+      if (st.currentUser || st.authToken || !st.adminClaimed) {
+        await fetchState();
+      } else {
+        useWorkbenchStore.setState({ loading: false, isAuthModalOpen: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [authToken, currentWorkspaceId, fetchAuthMe, fetchState]);
 
   const hasSessionOrData = Boolean(currentUser || authToken || skus.length > 0);

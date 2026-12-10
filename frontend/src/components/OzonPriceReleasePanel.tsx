@@ -203,7 +203,18 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
           <CircleDollarSign className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" /> Ozon 改价申请
         </h2>
         <p className={`mt-2 ${muted}`}>先读取同一商品的基础售价，再冻结新售价交由另一位成员审批。</p>
-        {!initialLoading && !enabled && <p className="mt-3 text-xs leading-5 text-[#FCD34D]">当前工作区未启用 Ozon 改价写入。</p>}
+        {!initialLoading && !enabled && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs leading-5 text-[#FCD34D]">
+            <span>当前工作区未启用 Ozon 改价写入。</span>
+            <button
+              type="button"
+              onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
+              className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-medium hover:bg-[#F59E0B]/25"
+            >
+              前往设置配置
+            </button>
+          </div>
+        )}
         <form onSubmit={freeze} className="mt-4 space-y-4">
           <label className="block text-xs text-[#E5E7EB]" htmlFor={fieldId + '-listing'}>
             已核对的 Ozon 商品

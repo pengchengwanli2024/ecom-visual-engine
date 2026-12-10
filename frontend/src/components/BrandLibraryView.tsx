@@ -949,6 +949,22 @@ export function BrandLibraryView() {
                       onChange={(e) => patchDraft({ lighting_style: e.target.value })}
                       className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
                     />
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {[
+                        ['自然柔光', 'soft north window daylight, 5200K, airy gentle shadows'],
+                        ['暗调金属', 'dramatic rim light, brushed metal specular highlight, dark studio'],
+                        ['暖调居家', 'warm golden hour sunlight, cozy lifestyle ambience, 3800K'],
+                      ].map(([label, val]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => patchDraft({ lighting_style: val })}
+                          className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#9CA3AF] transition-colors hover:border-[#E5A93C]/50 hover:text-[#F3F4F6]"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] text-[#9CA3AF]">
@@ -960,6 +976,22 @@ export function BrandLibraryView() {
                       onChange={(e) => patchDraft({ camera_lens: e.target.value })}
                       className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
                     />
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {[
+                        ['35mm 场景感', '35mm f/2.0 lifestyle wide perspective, natural depth'],
+                        ['50mm 静物标准', '50mm f/2.8 clean commercial studio perspective'],
+                        ['85mm 微距细节', '85mm f/2.8 macro detail shot, crisp texture bokeh'],
+                      ].map(([label, val]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => patchDraft({ camera_lens: val })}
+                          className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#9CA3AF] transition-colors hover:border-[#E5A93C]/50 hover:text-[#F3F4F6]"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] text-[#9CA3AF]">

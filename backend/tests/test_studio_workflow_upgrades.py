@@ -315,3 +315,66 @@ def test_real_product_photo_offline_preview_preserves_dimensions() -> None:
     img = Image.open(BytesIO(out))
     assert img.size == (768, 1024)
 
+
+def test_build_state_includes_generated_task_and_brand_logo_assets(monkeypatch) -> None:
+    from app.models import BrandPreset, utc_now
+    from app.workbench import service as wb_service
+    from app.workbench.extras import default_document
+
+    async def scenario() -> None:
+        sku = _make_sku("sku-asset-1", "ASSET-01", "磨豆机")
+        task = _make_task("sku-asset-1", "task-asset-1", status="COMPLETED")
+        task.output_url = "/media/outputs/rendered_main.png"
+        sku.render_tasks = [task]
+        brand = BrandPreset(
+            id="brand-1",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            name="北欧极简",
+            color_palette={"primary": "#111827", "accent": "#E5A93C"},
+        )
+        brand.created_at = utc_now()
+        brand.updated_at = utc_now()
+
+        doc = default_document()
+        doc["brand_meta"] = {
+            "brand-1": {"logo_url": "/media/logos/nordic.png", "logo_dark_url": ""}
+        }
+
+        async def _fake_queue(_session, _ws):
+            return {"activeJobs": 0, "queuedJobs": 0, "maxJobs": 2}
+
+        async def _fake_sign(payload):
+            return payload
+
+        monkeypatch.setattr(wb_service, "load", lambda: doc)
+        monkeypatch.setattr(wb_service, "read_workspace_queue", _fake_queue)
+        monkeypatch.setattr(wb_service, "sign_media_refs", _fake_sign)
+
+        class _StateSession(_FakeAsyncSession):
+            async def scalar(self, _stmt):
+                return 1
+
+        session = _StateSession(
+            [
+                [sku],      # skus
+                [brand],    # brands
+                [],         # layouts
+                [],         # assets
+                [],         # workspace_members
+            ]
+        )
+        tokens = set_workspace_context("", DEFAULT_WORKSPACE_ID, "admin")
+        try:
+            state = await wb_service.build_state(session)
+            by_type = {}
+            for item in state["assets"]:
+                by_type.setdefault(item["asset_type"], []).append(item["url"])
+            assert "/media/outputs/rendered_main.png" in by_type.get("generated", [])
+            assert "/media/logos/nordic.png" in by_type.get("logo", [])
+            assert "/media/demo.jpg" in by_type.get("source", [])
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+

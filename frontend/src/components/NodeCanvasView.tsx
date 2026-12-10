@@ -2090,7 +2090,7 @@ function NodeCanvasInner() {
             isValidConnection={isValidConnection}
             nodeTypes={nodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.14 }}
+            fitViewOptions={{ padding: 0.24 }}
             style={{ background: 'var(--ef-canvas-bg)' }}
           >
             <Background
@@ -2100,14 +2100,14 @@ function NodeCanvasInner() {
               size={1.25}
             />
             <Controls
-              position="bottom-right"
+              position="bottom-left"
               className="hidden sm:flex"
-              style={{ marginBottom: 96 }}
+              style={{ marginBottom: 16, marginLeft: 12 }}
             />
             <MiniMap
               position="bottom-right"
-              className="hidden md:block"
-              style={{ marginBottom: 96 }}
+              className="hidden lg:block"
+              style={{ width: 148, height: 92, marginBottom: 80, marginRight: 12 }}
               nodeColor={(n) => {
                 if (n.type === 'plannerNode' || n.type === 'llmNode') return '#E5A93C';
                 if (n.type === 'translateNode' || n.type === 'conditionNode') return '#F59E0B';
@@ -3283,7 +3283,7 @@ function NodeCanvasInner() {
             )}
             {activeSku.production_mode === 'video_only'
               ? 'VLM 策划生视频'
-              : 'VLM 策划出图'}
+              : 'AI 策划出图'}
           </button>
 
           <button

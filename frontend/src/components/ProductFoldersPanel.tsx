@@ -685,8 +685,8 @@ export function ProductFoldersPanel() {
                 <h2 className="text-xs font-semibold text-[#F3F4F6]">
                   产品档案资料（自动同步保存）
                 </h2>
-                <span className="font-mono-tabular text-[11px] text-[#7C8496]">
-                  子目录：sources / competitors / outputs / videos / logos
+                <span className="text-[11px] text-[#7C8496]">
+                  自动归类：货源原图 · 竞品参考 · AI 产出 · 视频 · Logo
                 </span>
               </div>
 
@@ -1000,10 +1000,10 @@ export function ProductFoldersPanel() {
                     onChange={(e) => setUploadTarget(e.target.value as UploadSubfolder)}
                     className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] focus:border-[#E5A93C] focus:outline-none"
                   >
-                    <option value="source">上传至 sources/（货源图）</option>
-                    <option value="competitor">上传至 competitors/（竞品图）</option>
-                    <option value="logo">上传至 logos/（Logo/贴图）</option>
-                    <option value="video">上传至 videos/（产品视频）</option>
+                    <option value="source">归类至：货源原图</option>
+                    <option value="competitor">归类至：竞品参考</option>
+                    <option value="logo">归类至：Logo / 贴图</option>
+                    <option value="video">归类至：产品视频</option>
                     <option value="external">导入外部生成素材</option>
                   </select>
                   {uploadTarget === 'external' && (
