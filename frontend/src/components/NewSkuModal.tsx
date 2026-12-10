@@ -117,10 +117,15 @@ export function NewSkuModal() {
     if (!isNewSkuModalOpen) return;
     setImageModel(engineConfig.default_image_model);
     setVideoModel(engineConfig.default_video_model);
+    if (!brandId && brands.length > 0) {
+      setBrandId(brands[0].id);
+    }
   }, [
     isNewSkuModalOpen,
     engineConfig.default_image_model,
     engineConfig.default_video_model,
+    brandId,
+    brands,
   ]);
 
   if (!isNewSkuModalOpen) return null;

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ArrowLeft, Download, ImageOff, Loader2, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
+import { ArrowLeft, Download, ImageOff, ImagePlus, Loader2, Plus, Sparkles } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
@@ -34,6 +34,7 @@ export function UnifiedKonvaWorkbench() {
     selectedTaskId,
     openStudioForTask,
     setActiveView,
+    setNewSkuModalOpen,
     inpaintTask,
     outpaintTask,
     ocrTask,
@@ -86,9 +87,28 @@ export function UnifiedKonvaWorkbench() {
 
   const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
+  const [scratchPhoto, setScratchPhoto] = useState<{ url: string; name: string } | null>(null);
+  const scratchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const fallbackSkuPhotoUrl =
+    !task
+      ? sku?.source_images?.[0] || sku?.cutout_image_url || skus[0]?.source_images?.[0] || ''
+      : '';
+  const activeImageUrl = task?.output_url || scratchPhoto?.url || fallbackSkuPhotoUrl;
+
+  const handleScratchPhotoUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setScratchPhoto({ url: String(reader.result || ''), name: file.name });
+    };
+    reader.readAsDataURL(file);
+  };
 
   useEffect(() => {
-    if (!task?.output_url) {
+    if (!activeImageUrl) {
       setImageElement(null);
       return;
     }
@@ -103,12 +123,12 @@ export function UnifiedKonvaWorkbench() {
       setImageElement(null);
       setImageLoading(false);
     };
-    image.src = task.output_url;
+    image.src = activeImageUrl;
     return () => {
       image.onload = null;
       image.onerror = null;
     };
-  }, [task?.id, task?.output_url]);
+  }, [task?.id, activeImageUrl]);
 
   const layoutSchema = useMemo<KonvaSchema | null>(() => {
     if (!template || !task) return null;
@@ -197,20 +217,55 @@ export function UnifiedKonvaWorkbench() {
     refreshDraftView();
   };
 
-  if (!task) {
+  if (!task && !activeImageUrl) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#090A0D] text-center">
-        <ImageOff className="h-7 w-7 text-[#6B7280]" />
-        <div className="text-sm font-medium text-[#F3F4F6]">
-          暂无可精修成片
+      <div className="flex h-full flex-col items-center justify-center bg-[var(--ef-bg)] p-6 text-center">
+        <div className="w-full max-w-md rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-6 shadow-[var(--ef-shadow-card)]">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]">
+            <ImagePlus className="h-5 w-5" />
+          </div>
+          <h2 className="mt-3 text-sm font-semibold text-[var(--ef-ink)]">
+            一体化 Konva 精修台
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--ef-ink-muted)]">
+            当前工作区还没有已生成的分镜成片。你可以直接上传任意一张商品图立刻开始加角标、价签、卖点指引线并导出 2x PNG，或先新建 SKU 批次。
+          </p>
+          <input
+            ref={scratchInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={handleScratchPhotoUpload}
+          />
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => scratchInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] hover:bg-[#EEB854]"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              直接上传图片开修
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('matrix');
+                setNewSkuModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ef-ink)] hover:border-[#E5A93C]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新建 SKU 批次
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('matrix')}
+              className="rounded-xl border border-[var(--ef-border)] px-3.5 py-2 text-xs text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+            >
+              返回批量矩阵
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveView('matrix')}
-          className="rounded-lg border border-white/[0.1] bg-[#181B24] px-4 py-2 text-xs text-[#D1D5DB]"
-        >
-          返回批量矩阵
-        </button>
       </div>
     );
   }
@@ -227,48 +282,76 @@ export function UnifiedKonvaWorkbench() {
             <ArrowLeft className="h-3.5 w-3.5" />
             批量矩阵
           </button>
-          <select
-            aria-label="切换当前 Konva 精修任务"
-            value={task.id}
-            onChange={(event) => openStudioForTask(event.target.value)}
-            className="max-w-xs rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
-          >
-            {availableTasks.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.title} · {item.workflow_key}
-              </option>
-            ))}
-          </select>
+          {task ? (
+            <select
+              aria-label="切换当前 Konva 精修任务"
+              value={task.id}
+              onChange={(event) => openStudioForTask(event.target.value)}
+              className="max-w-xs rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+            >
+              {availableTasks.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title} · {item.workflow_key}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <button
+              type="button"
+              onClick={() => scratchInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] hover:border-[#E5A93C]"
+            >
+              <ImagePlus className="h-3.5 w-3.5 text-[#E5A93C]" />
+              {scratchPhoto ? `已载入：${scratchPhoto.name}` : `${sku?.sku_code || '原图'} · 更换本地图`}
+            </button>
+          )}
+          <input
+            ref={scratchInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={handleScratchPhotoUpload}
+          />
           <span className="hidden text-xs font-semibold text-[var(--ef-ink)] md:inline">
             一体化 Konva 精修台
           </span>
           <span className="hidden text-xs text-[var(--ef-ink-muted)] xl:inline">
-            {sku?.sku_code} · {task.prompt_payload.safe_area.toUpperCase()} 留白 · 图文/角标/装饰无损编辑
+            {task
+              ? `${sku?.sku_code} · ${task.prompt_payload.safe_area.toUpperCase()} 留白 · 图文/角标/装饰无损编辑`
+              : '快速精修模式 · 支持自由添加文字、促销角标、价格卡并导出 2x PNG'}
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="hidden rounded-md border border-[#22C55E]/25 bg-[#22C55E]/10 px-2 py-1 text-[10px] font-medium text-[#15803D] dark:text-[#86EFAC] sm:inline-block">
-            无损图层
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              void downloadSkuZip(
-                task.sku_id,
-                `${sku?.sku_code || task.sku_id}.zip`
-              ).catch((error: Error) => setNotice({ type: 'error', text: error.message }))
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            下载审校包
-          </button>
+          {draft && !draft.error ? (
+            <span role="status" className="hidden rounded-md border border-[#E5A93C]/30 bg-[var(--ef-accent-tint)] px-2 py-1 text-[10px] font-medium text-[var(--ef-accent)] sm:inline-block">
+              {draft.saving ? '同步保存中…' : '编辑中'}
+            </span>
+          ) : (
+            <span className="hidden rounded-md border border-[#22C55E]/25 bg-[#22C55E]/10 px-2 py-1 text-[10px] font-medium text-[#15803D] dark:text-[#86EFAC] sm:inline-block">
+              无损图层
+            </span>
+          )}
+          {task && (
+            <button
+              type="button"
+              onClick={() =>
+                void downloadSkuZip(
+                  task.sku_id,
+                  `${sku?.sku_code || task.sku_id}.zip`
+                ).catch((error: Error) => setNotice({ type: 'error', text: error.message }))
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              下载审校包
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
               openCopilot({
-                prompt: `帮我分析当前「${sku?.product_name || task.title}」的精修画面，给出一套高转化电商角标与卖点排版建议`,
+                prompt: `帮我分析当前「${sku?.product_name || task?.title || '商品主图'}」的精修画面，给出一套高转化电商角标与卖点排版建议`,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] hover:bg-[#E5A93C]/20"
@@ -281,7 +364,7 @@ export function UnifiedKonvaWorkbench() {
 
       <div className="studio-artboard-bg flex min-h-0 flex-1 flex-col overflow-auto p-3 sm:p-4">
         <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
-          {draft?.error ? (
+          {draft?.error && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-400/12 p-3">
               <p role="alert" className="text-xs leading-5 text-amber-800 dark:text-amber-100">
                 {draft.error}。未保存的编辑保留在本页，载入后会替换为服务端版本。
@@ -295,11 +378,7 @@ export function UnifiedKonvaWorkbench() {
                 {draft.reading ? '正在载入…' : '载入最新版本'}
               </button>
             </div>
-          ) : draft ? (
-            <p role="status" className="mb-2 text-xs text-[var(--ef-ink-muted)]">
-              {draft.saving ? '正在保存精修…' : '有未保存的编辑'}
-            </p>
-          ) : null}
+          )}
 
           {imageLoading ? (
             <div className="flex h-[520px] w-full items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
@@ -308,28 +387,34 @@ export function UnifiedKonvaWorkbench() {
             </div>
           ) : imageElement ? (
             <KonvaTextWorkbench
-              key={`${task.id}:${editorResets[task.id] ?? 0}`}
+              key={`${task?.id || scratchPhoto?.name || 'scratch'}:${task ? editorResets[task.id] ?? 0 : 0}`}
               imageElement={imageElement}
               aspectRatio={
-                task.prompt_payload.aspect_ratio ??
-                (task.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
+                task?.prompt_payload.aspect_ratio ??
+                (task?.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
               }
-              safeArea={task.prompt_payload.safe_area}
-              initialTitle={task.prompt_payload.overlay_copy_title}
-              initialSub={task.prompt_payload.overlay_copy_sub}
+              safeArea={task?.prompt_payload.safe_area || 'bottom'}
+              initialTitle={task?.prompt_payload.overlay_copy_title || sku?.product_name || '爆款旗舰新品'}
+              initialSub={task?.prompt_payload.overlay_copy_sub || sku?.selling_points?.[0] || '双击画布文字直接修改卖点'}
               initialTextLayers={
-                task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length
+                task && (task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length)
                   ? task.prompt_payload.text_layers : undefined
               }
-              initialDesignElements={task.prompt_payload.design_elements}
-              initialImageTransform={task.prompt_payload.image_transform}
+              initialDesignElements={task?.prompt_payload.design_elements}
+              initialImageTransform={task?.prompt_payload.image_transform}
               primaryColor={brand?.color_palette.text || '#F8FAFC'}
               accentColor={brand?.color_palette.accent || '#E5A93C'}
               brandLogoUrl={brand?.logo_url || sku?.logo_urls?.[0]}
               layoutSchema={layoutSchema}
-              onDraftChange={() => startEditing(task)}
-              exportBlocked={Boolean(draft)}
+              onDraftChange={() => {
+                if (task) startEditing(task);
+              }}
+              exportBlocked={Boolean(draft?.error)}
               onSubmitInpaintMask={(mask, instruction) => {
+                if (!task) {
+                  setNotice({ type: 'info', text: '快速精修模式下可使用「采样底色遮盖原字」；保存为 SKU 任务后可使用 AI 局部重绘。' });
+                  return;
+                }
                 void inpaintTask(
                   task.id,
                   task.output_url || '',
@@ -345,47 +430,65 @@ export function UnifiedKonvaWorkbench() {
                   : { title, sub };
               }}
               onCopyCommit={(title, sub) => {
+                if (!task) return;
                 void saveLayout(task, {
                   overlay_copy_title: title,
                   overlay_copy_sub: sub,
                 });
               }}
               onTextLayersCommit={(textLayers) => {
+                if (!task) return;
                 void saveLayout(task, {
                   text_layers: textLayers,
                 });
               }}
               onDesignElementsCommit={(designElements) => {
+                if (!task) return;
                 void saveLayout(task, {
                   design_elements: designElements,
                 });
               }}
               onImageTransformCommit={(imageTransform) => {
+                if (!task) return;
                 void saveLayout(task, {
                   image_transform: imageTransform,
                 });
               }}
               onUploadSticker={(dataUrl) => uploadMediaFile(dataUrl, 'sticker')}
-              onOutpaint={(aspectRatio) => {
-                void outpaintTask(
-                  task.id,
-                  task.output_url || '',
-                  aspectRatio
-                );
-              }}
-              onDetectText={() =>
-                ocrTask(task.id, task.output_url || '', 'auto')
+              onOutpaint={
+                task
+                  ? (aspectRatio) => {
+                      void outpaintTask(
+                        task.id,
+                        task.output_url || '',
+                        aspectRatio
+                      );
+                    }
+                  : undefined
               }
-              onPersistPng={async (dataUrl, fileName) => {
-                const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
-                  taskId: task.id,
-                  taskType: task.task_type,
-                  safeArea: task.prompt_payload.safe_area,
-                  pixelRatio: 2,
-                }, task.updated_at);
-                return Boolean(stored);
-              }}
+              onDetectText={
+                task
+                  ? () => ocrTask(task.id, task.output_url || '', 'auto')
+                  : undefined
+              }
+              onPersistPng={
+                task
+                  ? async (dataUrl, fileName) => {
+                      const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
+                        taskId: task.id,
+                        taskType: task.task_type,
+                        safeArea: task.prompt_payload.safe_area,
+                        pixelRatio: 2,
+                      }, task.updated_at);
+                      return Boolean(stored);
+                    }
+                  : undefined
+              }
               onExportZip={() => {
+                if (!task) {
+                  setNotice({ type: 'info', text: '快速精修模式下请直接点右侧「导出 2x PNG」下载高清成图。' });
+                  return;
+                }
                 void downloadSkuZip(
                   task.sku_id,
                   `${sku?.sku_code || task.sku_id}.zip`

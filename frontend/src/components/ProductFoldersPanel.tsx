@@ -683,7 +683,7 @@ export function ProductFoldersPanel() {
             <section className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5">
               <div className="mb-4 flex items-center justify-between border-b border-white/[0.06] pb-3">
                 <h2 className="text-xs font-semibold text-[#F3F4F6]">
-                  产品档案资料（dossier.json 自动落盘同步）
+                  产品档案资料（自动同步保存）
                 </h2>
                 <span className="font-mono-tabular text-[11px] text-[#7C8496]">
                   子目录：sources / competitors / outputs / videos / logos

@@ -3693,6 +3693,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   reportPresence: async (viewOverride, skuOverride) => {
     try {
       const state = get();
+      if (!state.currentUser) return;
       await fetch('/api/collab/presence', {
         method: 'POST',
         headers: { ...workspaceReadHeaders(state.authToken, state.currentWorkspaceId), 'Content-Type': 'application/json' },

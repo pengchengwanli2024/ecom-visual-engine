@@ -585,8 +585,16 @@ async def create_skus(session: AsyncSession, items: list[dict]) -> dict:
     document = load()
     workspace_id = current_workspace_id()
     created = []
+    default_brand_id = (
+        await session.execute(
+            select(BrandPreset.id)
+            .where(BrandPreset.workspace_id == workspace_id)
+            .order_by(BrandPreset.created_at.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
     for item in items:
-        brand_id = item.get("brand_id") or None
+        brand_id = item.get("brand_id") or default_brand_id
         if brand_id:
             brand = (
                 await session.execute(

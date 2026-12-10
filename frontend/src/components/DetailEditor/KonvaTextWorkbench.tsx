@@ -1211,6 +1211,9 @@ export function KonvaTextWorkbench({
   const handleExportPng = async () => {
     const stage = stageRef.current;
     if (!stage || exportBlocked || exporting) return;
+    if (inlineEdit) commitInlineEdit();
+    if (textInputChanged.current) commitLayers(layers, false);
+    if (elementInputChanged.current) commitElements(elements, false);
     const overlayLayer = overlayLayerRef.current;
     const wasCompare = compareOriginal;
     const visibleGuides = [
@@ -1920,6 +1923,22 @@ export function KonvaTextWorkbench({
               <Shapes className="h-3.5 w-3.5 text-[#38BDF8]" />
               + 角标
             </button>
+            {(selectedText ||
+              (selectedElement &&
+                selectedElement.kind !== 'sticker' &&
+                selectedElement.shape_variant !== 'gradient_bar' &&
+                selectedElement.shape_variant !== 'line')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedText) startInlineTextEdit(selectedText);
+                  else if (selectedElement) startInlineElementEdit(selectedElement);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/15 px-2 py-1 text-[11px] font-semibold text-[var(--ef-ink)] hover:bg-[#E5A93C]/25"
+              >
+                编辑选中文字
+              </button>
+            )}
             {onAskCopilot && (
               <button
                 type="button"
@@ -2170,8 +2189,10 @@ export function KonvaTextWorkbench({
                       onTransformEnd={(event) => {
                         const node = event.target;
                         const sx = node.scaleX();
+                        const sy = node.scaleY();
                         node.scaleX(1);
                         node.scaleY(1);
+                        const horizontalOnly = Math.abs(sy - 1) <= 0.03;
                         const next = layers.map((item) =>
                           item.id === layer.id
                             ? {
@@ -2179,10 +2200,12 @@ export function KonvaTextWorkbench({
                                 x: node.x(),
                                 y: node.y(),
                                 rotation: node.rotation(),
-                                font_size: Math.max(
-                                  10,
-                                  Math.round(item.font_size * sx)
-                                ),
+                                font_size: horizontalOnly
+                                  ? item.font_size
+                                  : Math.max(
+                                      10,
+                                      Math.round(item.font_size * ((sx + sy) / 2))
+                                    ),
                                 width: Math.max(80, Math.round(item.width * sx)),
                               }
                             : item

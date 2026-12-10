@@ -162,6 +162,13 @@ export function LovartNodeToolbar({
   const showStepRun = !data.taskId && Boolean(data.onExecuteNode);
   const showInlineEditor = isVisible && inlineExpanded && !data.inspectorOpen;
 
+  const inlinePosition =
+    data.nodeType === 'sourceNode' ||
+    data.nodeType === 'plannerNode' ||
+    data.nodeType === 'brandNode'
+      ? Position.Bottom
+      : Position.Right;
+
   return (
     <>
       <NodeToolbar isVisible={isVisible} position={Position.Top} offset={10}>
@@ -304,8 +311,12 @@ export function LovartNodeToolbar({
         </div>
       </NodeToolbar>
 
-      <NodeToolbar isVisible={showInlineEditor} position={Position.Bottom} offset={10}>
-        <NodeInlineQuickEditor nodeId={nodeId} data={data} />
+      <NodeToolbar isVisible={showInlineEditor} position={inlinePosition} offset={12}>
+        <NodeInlineQuickEditor
+          nodeId={nodeId}
+          data={data}
+          onClose={() => setInlineExpanded(false)}
+        />
       </NodeToolbar>
     </>
   );

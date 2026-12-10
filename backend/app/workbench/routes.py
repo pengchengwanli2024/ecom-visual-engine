@@ -53,7 +53,7 @@ from app.workbench.oauth_flow import (
     session_snapshot,
     sync_provider,
 )
-from app.workbench.presence import touch
+from app.workbench.presence import snapshot as presence_snapshot, touch
 from app.workbench.login_limiter import (
     LoginRateLimiter,
     login_email_key,
@@ -2077,11 +2077,13 @@ async def remove_user(user_id: str, session: AsyncSession = Depends(get_db_sessi
 
 
 @router.post("/api/collab/presence")
-async def post_presence(body: dict, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    document = load()
+async def post_presence(body: dict, request: Request) -> JSONResponse:
     user = getattr(request.state, "workbench_user", None)
     touch(str(body.get("clientId") or uuid.uuid4().hex[:8]), user, str(body.get("activeView") or "matrix"), body.get("skuId"))
-    return await _publish(session, {"ok": True})
+    ws_id = current_workspace_id()
+    online = presence_snapshot(ws_id)
+    await hub.publish_presence(ws_id, online)
+    return JSONResponse({"ok": True, "onlinePresence": online})
 
 
 @router.post("/api/collab/comments")

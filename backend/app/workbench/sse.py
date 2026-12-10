@@ -84,6 +84,26 @@ class SseHub:
             },
         )
 
+    async def publish_presence(
+        self, workspace_id: str, online_presence: list[dict]
+    ) -> None:
+        payload = f"event: presence_updated\ndata: {json.dumps(online_presence, ensure_ascii=False)}\n\n"
+        stale: list[tuple[str, str]] = []
+        for (client_workspace_id, client_id), queue in list(self._queues.items()):
+            if client_workspace_id != workspace_id:
+                continue
+            if queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                stale.append((client_workspace_id, client_id))
+        for client_workspace_id, client_id in stale:
+            self.unsubscribe(client_id, workspace_id=client_workspace_id)
+
     async def publish_invalidate(
         self,
         workspace_id: str,

@@ -297,3 +297,21 @@ def test_copilot_engine_troubleshooting_action() -> None:
     res = _build_local_advisor_response("为什么一直是离线预览？怎么配置模型？", ctx)
     assert any(a["kind"] == "open_engine_settings" for a in res["actions"])
     assert any(r["tone"] == "warn" for r in res["rationale"])
+
+
+def test_real_product_photo_offline_preview_preserves_dimensions() -> None:
+    from io import BytesIO
+    from PIL import Image
+    from app.services.preview import render_product_preview_png, render_source_png
+
+    source = render_source_png()
+    out = render_product_preview_png(
+        source,
+        "Nordic warm morning sunlight, product on right third",
+        width=768,
+        height=1024,
+    )
+    assert out.startswith(b"\x89PNG")
+    img = Image.open(BytesIO(out))
+    assert img.size == (768, 1024)
+

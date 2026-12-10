@@ -6,6 +6,7 @@ import {
   Play,
   Save,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   COPY_STYLE_PRESETS,
@@ -22,6 +23,7 @@ import type { CustomNodeData } from './CanvasExtraNodes';
 interface NodeInlineQuickEditorProps {
   nodeId: string;
   data: CustomNodeData;
+  onClose?: () => void;
 }
 
 const ASPECT_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'] as const;
@@ -36,6 +38,7 @@ const SAFE_AREAS: Array<{ value: SafeAreaPosition; label: string }> = [
 export function NodeInlineQuickEditor({
   nodeId,
   data,
+  onClose,
 }: NodeInlineQuickEditorProps) {
   const skus = useWorkbenchStore((s) => s.skus);
   const brands = useWorkbenchStore((s) => s.brands);
@@ -129,13 +132,25 @@ export function NodeInlineQuickEditor({
           <span className="font-semibold text-[var(--ef-ink)]">
             货源与竞品素材
           </span>
-          <button
-            type="button"
-            onClick={() => setEditingSkuId(sku.id)}
-            className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
-          >
-            完整编辑
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setEditingSkuId(sku.id)}
+              className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+            >
+              完整编辑
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="收起直编卡片"
+                className="rounded-md p-0.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
         <div className="space-y-2">
           <label className="block text-[10px] text-[var(--ef-ink-muted)]">
@@ -329,13 +344,25 @@ export function NodeInlineQuickEditor({
         className="nodrag nowheel mt-1.5 w-[316px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <span className="truncate font-semibold text-[var(--ef-ink)]">
             直编 · {task.title}
           </span>
-          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-            {task.task_type}
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+              {task.task_type}
+            </span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="收起直编卡片"
+                className="rounded-md p-0.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -429,13 +456,25 @@ export function NodeInlineQuickEditor({
       className="nodrag nowheel mt-1.5 w-[296px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <span className="font-semibold text-[var(--ef-ink)]">就地编辑节点</span>
-        {savedToast && (
-          <span className="inline-flex items-center gap-0.5 text-[10px] text-[#22C55E]">
-            <Check className="h-3 w-3" /> 已自动同步
-          </span>
-        )}
+        <div className="flex items-center gap-1">
+          {savedToast && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#22C55E]">
+              <Check className="h-3 w-3" /> 已自动同步
+            </span>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="收起直编卡片"
+              className="rounded-md p-0.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="space-y-2">
