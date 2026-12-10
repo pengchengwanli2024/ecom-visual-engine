@@ -4,17 +4,24 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce.collection_pg import PgSnapshotStore
 from app.commerce.collection_service import (
     CollectionError,
     CollectionService,
+    HTTPCollector,
     JOB_UNKNOWN,
+    SKU_NAMESPACES,
+    authorized_collection_stores,
     build_operating_overview,
+    build_snapshot_restock,
     configured_collector,
+    utc_now,
 )
+from app.commerce.collection_scope import CollectionScope
+from app.commerce.listing_pg import PgStore
 from app.database import get_db_session
 
 router = APIRouter(prefix="/api/commerce", tags=["commerce-operations"])
@@ -34,6 +41,12 @@ _STATUS = {
     "actor_required": 400,
     "commerce_data_gateway_not_configured": 503,
     "commerce_data_gateway_https_required": 503,
+    "commerce_data_gateway_scopes_invalid": 503,
+    "collection_store_not_authorized": 403,
+    "restock_snapshot_unavailable": 409,
+    "restock_snapshot_changed": 409,
+    "restock_sku_incomplete": 409,
+    "restock_snapshot_period_invalid": 409,
 }
 
 
@@ -52,6 +65,19 @@ class JobActionBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=160)
 
 
+class SnapshotRestockBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: str = Field(min_length=1, max_length=32)
+    store_ref: str = Field(min_length=1, max_length=120)
+    sku: str = Field(min_length=1, max_length=160)
+    sales_snapshot_id: str = Field(min_length=1, max_length=36)
+    inventory_snapshot_id: str = Field(min_length=1, max_length=36)
+    lead_time_days: StrictInt | None = Field(default=None, ge=0, le=365)
+    safety_days: StrictInt | None = Field(default=None, ge=0, le=365)
+    pack_size: StrictInt | None = Field(default=None, ge=1, le=10**9)
+
+
 def _principal(request: Request) -> tuple[str, str]:
     user = getattr(request.state, "workbench_user", None) or {}
     workspace_id = str(getattr(request.state, "workspace_id", "") or "")
@@ -61,9 +87,16 @@ def _principal(request: Request) -> tuple[str, str]:
     return workspace_id, user_id
 
 
-def _fail(exc: CollectionError) -> HTTPException:
+def _fail(exc: ValueError) -> HTTPException:
     code = str(exc)
     return HTTPException(status_code=_STATUS.get(code, 400), detail=code)
+
+
+def _authorized_store(workspace_id: str, platform: str, store_ref: str) -> CollectionScope:
+    scope = CollectionScope(workspace_id, platform.strip().lower(), store_ref.strip())
+    if scope not in authorized_collection_stores(workspace_id):
+        raise _fail(CollectionError("collection_store_not_authorized"))
+    return scope
 
 
 @router.post("/collection-jobs")
@@ -105,16 +138,12 @@ async def list_collection_jobs(
         )
     except CollectionError as exc:
         raise _fail(exc) from exc
-    try:
-        gateway_configured = (
-            configured_collector().__class__.__name__ != "UnavailableCollector"
-        )
-    except CollectionError:
-        gateway_configured = False
+    stores = authorized_collection_stores(workspace_id)
     return {
         "items": [job.public() for job in jobs],
         "count": len(jobs),
-        "gateway_configured": gateway_configured,
+        "gateway_configured": isinstance(configured_collector(), HTTPCollector),
+        "authorized_stores": [{"platform": store.platform, "store_ref": store.store_ref} for store in stores],
         "automatic_retry": False,
     }
 
@@ -188,20 +217,52 @@ async def operating_overview(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     workspace_id, _ = _principal(request)
+    scope = _authorized_store(workspace_id, platform, store_ref)
     store = PgSnapshotStore(session)
-    sales = await store.latest_snapshot(
-        workspace_id, platform.lower(), store_ref, "sales"
-    )
-    inventory = await store.latest_snapshot(
-        workspace_id, platform.lower(), store_ref, "inventory"
-    )
-    report = build_operating_overview(sales, inventory)
+    now = utc_now()
+    sales, inventory = await store.latest_pair(workspace_id, scope.platform, scope.store_ref, now=now)
+    report = build_operating_overview(sales, inventory, require_gateway_scope=True, now=now)
     if report["status"] == "HOLD":
         report["collection_jobs"] = [
-            job.public()
+            public_job
             for job in await store.list_jobs(workspace_id, 20)
-            if job.status == JOB_UNKNOWN
-            and job.platform == platform.lower()
-            and job.store_ref == store_ref
+            if (public_job := job.public())["status"] == JOB_UNKNOWN
+            and job.platform == scope.platform
+            and job.store_ref == scope.store_ref
         ]
+    elif scope.platform == "ozon" and report["sku_namespace"] in SKU_NAMESPACES:
+        items = report["items"]
+        links, requires_review = await PgStore(session).ozon_catalog_associations(
+            workspace_id, scope.store_ref, report["sku_namespace"], [item["sku"] for item in items],
+        )
+        for item in items:
+            if item["sku"] in links:
+                item["catalog_product"] = links[item["sku"]]
+            elif item["sku"] in requires_review:
+                item["catalog_identity_review_required"] = True
     return report
+
+
+@router.post("/restock-plan/from-snapshots")
+async def snapshot_restock_plan(
+    body: SnapshotRestockBody,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    workspace_id, _ = _principal(request)
+    scope = _authorized_store(workspace_id, body.platform, body.store_ref)
+    now = utc_now()
+    sales, inventory = await PgSnapshotStore(session).latest_pair(
+        workspace_id, scope.platform, scope.store_ref, now=now,
+    )
+    try:
+        return build_snapshot_restock(
+            sales, inventory,
+            sku=body.sku,
+            sales_snapshot_id=body.sales_snapshot_id,
+            inventory_snapshot_id=body.inventory_snapshot_id,
+            parameters=body.model_dump(include={"lead_time_days", "safety_days", "pack_size"}, exclude_none=True),
+            now=now,
+        )
+    except ValueError as exc:
+        raise _fail(exc) from exc

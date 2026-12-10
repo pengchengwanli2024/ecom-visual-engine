@@ -1,110 +1,165 @@
-"""Deliver the daily operations brief to an external channel.
+"""Send a stored operations brief and verify a receipt from its configured relay."""
 
-Design rules borrowed from the publisher layer: fail closed, never guess success,
-never retry automatically (a duplicated morning digest is worse than a missing
-one — the report is still in the database either way).
-
-Configuration:
-    INTEL_DIGEST_WEBHOOK   http(s) endpoint; empty means "explicitly skipped"
-    INTEL_DIGEST_TOKEN     optional bearer token sent as Authorization
-
-Loopback http URLs are allowed for local drills; every other host must be https.
-"""
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
+
+import httpx
 
 from app.config import get_settings
 
-Sender = Callable[[str, dict[str, Any], dict[str, str]], Awaitable[tuple[int, str]]]
-
+Sender = Callable[[str, dict[str, Any], dict[str, str], float], Awaitable[tuple[int, bytes]]]
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+RECEIPT_LIMIT = 16 * 1024
+RECEIPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}")
+
+
+@dataclass(frozen=True)
+class DeliveryTarget:
+    url: str
+    channel_ref: str
+    authorization_version: str
+    token: str
+    timeout: float
 
 
 def report_dict(report: Any) -> dict[str, Any]:
-    """Project a persisted report (ORM row or dict) onto the webhook payload."""
-    if isinstance(report, dict):
-        return {
-            "id": report.get("id"),
-            "generated_at": report.get("generated_at"),
-            "window_hours": report.get("window_hours"),
-            "markdown": report.get("markdown") or "",
-            "summary": report.get("summary") or report.get("summary_json") or {},
-        }
-    generated = getattr(report, "generated_at", None)
     return {
-        "id": getattr(report, "id", None),
-        "generated_at": generated.isoformat() if hasattr(generated, "isoformat") else generated,
-        "window_hours": getattr(report, "window_hours", None),
-        "markdown": getattr(report, "markdown", "") or "",
-        "summary": getattr(report, "summary_json", {}) or {},
+        "id": report.id,
+        "generated_at": report.generated_at.isoformat() if report.generated_at else None,
+        "window_hours": report.window_hours,
+        "markdown": report.markdown or "",
+        "summary": report.summary_json or {},
     }
 
 
-def build_payload(report: dict[str, Any]) -> dict[str, Any]:
-    summary = report.get("summary") or {}
+def build_payload(report: dict[str, Any], delivery_id: str, channel_ref: str) -> dict[str, Any]:
     return {
         "title": "EcomFlow 运营日报",
-        "report_id": report.get("id"),
+        "report_id": report["id"],
+        "delivery_id": delivery_id,
+        "channel_ref": channel_ref,
         "generated_at": report.get("generated_at"),
         "window_hours": report.get("window_hours"),
-        "summary": summary,
+        "summary": report.get("summary") or {},
         "text": report.get("markdown") or "",
     }
 
 
-def check_webhook(url: str) -> str | None:
-    """Return a refusal reason, or None when the URL is acceptable."""
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+def check_webhook(url: str, *, production: bool = False) -> str | None:
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None or parsed.fragment:
+            return "intel_digest_webhook_invalid"
+        if parsed.scheme == "http" and (production or parsed.hostname not in LOOPBACK_HOSTS):
+            return "intel_digest_webhook_https_required"
+        # Access the port so an invalid value is rejected before dispatch.
+        _ = parsed.port
+    except ValueError:
         return "intel_digest_webhook_invalid"
-    if parsed.scheme == "http" and parsed.hostname not in LOOPBACK_HOSTS:
-        return "intel_digest_webhook_https_required"
     return None
 
 
-def _headers() -> dict[str, str]:
-    token = (get_settings().intel_digest_token or "").strip()
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
+def configured_target(workspace_id: str) -> tuple[DeliveryTarget | None, str | None]:
+    settings = get_settings()
+    if not settings.intel_digest_delivery_enabled:
+        return None, "intel_digest_delivery_paused"
+    url = settings.intel_digest_webhook.strip()
+    if not url:
+        return None, "intel_digest_webhook_not_configured"
+    owner = settings.intel_digest_workspace_id.strip()
+    channel = settings.intel_digest_channel_ref.strip()
+    authorization = settings.intel_digest_authorization_version.strip()
+    if not owner or not channel or not authorization:
+        return None, "intel_digest_authorization_missing"
+    if workspace_id != owner:
+        return None, "intel_digest_workspace_not_authorized"
+    problem = check_webhook(url, production=settings.app_env.strip().lower() == "production")
+    if problem:
+        return None, problem
+    return DeliveryTarget(url, channel, authorization, settings.intel_digest_token.strip(), settings.intel_digest_timeout_seconds), None
 
 
-async def _httpx_sender(url: str, payload: dict[str, Any], headers: dict[str, str]) -> tuple[int, str]:
-    import httpx
+def verified_delivery(delivery: dict[str, Any] | None) -> bool:
+    return bool(
+        delivery and delivery.get("status") == "sent" and delivery.get("delivery_id")
+        and delivery.get("receipt_id") and delivery.get("receipt_sha256")
+    )
 
-    timeout = float(get_settings().intel_digest_timeout_seconds or 10)
+
+def public_delivery(delivery: dict[str, Any] | None, now: datetime) -> dict[str, Any] | None:
+    if not delivery:
+        return None
+    status = delivery.get("status")
+    if (
+        (status == "sent" and not verified_delivery(delivery))
+        or (status == "failed" and delivery.get("reason") in {"http_error", "delivery_error"})
+    ):
+        return {
+            "status": "unknown", "reason": "legacy_receipt_unverified",
+            "http_status": delivery.get("http_status"), "message_delivered": False,
+        }
+    if status == "sending":
+        deadline = datetime.fromisoformat(delivery["result_due_at"])
+        if now >= deadline:
+            return {**delivery, "status": "unknown", "reason": "delivery_interrupted"}
+    return delivery
+
+
+async def _httpx_sender(
+    url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float,
+) -> tuple[int, bytes]:
     async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(url, json=payload, headers=headers)
-        return response.status_code, response.text[:500]
+        async with client.stream("POST", url, json=payload, headers=headers, follow_redirects=False) as response:
+            body = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=RECEIPT_LIMIT):
+                body.extend(chunk)
+                if len(body) > RECEIPT_LIMIT:
+                    return response.status_code, b""
+            return response.status_code, bytes(body)
+
+
+def _interpret_receipt(
+    report_id: str, delivery_id: str, channel_ref: str, http_status: int, body: bytes,
+) -> dict[str, Any]:
+    try:
+        receipt = json.loads(body) if body else None
+    except (ValueError, RecursionError):
+        receipt = None
+    outcome: dict[str, Any] = {"http_status": http_status, "message_delivered": False}
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("report_id") != report_id or receipt.get("delivery_id") != delivery_id
+        or receipt.get("channel_ref") != channel_ref
+        or not isinstance(receipt.get("receipt_id"), str) or not RECEIPT_ID.fullmatch(receipt["receipt_id"])
+    ):
+        return {**outcome, "status": "unknown", "reason": "receipt_missing_or_mismatched"}
+    outcome.update(receipt_id=receipt["receipt_id"], receipt_sha256=hashlib.sha256(body).hexdigest())
+    if http_status in {200, 201} and receipt.get("status") == "delivered":
+        return {**outcome, "status": "sent", "message_delivered": True}
+    if (http_status in {200, 201} or 400 <= http_status < 500) and receipt.get("status") == "rejected":
+        return {**outcome, "status": "failed", "reason": "recipient_rejected"}
+    return {**outcome, "status": "unknown", "reason": "delivery_not_confirmed"}
 
 
 async def push_digest(
-    report: dict[str, Any],
-    *,
-    webhook: str | None = None,
-    sender: Sender | None = None,
+    report: dict[str, Any], delivery_id: str, target: DeliveryTarget, *, sender: Sender | None = None,
 ) -> dict[str, Any]:
-    """Try once to deliver the report. Always returns a verdict, never raises."""
-    url = (webhook if webhook is not None else get_settings().intel_digest_webhook or "").strip()
-    if not url:
-        return {"status": "skipped", "reason": "intel_digest_webhook_not_configured"}
-    refusal = check_webhook(url)
-    if refusal:
-        return {"status": "failed", "reason": refusal}
-
-    payload = build_payload(report)
+    headers = {"Content-Type": "application/json", "Idempotency-Key": delivery_id}
+    if target.token:
+        headers["Authorization"] = f"Bearer {target.token}"
     try:
-        status_code, body = await (sender or _httpx_sender)(url, payload, _headers())
-    except Exception as exc:  # network, timeout, DNS, TLS...
-        return {"status": "failed", "reason": "delivery_error", "detail": str(exc)[:200]}
-    if 200 <= int(status_code) < 300:
-        return {"status": "sent", "http_status": int(status_code)}
-    return {
-        "status": "failed",
-        "reason": "http_error",
-        "http_status": int(status_code),
-        "detail": body,
-    }
+        async with asyncio.timeout(target.timeout):
+            status, body = await (sender or _httpx_sender)(
+                target.url, build_payload(report, delivery_id, target.channel_ref), headers, target.timeout,
+            )
+    except (OSError, TimeoutError, httpx.HTTPError):
+        return {"status": "unknown", "reason": "delivery_uncertain", "message_delivered": False}
+    return _interpret_receipt(report["id"], delivery_id, target.channel_ref, status, body)

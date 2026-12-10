@@ -1,18 +1,37 @@
 {
 	email {$ACME_EMAIL}
 	admin off
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "[?].*$" ""
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
 }
 
 {$APP_DOMAIN} {
-	encode zstd gzip
-	@backend path /api/* /media/* /ws/*
+	handle /api/events {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+	handle /ws/* {
+		reverse_proxy api:8000
+	}
+	@backend path /api/* /media/*
 	handle @backend {
+		encode zstd gzip
 		request_body {
 			max_size {$MAX_REQUEST_BYTES:33554432}
 		}
 		reverse_proxy api:8000
 	}
 	handle {
+		encode zstd gzip
 		reverse_proxy frontend:80
 	}
 
@@ -25,6 +44,13 @@
 
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "[?].*$" ""
+				request>headers delete
+				resp_headers delete
+			}
+		}
 	}
 }

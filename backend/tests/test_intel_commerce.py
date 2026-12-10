@@ -1,4 +1,5 @@
 """经营域建议：库存与快照状态（纯函数，不连库）。"""
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from app.commerce.collection_service import Snapshot, build_operating_overview, validate_snapshot
@@ -10,7 +11,7 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 def _sales(payload, observed_hours_ago=1):
     return Snapshot(
         id="s1", workspace_id="w", platform="ozon", store_ref="shop-1", kind="sales",
-        observed_at=NOW - timedelta(hours=observed_hours_ago), source_ref="",
+        observed_at=NOW - timedelta(hours=observed_hours_ago), source_ref="fixture-sales",
         source_sha256="0" * 64,
         payload=validate_snapshot("sales", payload), created_by="t",
     )
@@ -19,13 +20,13 @@ def _sales(payload, observed_hours_ago=1):
 def _inventory(payload, observed_hours_ago=1):
     return Snapshot(
         id="i1", workspace_id="w", platform="ozon", store_ref="shop-1", kind="inventory",
-        observed_at=NOW - timedelta(hours=observed_hours_ago), source_ref="",
+        observed_at=NOW - timedelta(hours=observed_hours_ago), source_ref="fixture-inventory",
         source_sha256="0" * 64,
         payload=validate_snapshot("inventory", payload), created_by="t",
     )
 
 
-def _overview(sales_rows, inventory_rows, *, observed_hours_ago=1):
+def _overview(sales_rows, inventory_rows, *, observed_hours_ago=1, traceable=True):
     period_end = NOW - timedelta(hours=observed_hours_ago)
     period_start = period_end - timedelta(days=10)
     sales = _sales({
@@ -42,6 +43,8 @@ def _overview(sales_rows, inventory_rows, *, observed_hours_ago=1):
         "rows": [{"sku": sku, "available": available, "inbound": 0, "reserved": 0}
                  for sku, available in inventory_rows],
     }, observed_hours_ago)
+    if not traceable:
+        sales = replace(sales, source_ref="")
     return build_operating_overview(sales, inventory, now=NOW)
 
 
@@ -68,6 +71,21 @@ def test_stale_snapshot_is_flagged():
     overview = _overview([("A", 10)], [("A", 99)], observed_hours_ago=30)
     items = suggest_commerce(overview)
     assert "commerce_snapshot_stale" in by_id(items)
+
+
+def test_future_inventory_snapshot_cannot_generate_a_stock_recommendation():
+    overview = _overview([("A", 10)], [("A", 0)], observed_hours_ago=-1)
+    assert overview["status"] == "HOLD"
+    assert "commerce_snapshot_observed_at_future" in overview["missing"]
+    items = suggest_commerce(overview)
+    assert list(by_id(items)) == ["commerce_snapshot_time_invalid"]
+    assert items[0]["action"] is None
+
+
+def test_untraceable_snapshot_only_produces_review_advice():
+    items = suggest_commerce(_overview([("A", 10)], [("A", 0)], traceable=False))
+    assert list(by_id(items)) == ["commerce_snapshot_source_missing"]
+    assert items[0]["action"] is None
 
 
 def test_out_of_stock_is_high_priority():

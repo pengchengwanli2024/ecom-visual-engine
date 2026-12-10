@@ -125,7 +125,9 @@ def normalize_claim_evidence(
         if item.claim.strip() and key not in seen:
             claims.append(
                 item.model_copy(
-                    status="model_checked" if item.evidence.strip() else "manual_review"
+                    update={
+                        "status": "model_checked" if item.evidence.strip() else "manual_review"
+                    }
                 )
             )
             seen.add(key)
@@ -160,7 +162,7 @@ async def apply_ozon_profile(
     claims = normalize_claim_evidence(selling_points, plan.claim_evidence)
     translated_title, translated_claims = await _translated_copy(
         product_name,
-        selling_points,
+        [item.claim for item in claims],
     )
     claims = [
         item.model_copy(

@@ -154,6 +154,14 @@ class QACheckResult(BaseModel):
         return self
 
 
+class VisualQAReport(QACheckResult):
+    product_identity: Literal["same", "changed", "uncertain"]
+
+
+class ImageQAResult(QACheckResult):
+    image_check: dict[str, Any]
+
+
 class CanvasNodePosition(BaseModel):
     x: float
     y: float
@@ -206,8 +214,26 @@ class SkuProjectCreate(BaseModel):
 
 class ApproveVideoRequest(BaseModel):
     approved_scene_task_ids: list[str] = Field(
-        min_length=1, description="人工勾选通过、用作图生视频首帧的场景图任务 ID 列表"
+        default_factory=list, description="人工勾选通过、用作图生视频首帧的场景图任务 ID 列表"
     )
+    composite_artifact_id: str | None = Field(default=None, min_length=1)
+    scene_artifact_id: str | None = Field(default=None, min_length=1)
+    video_task_id: str | None = Field(default=None, min_length=1)
+    expected_scene_review_id: str | None = Field(default=None, min_length=1)
+    expected_video_plan_ids: dict[str, str | None] | None = None
+
+    @model_validator(mode="after")
+    def select_frame_source(self) -> "ApproveVideoRequest":
+        artifact_id = self.scene_artifact_id or self.composite_artifact_id
+        if self.approved_scene_task_ids and not any((artifact_id, self.video_task_id, self.expected_scene_review_id)):
+            return self
+        if (
+            artifact_id and self.video_task_id and not self.approved_scene_task_ids
+            and not (self.scene_artifact_id and self.composite_artifact_id)
+            and (self.composite_artifact_id or self.expected_scene_review_id)
+        ):
+            return self
+        raise ValueError("请选择场景任务，或为一条待审批视频选择一张已审校的图片")
 
 
 class RenderTaskRead(BaseModel):
@@ -223,6 +249,8 @@ class RenderTaskRead(BaseModel):
     retry_count: int
     qa_score: float | None
     qa_feedback: str | None
+    image_check: dict[str, Any] | None = None
+    media_review: dict[str, Any] | None = None
     output_url: str | None
     timeout_seconds: int
     queue_generation: int
@@ -278,3 +306,5 @@ class WsTaskEvent(BaseModel):
     qa_score: float | None = None
     qa_feedback: str | None = None
     output_url: str | None = None
+    video_check: dict[str, Any] | None = None
+    image_check: dict[str, Any] | None = None

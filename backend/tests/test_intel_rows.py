@@ -1,10 +1,25 @@
 """Row mapping must only touch columns that actually exist on the models."""
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from app.intel.collect import _collection_row, _release_row, _sku_row, _task_row
 from app.models import CollectionJob, ListingRelease, RenderTask, SkuProject
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(("receipt", "status"), [
+    ({"reconcile_after": (NOW + timedelta(seconds=1)).isoformat()}, "SUBMITTING"),
+    ({"reconcile_after": NOW.isoformat()}, "UNKNOWN"),
+    ({}, "UNKNOWN"),
+    (None, "UNKNOWN"),
+])
+def test_release_waits_for_the_current_response_window(receipt, status):
+    row = ListingRelease(status="SUBMITTING", operation_kind="ozon_fbs", result_json=json.dumps(receipt))
+    assert _release_row(row, now=NOW)["status"] == status
+    assert _release_row(row, now=NOW)["operation_kind"] == "ozon_fbs"
 
 
 def test_task_row_uses_existing_columns_only():

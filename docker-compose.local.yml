@@ -1,0 +1,37 @@
+x-local-runtime: &local-runtime
+  APP_ENV: development
+  DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/ecom_visual
+  REDIS_URL: redis://redis:6379/0
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_PUBLIC_BASE_URL: http://minio:9000/ecom-assets
+  VLM_PROVIDER: offline
+  LOCAL_VLM_QA_ENABLED: "false"
+  COMFYUI_MODE: offline
+  COMFYUI_VIDEO_MODE: offline
+
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  minio:
+    ports: !reset []
+
+  migrate:
+    env_file: !reset []
+    environment: *local-runtime
+
+  api:
+    env_file: !reset []
+    environment: *local-runtime
+    ports: !reset []
+
+  arq_worker:
+    env_file: !reset []
+    environment: *local-runtime
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:${ECOMFLOW_LOCAL_PORT:-5173}:80"

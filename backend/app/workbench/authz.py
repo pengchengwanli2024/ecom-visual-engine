@@ -24,6 +24,18 @@ VIEWER_WRITE_PATHS = {
     "/api/auth/change-password",
     "/api/commerce/unit-economics",
     "/api/commerce/restock-plan",
+    "/api/commerce/restock-plan/from-snapshots",
+    # MCP 工具面由 mcp.py / tools.py 按单个工具的 required_role 二次鉴权，
+    # 放行 viewer 后只读工具与 initialize/tools/list 不再误被中间件升级为 editor。
+    "/api/mcp",
+    # 预检与 Ozon 类目/属性查询均为只读操作，允许 viewer/reviewer 调用。
+    "/api/commerce/listing/preflight",
+    "/api/commerce/listing/preparation",
+    "/api/commerce/listing/ozon/lookup",
+    "/api/commerce/listing/ozon/attributes",
+    "/api/commerce/listing/ozon/attribute-values",
+    "/api/commerce/ozon-prices/quote",
+    "/api/commerce/ozon-fbs/quote",
 }
 
 VIEWER_WRITE_PREFIXES = (
@@ -35,6 +47,7 @@ VIEWER_WRITE_PREFIXES = (
 
 ADMIN_WRITE_PREFIXES = (
     "/api/workspaces",
+    "/api/workflow/http-writes/",
     "/api/engine",
     "/api/brands",
     "/api/templates",
@@ -42,6 +55,9 @@ ADMIN_WRITE_PREFIXES = (
     "/api/users",
     "/api/skills",
     "/api/memories",
+    "/api/ai/skills",
+    "/api/ai/memories",
+    "/api/agent/config",
     "/api/evolution",
     "/api/connectors",
     "/api/oauth",
@@ -56,6 +72,10 @@ REVIEWER_WRITE_SUFFIXES = (
     "/approve",
     "/reject",
     "/resolve",
+    "/ozon-readback",
+    "/price-readback",
+    "/shipment-readback",
+    "/handover-readback",
 )
 
 
@@ -67,9 +87,13 @@ def required_write_role(method: str, path: str) -> Role | None:
         return None
     if path in VIEWER_WRITE_PATHS or path.startswith(VIEWER_WRITE_PREFIXES):
         return "viewer"
-    if path.startswith("/api/commerce/listing/") and path.endswith(
+    if path.startswith("/api/commerce/ozon-fbs/") and path.endswith("/label-readback"):
+        return "reviewer"
+    if path.startswith(("/api/commerce/listing/", "/api/commerce/ozon-prices/", "/api/commerce/ozon-fbs/")) and path.endswith(
         REVIEWER_WRITE_SUFFIXES
     ):
+        return "reviewer"
+    if path.startswith("/api/skus/") and "/media-review/" in path:
         return "reviewer"
     if path.startswith(ADMIN_WRITE_PREFIXES):
         return "admin"

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import logging
 import mimetypes
@@ -6,13 +7,24 @@ import socket
 import time
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectionClosedError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    IncompleteReadError,
+    ReadTimeoutError,
+    ResponseStreamingError,
+)
 
 from app.config import get_settings
+from app.request_logging import diagnostic_target
 from app.workbench.workspaces import current_user_id, current_workspace_id
 
 logger = logging.getLogger(__name__)
@@ -109,11 +121,13 @@ def join_public_url(base: str, key: str) -> str:
 def managed_object_key(url: str) -> str | None:
     parsed = urlparse(url)
     if not parsed.netloc and parsed.path.startswith(MEDIA_PROXY_PREFIX):
-        return unquote(parsed.path[len(MEDIA_PROXY_PREFIX):])
+        key = unquote(parsed.path[len(MEDIA_PROXY_PREFIX):]).lstrip("/")
+        return key or None
     public_base = urlparse(settings.s3_public_base_url)
     prefix = public_base.path.rstrip("/") + "/"
     if public_base.netloc and parsed.netloc == public_base.netloc and parsed.path.startswith(prefix):
-        return unquote(parsed.path[len(prefix):])
+        key = unquote(parsed.path[len(prefix):]).lstrip("/")
+        return key or None
     return None
 
 
@@ -136,25 +150,37 @@ def decode_data_url(url: str) -> tuple[bytes, str] | None:
 
 async def load_media_bytes(url: str, *, max_bytes: int = 12_000_000) -> bytes | None:
     """读取 /media 本地文件、data URL 或 http 图片。"""
-    if url.startswith("/media/"):
-        path = MEDIA_ROOT / Path(url).name
-        if not path.is_file():
-            return None
-        content = path.read_bytes()
-        return content if len(content) <= max_bytes else None
     loaded = await load_binary_ref(url, max_bytes=max_bytes)
     return loaded[0] if loaded else None
 
 
-async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[bytes, str, str] | None:
-    """读取本地媒体、data URL 或 http(s) 资源，失败时返回 None。"""
+def _resolve_local_media_path(url: str) -> Path | None:
+    rel = unquote(url[len("/media/"):]).split("?", 1)[0].split("#", 1)[0].lstrip("/")
+    if not rel or ".." in rel.split("/") or "/" in rel or "\\" in rel:
+        return None
+    root = MEDIA_ROOT.resolve()
+    candidate = (root / rel).resolve()
+    if candidate.parent != root or not candidate.is_file():
+        return None
+    return candidate
+
+
+async def load_binary_ref(
+    url: str, *, max_bytes: int = 12_000_000, raise_on_unavailable: bool = False,
+) -> tuple[bytes, str, str] | None:
+    """读取本地媒体、data URL 或公网 http(s) 资源，防 SSRF 与超大响应，失败时返回 None。"""
     if not url:
         return None
     if url.startswith("/media/"):
-        path = MEDIA_ROOT / Path(url).name
-        if not path.is_file():
+        path = _resolve_local_media_path(url)
+        if path is None:
             return None
-        content = path.read_bytes()
+        try:
+            if path.stat().st_size > max_bytes:
+                return None
+            content = path.read_bytes()
+        except OSError:
+            return None
         if len(content) > max_bytes:
             return None
         mime = mime_for_content(path.name, content)
@@ -173,7 +199,7 @@ async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[byt
             workspace_object_prefix(current_workspace_id())
         ):
             return None
-        loaded = await load_object_bytes(key, max_bytes=max_bytes)
+        loaded = await load_object_bytes(key, max_bytes=max_bytes, raise_on_unavailable=raise_on_unavailable)
         if loaded is None:
             return None
         content, mime = loaded
@@ -181,40 +207,120 @@ async def load_binary_ref(url: str, *, max_bytes: int = 12_000_000) -> tuple[byt
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         return None
-    try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
-    except Exception as exc:
-        logger.info("skip unreadable asset %s: %s", url, exc)
-        return None
-    content = resp.content
-    if len(content) > max_bytes:
-        return None
-    mime = resp.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
-    filename = safe_filename(Path(parsed.path).name or "asset.bin")
-    return content, mime, filename
+    from urllib.parse import urljoin
+    from app.workbench.shape import assert_public_http_url
 
+    current_url = url
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            for _ in range(4):
+                safe_url = assert_public_http_url(current_url)
+                async with client.stream("GET", safe_url) as resp:
+                    if resp.is_redirect and resp.headers.get("location"):
+                        current_url = urljoin(safe_url, resp.headers["location"])
+                        continue
+                    resp.raise_for_status()
+                    raw_len = resp.headers.get("content-length")
+                    if raw_len and raw_len.isdigit() and int(raw_len) > max_bytes:
+                        return None
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        total += len(chunk)
+                        if total > max_bytes:
+                            return None
+                        chunks.append(chunk)
+                    content = b"".join(chunks)
+                    mime = resp.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
+                    filename = safe_filename(Path(urlparse(safe_url).path).name or "asset.bin")
+                    return content, mime, filename
+            return None
+    except Exception as exc:
+        logger.info("skip unreadable asset %s: %s", diagnostic_target(url), type(exc).__name__)
+        return None
+
+
+
+@dataclass(frozen=True)
+class ObjectRead:
+    content: bytes
+    content_type: str
+    content_range: str | None
+
+
+class ObjectRangeNotSatisfiable(ValueError):
+    def __init__(self, total: int) -> None:
+        self.total = total
+        super().__init__(f"Requested byte range is outside the {total}-byte object")
+
+
+class ObjectStorageUnavailable(RuntimeError):
+    """A private object read could not finish because its storage is temporarily unavailable."""
+
+
+def _is_temporary_read_failure(error: Exception) -> bool:
+    if isinstance(error, ClientError):
+        status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        code = error.response.get("Error", {}).get("Code")
+        return status in {429, 500, 502, 503, 504} or code in {"SlowDown", "RequestTimeout", "ServiceUnavailable"}
+    return isinstance(error, (
+        OSError, ConnectTimeoutError, ReadTimeoutError, EndpointConnectionError,
+        ConnectionClosedError, ResponseStreamingError, IncompleteReadError,
+    ))
+
+
+async def read_private_object(
+    key: str, *, byte_range: str | None = None, max_bytes: int = 200_000_000,
+    raise_on_unavailable: bool = False,
+) -> ObjectRead | None:
+    """Read a private object or delegate a single byte range to object storage."""
+    params = {"Bucket": settings.s3_bucket_name, "Key": key}
+    for attempt in (1, 2):
+        try:
+            async with _s3_client(read_timeout=10) as client:
+                if byte_range:
+                    try:
+                        response = await client.get_object(**params, Range=byte_range)
+                    except ClientError as exc:
+                        if exc.response.get("Error", {}).get("Code") != "InvalidRange" and (
+                            exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") != 416
+                        ):
+                            raise
+                        metadata = await client.head_object(**params)
+                        raise ObjectRangeNotSatisfiable(metadata["ContentLength"]) from exc
+                else:
+                    response = await client.get_object(**params)
+                body = response["Body"]
+                async with body:
+                    if response.get("ContentLength", 0) > max_bytes:
+                        return None
+                    content = await body.read()
+            if len(content) > max_bytes:
+                return None
+            return ObjectRead(
+                content, str(response.get("ContentType") or "application/octet-stream"), response.get("ContentRange"),
+            )
+        except (BotoCoreError, ClientError, OSError) as exc:
+            temporary = _is_temporary_read_failure(exc)
+            if temporary and attempt == 1:
+                await asyncio.sleep(0.15)
+                continue
+            if temporary:
+                logger.warning("Private object read unavailable after %s attempts: %s", attempt, type(exc).__name__)
+                if raise_on_unavailable:
+                    raise ObjectStorageUnavailable from exc
+            else:
+                logger.info("skip unreadable S3 object %s: %s", key, type(exc).__name__)
+            return None
+    return None
 
 
 async def load_object_bytes(
-    key: str, *, max_bytes: int = 200_000_000
+    key: str, *, max_bytes: int = 200_000_000, raise_on_unavailable: bool = False,
 ) -> tuple[bytes, str] | None:
-    """Read an object from the configured private bucket using its storage key."""
-    try:
-        async with _s3_client(read_timeout=10) as client:
-            response = await client.get_object(Bucket=settings.s3_bucket_name, Key=key)
-            body = response["Body"]
-            async with body:
-                if response.get("ContentLength", 0) > max_bytes:
-                    return None
-                content = await body.read()
-    except (BotoCoreError, ClientError, OSError) as exc:
-        logger.info("skip unreadable S3 object %s: %s", key, type(exc).__name__)
-        return None
-    if len(content) > max_bytes:
-        return None
-    return content, str(response.get("ContentType") or "application/octet-stream")
+    """Read the complete bytes of a configured private object."""
+    result = await read_private_object(key, max_bytes=max_bytes, raise_on_unavailable=raise_on_unavailable)
+    return (result.content, result.content_type) if result is not None else None
 
 
 async def sign_media_ref(url: str) -> str:
@@ -256,7 +362,7 @@ async def sign_media_ref(url: str) -> str:
                 ExpiresIn=settings.s3_signed_url_ttl_seconds,
             )
     except Exception as exc:
-        logger.info("could not sign S3 object %s: %s", url, exc)
+        logger.info("could not sign S3 object %s: %s", diagnostic_target(url), type(exc).__name__)
         return url
 
 
@@ -300,9 +406,9 @@ def write_local_media(filename: str, content: bytes) -> str:
 
 async def store_bytes(filename: str, content: bytes, content_type: str, *, workspace_id: str | None = None) -> str:
     global _object_storage_down_at
-    key = f"uploads/{uuid.uuid4().hex}_{safe_filename(filename)}"
+    key = workspace_object_prefix(workspace_id or current_workspace_id()) + f"uploads/{uuid.uuid4().hex}_{safe_filename(filename)}"
     if settings.app_env.strip().lower() == "production":
-        return await put_bytes(workspace_object_prefix(workspace_id or current_workspace_id()) + key, content, content_type)
+        return await put_bytes(key, content, content_type)
     if not object_storage_reachable():
         return write_local_media(filename, content)
     try:
@@ -322,9 +428,9 @@ async def persist_remote_asset(source_url: str, *, key_prefix: str = "renders") 
     if not ext:
         ext = mimetypes.guess_extension(mime) or ".bin"
         filename = f"render{ext}"
-    key = f"{key_prefix}/{uuid.uuid4().hex}{ext}"
+    key = workspace_object_prefix(current_workspace_id()) + f"{key_prefix}/{uuid.uuid4().hex}{ext}"
     if settings.app_env.strip().lower() == "production":
-        return await put_bytes(workspace_object_prefix(current_workspace_id()) + key, content, mime)
+        return await put_bytes(key, content, mime)
     global _object_storage_down_at
     if not object_storage_reachable():
         return write_local_media(filename, content)

@@ -262,6 +262,28 @@ async def generate_image(
         await release_gpu()
 
 
+def resolve_upload_image(image_path: str) -> Path:
+    """将 /api/uploads/<name> 或上传目录内路径安全解析到 UPLOAD_DIR，阻止任意本地文件读取。"""
+    raw = (image_path or "").strip()
+    if not raw:
+        raise ComfyError("首帧图片路径为空")
+    upload_root = UPLOAD_DIR.resolve()
+    if raw.startswith("/api/uploads/"):
+        name = raw[len("/api/uploads/"):].split("?", 1)[0].split("#", 1)[0]
+        if not name or "/" in name or "\\" in name or ".." in name:
+            raise ComfyError("非法首帧图片路径")
+        candidate = (upload_root / name).resolve()
+    elif "/" not in raw and "\\" not in raw and ".." not in raw:
+        candidate = (upload_root / raw).resolve()
+    else:
+        candidate = Path(raw).resolve()
+    if not candidate.is_relative_to(upload_root) or candidate.parent != upload_root:
+        raise ComfyError("首帧图片必须位于上传目录内")
+    if not candidate.is_file():
+        raise ComfyError("首帧图片不存在")
+    return candidate
+
+
 async def generate_video(
     prompt: str,
     image_path: str = "",
@@ -285,9 +307,7 @@ async def generate_video(
     if not first_frame_path:
         still = await generate_image(original, 768, 768, 6, seed, style=style, enhance=False)
         first_frame_path = still["path"]
-    source = Path(first_frame_path)
-    if not source.exists():
-        raise ComfyError("首帧图片不存在")
+    source = resolve_upload_image(first_frame_path)
     COMFY_INPUT.mkdir(parents=True, exist_ok=True)
     comfy_name = "hub_" + uuid.uuid4().hex + ".png"
     shutil.copyfile(source, COMFY_INPUT / comfy_name)

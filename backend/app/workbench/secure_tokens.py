@@ -5,20 +5,16 @@ from __future__ import annotations
 import base64
 import hashlib
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
-from app.config import get_settings
+from app.config import get_settings, oauth_fernet_keys
 
 settings = get_settings()
 
 
-def _fernet() -> Fernet:
-    raw_key = settings.oauth_token_encryption_key.strip()
-    if raw_key:
-        try:
-            return Fernet(raw_key.encode("utf-8"))
-        except (ValueError, TypeError):
-            pass
+def _fernet() -> Fernet | MultiFernet:
+    if settings.oauth_token_encryption_key.strip() or settings.oauth_token_decryption_keys.strip():
+        return MultiFernet(oauth_fernet_keys(settings.oauth_token_encryption_key, settings.oauth_token_decryption_keys))
     # Development fallback. Production validation requires an explicit key.
     digest = hashlib.sha256(
         f"ecomflow-local:{settings.database_url}".encode("utf-8")

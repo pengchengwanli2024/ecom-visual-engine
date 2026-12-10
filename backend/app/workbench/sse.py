@@ -7,16 +7,15 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
-from app.config import get_settings
+from app.realtime import publish_workspace_invalidation
 from app.workbench.presence import drop
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
 class SseHub:
     def __init__(self) -> None:
-        self._queues: dict[str, tuple[str, asyncio.Queue[str]]] = {}
+        self._queues: dict[tuple[str, str], asyncio.Queue[str]] = {}
         self._refreshing: set[str] = set()
         self._revisions: dict[str, int] = {}
         self._redis = None
@@ -26,12 +25,26 @@ class SseHub:
 
     def subscribe(self, client_id: str, workspace_id: str) -> asyncio.Queue[str]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=8)
-        self._queues[client_id] = (workspace_id, queue)
+        self._queues[(workspace_id, client_id)] = queue
         return queue
 
-    def unsubscribe(self, client_id: str) -> None:
-        self._queues.pop(client_id, None)
-        drop(client_id)
+    def unsubscribe(
+        self,
+        client_id: str,
+        workspace_id: str | None = None,
+        *,
+        subscription: asyncio.Queue[str] | None = None,
+    ) -> None:
+        if workspace_id is not None:
+            key = (workspace_id, client_id)
+            if subscription is not None and self._queues.get(key) is not subscription:
+                return
+            self._queues.pop(key, None)
+            drop(client_id, workspace_id=workspace_id)
+            return
+        for key in [k for k in self._queues if k[1] == client_id]:
+            self._queues.pop(key, None)
+            drop(client_id, workspace_id=key[0])
 
     def _next_revision(self, workspace_id: str) -> int:
         revision = self._revisions.get(workspace_id, 0) + 1
@@ -45,8 +58,8 @@ class SseHub:
         data: dict,
     ) -> None:
         payload = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-        stale: list[str] = []
-        for client_id, (client_workspace_id, queue) in self._queues.items():
+        stale: list[tuple[str, str]] = []
+        for (client_workspace_id, client_id), queue in list(self._queues.items()):
             if client_workspace_id != workspace_id:
                 continue
             if queue.full():
@@ -57,9 +70,9 @@ class SseHub:
             try:
                 queue.put_nowait(payload)
             except asyncio.QueueFull:
-                stale.append(client_id)
-        for client_id in stale:
-            self.unsubscribe(client_id)
+                stale.append((client_workspace_id, client_id))
+        for client_workspace_id, client_id in stale:
+            self.unsubscribe(client_id, workspace_id=client_workspace_id)
 
     async def publish_state(self, state: dict, workspace_id: str) -> None:
         await self._publish(
@@ -80,18 +93,7 @@ class SseHub:
     ) -> None:
         if self._redis is not None:
             try:
-                await self._redis.publish(
-                    settings.redis_pubsub_channel,
-                    json.dumps(
-                        {
-                            "event_type": "STATE_INVALIDATE",
-                            "workspace_id": workspace_id,
-                            "reason": reason,
-                            "sku_ids": sorted(sku_ids or set()),
-                        },
-                        ensure_ascii=False,
-                    ),
-                )
+                await publish_workspace_invalidation(self._redis, workspace_id, reason=reason, sku_ids=sku_ids)
                 return
             except Exception:
                 logger.exception(
@@ -148,6 +150,8 @@ class SseHub:
                     "qa_score": event.get("qa_score"),
                     "qa_feedback": event.get("qa_feedback"),
                     "output_url": output_url,
+                    "video_check": event.get("video_check"),
+                    "image_check": event.get("image_check"),
                 },
                 "skuStatus": event.get("sku_status"),
             },
@@ -173,11 +177,12 @@ hub = SseHub()
 async def event_stream(client_id: str, workspace_id: str) -> AsyncIterator[str]:
     queue = hub.subscribe(client_id, workspace_id)
     try:
-        yield f"event: connected\ndata: {json.dumps({'ok': True, 'clientId': client_id})}\n\n"
+        connected = {"ok": True, "clientId": client_id, "workspaceId": workspace_id}
+        yield f"event: connected\ndata: {json.dumps(connected)}\n\n"
         while True:
             try:
                 yield await asyncio.wait_for(queue.get(), timeout=20)
             except TimeoutError:
                 yield ": heartbeat\n\n"
     finally:
-        hub.unsubscribe(client_id)
+        hub.unsubscribe(client_id, workspace_id=workspace_id, subscription=queue)

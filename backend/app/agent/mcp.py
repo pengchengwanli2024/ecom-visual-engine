@@ -160,8 +160,12 @@ async def dispatch(
         return _error(message.get("id"), INVALID_REQUEST, "method is required"), 400
 
     rpc_id = message.get("id")
-    params = message.get("params") or {}
-    if not isinstance(params, dict):
+    raw_params = message.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
         return _error(rpc_id, INVALID_PARAMS, "params must be an object"), 400
 
     # Notifications (no id) are acknowledged without a body.
@@ -181,8 +185,12 @@ async def dispatch(
         tool = get_tool(name)
         if tool is None:
             return _error(rpc_id, INVALID_PARAMS, f"unknown tool: {name}"), 200
-        arguments = params.get("arguments") or {}
-        if not isinstance(arguments, dict):
+        raw_arguments = params.get("arguments")
+        if raw_arguments is None:
+            arguments: dict[str, Any] = {}
+        elif isinstance(raw_arguments, dict):
+            arguments = raw_arguments
+        else:
             return _error(rpc_id, INVALID_PARAMS, "arguments must be an object"), 200
         payload = await _run_tool(tool, arguments, role=role, audit=audit)
         return _result(rpc_id, payload), 200

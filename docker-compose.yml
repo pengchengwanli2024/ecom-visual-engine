@@ -114,13 +114,18 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1/ && wget -qO /dev/null http://127.0.0.1/api/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   arq_worker:
     build: ./backend
     command: arq app.worker.WorkerSettings
     env_file: ${ENV_FILE:-.env}
     volumes:
-      - media_data:/app/data
+      - media_data:/app/data:nocopy
     depends_on:
       postgres:
         condition: service_healthy
@@ -138,24 +143,26 @@ services:
       METRICS_TOKEN: ${METRICS_TOKEN:-dev-metrics-token}
     command:
       - /bin/sh
-      - -c
-      - printf '%s' "$$METRICS_TOKEN" > /run/secrets/metrics_token && chmod 644 /run/secrets/metrics_token
+      - /template/prepare_prometheus.sh
+      - /template/prometheus.yml
+      - /run/secrets
     volumes:
+      - ./observability/prepare_prometheus.sh:/template/prepare_prometheus.sh:ro
+      - ./observability/prometheus.yml:/template/prometheus.yml:ro
       - metrics_tokens:/run/secrets
     restart: "no"
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.55.1
     profiles: ["observability"]
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - --config.file=/run/secrets/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
       - --web.enable-lifecycle
     ports:
       - "9090:9090"
     volumes:
-      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
       - metrics_tokens:/run/secrets:ro
       - prometheus_data:/prometheus
@@ -164,8 +171,14 @@ services:
         condition: service_healthy
       metrics-token-init:
         condition: service_completed_successfully
+        restart: true
       alertmanager:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   alertmanager-config-init:
@@ -176,14 +189,15 @@ services:
     command:
       - /bin/sh
       - -c
-      - sed "s#__ALERT_WEBHOOK_URL__#$${ALERT_WEBHOOK_URL}#g" /template/alertmanager.yml.template > /config/alertmanager.yml && chmod 644 /config/alertmanager.yml
+      - |
+        awk 'BEGIN { rep = ENVIRON["ALERT_WEBHOOK_URL"]; pat = "__ALERT_WEBHOOK_URL__" } { while ((i = index($$0, pat)) > 0) { $$0 = substr($$0, 1, i - 1) rep substr($$0, i + length(pat)) } print }' /template/alertmanager.yml.template > /config/alertmanager.yml && chmod 644 /config/alertmanager.yml
     volumes:
       - ./observability/alertmanager.yml.template:/template/alertmanager.yml.template:ro
       - alertmanager_config:/config
     restart: "no"
 
   alertmanager:
-    image: prom/alertmanager:latest
+    image: prom/alertmanager:v0.27.0
     profiles: ["observability"]
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
@@ -196,10 +210,15 @@ services:
     depends_on:
       alertmanager-config-init:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9093/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.3.1
     profiles: ["observability"]
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
@@ -213,7 +232,12 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       prometheus:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   jaeger-storage-init:
@@ -226,7 +250,7 @@ services:
     restart: "no"
 
   jaeger:
-    image: jaegertracing/all-in-one:latest
+    image: jaegertracing/all-in-one:1.63.0
     profiles: ["observability"]
     environment:
       COLLECTOR_OTLP_ENABLED: "true"

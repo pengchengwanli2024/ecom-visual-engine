@@ -33,6 +33,19 @@ def test_partial_group_does_not_count():
     assert "listing_publish" in [item["id"] for item in result["blocked"]]
 
 
+def test_valid_digest_target_is_reported_as_paused_when_delivery_is_disabled():
+    result = readiness.evaluate({
+        "INTEL_DIGEST_WEBHOOK": "https://hooks.example.com/x",
+        "INTEL_DIGEST_WORKSPACE_ID": "workspace-1",
+        "INTEL_DIGEST_CHANNEL_REF": "operations",
+        "INTEL_DIGEST_AUTHORIZATION_VERSION": "approved-v1",
+    }, digest_delivery_enabled=False)
+    assert not result["configured"]
+    delivery = next(item for item in result["blocked"] if item["id"] == "digest_delivery")
+    assert delivery["env"] == ["INTEL_DIGEST_DELIVERY_ENABLED"]
+    assert delivery["reason"] == "paused"
+
+
 def test_blank_values_are_not_configured():
     result = readiness.evaluate({"INTEL_DIGEST_WEBHOOK": "   ", "COMMERCE_DATA_GATEWAY_URL": ""})
     assert result["blocked_count"] == 5
@@ -40,11 +53,15 @@ def test_blank_values_are_not_configured():
 
 def test_settings_adapter_reads_lowercase_fields():
     class Settings:
+        intel_digest_delivery_enabled = True
         listing_ozon_client_id = "id"
         listing_ozon_api_key = "key"
         listing_publisher_url = ""
         listing_publisher_token = ""
         intel_digest_webhook = "https://hooks.example.com/x"
+        intel_digest_workspace_id = "workspace-1"
+        intel_digest_channel_ref = "operations"
+        intel_digest_authorization_version = "approved-v1"
         ai_bridge_token = ""
         commerce_data_gateway_url = ""
         commerce_data_gateway_token = ""

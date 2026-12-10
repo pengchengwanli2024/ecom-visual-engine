@@ -1,0 +1,71 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: historical failures, draft slots and healthy renders remain visible without paging
+    interval: 1m
+    input_series:
+      - series: 'ecomflow_workflow_runs{status="failed"}'
+        values: '1+0x25'
+      - series: 'ecomflow_workflow_failed_recent_30m'
+        values: '0+0x25'
+      - series: 'ecomflow_render_tasks{status="pending"}'
+        values: '24+0x25'
+      - series: 'ecomflow_render_queued'
+        values: '0+0x25'
+      - series: 'ecomflow_render_tasks{status="rendering"}'
+        values: '1+0x25'
+      - series: 'ecomflow_render_stale_active'
+        values: '0+0x25'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: EcomFlowWorkflowFailures
+      - eval_time: 25m
+        alertname: EcomFlowRenderBacklog
+      - eval_time: 25m
+        alertname: EcomFlowRenderStuck
+
+  - name: current failures, queued work and stale heartbeats trigger alerts that clear
+    interval: 1m
+    input_series:
+      - series: 'ecomflow_workflow_failed_recent_30m'
+        values: '1+0x17 0+0x5'
+      - series: 'ecomflow_render_queued'
+        values: '24+0x17 0+0x5'
+      - series: 'ecomflow_render_stale_active'
+        values: '2+0x17 0+0x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: EcomFlowRenderStuck
+      - eval_time: 2m
+        alertname: EcomFlowRenderStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 'Render tasks stopped reporting heartbeats'
+              description: '2 active render task(s) have exceeded the worker heartbeat threshold.'
+      - eval_time: 5m
+        alertname: EcomFlowWorkflowFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 'New workflow failures in the last 30 minutes'
+              description: '1 workflow run(s) failed or timed out in the last 30 minutes.'
+      - eval_time: 15m
+        alertname: EcomFlowRenderBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 'Render queue is backing up'
+              description: 'The render queue has exceeded 20 submitted tasks for 15 minutes. 24 are currently waiting.'
+      - eval_time: 18m
+        alertname: EcomFlowWorkflowFailures
+      - eval_time: 18m
+        alertname: EcomFlowRenderBacklog
+      - eval_time: 18m
+        alertname: EcomFlowRenderStuck

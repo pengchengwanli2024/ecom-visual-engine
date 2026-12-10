@@ -72,6 +72,10 @@ def main() -> int:
             )
             if repeated["id"] != first["id"] or not repeated["idempotency_reused"]:
                 raise RuntimeError("idempotency key did not return the original run")
+            source_id = next(
+                node["id"] for node in first["execution_canvas"]["nodes"]
+                if node["type"] == "sourceNode"
+            )
 
             heartbeat = require(
                 client.patch(
@@ -79,19 +83,18 @@ def main() -> int:
                     json={
                         "status": "RUNNING",
                         "heartbeat": True,
-                        "last_node_id": "source-1",
-                        "checkpoint": {"completed_node_ids": ["source-1"]},
+                        "last_node_id": source_id,
+                        "checkpoint": {"completed_node_ids": [source_id]},
                     },
                 ),
                 200,
                 "heartbeat checkpoint",
             )
             if (
-                heartbeat["last_node_id"] != "source-1"
+                heartbeat["last_node_id"] != source_id
                 or heartbeat["checkpoint"].get("completed_node_ids")
-                != ["source-1"]
             ):
-                raise RuntimeError("run heartbeat or checkpoint was not persisted")
+                raise RuntimeError("run heartbeat was lost or client checkpoint was accepted")
 
             cancelled = require(
                 client.post(f"/api/workflow/runs/{first['id']}/cancel"),
@@ -157,6 +160,33 @@ def main() -> int:
                     f"terminal timeout was overwritten: {timeout_override.status_code}"
                 )
 
+            source_node = next(node for node in first["execution_canvas"]["nodes"] if node["id"] == source_id)
+            require(
+                client.patch(
+                    f"/api/skus/{sku_id}/canvas",
+                    json={
+                        "nodes": [
+                            source_node,
+                            {
+                                "id": "condition", "type": "conditionNode",
+                                "data": {"field": "product_name", "operator": "==", "value": "运行控制验收"},
+                            },
+                            {"id": "true-path", "type": "mergeNode"},
+                            {"id": "false-path", "type": "mergeNode"},
+                            {"id": "join", "type": "mergeNode"},
+                        ],
+                        "edges": [
+                            {"id": "source-to-condition", "source": source_id, "target": "condition"},
+                            {"id": "true", "source": "condition", "sourceHandle": "true-out", "target": "true-path"},
+                            {"id": "false", "source": "condition", "sourceHandle": "false-out", "target": "false-path"},
+                            {"id": "true-to-join", "source": "true-path", "target": "join"},
+                            {"id": "false-to-join", "source": "false-path", "target": "join"},
+                        ],
+                    },
+                ),
+                200,
+                "save conditional draft",
+            )
             resume_source = require(
                 client.post(
                     f"/api/skus/{sku_id}/workflow/runs",
@@ -166,6 +196,13 @@ def main() -> int:
                 201,
                 "start resume source run",
             )
+            executed_source = require(
+                client.post(f"/api/workflow/runs/{resume_source['id']}/nodes/{source_id}/execute"),
+                200,
+                "execute source node",
+            )
+            if executed_source["status"] != "ok":
+                raise RuntimeError(f"source did not execute: {executed_source}")
             require(
                 client.patch(
                     f"/api/workflow/runs/{resume_source['id']}",
@@ -174,12 +211,6 @@ def main() -> int:
                         "node_count": 3,
                         "success_count": 1,
                         "error_count": 1,
-                        "checkpoint": {
-                            "completed_node_ids": ["source-1"],
-                            "outputs": {
-                                "source-1": {"product_name": "Resume Cup"}
-                            },
-                        },
                     },
                 ),
                 200,
@@ -199,9 +230,9 @@ def main() -> int:
             )
             if (
                 resumed["resumed_from_run_id"] != resume_source["id"]
-                or resumed["checkpoint"]["completed_node_ids"] != ["source-1"]
-                or resumed["checkpoint"]["outputs"]["source-1"]["product_name"]
-                != "Resume Cup"
+                or resumed["input_sha256"] != resume_source["input_sha256"]
+                or resumed["checkpoint"]["completed_node_ids"] != [source_id]
+                or resumed["checkpoint"]["outputs"][source_id] != executed_source["output"]
             ):
                 raise RuntimeError("workflow resume checkpoint was not copied")
             require(
@@ -210,10 +241,46 @@ def main() -> int:
                 "cancel resumed run",
             )
 
+            background = require(
+                client.post(
+                    f"/api/skus/{sku_id}/workflow/runs",
+                    json={"background": True, "resume_from_run_id": resume_source["id"]},
+                ),
+                201,
+                "start background continuation",
+            )
+            if background["execution_runner"] != "worker" or background["success_count"] != 1:
+                raise RuntimeError("background continuation did not load its checkpoint")
+            background_path = f"/api/workflow/runs/{background['id']}"
+            require(
+                client.post(f"{background_path}/nodes/{source_id}/execute"),
+                409,
+                "reject browser dispatch for a background run",
+            )
+            require(
+                client.patch(background_path, json={"status": "COMPLETED"}),
+                409,
+                "reject browser progress for a background run",
+            )
+            deadline = time.monotonic() + 30
+            while background["status"] == "RUNNING" and time.monotonic() < deadline:
+                time.sleep(0.25)
+                background = require(client.get(background_path), 200, "poll background run")
+            if (
+                background["status"] != "COMPLETED"
+                or background["success_count"] != 4
+                or background["skipped_count"] != 1
+                or background["checkpoint"]["branches"].get("condition") != "true-out"
+                or background["checkpoint"]["outputs"]["join"]["branch_count"] != 1
+                or background["input_sha256"] != resume_source["input_sha256"]
+                or background["checkpoint"]["outputs"][source_id] != executed_source["output"]
+            ):
+                raise RuntimeError(f"background continuation did not complete: {background['trace']}")
+
             print(
                 "workflow control acceptance: "
                 f"idempotency=yes, heartbeat=yes, cancel={final_cancel['status']}, "
-                f"timeout={timed_out['status']}, resume=yes"
+                f"timeout={timed_out['status']}, resume=yes, background={background['status']}"
             )
             return 0
     finally:

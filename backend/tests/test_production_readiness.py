@@ -1,6 +1,7 @@
 import json
 import sys
 from pathlib import Path
+import pytest
 
 from cryptography.fernet import Fernet
 
@@ -37,10 +38,20 @@ VALID = {
     "COMFYUI_VIDEO_API_KEY": "strong-video",
     "LISTING_PUBLISHER_URL": "https://listing.acme.test/v1/listings/submit",
     "LISTING_PUBLISHER_TOKEN": "strong-listing",
+    "LISTING_WRITE_WORKSPACE_ID": "workspace-acme",
+    "LISTING_WRITE_PLATFORM": "ozon",
+    "LISTING_WRITE_STORE_REF": "acme-ozon",
+    "LISTING_WRITE_MARKET": "RU",
+    "LISTING_WRITE_AUTHORIZATION_VERSION": "auth-acme-001",
+    "LISTING_OZON_CLIENT_ID": "acme-ozon-client",
+    "LISTING_OZON_API_KEY": "strong-ozon-key",
     "COMMERCE_DATA_GATEWAY_URL": "https://data.acme.test/v1/store-snapshots",
     "COMMERCE_DATA_GATEWAY_TOKEN": "strong-data",
+    "COMMERCE_DATA_GATEWAY_SCOPES": '[{"workspace_id":"workspace_default","platform":"ozon","store_ref":"approved-store"}]',
     "GPU_LEASE_ENABLED": "true",
     "ALERT_WEBHOOK_URL": "https://alerts.acme.test/ecomflow",
+    "PROMETHEUS_REMOTE_WRITE_URL": "https://metrics.acme.test/api/v1/write",
+    "PROMETHEUS_REMOTE_WRITE_TOKEN": "strong-write-token",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otlp.acme.test",
 }
 
@@ -57,6 +68,17 @@ def _env_file(path: Path, overrides: dict[str, str | None] | None = None) -> Pat
         encoding="utf-8",
     )
     return path
+
+
+def test_offline_production_readiness_rejects_malformed_oauth_decryption_key(tmp_path, monkeypatch, capsys):
+    invalid = "sensitive-invalid-candidate-key"
+    env_file = _env_file(tmp_path / "rotate.env", {"OAUTH_TOKEN_DECRYPTION_KEYS": invalid})
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+
+    assert production_readiness.main() == 1
+    output = capsys.readouterr().out
+    assert "OAUTH_TOKEN_DECRYPTION_KEYS" in output
+    assert invalid not in output
 
 
 def test_complete_production_configuration_passes_offline(
@@ -77,6 +99,59 @@ def test_complete_production_configuration_passes_offline(
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is True
     assert report["errors"] == []
+    assert not any("Ozon" in item for item in report["warnings"])
+
+
+def test_ozon_gateway_requires_independent_read_credentials(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "no-seller-read.env", {
+        "LISTING_OZON_CLIENT_ID": None, "LISTING_OZON_API_KEY": None,
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert any("Seller 读取凭据" in error for error in errors)
+
+
+def test_listing_gateway_cannot_borrow_direct_ozon_mode_in_preflight(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "missing-gateway-token.env", {
+        "LISTING_PUBLISHER_TOKEN": None, "LISTING_WRITE_MARKET": "US",
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert any("LISTING_PUBLISHER_TOKEN" in error for error in errors)
+    assert any("ozon / RU" in error for error in errors)
+
+
+def test_read_only_listing_recovery_keeps_authorized_ozon_readback_available(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "restored.env", {
+        "LISTING_WRITES_ENABLED": "false", "LISTING_WRITE_AUTHORIZATION_VERSION": None,
+        "LISTING_PUBLISHER_URL": None, "LISTING_PUBLISHER_TOKEN": None,
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["listing_writes_enabled"] is False
+
+
+@pytest.mark.parametrize("operation", ["PRICE", "FBS"])
+def test_ozon_operation_requires_separate_authorization_and_stops_on_restore(tmp_path, monkeypatch, capsys, operation):
+    env_file = tmp_path / "seller.env"
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    overrides = {f"LISTING_OZON_{operation}_WRITES_ENABLED": "true"}
+    authorization = f"LISTING_OZON_{operation}_AUTHORIZATION_VERSION"
+    enabled = f"ozon_{operation.lower()}_writes_enabled"
+    _env_file(env_file, overrides)
+    assert production_readiness.main() == 1
+    assert any(authorization in error for error in json.loads(capsys.readouterr().out)["errors"])
+
+    _env_file(env_file, {**overrides, authorization: "seller-scope-v1"})
+    assert production_readiness.main() == 0
+    assert json.loads(capsys.readouterr().out)[enabled] is True
+
+    _env_file(env_file, {**overrides, "LISTING_WRITES_ENABLED": "false"})
+    assert production_readiness.main() == 0
+    assert json.loads(capsys.readouterr().out)[enabled] is False
 
 
 def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
@@ -98,6 +173,43 @@ def test_missing_commerce_gateway_fails_closed(tmp_path, monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is False
     assert any("COMMERCE_DATA_GATEWAY_TOKEN" in item for item in report["errors"])
+
+
+def test_digest_relay_requires_approved_workspace_and_channel(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "digest.env", {
+        "INTEL_DIGEST_WEBHOOK": "https://notify.acme.test/digest",
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 1
+    report = json.loads(capsys.readouterr().out)
+    for name in ("INTEL_DIGEST_WORKSPACE_ID", "INTEL_DIGEST_CHANNEL_REF", "INTEL_DIGEST_AUTHORIZATION_VERSION"):
+        assert any(name in error for error in report["errors"])
+
+
+def test_paused_digest_delivery_does_not_require_relay_secrets(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "digest-paused.env", {
+        "INTEL_DIGEST_WEBHOOK": "https://notify.acme.test/digest",
+        "INTEL_DIGEST_DELIVERY_ENABLED": "false",
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["digest_delivery_enabled"] is False
+    assert any("运营日报推送已暂停" in item for item in report["warnings"])
+
+
+def test_production_requires_authenticated_https_remote_metrics(tmp_path, monkeypatch, capsys):
+    env_file = _env_file(tmp_path / "metrics.env", {
+        "PROMETHEUS_REMOTE_WRITE_URL": "https://metrics.acme.test/write?token=private",
+        "PROMETHEUS_REMOTE_WRITE_TOKEN": None,
+    })
+    monkeypatch.setattr(sys, "argv", ["production_readiness.py", "--env-file", str(env_file), "--skip-network"])
+    assert production_readiness.main() == 1
+    output = capsys.readouterr().out
+    errors = json.loads(output)["errors"]
+    assert any("PROMETHEUS_REMOTE_WRITE_URL" in item for item in errors)
+    assert any("PROMETHEUS_REMOTE_WRITE_TOKEN" in item for item in errors)
+    assert "private" not in output
 
 
 def test_direct_ozon_credentials_replace_listing_gateway(

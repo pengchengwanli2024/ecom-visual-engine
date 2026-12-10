@@ -5,20 +5,21 @@
 流程：
   POST {base}/v3/product/import      -> {"result": {"task_id": N}}
   POST {base}/v1/product/import/info -> {"result": {"items":[{offer_id,status,errors}]}}
-  status=imported -> CONFIRMED；status=failed -> REJECTED；
+  status=imported 和 status=failed 分别返回成功和失败回执，台账等待独立商品回读。
   轮询超时 / 5xx / 网络错误 -> UNKNOWN（绝不猜成功，也绝不自动重发）
 
 安全约束：
-- 只有明确 imported 才算 CONFIRMED；
+- 只有同一货号的 imported 才返回成功回执；
 - 任何拿不准的情况一律 UNKNOWN，交给上层只读复核；
 - 生产环境必须 https（开发环境允许 http 以便本地联调）。
 """
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -30,6 +31,7 @@ from app.commerce.listing_release import (
     STATUS_REJECTED,
     STATUS_UNKNOWN,
 )
+from app.commerce.ozon_readback import picture_urls, record_product_id
 from app.config import get_settings
 
 
@@ -74,39 +76,92 @@ def search_type_rows(rows: list[dict[str, Any]], query: str, limit: int = 20) ->
     return matched[:limit]
 
 
+def _strict_positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, float):
+        if value.is_integer() and value > 0:
+            return int(value)
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = int(text)
+        except ValueError:
+            return None
+        return parsed if parsed > 0 else None
+    return None
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return amount if amount.is_finite() else None
+
+
+def _seller_price(value: Any) -> Decimal | None:
+    amount = _decimal(value)
+    if amount is None or amount <= 0:
+        return None
+    try:
+        cents = amount.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        return None
+    return cents if cents == amount else None
+
+
+def _vat_fraction(value: Any) -> Decimal | None:
+    # The seller supplies the rate. Validate the wire format and do not infer tax treatment.
+    if not re.fullmatch(r"(?:0(?:\.[0-9]{1,4})?|1(?:\.0{1,4})?)", str(value).strip(), re.ASCII):
+        return None
+    return _decimal(value)
+
+
 def ozon_preflight_errors(
     payload: dict[str, Any],
     *,
-    currency: str = "RUB",
+    currency: str | None = None,
     production: bool | None = None,
+    require_submission_fields: bool = False,
 ) -> list[str]:
     """按 Ozon 导入要求逐项检查，返回全部问题码。
 
     不联网、不需要凭据，因此运营可以在冻结/提交之前就拿到缺什么。
     """
     errors: list[str] = []
-    offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
-    if not offer_id:
+    offer_id = payload.get("offer_id")
+    if not isinstance(offer_id, str) or not offer_id.strip():
         errors.append("listing_ozon_offer_id_missing")
-    title = str(payload.get("name") or payload.get("title") or "").strip()
+    title = str(payload.get("title") or payload.get("name") or "").strip()
     if not title:
         errors.append("listing_ozon_title_missing")
-    try:
-        price: Decimal | None = Decimal(str(payload.get("price")))
-    except (InvalidOperation, ValueError):
-        price = None
-    if price is None or not price.is_finite() or price <= 0:
+    if len(str(payload.get("title") or payload.get("name") or "")) > 500:
+        errors.append("listing_ozon_title_too_long")
+    if len(str(payload.get("description") or "")) > 6000:
+        errors.append("listing_ozon_description_too_long")
+    if _seller_price(payload.get("price")) is None:
         errors.append("listing_ozon_price_invalid")
-    code = str(payload.get("currency") or currency).upper()
-    if len(code) != 3 or not code.isalpha():
+    raw_currency = payload.get("currency")
+    configured_currency = (currency or "").strip().upper()
+    code = str(raw_currency or configured_currency or "RUB").upper()
+    if (require_submission_fields and not raw_currency) or not re.fullmatch(r"[A-Z]{3}", code):
         errors.append("listing_ozon_currency_invalid")
+    elif configured_currency and code != configured_currency:
+        errors.append("listing_ozon_currency_mismatch")
+    if require_submission_fields and payload.get("vat") in (None, ""):
+        errors.append("listing_ozon_vat_required")
+    elif "vat" in payload and _vat_fraction(payload["vat"]) is None:
+        errors.append("listing_ozon_vat_invalid")
     for key in ("description_category_id", "type_id"):
-        try:
-            number = int(payload.get(key))
-        except (TypeError, ValueError):
-            errors.append(f"listing_ozon_{key}_missing")
-            continue
-        if number <= 0:
+        if _strict_positive_int(payload.get(key)) is None:
             errors.append(f"listing_ozon_{key}_missing")
     images = payload.get("images")
     # images_manual: 运营在 Ozon 后台手动上传图，API 只负责建卡。
@@ -114,33 +169,37 @@ def ozon_preflight_errors(
     manual_images = bool(payload.get("images_manual"))
     if not manual_images and (not isinstance(images, list) or not images):
         errors.append("listing_ozon_images_required")
+    if isinstance(images, list) and len(images) > 15:
+        errors.append("listing_ozon_images_too_many")
+    attributes = payload.get("attributes")
+    if isinstance(attributes, list) and len(attributes) > 200:
+        errors.append("listing_ozon_attributes_too_many")
     dimensions = payload.get("dimensions")
-    if dimensions is not None:
+    if require_submission_fields and dimensions is None:
+        errors.append("listing_ozon_dimensions_required")
+    elif dimensions is not None:
         valid = isinstance(dimensions, dict)
         if valid:
             for axis in ("depth", "width", "height"):
-                try:
-                    value = int(dimensions.get(axis))
-                except (TypeError, ValueError):
-                    valid = False
-                    break
-                if value <= 0:
+                if _strict_positive_int(dimensions.get(axis)) is None:
                     valid = False
                     break
         if not valid:
             errors.append("listing_ozon_dimensions_invalid")
     weight = payload.get("weight")
-    if weight is not None:
-        try:
-            grams = int(weight)
-        except (TypeError, ValueError):
-            grams = 0
-        if grams <= 0:
-            errors.append("listing_ozon_weight_invalid")
+    if require_submission_fields and weight is None:
+        errors.append("listing_ozon_weight_required")
+    elif weight is not None and _strict_positive_int(weight) is None:
+        errors.append("listing_ozon_weight_invalid")
     is_prod = get_settings().app_env == "production" if production is None else production
-    if is_prod and isinstance(images, list):
+    if is_prod and not manual_images and isinstance(images, list):
         for image in images:
-            if urlparse(str(image)).scheme != "https":
+            parsed_img = urlparse(str(image))
+            if (
+                parsed_img.scheme != "https"
+                or not parsed_img.netloc
+                or parsed_img.path.startswith("/api/media/raw/")
+            ):
                 errors.append("listing_ozon_https_images_required")
                 break
     return errors
@@ -183,7 +242,10 @@ class OzonSellerPublisher:
         }
 
     def preflight_errors(self, payload: dict[str, Any]) -> list[str]:
-        return ozon_preflight_errors(payload, currency=self.currency)
+        return ozon_preflight_errors(
+            payload, currency=self.currency,
+            require_submission_fields=get_settings().app_env == "production",
+        )
 
     def preflight(self, payload: dict[str, Any]) -> None:
         """Reject incomplete Ozon imports before any external dispatch."""
@@ -193,46 +255,48 @@ class OzonSellerPublisher:
 
     def _item(self, payload: dict[str, Any]) -> dict[str, Any]:
         self.preflight(payload)
-        offer_id = str(payload.get("offer_id") or payload.get("sku") or "").strip()
-        if not offer_id:
-            raise ReleaseError("listing_ozon_offer_id_missing")
-        name = str(payload.get("name") or payload.get("title") or offer_id)[:500]
-        price = payload.get("price")
+        offer_id = payload["offer_id"].strip()
+        name = str(payload.get("title") or payload.get("name") or offer_id)
         item: dict[str, Any] = {
             "offer_id": offer_id,
             "name": name,
-            "price": str(Decimal(str(price)).quantize(Decimal("0.01"))),
+            "price": str(_seller_price(payload.get("price"))),
             "currency_code": str(payload.get("currency") or self.currency).upper(),
             "description_category_id": int(payload["description_category_id"]),
             "type_id": int(payload["type_id"]),
         }
         images = payload.get("images")
         if isinstance(images, list) and images:
-            item["images"] = [str(u) for u in images][:15]
+            item["images"] = [str(u) for u in images]
         # images_manual 时故意不带 images：卡片建好后由运营在 Seller 后台上图。
         if payload.get("description"):
-            item["description"] = str(payload["description"])[:6000]
+            item["description"] = str(payload["description"])
         if isinstance(payload.get("attributes"), list):
-            item["attributes"] = payload["attributes"][:200]
+            item["attributes"] = payload["attributes"]
+        if "vat" in payload:
+            item["vat"] = format(Decimal(str(payload["vat"])).normalize(), "f")
         dimensions = payload.get("dimensions")
         if isinstance(dimensions, dict):
-            item["dimensions"] = {
-                "depth": int(dimensions["depth"]),
-                "width": int(dimensions["width"]),
-                "height": int(dimensions["height"]),
-            }
+            item.update(
+                depth=int(dimensions["depth"]), width=int(dimensions["width"]),
+                height=int(dimensions["height"]), dimension_unit="mm",
+            )
         weight = payload.get("weight")
         if weight is not None:
-            item["weight"] = int(weight)
+            item.update(weight=int(weight), weight_unit="g")
         return item
 
     async def publish(
-        self, payload: dict[str, Any], *, idempotency_key: str
+        self, payload: dict[str, Any], *, idempotency_key: str,
+        on_import_accepted: Callable[[str], Awaitable[None]] | None = None,
     ) -> PublishResult:
+        from app.commerce.ozon_readback import positive_identifier
+
         owns = self._client is None
         client = self._client or httpx.AsyncClient(timeout=self.timeout_seconds)
         try:
-            body = {"items": [self._item(payload)]}
+            item = self._item(payload)
+            body = {"items": [item]}
             try:
                 resp = await client.post(
                     f"{self.base_url}/v3/product/import",
@@ -242,18 +306,24 @@ class OzonSellerPublisher:
             except Exception as exc:  # 网络/超时：未知
                 return PublishResult(STATUS_UNKNOWN, "", {"error": str(exc)[:200]})
 
-            if 400 <= resp.status_code < 500:
+            if resp.status_code in {400, 401, 403, 404, 405, 413, 415, 422}:
                 return PublishResult(
                     STATUS_REJECTED, "", {"status_code": resp.status_code,
                                           "body": _safe_json(resp)}
                 )
-            if resp.status_code >= 500:
+            if not resp.is_success:
                 return PublishResult(STATUS_UNKNOWN, "",
                                      {"status_code": resp.status_code})
             data = _safe_json(resp)
-            task_id = ((data.get("result") or {}).get("task_id"))
+            result = data.get("result")
+            task_id = positive_identifier(result.get("task_id")) if isinstance(result, dict) else None
             if not task_id:
                 return PublishResult(STATUS_UNKNOWN, "", {"body": data})
+            if on_import_accepted is not None:
+                await on_import_accepted(task_id)
+
+            def import_result(status: str, detail: dict[str, Any]) -> PublishResult:
+                return PublishResult(status, task_id, detail, ozon_import_task_id=task_id)
 
             deadline = time.monotonic() + self.poll_timeout
             last: dict[str, Any] = {}
@@ -262,26 +332,34 @@ class OzonSellerPublisher:
                 try:
                     info = await client.post(
                         f"{self.base_url}/v1/product/import/info",
-                        json={"task_id": task_id},
+                        json={"task_id": int(task_id)},
                         headers=self._headers(),
                     )
                 except Exception as exc:
-                    return PublishResult(STATUS_UNKNOWN, str(task_id),
-                                         {"error": str(exc)[:200]})
-                if info.status_code >= 500:
-                    return PublishResult(STATUS_UNKNOWN, str(task_id),
-                                         {"status_code": info.status_code})
+                    return import_result(STATUS_UNKNOWN, {"error": str(exc)[:200]})
+                if not info.is_success:
+                    return import_result(STATUS_UNKNOWN, {"status_code": info.status_code})
                 last = _safe_json(info)
-                items = ((last.get("result") or {}).get("items") or [])
-                statuses = {str(it.get("status") or "").lower() for it in items}
-                if statuses and statuses <= {"imported"}:
-                    return PublishResult(STATUS_CONFIRMED, str(task_id), last)
-                if "failed" in statuses:
-                    return PublishResult(STATUS_REJECTED, str(task_id), last)
-                if not statuses:
-                    return PublishResult(STATUS_UNKNOWN, str(task_id), last)
-            return PublishResult(STATUS_UNKNOWN, str(task_id),
-                                 {"poll_timeout": True, "last": last})
+                result = last.get("result")
+                items = result.get("items") if isinstance(result, dict) else None
+                if not isinstance(items, list):
+                    return import_result(STATUS_UNKNOWN, last)
+                if len(items) == 0:
+                    # 异步导入刚受理时 Ozon 首次轮询可能返回空数组，继续等待直到超时。
+                    continue
+                if len(items) != 1:
+                    return import_result(STATUS_UNKNOWN, last)
+                receipt = items[0]
+                if not isinstance(receipt, dict) or receipt.get("offer_id") != item["offer_id"]:
+                    return import_result(STATUS_UNKNOWN, last)
+                status = str(receipt.get("status") or "").lower()
+                if status == "imported":
+                    return import_result(STATUS_CONFIRMED, last)
+                if status == "failed":
+                    return import_result(STATUS_REJECTED, last)
+                if not status:
+                    return import_result(STATUS_UNKNOWN, last)
+            return import_result(STATUS_UNKNOWN, {"poll_timeout": True, "last": last})
         finally:
             if owns:
                 await client.aclose()
@@ -295,7 +373,7 @@ def _safe_json(resp: httpx.Response) -> dict[str, Any]:
         return {"raw": resp.text[:500]}
 
 
-_TREE_CACHE: dict[str, Any] = {"at": 0.0, "rows": None}
+_TREE_CACHE: dict[str, dict[str, Any]] = {}
 _ATTR_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
@@ -389,6 +467,7 @@ def summarize_ozon_product_card(raw: Any, *, offer_id: str) -> dict[str, Any]:
         "found": False,
         "offer_id": target,
         "product_id": None,
+        "product_id_exact": None,
         "name": "",
         "images_count": 0,
         "primary_image": "",
@@ -403,43 +482,27 @@ def summarize_ozon_product_card(raw: Any, *, offer_id: str) -> dict[str, Any]:
     if isinstance(raw, dict):
         result = raw.get("result")
         if isinstance(result, dict):
-            rows = result.get("items") or result.get("result") or []
+            rows = result.get("items", result.get("result"))
         elif isinstance(result, list):
             rows = result
         else:
-            rows = raw.get("items") or []
+            rows = raw.get("items")
     if not isinstance(rows, list):
+        return {**empty, "missing_on_card": ["card_response_unknown"]}
+    if not rows:
         return empty
+    if len(rows) != 1:
+        return {**empty, "missing_on_card": ["card_response_ambiguous"]}
+    matched = rows[0]
+    if not isinstance(matched, dict) or matched.get("offer_id") != target:
+        return {**empty, "missing_on_card": ["card_offer_id_mismatch"]}
 
-    matched = next(
-        (row for row in rows if isinstance(row, dict) and str(row.get("offer_id") or "") == target),
-        None,
-    )
-    if matched is None and len(rows) == 1 and isinstance(rows[0], dict):
-        candidate = str(rows[0].get("offer_id") or "").strip()
-        if candidate.lower() == target.lower():
-            matched = rows[0]
-    if matched is None:
-        return empty
-
-    extracted_images: list[str] = []
-    seen_images: set[str] = set()
+    primary = matched.get("primary_image")
     raw_images = matched.get("images")
-    if isinstance(raw_images, list):
-        for entry in raw_images:
-            url = ""
-            if isinstance(entry, str):
-                url = entry.strip()
-            elif isinstance(entry, dict):
-                url = str(entry.get("file_name") or entry.get("url") or "").strip()
-            if url and url not in seen_images:
-                seen_images.add(url)
-                extracted_images.append(url)
-
-    primary_image = str(matched.get("primary_image") or "").strip()
-    if not primary_image and extracted_images:
-        primary_image = extracted_images[0]
-    images_count = len(extracted_images) if extracted_images else (1 if primary_image else 0)
+    images = picture_urls((primary if isinstance(primary, list) else [primary]) + (
+        raw_images if isinstance(raw_images, list) else []
+    ))
+    images_count = len(images)
 
     nested_dims = matched.get("dimensions") if isinstance(matched.get("dimensions"), dict) else {}
     depth = _non_negative_int(matched.get("depth") if matched.get("depth") is not None else nested_dims.get("depth"))
@@ -457,15 +520,16 @@ def summarize_ozon_product_card(raw: Any, *, offer_id: str) -> dict[str, Any]:
     if not weight_complete:
         missing_on_card.append("weight")
 
-    product_id = _non_negative_int(matched.get("id") or matched.get("product_id"))
+    product_id = record_product_id(matched)
     raw_attrs = matched.get("attributes")
     return {
         "found": True,
         "offer_id": str(matched.get("offer_id") or target),
-        "product_id": product_id if product_id > 0 else None,
+        "product_id": int(product_id) if product_id else None,
+        "product_id_exact": product_id,
         "name": str(matched.get("name") or "").strip(),
         "images_count": images_count,
-        "primary_image": primary_image,
+        "primary_image": images[0] if images else "",
         "dimensions": {"depth": depth, "width": width, "height": height},
         "dimensions_complete": dimensions_complete,
         "weight": weight,
@@ -483,23 +547,29 @@ async def fetch_type_rows(
     client: httpx.AsyncClient | None = None,
 ) -> list[dict[str, Any]]:
     """只读拉取并缓存 Ozon 类目树（1 小时），给运营查 category/type id 用。"""
+    base = base_url.rstrip("/")
     now = time.time()
-    if _TREE_CACHE["rows"] is not None and now - float(_TREE_CACHE["at"]) < 3600:
-        return _TREE_CACHE["rows"]
+    if client is None:
+        cached = _TREE_CACHE.get(base)
+        if cached and cached.get("rows") is not None and now - float(cached.get("at", 0.0)) < 3600:
+            return cached["rows"]
     owns = client is None
     http = client or httpx.AsyncClient(timeout=30)
     try:
-        response = await http.post(
-            f"{base_url.rstrip('/')}/v1/description-category/tree",
-            headers=_ozon_headers(client_id, api_key),
-            json={"language": "DEFAULT"},
-        )
+        try:
+            response = await http.post(
+                f"{base}/v1/description-category/tree",
+                headers=_ozon_headers(client_id, api_key),
+                json={"language": "DEFAULT"},
+            )
+        except httpx.HTTPError as exc:
+            raise ReleaseError("listing_ozon_categories_unavailable") from exc
         if response.status_code != 200:
             raise ReleaseError("listing_ozon_categories_unavailable")
         payload = _safe_json(response)
         rows = flatten_type_rows(payload.get("result"))
-        _TREE_CACHE["rows"] = rows
-        _TREE_CACHE["at"] = now
+        if client is None:
+            _TREE_CACHE[base] = {"rows": rows, "at": now}
         return rows
     finally:
         if owns:

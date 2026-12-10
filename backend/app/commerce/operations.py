@@ -131,21 +131,31 @@ def unit_economics(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def restock_plan(data: dict[str, Any]) -> dict[str, Any]:
+def restock_plan(
+    data: dict[str, Any], *, snapshot_window_days: Decimal | None = None
+) -> dict[str, Any]:
     """基于观察窗口的库存覆盖测算；零销量不推断需求。"""
     if not isinstance(data, dict):
         raise ValueError("invalid_analysis_input")
     result = draft("windowed_stock_cover")
     result.update(velocity=None, days_of_cover=None, target_units=None,
                   suggested_qty=None, urgency=None)
-    result["missing"] = _missing(data, STOCK_FIELDS)
+    required = STOCK_FIELDS
+    if snapshot_window_days is not None:
+        required = tuple(field for field in STOCK_FIELDS if field != "window_days")
+    result["missing"] = _missing(data, required)
     if result["missing"]:
         return result
 
     available = _number(data["available"], "available", integer=True)
     sold = _number(data["sold_units"], "sold_units", integer=True)
-    window = _number(data["window_days"], "window_days",
-                     minimum=Decimal(1), maximum=Decimal(365), integer=True)
+    window = _number(
+        data["window_days"] if snapshot_window_days is None else snapshot_window_days,
+        "window_days",
+        minimum=Decimal(1),
+        maximum=Decimal(365),
+        integer=snapshot_window_days is None,
+    )
     lead = _number(data["lead_time_days"], "lead_time_days",
                    maximum=Decimal(365), integer=True)
     safety = _number(data["safety_days"], "safety_days",

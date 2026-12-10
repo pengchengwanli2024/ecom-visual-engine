@@ -147,3 +147,35 @@ def test_deepseek_task_shape_is_normalized_and_strips_forbidden_words() -> None:
     assert plan.tasks[0].safe_area == "left"
     assert "text" not in plan.tasks[0].positive_prompt.lower()
     assert "logo" not in plan.tasks[0].positive_prompt.lower()
+
+
+def test_local_planner_accepts_fenced_tasks_without_hiding_wrong_slot_types() -> None:
+    import json
+
+    fallback = vlm_planner.build_offline_visual_plan("咖啡磨豆机", ["精工品质"], {})
+    tasks = [
+        {"taskType": task.task_type, "prompt": f"Coffee grinder on a walnut counter, variation {index}"}
+        for index, task in enumerate(fallback.tasks)
+    ]
+    plan = vlm_planner._coerce_visual_plan(f"```json\n{json.dumps(tasks)}\n```", fallback)
+    assert plan.tasks[0].positive_prompt.startswith("Coffee grinder on a walnut counter")
+    assert [task.task_type for task in plan.tasks] == [task.task_type for task in fallback.tasks]
+    tasks[1]["taskType"] = "detail"
+    assert vlm_planner._coerce_visual_plan(json.dumps(tasks), fallback) == fallback
+
+
+def test_text_planner_uses_validated_fixed_slots(monkeypatch) -> None:
+    import json
+
+    async def completion(**kwargs):
+        assert kwargs["supports_images"] is False
+        slots = kwargs["response_schema"]["required"]
+        return json.dumps({slot: f"Coffee grinder on a counter, angle {index}" for index, slot in enumerate(slots)})
+
+    monkeypatch.setattr(vlm_planner, "_use_local", lambda: True)
+    monkeypatch.setattr(vlm_planner.settings, "local_vlm_planner_supports_images", False)
+    monkeypatch.setattr(vlm_planner, "_compatible_json", completion)
+    plan = asyncio.run(vlm_planner.generate_sku_visual_plan("咖啡磨豆机", ["便携"], {}, [], []))
+    assert len(plan.tasks) == 10
+    assert plan.tasks[0].positive_prompt.endswith("angle 0")
+    assert plan.tasks[-1].positive_prompt.endswith("angle 9")

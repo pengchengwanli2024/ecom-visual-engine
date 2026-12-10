@@ -1,8 +1,8 @@
 """Did the advice actually help?
 
-Every `apply` writes an audit row listing the tasks it retried. This module turns
-those rows plus the current task table into a recovery rate per suggestion and
-per rule, so rules that never pay off can be retired instead of trusted forever.
+Every `apply` writes an audit row listing the tasks it retried. This module uses
+the recorded results of those attempts to calculate recovery rates per suggestion
+and per rule.
 
 Pure functions only: the adapter in `collect` feeds them rows.
 """
@@ -21,16 +21,23 @@ FAILED_STATUSES = {"FAILED", "TIMED_OUT"}
 
 
 def classify(task: dict[str, Any] | None, threshold: float) -> str:
-    """One retried task, judged by what it looks like now."""
+    """Classify one retry attempt against its own acceptance threshold."""
     if task is None:
+        return UNKNOWN
+    if collection_status := task.get("collection_status"):
+        if collection_status == "SUCCEEDED" and task.get("snapshot_id"):
+            return RECOVERED
+        if collection_status == "FAILED":
+            return FAILED
+        if collection_status in {"QUEUED", "RUNNING"}:
+            return IN_FLIGHT
         return UNKNOWN
     status = str(task.get("status") or "")
     score = task.get("qa_score")
-    if status == "COMPLETED" and score is not None and float(score) >= threshold:
-        return RECOVERED
     if status == "COMPLETED":
-        # Completed but still under the line: the retry did not fix it.
-        return FAILED
+        if score is None:
+            return UNKNOWN
+        return RECOVERED if float(score) >= task.get("qa_threshold", threshold) else FAILED
     if status in FAILED_STATUSES or status == "CANCELLED":
         return FAILED
     if status in ACTIVE_STATUSES:
@@ -58,7 +65,7 @@ def rule_stats(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
     for rule, bucket in (report or {}).get("by_rule", {}).items():
         stats[str(rule)] = {
-            "applies": int(bucket.get("applies") or 0),
+            "applies": int(bucket.get("judged_applies", bucket.get("applies")) or 0),
             "recovered": int(bucket.get("recovered") or 0),
             "failed": int(bucket.get("failed") or 0),
             "recovery_rate": bucket.get("recovery_rate"),
@@ -106,7 +113,13 @@ def summarize_effect(
         "threshold": threshold,
         "totals": {**_finish(totals), "applies": len(rows)},
         "by_rule": {
-            rule: {**_finish(bucket), "applies": sum(1 for r in rows if r["rule"] == rule)}
+            rule: {
+                **_finish(bucket),
+                "applies": sum(1 for row in rows if row["rule"] == rule),
+                "judged_applies": sum(
+                    1 for row in rows if row["rule"] == rule and row["recovery_rate"] is not None
+                ),
+            }
             for rule, bucket in sorted(by_rule.items())
         },
         "applies": rows,

@@ -15,6 +15,8 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
+from redis.exceptions import ConnectionError
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # audit_events is append-only, so every run gets its own workspace: a rerun must
@@ -29,9 +31,12 @@ TASK2 = f"task_intel_drill_b_{RUN}"
 class NoopArq:
     def __init__(self) -> None:
         self.jobs = 0
+        self.offline = False
 
     async def enqueue_job(self, name, *args, **kwargs):
         self.jobs += 1
+        if self.offline:
+            raise ConnectionError("isolated fixture stopped accepting enqueue requests")
         return None
 
 
@@ -130,10 +135,18 @@ async def main() -> int:
         near = next(item for item in brief["suggestions"] if item["rule"] == "near_miss")
         check("action is kept, only priority drops", near["action"]["type"] == "retry_tasks")
 
-        # One successful retry must lift the demotion while the other task still
-        # fails, so the rule keeps producing advice but now with a real recovery.
+        # A new attempt can lift the demotion without reclassifying old failures.
         from app.models import RenderTask, utc_now
 
+        arq.offline = True
+        delayed = await collect.apply_suggestion(
+            session, f"near_miss:{SKU}", workspace_id=WORKSPACE, window_hours=24,
+            arq=arq, actor_id="drill", actor_role="editor",
+        )
+        check("failed enqueue preserves attempts for queue recovery", delayed["result"]["pending_dispatch"] == 2)
+        waiting = await collect.effect_report(session, workspace_id=WORKSPACE, days=30)
+        check("deferred attempts appear once and stay in flight", waiting["totals"]["in_flight"] == 2)
+        await reset_to_failed(session, TASK)
         recovered = await session.get(RenderTask, TASK2)
         recovered.status = "COMPLETED"
         recovered.qa_score = 8.4
@@ -141,12 +154,17 @@ async def main() -> int:
         await session.commit()
 
         effect = await collect.effect_report(session, workspace_id=WORKSPACE, days=30)
-        check("a recovery shows up in the effect report",
-              (effect["totals"]["recovery_rate"] or 0) > 0, str(effect["totals"]))
+        check("a recovery preserves the eleven previous failures",
+              effect["totals"]["recovered"] == 1 and effect["totals"]["failed"] == 11, str(effect["totals"]))
 
         brief = await collect.build_brief(session, workspace_id=WORKSPACE)
         check("a recovery restores priority", severity_of(brief, "near_miss") == "high",
               severity_of(brief, "near_miss"))
+
+        await session.delete(recovered)
+        await session.commit()
+        after_delete = await collect.effect_report(session, workspace_id=WORKSPACE, days=30)
+        check("recorded results survive deleting the render task", after_delete["totals"] == effect["totals"])
 
         await cleanup(session)
         print("CLEANUP done")

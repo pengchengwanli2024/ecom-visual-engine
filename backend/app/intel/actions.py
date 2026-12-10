@@ -6,11 +6,14 @@ before acting: advice is a hint from a previous read, never an approval.
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import RenderTask, SkuProject
+from app.config import get_settings
+from app.models import IntelCollectionRetry, IntelRenderRetryAttempt, RenderTask, SkuProject
+from app.services.task_control import render_job_id
 from app.workbench.workspaces import current_workspace_id
 
 ALLOWED_ACTION_TYPES = {"retry_tasks", "retry_collection"}
@@ -52,31 +55,34 @@ def validate(action: dict[str, Any] | None) -> str:
     return action_type
 
 
-async def _workspace_task(session: AsyncSession, task_id: str) -> RenderTask | None:
-    return (
-        await session.execute(
-            select(RenderTask)
-            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-            .where(
-                RenderTask.id == task_id,
-                SkuProject.workspace_id == current_workspace_id(),
-            )
-        )
-    ).scalar_one_or_none()
-
-
 async def retry_tasks(session: AsyncSession, task_ids: list[str], arq: Any) -> dict[str, Any]:
-    """Re-queue failed tasks. Completed tasks are skipped, never resurrected."""
-    from app.workbench.service import WorkbenchError, enqueue_task
+    """Prepare eligible retries using row locks until the caller commits their audit."""
+    from app.workbench.service import WorkbenchError, prepare_individual_enqueue
 
     if arq is None:
         # 没有队列就把任务置为 PENDING 等于让它永远卡住，宁可拒绝。
         raise ActionError("intel_action_unavailable", 503, "任务队列未就绪，暂不能自动重试")
 
-    retried: list[str] = []
+    task_ids = list(dict.fromkeys(task_ids[:MAX_TASKS_PER_ACTION]))
+    workspace_id = current_workspace_id()
+    tasks = {
+        task.id: task for task in (
+            await session.scalars(
+                select(RenderTask)
+                .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+                .where(RenderTask.id.in_(task_ids), SkuProject.workspace_id == workspace_id)
+                .order_by(RenderTask.id)
+                .with_for_update(of=RenderTask)
+                .execution_options(populate_existing=True)
+            )
+        )
+    }
+    attempts: dict[str, str] = {}
+    render_jobs: list[tuple[str, str]] = []
     skipped: list[dict[str, str]] = []
-    for task_id in task_ids[:MAX_TASKS_PER_ACTION]:
-        task = await _workspace_task(session, task_id)
+    threshold = get_settings().qa_pass_score
+    for task_id in task_ids:
+        task = tasks.get(task_id)
         if task is None:
             skipped.append({"task_id": task_id, "reason": "task_not_found"})
             continue
@@ -84,24 +90,21 @@ async def retry_tasks(session: AsyncSession, task_ids: list[str], arq: Any) -> d
             skipped.append({"task_id": task_id, "reason": f"not_retryable:{task.status}"})
             continue
         try:
-            await enqueue_task(session, task_id, arq, reset=True)
+            prepare_individual_enqueue(task, reset=True)
         except WorkbenchError as exc:
             skipped.append({"task_id": task_id, "reason": f"enqueue_refused:{exc.message}"})
             continue
-        retried.append(task_id)
-    return {"retried": retried, "skipped": skipped}
+        attempt_id = str(uuid4())
+        task.intel_retry_attempt = IntelRenderRetryAttempt(
+            id=attempt_id, workspace_id=workspace_id, task_id=task_id, qa_threshold=threshold,
+        )
+        attempts[task_id] = attempt_id
+        render_jobs.append((task_id, render_job_id(task)))
+    return {"retried": list(attempts), "skipped": skipped, "retry_attempt_ids": attempts, "render_jobs": render_jobs}
 
 
 async def retry_collection(session: AsyncSession, job_id: str, arq: Any) -> dict[str, Any]:
-    """Retry a *terminal* collection job through the existing explicit-retry path.
-
-    The collection service only accepts `retry_of` for FAILED/UNKNOWN/CANCELLED
-    jobs. A RUNNING job with an expired lease is not retried here: the recovery
-    cron marks it UNKNOWN first (that is the platform's own sweep), and the next
-    brief then offers this retry. The idempotency key is derived from the job id,
-    so a double click reuses the same retry job instead of hitting the gateway
-    twice.
-    """
+    """Prepare a collection retry and serialize replays of the same suggestion."""
     from app.commerce.collection_pg import PgSnapshotStore
     from app.commerce.collection_service import CollectionError, CollectionService
     from app.workbench.workspaces import current_user_id, current_workspace_id
@@ -109,19 +112,29 @@ async def retry_collection(session: AsyncSession, job_id: str, arq: Any) -> dict
     if arq is None:
         raise ActionError("intel_action_unavailable", 503, "任务队列未就绪，暂不能重试采集")
 
+    workspace_id = current_workspace_id()
+    key = f"intel-retry-{job_id}"
+    store = PgSnapshotStore(session, commit_creation=False)
     try:
-        job = await CollectionService(PgSnapshotStore(session)).retry(
-            current_workspace_id(),
+        if await store.get_job(workspace_id, job_id, for_update=True) is None:
+            raise CollectionError("collection_job_not_found")
+        existing = await store.find_job_by_idempotency(workspace_id, key)
+        if existing is not None and existing.retry_of != job_id:
+            raise CollectionError("collection_idempotency_conflict")
+        job = await CollectionService(store).retry(
+            workspace_id,
             job_id,
-            actor_id=current_user_id() or "system",
-            idempotency_key=f"intel-retry-{job_id}",
+            actor_id=existing.requested_by if existing is not None else current_user_id() or "system",
+            idempotency_key=key,
         )
     except CollectionError as exc:
         raise ActionError("intel_action_refused", 409, f"采集任务无法重试：{exc}") from exc
-    queued = await arq.enqueue_job(
-        "execute_collection_job", job.id, _job_id=f"collection-{job.id}"
-    )
-    return {"job_id": job.id, "original_job_id": job_id, "enqueued": queued is not None}
+    recorded = await session.get(IntelCollectionRetry, job.id)
+    return {
+        "job_id": job.id, "original_job_id": job_id, "enqueued": False,
+        "reused_audit_id": recorded.audit_id if recorded is not None else None,
+        "collection_job": job,
+    }
 
 
 async def execute(session: AsyncSession, action: dict[str, Any], arq: Any) -> dict[str, Any]:

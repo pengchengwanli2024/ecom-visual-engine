@@ -15,17 +15,24 @@ Bearer token 走 `/run/secrets/metrics_token`）。两者不要混用。
 
 ## 规则
 
-11 条，分三组：
-
-- `ecomflow-availability`：API / 数据库 / Redis / 对象存储 不可用
-- `ecomflow-production-health`：渲染失败、工作流失败、队列积压、渲染卡住
-- `ecomflow-host`：根分区 <10%、可用内存 <8%、load1 >16
+- `ecomflow-availability` 检查 API、数据库、Redis 和对象存储。
+- `ecomflow-production-health` 检查近期失败、已提交任务积压及渲染或质检失联。运行中的任务按 Worker 的心跳时限判断，工作流告警只统计最近 30 分钟内的失败及超时。
+- `ecomflow-host` 检查根分区、可用内存及负载。
+- `ecomflow-backup` 检查备份超期或成功时间指标缺失。
 
 ## 告警去向
 
 Alertmanager 通过 webhook 投递到本机 sink，落盘 `/var/log/ecomflow-alerts.jsonl`
 （同时写 journald）。要做外部通知，把 `alertmanager.yml` 的 receiver 换成
 Slack / 邮件 / 企业微信即可。
+
+## `/api/metrics` 抓取鉴权
+
+生产环境配置 `METRICS_TOKEN` 后，`/api/metrics` 对本机 `127.0.0.1` 同样要求
+`Authorization: Bearer <token>`。原生 Prometheus 需将令牌写入
+`/etc/prometheus/ecomflow_metrics_token`（`chmod 600` 并属主 `prometheus:prometheus`），
+并取消 `observability/prometheus/prometheus.yml` 中 `ecomflow-api` 任务下的
+`authorization` 三行注释。
 
 ## 已验证（2026-12-01）
 

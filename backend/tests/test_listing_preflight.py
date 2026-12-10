@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from app.commerce import listing_routes
 from app.commerce.listing_routes import PreflightBody, preflight
+from app.config import Settings
 
 
 def _request(workspace_id: str = "ws-1", user_id: str = "u-1"):
@@ -45,6 +47,38 @@ def test_preflight_passes_complete_draft():
     res = run(preflight(PreflightBody(platform="ozon", draft=draft), _request()))
     assert res["ok"] is True
     assert res["errors"] == []
+
+
+def test_external_ozon_preflight_binds_target_and_requires_wire_fields(monkeypatch):
+    settings = Settings(
+        listing_write_workspace_id="ws-1", listing_write_platform="ozon",
+        listing_write_store_ref="cn-seller", listing_write_market="RU",
+        listing_write_authorization_version="authorized-v1", listing_ozon_currency="CNY",
+        listing_ozon_client_id="fictional-account", listing_ozon_api_key="read-fixture-only",
+    )
+    monkeypatch.setattr(listing_routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(listing_routes, "_publisher_mode", lambda: "ozon")
+    draft = {
+        "offer_id": "S1", "title": "Wool scarf", "price": "19.90", "currency": "RUB",
+        "description_category_id": 1, "type_id": 2, "images_manual": True,
+    }
+
+    def check(draft, workspace="ws-1", store="cn-seller"):
+        return run(preflight(PreflightBody(draft=draft, store_ref=store, market="RU"), _request(workspace)))
+
+    assert listing_routes._listing_target("ws-2", "ozon") is None
+    assert check(draft, workspace="ws-2")["errors"] == ["listing_write_not_authorized"]
+    assert check(draft, store="other-seller")["errors"] == ["listing_write_not_authorized"]
+    assert set(check(draft)["errors"]) == {
+        "listing_ozon_currency_mismatch", "listing_ozon_vat_required",
+        "listing_ozon_dimensions_required", "listing_ozon_weight_required",
+    }
+    complete = {**draft, "currency": "CNY", "vat": "0", "weight": 300,
+                "dimensions": {"depth": 120, "width": 60, "height": 80}}
+    assert check(complete)["ok"] is True
+    assert check({**complete, "price": "19.901"})["errors"] == ["listing_ozon_price_invalid"]
+    assert check({**complete, "price": "1e999"})["errors"] == ["listing_ozon_price_invalid"]
+    assert check({**complete, "vat": "20"})["errors"] == ["listing_ozon_vat_invalid"]
 
 
 def test_preflight_flags_bad_dimensions():

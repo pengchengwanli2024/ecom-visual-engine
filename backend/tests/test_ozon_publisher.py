@@ -18,7 +18,8 @@ from app.commerce.ozon_publisher import (
 )
 
 PAYLOAD = {
-    "sku": "SCARF-01",
+    "sku": "CANDIDATE-01",
+    "offer_id": "SCARF-01",
     "title": "Wool scarf",
     "price": 19.9,
     "currency": "RUB",
@@ -78,6 +79,12 @@ def test_bad_request_is_rejected():
     assert result.detail["status_code"] == 400
 
 
+@pytest.mark.parametrize("code", [408, 409, 425, 429])
+def test_ambiguous_http_client_errors_keep_offer_held(code):
+    result = run(_pub(lambda _: httpx.Response(code)).publish(PAYLOAD, idempotency_key="k"))
+    assert result.status == STATUS_UNKNOWN
+
+
 def test_server_error_is_unknown():
     def handler(request):
         return httpx.Response(503)
@@ -92,12 +99,27 @@ def test_network_error_is_unknown():
     assert run(_pub(handler).publish(PAYLOAD, idempotency_key="k")).status == STATUS_UNKNOWN
 
 
-def test_missing_offer_id_rejects():
-    from app.commerce.listing_release import ReleaseError
+def test_candidate_sku_cannot_substitute_for_offer_id():
+    def handler(_request):
+        pytest.fail("a draft without an offer ID must never reach Ozon")
 
-    pub = _pub(lambda r: httpx.Response(200, json={"result": {"task_id": 1}}))
-    with pytest.raises(ReleaseError):
-        run(pub.publish({"title": "no sku"}, idempotency_key="k"))
+    draft = {key: value for key, value in PAYLOAD.items() if key != "offer_id"}
+    with pytest.raises(ReleaseError, match="listing_ozon_offer_id_missing"):
+        run(_pub(handler).publish(draft, idempotency_key="k"))
+
+
+@pytest.mark.parametrize("offers", [["OTHER-01"], ["SCARF-01", "OTHER-01"]])
+def test_unrelated_or_ambiguous_receipt_remains_unknown(offers):
+    def handler(request):
+        if request.url.path == "/v3/product/import":
+            assert json.loads(request.content)["items"][0]["offer_id"] == "SCARF-01"
+            return httpx.Response(200, json={"result": {"task_id": 42}})
+        return httpx.Response(200, json={"result": {"items": [
+            {"offer_id": offer_id, "status": "imported"} for offer_id in offers
+        ]}})
+
+    result = run(_pub(handler).publish(PAYLOAD, idempotency_key="k"))
+    assert (result.status, result.external_ref) == (STATUS_UNKNOWN, "42")
 
 
 def test_preflight_rejects_missing_category_before_dispatch():
@@ -122,8 +144,9 @@ def test_dimensions_and_weight_are_sent_when_provided():
     payload = dict(PAYLOAD, dimensions={"depth": 40, "width": 300, "height": 300}, weight=450)
     pub = _pub(handler)
     item = pub._item(payload)
-    assert item["dimensions"] == {"depth": 40, "width": 300, "height": 300}
-    assert item["weight"] == 450
+    assert "dimensions" not in item
+    assert (item["depth"], item["width"], item["height"], item["dimension_unit"]) == (40, 300, 300, "mm")
+    assert (item["weight"], item["weight_unit"]) == (450, "g")
 
 
 def test_invalid_dimensions_are_rejected_before_dispatch():

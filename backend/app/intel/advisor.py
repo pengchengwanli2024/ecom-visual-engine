@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from app.commerce.collection_service import SNAPSHOT_TIME_ERRORS
+from app.commerce.listing_release import LISTING_OPERATION, OZON_FBS_OPERATION, OZON_PRICE_OPERATION
 from app.intel.signals import (
     STALE_FROZEN_HOURS,
     STALL_PENDING_MINUTES,
@@ -33,6 +35,11 @@ MAX_TASK_IDS_PER_SUGGESTION = 10
 QUALITY_DROP_FLOOR = 0.6
 QUALITY_DROP_MIN_SAMPLE = 5
 APPROVAL_EXPIRING_SOON_HOURS = 4
+RELEASE_LABELS = {
+    LISTING_OPERATION: ("上架", "上架审批"),
+    OZON_PRICE_OPERATION: ("改价", "改价审批"),
+    OZON_FBS_OPERATION: ("FBS 备货", "FBS 发货"),
+}
 
 
 def _suggestion(
@@ -94,6 +101,28 @@ def _commerce_suggestions(overview: dict[str, Any] | None) -> list[dict[str, Any
     status = str(overview.get("status") or "")
     if status == "HOLD":
         missing = overview.get("missing") or []
+        if SNAPSHOT_TIME_ERRORS.intersection(missing):
+            return [_suggestion(
+                suggestion_id="commerce_snapshot_time_invalid",
+                rule="commerce_snapshot_time_invalid",
+                severity="medium",
+                title="经营快照时间待核对",
+                detail="请核对网关的采集时间、时区和销售观察期，再重新采集有问题的快照。",
+                evidence={"missing": missing},
+                action=None,
+                impact="销售观察期和库存采集时间可核对后才能生成补货建议",
+            )]
+        if {"sales_snapshot_source_ref", "inventory_snapshot_source_ref"}.intersection(missing):
+            return [_suggestion(
+                suggestion_id="commerce_snapshot_source_missing",
+                rule="commerce_snapshot_source_missing",
+                severity="medium",
+                title="经营快照来源待核对",
+                detail="请核对网关返回的来源编号并重新采集销售和库存快照。",
+                evidence={"missing": missing},
+                action=None,
+                impact="来源可追溯后才能依据快照生成库存建议",
+            )]
         if missing:
             return [_suggestion(
                 suggestion_id="commerce_not_connected",
@@ -170,6 +199,12 @@ def _commerce_suggestions(overview: dict[str, Any] | None) -> list[dict[str, Any
                 action=None,
                 impact="数据不全会让经营概览保持 HOLD",
             ))
+    store = overview.get("store")
+    if store:
+        for suggestion in items:
+            suggestion["detail"] = f'{store["platform"]} · {store["store_ref"]}。{suggestion["detail"]}'
+            suggestion["evidence"]["store"] = store
+            suggestion["evidence"]["snapshot_sources"] = overview.get("snapshot_sources", {})
     return items
 
 
@@ -297,7 +332,7 @@ def apply_effect_penalty(
             "downgraded": True,
         }
         item["detail"] = (
-            f"{item['detail']}（过去 {applies} 次执行、{judged} 个有结论的任务里 0 个回收，"
+            f"{item['detail']}（过去 {applies} 次有结论的执行、{judged} 个任务里 0 个回收，"
             f"已自动降低优先级）"
         )
     return items
@@ -438,20 +473,24 @@ def build_suggestions(
     for release in releases:
         status = str(release.get("status") or "")
         release_id = str(release.get("id"))
+        kind = str(release.get("operation_kind") or LISTING_OPERATION)
+        if kind not in RELEASE_LABELS:
+            continue
+        label, tab = RELEASE_LABELS[kind]
+        evidence = {
+            "release_id": release_id, "operation_kind": kind,
+            "platform": release.get("platform"), "store_ref": release.get("store_ref"),
+        }
         if status == "UNKNOWN":
             items.append(_suggestion(
                 suggestion_id=f"unknown_release:{release_id}",
                 rule="unknown_release",
                 severity="high",
-                title="有上架结果未知的发布申请",
-                detail=(
-                    "平台回执不确定：只允许只读复核，禁止重发，否则可能造成重复上架。"
-                    "去平台后台核对后，用 POST /api/commerce/listing/{id}/resolve 记录结论"
-                    "（确认已创建要带 external_ref，确认被拒要写原因）；记录后这条就不会再出现。"
-                ),
-                evidence={"release_id": release_id, "platform": release.get("platform"), "attempts": release.get("attempts")},
+                title=f"{label}结果待核对",
+                detail=f"请在「{tab}」打开原申请并回读平台结果，核对后记录结论。结果未知时禁止重发。",
+                evidence={**evidence, "attempts": release.get("attempts")},
                 action=None,
-                impact="重发会造成平台侧重复商品",
+                impact="原申请将暂停提交，直到平台结果核清",
             ))
         elif status == "FROZEN":
             age = minutes_between(
@@ -463,9 +502,9 @@ def build_suggestions(
                     suggestion_id=f"stale_frozen_release:{release_id}",
                     rule="stale_frozen_release",
                     severity="medium",
-                    title=f"发布申请已冻结 {age / 60:.1f} 小时未审批",
-                    detail="冻结快照 24 小时未审批仍在排队；需要另一位成员用 review 角色批准（四眼原则，申请人不能自批）。",
-                    evidence={"release_id": release_id, "platform": release.get("platform"), "age_hours": round(age / 60, 2)},
+                    title=f"{label}申请已冻结 {age / 60:.1f} 小时未审批",
+                    detail=f"请由另一位成员在「{tab}」核对已冻结的申请并批准。",
+                    evidence={**evidence, "age_hours": round(age / 60, 2)},
                     action=None,
                     impact="长期冻结会让快照内容与当前商品信息脱节",
                 ))
@@ -479,18 +518,11 @@ def build_suggestions(
                     suggestion_id=f"expired_approved_release:{release_id}",
                     rule="expired_approved_release",
                     severity="high",
-                    title="发布申请的批准已过期，无法直接提交",
-                    detail=(
-                        "24 小时批准有效期已过，直接提交会被后端拒绝；"
-                        "请在「上架审批」中载入原草稿重新冻结并由另一成员重新批准。"
-                    ),
-                    evidence={
-                        "release_id": release_id,
-                        "platform": release.get("platform"),
-                        "approval_expires_at": expires_at.isoformat(),
-                    },
+                    title=f"{label}申请的批准已过期",
+                    detail=f"请在「{tab}」按当前数据重新冻结，再由另一位成员批准。",
+                    evidence={**evidence, "approval_expires_at": expires_at.isoformat()},
                     action=None,
-                    impact="过期申请会阻塞该商品卡按计划上架",
+                    impact="原申请已失去提交资格",
                 ))
             elif remaining_seconds <= APPROVAL_EXPIRING_SOON_HOURS * 3600:
                 remaining_minutes = remaining_seconds / 60.0
@@ -503,13 +535,9 @@ def build_suggestions(
                     suggestion_id=f"expiring_approved_release:{release_id}",
                     rule="expiring_approved_release",
                     severity="medium",
-                    title=f"发布申请的批准将在 {window_text}内过期",
-                    detail="请尽快核对并点击「提交冻结内容」，逾期需重新冻结并由另一成员审批。",
-                    evidence={
-                        "release_id": release_id,
-                        "platform": release.get("platform"),
-                        "remaining_minutes": round(remaining_minutes, 1),
-                    },
+                    title=f"{label}申请的批准将在 {window_text}内过期",
+                    detail=f"请在「{tab}」核对原申请。批准到期后须重新冻结并审批。",
+                    evidence={**evidence, "remaining_minutes": round(remaining_minutes, 1)},
                     action=None,
                     impact="逾期将失去提交资格并需重走四眼审批",
                 ))
@@ -543,16 +571,24 @@ def build_suggestions(
         ))
 
     # Terminal failures are the ones the collection service actually accepts as
-    # `retry_of`, so this is where a one-click retry belongs.
+    # `retry_of`, so this is where a one-click retry belongs. Skip jobs that
+    # already have a child retry job to prevent stale duplicate advice.
+    already_retried = {
+        str(c.get("retry_of"))
+        for c in collections
+        if c.get("retry_of")
+    }
     for job in collections:
         status = str(job.get("status") or "")
         if status not in {"FAILED", "UNKNOWN"}:
+            continue
+        job_id = str(job.get("id"))
+        if job_id in already_retried or job.get("retry_submitted"):
             continue
         attempts = int(job.get("attempts") or 0)
         max_attempts = int(job.get("max_attempts") or 1)
         if attempts >= max_attempts:
             continue
-        job_id = str(job.get("id"))
         items.append(_suggestion(
             suggestion_id=f"collection_retry:{job_id}",
             rule="collection_retry",

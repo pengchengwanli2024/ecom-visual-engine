@@ -1,4 +1,4 @@
-"""Verify stale render recovery and exhausted recovery timeout semantics."""
+"""Verify stale render recovery, saved plans, and exhausted recovery timeouts."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import httpx
 from app.config import get_settings
 from app.database import AsyncSessionLocal, engine
 from app.models import RenderTask, SkuProject, utc_now
-from app.worker import recover_stale_render_tasks
+from app.worker import execute_render_task, recover_stale_render_tasks
 from auth_test_client import authenticate_test_editor
 from workflow_acceptance import BASE_URL, _SOURCE_IMAGE, cleanup, require
 
@@ -48,8 +48,24 @@ async def mutate_task(task_id: str, *, stale: bool, retry_count: int) -> None:
 
 async def run_recovery_scenarios(task_id: str) -> tuple[str, str]:
     try:
-        await mutate_task(task_id, stale=True, retry_count=0)
+        async with AsyncSessionLocal() as session:
+            draft = await session.get(RenderTask, task_id)
+            if draft is None or draft.status != "PENDING" or draft.queue_generation != 0:
+                raise RuntimeError("expected an unsubmitted plan task")
+            draft.updated_at = utc_now() - timedelta(seconds=get_settings().render_stale_pending_seconds + 60)
+            await session.commit()
         fake = FakeRedis()
+        context = {"redis_pubsub": fake, "redis": fake}
+        await recover_stale_render_tasks(context)
+        await execute_render_task(context, task_id)
+        async with AsyncSessionLocal() as session:
+            draft = await session.get(RenderTask, task_id)
+            if draft is None or draft.queue_generation != 0 or draft.status != "PENDING":
+                raise RuntimeError("recovery queued a render that was never submitted")
+        if any(event.get("task_id") == task_id for event in fake.events):
+            raise RuntimeError("plan-only render entered the queue")
+
+        await mutate_task(task_id, stale=True, retry_count=0)
         await recover_stale_render_tasks(
             {"redis_pubsub": fake, "redis": fake}
         )
@@ -140,7 +156,7 @@ def main() -> int:
         )
         print(
             "render recovery acceptance: "
-            f"requeued={recovered_status}, exhausted={exhausted_status}"
+            f"plan_only=held, requeued={recovered_status}, exhausted={exhausted_status}"
         )
         return 0
     finally:

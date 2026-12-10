@@ -57,10 +57,22 @@ async def _post_memory(content: str, kind: str, source: str) -> Optional[str]:
     return memory.get("id")
 
 
+async def _delete_memory(memory_id: str) -> bool:
+    import httpx
+
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        response = await client.delete(
+            f"{BASE}/api/ai/bridge/memory/{memory_id}",
+            headers=_headers(),
+        )
+    return response.status_code == 200
+
+
 def install(target: dict[str, Any]) -> dict[str, Any]:
     """Patch the hub module's globals in place; returns a status dict for logs."""
     original_retrieve = target.get("retrieve_context")
     original_insert = target.get("insert_memory")
+    original_delete = target.get("delete_memory")
     if original_retrieve is None or original_insert is None:
         return {"installed": False, "reason": "hub functions not found"}
     if not enabled():
@@ -95,4 +107,16 @@ def install(target: dict[str, Any]) -> dict[str, Any]:
 
     target["retrieve_context"] = retrieve_context_with_bridge
     target["insert_memory"] = insert_memory_with_bridge
+    if callable(original_delete):
+        async def delete_memory_with_bridge(user_id: str, memory_id: str):
+            res = original_delete(user_id, memory_id)
+            if hasattr(res, "__await__"):
+                res = await res
+            try:
+                await _delete_memory(memory_id)
+            except Exception:
+                pass
+            return res
+
+        target["delete_memory"] = delete_memory_with_bridge
     return {"installed": True, "base": BASE, "workspace": WORKSPACE}

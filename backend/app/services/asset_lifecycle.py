@@ -28,7 +28,14 @@ from app.models import (
     WorkflowRun,
     utc_now,
 )
-from app.services.storage import MEDIA_PROXY_PREFIX, MEDIA_ROOT, managed_object_key, object_storage_reachable
+from app.services.storage import (
+    MEDIA_PROXY_PREFIX,
+    MEDIA_ROOT,
+    WORKSPACE_OBJECT_PREFIX,
+    managed_object_key,
+    object_storage_reachable,
+    workspace_object_prefix,
+)
 
 settings = get_settings()
 
@@ -73,6 +80,8 @@ async def referenced_object_keys(session: AsyncSession) -> set[str]:
         _collect_strings(brand.moodboard_urls or [], urls)
     for task in (await session.execute(select(RenderTask))).scalars():
         _collect_strings(task.output_url, urls)
+        _collect_strings(task.prompt_payload or {}, urls)
+        _collect_strings(task.video_approval or {}, urls)
     for artifact in (await session.execute(select(SkuArtifact))).scalars():
         _collect_strings(artifact.url, urls)
     for asset in (await session.execute(select(Asset))).scalars():
@@ -87,17 +96,36 @@ async def referenced_object_keys(session: AsyncSession) -> set[str]:
     return {key for url in urls if (key := _object_key(url))}
 
 
+def _effective_s3_prefix(workspace_id: str | None, key_prefix: str) -> str | None:
+    """将 S3 扫描前缀严格限定在当前工作区命名空间下，防止跨租户枚举或删除。"""
+    cleaned = key_prefix.lstrip("/")
+    if not workspace_id:
+        return cleaned
+    ws_prefix = workspace_object_prefix(workspace_id)
+    if not cleaned:
+        return ws_prefix
+    if cleaned.startswith(ws_prefix):
+        return cleaned
+    if cleaned.startswith(WORKSPACE_OBJECT_PREFIX):
+        return None
+    return f"{ws_prefix}{cleaned}"
+
+
 async def find_orphan_objects(
     session: AsyncSession,
     *,
     older_than_hours: int = 24,
     key_prefix: str = "",
+    workspace_id: str | None = None,
 ) -> list[OrphanObject]:
     referenced = await referenced_object_keys(session)
     cutoff = utc_now() - timedelta(hours=max(1, older_than_hours))
     orphans: list[OrphanObject] = []
+    # 当限定工作区时，仅默认工作区（或未限定时）允许扫描全局本地 MEDIA_ROOT；
+    # 防止非默认租户管理员枚举/删除共享本地目录中的其他工作区历史文件。
+    include_local = workspace_id is None or workspace_id == "workspace_default"
     root = MEDIA_ROOT.resolve()
-    if root.is_dir():
+    if include_local and root.is_dir():
         for path in root.iterdir():
             if not path.is_file():
                 continue
@@ -124,7 +152,8 @@ async def find_orphan_objects(
                     modified_at=modified_at.isoformat(),
                 )
             )
-    if object_storage_reachable():
+    s3_prefix = _effective_s3_prefix(workspace_id, key_prefix)
+    if s3_prefix is not None and object_storage_reachable():
         try:
             import aioboto3
             from botocore.config import Config
@@ -139,14 +168,17 @@ async def find_orphan_objects(
                 config=Config(connect_timeout=2, read_timeout=10),
             ) as client:
                 paginator = client.get_paginator("list_objects_v2")
-                async for page in paginator.paginate(Bucket=settings.s3_bucket_name):
+                paginate_kwargs: dict[str, Any] = {"Bucket": settings.s3_bucket_name}
+                if s3_prefix:
+                    paginate_kwargs["Prefix"] = s3_prefix
+                async for page in paginator.paginate(**paginate_kwargs):
                     for item in page.get("Contents", []):
                         key = str(item.get("Key") or "")
                         modified = item.get("LastModified")
                         if (
                             not key
                             or key in referenced
-                            or (key_prefix and not key.startswith(key_prefix))
+                            or (s3_prefix and not key.startswith(s3_prefix))
                             or (modified is not None and modified >= cutoff)
                         ):
                             continue
@@ -171,11 +203,13 @@ async def delete_orphan_objects(
     *,
     older_than_hours: int = 24,
     key_prefix: str = "",
+    workspace_id: str | None = None,
 ) -> dict[str, Any]:
     candidates = await find_orphan_objects(
         session,
         older_than_hours=older_than_hours,
         key_prefix=key_prefix,
+        workspace_id=workspace_id,
     )
     deleted: list[str] = []
     errors: list[dict[str, str]] = []
@@ -215,7 +249,7 @@ async def delete_orphan_objects(
                     ]
                     response = await client.delete_objects(
                         Bucket=settings.s3_bucket_name,
-                        Delete={"Objects": batch, "Quiet": True},
+                        Delete={"Objects": batch, "Quiet": False},
                     )
                     for item in response.get("Deleted", []):
                         deleted.append(str(item.get("Key")))
@@ -308,7 +342,7 @@ def classify_retention_candidates(
             active_workflow_runs += 1
             continue
         run_id = str(getattr(run, "id", ""))
-        if not run_id or run_id in protected_parent_run_ids:
+        if not run_id or run_id in protected_parent_run_ids or (getattr(run, "checkpoint_json", None) or {}).get("http_retry"):
             continue
         stamp = _ensure_utc(
             getattr(run, "finished_at", None) or getattr(run, "started_at", None)

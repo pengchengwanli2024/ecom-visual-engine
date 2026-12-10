@@ -1,14 +1,34 @@
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.commerce.collection_scope import parse_collection_scopes
+
+
+def oauth_fernet_keys(primary: str, decryption_keys: str = "") -> list[Fernet]:
+    """Build the keyring in write-key order without exposing configuration values."""
+    try:
+        keys = [Fernet(primary.strip().encode("ascii"))]
+    except ValueError:
+        raise ValueError("OAUTH_TOKEN_ENCRYPTION_KEY must be a Fernet key") from None
+    additional = dict.fromkeys(key.strip() for key in decryption_keys.split(",") if key.strip())
+    additional.pop(primary.strip(), None)
+    try:
+        keys.extend(Fernet(key.encode("ascii")) for key in additional)
+    except ValueError:
+        raise ValueError("OAUTH_TOKEN_DECRYPTION_KEYS must contain only Fernet keys") from None
+    return keys
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True,
+    )
 
     app_env: str = "development"
+    app_domain: str = ""
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ecom_visual"
     redis_url: str = "redis://localhost:6379/0"
     redis_pubsub_channel: str = "ecom:task_events"
@@ -33,7 +53,12 @@ class Settings(BaseSettings):
     s3_bucket_name: str = "ecom-assets"
     s3_public_base_url: str = "http://localhost:9000/ecom-assets"
     s3_signed_url_ttl_seconds: int = 3600
-    oauth_token_encryption_key: str = ""
+    oauth_token_encryption_key: str = Field(default="", repr=False)
+    oauth_token_decryption_keys: str = Field(default="", repr=False)
+    # 允许 HTTP 节点与自定义 OAuth 引用的环境变量白名单（逗号分隔）；未列入且不匹配安全前缀的环境变量一律拒绝读取。
+    http_node_allowed_env_vars: str = ""
+    workflow_http_writes_enabled: bool = True
+    oauth_allowed_secret_env_vars: str = ""
 
     vlm_provider: str = "gemini"
     gemini_api_key: str = ""
@@ -69,18 +94,33 @@ class Settings(BaseSettings):
     listing_publisher_url: str = ""
     listing_publisher_token: str = ""
     listing_publisher_timeout_seconds: float = 30
+    listing_writes_enabled: bool = True
+    listing_write_workspace_id: str = ""
+    listing_write_platform: str = ""
+    listing_write_store_ref: str = ""
+    listing_write_market: str = ""
+    listing_write_authorization_version: str = ""
     # 直连 Ozon Seller API（不走中间网关）：填 Client-Id / Api-Key 即启用
     listing_ozon_client_id: str = ""
     listing_ozon_api_key: str = ""
     listing_ozon_base_url: str = "https://api-seller.ozon.ru"
     listing_ozon_currency: str = "RUB"
+    listing_ozon_price_writes_enabled: bool = False
+    listing_ozon_price_authorization_version: str = ""
+    listing_ozon_fbs_writes_enabled: bool = False
+    listing_ozon_fbs_authorization_version: str = ""
     commerce_data_gateway_url: str = ""
     commerce_data_gateway_token: str = ""
+    commerce_data_gateway_scopes: str = ""
     commerce_data_gateway_timeout_seconds: float = 45
     # 运营日报推送：留空则显式跳过（不是静默成功），生产要求 https
+    intel_digest_delivery_enabled: bool = True
     intel_digest_webhook: str = ""
     intel_digest_token: str = ""
-    intel_digest_timeout_seconds: float = 10
+    intel_digest_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    intel_digest_workspace_id: str = ""
+    intel_digest_channel_ref: str = ""
+    intel_digest_authorization_version: str = ""
     # 共享记忆/技能桥：chat hub 用这个 token 读写同一套数据
     ai_bridge_token: str = ""
     arq_max_jobs: int = 1
@@ -93,16 +133,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
-        if self.app_env.strip().lower() != "production":
+        production = self.app_env.strip().lower() == "production"
+        if production and not usable_secret(self.oauth_token_encryption_key):
+            raise ValueError("production requires OAUTH_TOKEN_ENCRYPTION_KEY")
+        if self.oauth_token_encryption_key.strip() or self.oauth_token_decryption_keys.strip():
+            oauth_fernet_keys(self.oauth_token_encryption_key, self.oauth_token_decryption_keys)
+        if not production:
             return self
-        if not usable_secret(self.oauth_token_encryption_key):
-            raise ValueError(
-                "production requires OAUTH_TOKEN_ENCRYPTION_KEY"
-            )
-        try:
-            Fernet(self.oauth_token_encryption_key.strip().encode("ascii"))
-        except ValueError:
-            raise ValueError("production OAUTH_TOKEN_ENCRYPTION_KEY must be a Fernet key") from None
         if (
             not usable_secret(self.s3_access_key)
             or self.s3_access_key.strip().lower() in {"minioadmin", "admin"}
@@ -140,12 +177,28 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires either the listing gateway or direct Ozon credentials"
             )
+        if self.listing_writes_enabled and self.listing_ozon_price_writes_enabled and (
+            not ozon_client or not ozon_key
+            or not usable_secret(self.listing_ozon_price_authorization_version)
+            or not self.listing_write_workspace_id.strip() or not self.listing_write_store_ref.strip()
+            or self.listing_write_platform.strip().lower() != "ozon" or self.listing_write_market.strip().upper() != "RU"
+        ):
+            raise ValueError("production Ozon price changes require direct credentials and explicit price authorization")
+        if self.listing_writes_enabled and self.listing_ozon_fbs_writes_enabled and (
+            not ozon_client or not ozon_key
+            or not usable_secret(self.listing_ozon_fbs_authorization_version)
+            or not self.listing_write_workspace_id.strip() or not self.listing_write_store_ref.strip()
+            or self.listing_write_platform.strip().lower() != "ozon" or self.listing_write_market.strip().upper() != "RU"
+        ):
+            raise ValueError("production Ozon FBS writes require direct credentials and explicit shipping authorization")
         if not self.gpu_lease_enabled:
             raise ValueError("production requires GPU_LEASE_ENABLED=true")
         if not self.commerce_data_gateway_url.strip().startswith("https://"):
             raise ValueError("production requires COMMERCE_DATA_GATEWAY_URL")
         if not usable_secret(self.commerce_data_gateway_token):
             raise ValueError("production requires COMMERCE_DATA_GATEWAY_TOKEN")
+        if not parse_collection_scopes(self.commerce_data_gateway_scopes):
+            raise ValueError("production requires explicit COMMERCE_DATA_GATEWAY_SCOPES")
         return self
 
 

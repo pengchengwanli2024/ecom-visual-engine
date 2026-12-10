@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -42,7 +45,9 @@ from app.workbench.oauth_flow import (
     begin_authorize,
     disconnect as disconnect_oauth,
     finish_callback,
-    pending_workspace_id,
+    is_allowed_oauth_secret_env,
+    pending_workspace_id_async,
+    save_pending_state,
     secret_ready,
     session_snapshot,
     sync_provider,
@@ -50,8 +55,10 @@ from app.workbench.oauth_flow import (
 from app.workbench.presence import touch
 from app.workbench.login_limiter import (
     LoginRateLimiter,
+    login_email_key,
     login_rate_keys,
 )
+from app.workbench.http_dispatch import list_http_writes, record_http_write_not_applied
 from app.workbench.patch_history import (
     list_ai_patch_events,
     record_ai_patch_event,
@@ -62,6 +69,7 @@ from app.workbench.service import (
     add_folder_media,
     agent_chat,
     agent_checkup,
+    attach_external_video,
     bind_brand,
     build_state,
     cancel_task,
@@ -76,12 +84,14 @@ from app.workbench.service import (
     extract_media,
     generate_workflow,
     import_extracted,
+    list_render_receipts,
     load_node_context,
     localize_sku,
     materialize_url,
     node_chat,
     plan_sku,
     publish_sku_workflow,
+    read_workspace_queue,
     remove_folder_media,
     retry_failed,
     run_canvas_node,
@@ -99,6 +109,7 @@ from app.workbench.service import (
     update_task,
     commit_workflow,
     validate_sku_workflow,
+    verify_render_receipt,
 )
 from app.workbench.shape import blueprint_spec, now_iso
 from app.workbench.sse import event_stream, hub
@@ -125,6 +136,8 @@ from app.workbench.workspaces import (
 )
 from app.workbench.workflow_runs import (
     cancel_workflow_run,
+    enqueue_background_workflow,
+    execute_workflow_node,
     get_workflow_run,
     list_workflow_runs,
     start_workflow_run,
@@ -206,11 +219,24 @@ def _token(request: Request) -> str | None:
     return None
 
 
+def _sku_cursor(value: str) -> tuple[datetime, str]:
+    stamp, separator, sku_id = value.partition("|")
+    try:
+        created_at = datetime.fromisoformat(stamp)
+        if not separator or not sku_id or len(sku_id) > 36 or "|" in sku_id or created_at.utcoffset() is None:
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="SKU 分页位置无效") from exc
+    return created_at, sku_id
+
+
 @router.get("/api/state")
 async def state(
     sku_offset: int = Query(default=0, ge=0),
     sku_limit: int | None = Query(default=None, ge=1, le=200),
     task_limit: int | None = Query(default=None, ge=1, le=5000),
+    sku_before: str | None = Query(default=None, max_length=85),
+    sku_through: str | None = Query(default=None, max_length=85),
     ids: str | None = None,
     minimal: bool = False,
     session: AsyncSession = Depends(get_db_session),
@@ -220,13 +246,26 @@ async def state(
         if ids
         else None
     )
+    if (sku_before is not None or sku_through is not None) and (sku_limit is None or sku_ids):
+        raise HTTPException(status_code=422, detail="SKU 分页位置须用于工作区分页")
     return await build_state(
         session,
         sku_offset=sku_offset,
         sku_limit=sku_limit,
         task_limit=task_limit,
         sku_ids=sku_ids,
+        sku_before=_sku_cursor(sku_before) if sku_before is not None else None,
+        sku_through=_sku_cursor(sku_through) if sku_through is not None else None,
         minimal=minimal,
+    )
+
+
+@router.get("/api/state/queue")
+async def workspace_queue(session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    workspace_id = current_workspace_id()
+    return JSONResponse(
+        {"workspaceId": workspace_id, "queue": await read_workspace_queue(session, workspace_id)},
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -271,13 +310,39 @@ async def patch_engine(body: dict, session: AsyncSession = Depends(get_db_sessio
 
 @router.post("/api/engine/comfy/test")
 async def test_comfy(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    import ipaddress
+    import socket
+    from app.workbench.shape import assert_public_http_url
+
     document = load()
-    server = str(body.get("server_url") or document["engineConfig"].get("server_url") or "")
+    server = str(body.get("server_url") or document["engineConfig"].get("server_url") or "").strip()
     parsed = urlparse(server)
-    if parsed.scheme not in {"http", "https"} or parsed.hostname in {None, "169.254.169.254"}:
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in {"http", "https"} or not host:
         return _fail(400, "ComfyUI 地址不合法")
+    # 始终拦截云元数据 / 链路本地地址（含 IPv6 映射地址与 DNS 解析结果）。
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        resolved_ips = {
+            info[4][0]
+            for info in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        }
+    except OSError:
+        resolved_ips = set()
+    for raw_ip in resolved_ips:
+        ip_obj = ipaddress.ip_address(raw_ip.split("%", 1)[0])
+        if getattr(ip_obj, "ipv4_mapped", None) is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+            return _fail(400, "ComfyUI 地址不允许访问链路本地或云元数据网段")
+    if settings.app_env.strip().lower() == "production":
+        configured_host = (urlparse(settings.comfyui_base_url).hostname or "").strip().lower()
+        if not configured_host or host != configured_host:
+            try:
+                assert_public_http_url(server)
+            except ValueError as exc:
+                return _fail(400, str(exc))
+    try:
+        async with httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
             response = await client.get(server.rstrip("/") + "/system_stats")
         ok = response.status_code < 500
         message = "ComfyUI 可连接" if ok else f"ComfyUI 返回 {response.status_code}"
@@ -518,9 +583,13 @@ async def start_workflow_run_route(
             resume_from_run_id=(
                 str(payload.get("resume_from_run_id") or "") or None
             ),
+            source=payload.get("source"),
+            background=payload.get("background") is True,
         )
     except WorkbenchError as exc:
         return _fail(exc.status, exc.message)
+    if result["execution_runner"] == "worker" and result["status"] == "RUNNING":
+        await enqueue_background_workflow(_arq(request), result["id"])
     return JSONResponse(
         result,
         status_code=200 if result.get("idempotency_reused") else 201,
@@ -533,6 +602,39 @@ async def get_workflow_run_route(
     session: AsyncSession = Depends(get_db_session),
 ) -> JSONResponse:
     return await _json_or_fail(get_workflow_run(session, run_id))
+
+
+@router.get("/api/workflow/http-writes")
+async def get_http_writes(sku_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    return JSONResponse(await list_http_writes(session, sku_id), headers={"Cache-Control": "no-store"})
+
+
+class HttpWriteReviewInput(BaseModel):
+    evidence_reference: str = Field(min_length=1, max_length=200)
+    post_backup_verified: bool = False
+
+
+@router.post("/api/workflow/http-writes/{request_id}/not-applied")
+async def post_http_write_not_applied(
+    request_id: str, body: HttpWriteReviewInput, request: Request, session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    evidence = body.evidence_reference.strip()
+    if not evidence:
+        return _fail(422, "请填写接收端确认未写入的记录编号")
+    status, message, resume_ready = await record_http_write_not_applied(
+        session, request_id, evidence, audit_target=request.url.path, post_backup_verified=body.post_backup_verified,
+    )
+    if status != 200:
+        return _fail(status, message)
+    request.state.audit_written = True
+    return JSONResponse({"request_id": request_id, "outcome": "NOT_APPLIED", "message": message, "resume_ready": resume_ready})
+
+
+@router.post("/api/workflow/runs/{run_id}/nodes/{node_id}/execute")
+async def execute_workflow_node_route(
+    run_id: str, node_id: str, request: Request, session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    return await _json_or_fail(execute_workflow_node(session, run_id, node_id, _arq(request)))
 
 
 @router.post("/api/workflow/runs/{run_id}/cancel")
@@ -701,13 +803,37 @@ async def post_retry(body: dict | None, request: Request, session: AsyncSession 
 @router.post("/api/tasks/trigger-videos")
 async def post_videos(body: dict | None, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
     payload = body or {}
-    result = await trigger_videos(session, payload.get("sku_id"), _arq(request))
-    return await _publish(session, result)
+    plans = payload.get("expected_video_plan_ids")
+    if plans is not None and (
+        not isinstance(plans, dict) or any(value is not None and not isinstance(value, str) for value in plans.values())
+    ):
+        return _fail(422, "视频审批版本格式无效")
+    return await _mutate_and_publish(session, trigger_videos(session, payload.get("sku_id"), _arq(request), plans))
 
 
 @router.patch("/api/tasks/{task_id}")
 async def patch_task(task_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
     return await _mutate_and_publish(session, update_task(session, task_id, body))
+
+
+@router.post("/api/tasks/{task_id}/external-video")
+async def post_external_video(
+    task_id: str,
+    file: UploadFile = File(...),
+    provider: Literal["lovart", "other"] = Form(...),
+    expected_updated_at: str = Form(min_length=1, max_length=64),
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    try:
+        content = await file.read(20_000_001)
+    finally:
+        await file.close()
+    if not content or len(content) > 20_000_000:
+        return _fail(413, "请选择不超过 20 MB 的视频")
+    return await _mutate_and_publish(session, attach_external_video(
+        session, task_id, content=content, filename=file.filename or "external-video",
+        provider=provider, expected_updated_at=expected_updated_at,
+    ))
 
 
 @router.post("/api/tasks/{task_id}/enqueue")
@@ -716,6 +842,31 @@ async def post_enqueue(task_id: str, body: dict | None, request: Request, sessio
         session,
         enqueue_task(session, task_id, _arq(request), reset=bool((body or {}).get("resetRetry", True))),
     )
+
+
+class RenderReceiptInput(BaseModel):
+    request_id: str = Field(min_length=36, max_length=36)
+    run_id: str = Field(min_length=1, max_length=256)
+
+
+@router.get("/api/render-receipts")
+async def get_render_receipts(session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    return await _json_or_fail(list_render_receipts(session))
+
+
+@router.post("/api/tasks/{task_id}/render-receipt")
+async def post_render_receipt(
+    task_id: str, body: RenderReceiptInput, request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    try:
+        payload = await verify_render_receipt(
+            session, task_id, body.request_id, body.run_id, audit_target=request.url.path,
+        )
+    except WorkbenchError as exc:
+        return _fail(exc.status, exc.message)
+    request.state.audit_written = True
+    return await _publish(session, payload)
 
 
 @router.post("/api/tasks/{task_id}/cancel")
@@ -803,6 +954,7 @@ async def preview_orphan_assets(
         session,
         older_than_hours=older_than_hours,
         key_prefix=prefix,
+        workspace_id=current_workspace_id(),
     )
     return JSONResponse(
         {
@@ -831,10 +983,20 @@ async def cleanup_orphan_assets(
 ) -> JSONResponse:
     if body.get("confirm") is not True:
         return _fail(400, "孤立资产清理需要显式 confirm=true")
+    raw_hours = body.get("olderThanHours", 24)
+    if isinstance(raw_hours, bool):
+        return _fail(400, "olderThanHours 必须为正整数")
+    try:
+        older_than_hours = int(raw_hours)
+    except (TypeError, ValueError):
+        return _fail(400, "olderThanHours 必须为正整数")
+    if older_than_hours < 1 or older_than_hours > 24 * 365:
+        return _fail(400, "olderThanHours 必须在 1 到 8760 小时之间")
     result = await delete_orphan_objects(
         session,
-        older_than_hours=int(body.get("olderThanHours") or 24),
+        older_than_hours=older_than_hours,
         key_prefix=str(body.get("prefix") or ""),
+        workspace_id=current_workspace_id(),
     )
     return JSONResponse(result)
 
@@ -939,6 +1101,7 @@ async def oauth_status(
 
 @router.get("/api/oauth/callback")
 async def oauth_callback(
+    request: Request,
     code: str = "",
     state: str = "",
     error: str = "",
@@ -946,8 +1109,9 @@ async def oauth_callback(
 ) -> HTMLResponse:
     message = error or "授权完成"
     ok = False
+    redis_client = getattr(request.app.state, "arq_pool", None)
     if not error:
-        workspace_id = pending_workspace_id(state)
+        workspace_id = await pending_workspace_id_async(state, redis_client)
         context_tokens = (
             set_workspace_context("oauth_callback", workspace_id, "viewer")
             if workspace_id
@@ -956,7 +1120,11 @@ async def oauth_callback(
         try:
             document = load()
             account = await finish_callback(
-                code, state, document["oauthConfigs"], session
+                code,
+                state,
+                document["oauthConfigs"],
+                session,
+                redis_client=redis_client,
             )
             message = account
             ok = True
@@ -985,8 +1153,27 @@ async def oauth_callback(
 
 @router.patch("/api/oauth/{provider}/config")
 async def patch_oauth(provider: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    from app.workbench.shape import assert_public_http_url
+
     if _SECRET_KEYS.intersection(body):
         return _fail(400, "不要把密钥发给工作台，只填写环境变量名")
+    if "secret_env_var" in body:
+        candidate_env = str(body.get("secret_env_var") or "").strip()
+        if candidate_env and not is_allowed_oauth_secret_env(candidate_env):
+            return _fail(
+                400,
+                "secret_env_var 不在允许的 OAuth 密钥白名单内（请使用预置变量名或 OAUTH_CUSTOM_SECRET_* 前缀）",
+            )
+    if provider == "custom":
+        for url_field in ("auth_url", "token_url"):
+            raw_url = str(body.get(url_field) or "").strip()
+            if raw_url:
+                try:
+                    safe = assert_public_http_url(raw_url)
+                except ValueError as exc:
+                    return _fail(400, f"{url_field} 地址不合法：{exc}")
+                if settings.app_env.strip().lower() == "production" and not safe.startswith("https://"):
+                    return _fail(400, f"生产环境 {url_field} 必须使用 HTTPS")
     document = load()
     found = next((item for item in document["oauthConfigs"] if item["provider"] == provider), None)
     if not found:
@@ -1001,6 +1188,8 @@ async def patch_oauth(provider: str, body: dict, session: AsyncSession = Depends
 
 @router.get("/api/oauth/{provider}/url")
 async def oauth_url(provider: str, request: Request) -> JSONResponse:
+    if getattr(request.state, "workspace_role", "") != "admin":
+        return _fail(403, "仅管理员可以发起第三方 OAuth 授权")
     document = load()
     config = next((item for item in document["oauthConfigs"] if item["provider"] == provider), None)
     origin = request.headers.get("origin") or str(request.base_url)
@@ -1008,6 +1197,11 @@ async def oauth_url(provider: str, request: Request) -> JSONResponse:
         payload = begin_authorize(provider, config, origin)
     except ValueError as exc:
         return _fail(400, str(exc))
+    pending = payload.pop("_pending", None)
+    state = payload.pop("state", "")
+    redis_client = getattr(request.app.state, "arq_pool", None)
+    if state and isinstance(pending, dict):
+        await save_pending_state(state, pending, redis_client)
     return JSONResponse(payload)
 
 
@@ -1096,7 +1290,8 @@ async def test_connector(connector_id: str, session: AsyncSession = Depends(get_
         found["last_message"] = "还没有可测试的地址"
         save(document)
         return JSONResponse({"ok": False, "message": found["last_message"]})
-    if parsed.hostname not in {"127.0.0.1", "localhost"}:
+    is_production = settings.app_env.strip().lower() == "production"
+    if is_production or parsed.hostname not in {"127.0.0.1", "localhost"}:
         try:
             from app.workbench.shape import assert_public_http_url
 
@@ -1107,7 +1302,7 @@ async def test_connector(connector_id: str, session: AsyncSession = Depends(get_
             save(document)
             return JSONResponse({"ok": False, "message": str(exc)})
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
             response = await client.post(endpoint, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         ok = response.status_code < 500
         message = "连接器有响应" if ok else f"返回 {response.status_code}"
@@ -1179,7 +1374,8 @@ async def post_node_execute(body: dict, session: AsyncSession = Depends(get_db_s
     context = await load_node_context(session, sku_id)
     if context is None:
         return _fail(404, "SKU 不存在")
-    result = await run_canvas_node(body, context)
+    result = await run_canvas_node(body, context, session=session)
+    await session.commit()
     return JSONResponse(await enrich_logic_node(body, result))
 
 
@@ -1258,6 +1454,9 @@ async def auth_me(
         )
         if effective:
             user = {**user, "role": effective["role"]}
+            current = effective["id"]
+        else:
+            current = None
     return {
         "user": public_user(user, document["password_hashes"]) if user else None,
         "adminClaimed": bool(document.get("adminClaimed")),
@@ -1314,11 +1513,13 @@ async def login(
     _, identity_key, ip_key = login_rate_keys(
         request, email, trust_forwarded_for=settings.trust_forwarded_for
     )
+    email_key = login_email_key(email)
     redis_client = getattr(request.app.state, "arq_pool", None)
     blocked, retry_after = await login_rate_limiter.check(
         redis_client,
         identity_key,
         ip_key,
+        email_key,
     )
     if blocked:
         return JSONResponse(
@@ -1331,21 +1532,34 @@ async def login(
             headers={"Retry-After": str(retry_after)},
         )
     user = next((item for item in document["users"] if item["email"].lower() == email), None)
-    if not user:
+    if not user or user.get("status") == "disabled":
         await login_rate_limiter.record_failure(
-            redis_client, identity_key, ip_key
+            redis_client, identity_key, ip_key, email_key
         )
         return _fail(401, "邮箱或密码不正确")
-    if user.get("status") == "disabled":
-        return _fail(403, "该账号已停用")
     stored = document["password_hashes"].get(user["id"])
     if not stored:
+        # 生产环境严禁免密首次登录接管账号；非生产环境也仅允许未初始化的默认主理人认领。
+        allow_bootstrap = (
+            settings.app_env.strip().lower() != "production"
+            and not document.get("adminClaimed")
+            and user.get("id") == "user_owner"
+        )
+        if not allow_bootstrap:
+            await login_rate_limiter.record_failure(
+                redis_client, identity_key, ip_key, email_key
+            )
+            return _fail(401, "邮箱或密码不正确")
         if len(password) < 6:
+            await login_rate_limiter.record_failure(
+                redis_client, identity_key, ip_key, email_key
+            )
             return _fail(400, "首次登录请设置至少 6 位密码")
         set_password(document, user["id"], password)
+        document["adminClaimed"] = True
     elif not verify_password(password, stored):
         await login_rate_limiter.record_failure(
-            redis_client, identity_key, ip_key
+            redis_client, identity_key, ip_key, email_key
         )
         return _fail(401, "邮箱或密码不正确")
     # 只在用户还没有任何工作区时兜底加入默认工作区。
@@ -1361,7 +1575,8 @@ async def login(
     await session.commit()
     token = await issue_session(session, user["id"])
     save(document)
-    await login_rate_limiter.clear(redis_client, identity_key, ip_key)
+    # 仅清除当前账号/身份桶，不清除共享 IP 桶，防止同 IP 凭有效账号反复重置对其他账号的暴力尝试计数。
+    await login_rate_limiter.clear(redis_client, identity_key, "", email_key)
     response = JSONResponse(
         {"token": token, "user": public_user(user, document["password_hashes"])}
     )
@@ -1531,6 +1746,10 @@ async def post_user(body: dict, session: AsyncSession = Depends(get_db_session))
             },
             201,
         )
+    raw_password = str(body.get("password") or "")
+    min_pw = 8 if settings.app_env.strip().lower() == "production" else 6
+    if not raw_password or len(raw_password) < min_pw:
+        return _fail(400, f"新建成员必须设置至少 {min_pw} 位初始密码")
     user = {
         "id": f"user_{uuid.uuid4().hex[:8]}",
         "email": email,
@@ -1542,8 +1761,7 @@ async def post_user(body: dict, session: AsyncSession = Depends(get_db_session))
         "created_at": now_iso(),
     }
     document["users"].append(user)
-    if body.get("password"):
-        set_password(document, user["id"], str(body["password"]))
+    set_password(document, user["id"], raw_password)
     save(document)
     await ensure_workspace_member(
         session,
@@ -1571,14 +1789,54 @@ async def patch_user(user_id: str, body: dict, session: AsyncSession = Depends(g
     user = next((item for item in document["users"] if item["id"] == user_id), None)
     if not user:
         return _fail(404, "成员不存在")
-    for key in ("name", "role", "title", "status", "email", "avatar_color"):
-        if key in body:
-            user[key] = body[key]
-    if body.get("password"):
-        set_password(document, user_id, str(body["password"]))
-    if body.get("role") in {"admin", "editor", "reviewer", "viewer"}:
-        member.role = str(body["role"])
-        await session.commit()
+    other_memberships = list(
+        (
+            await session.execute(
+                select(WorkspaceMember.id).where(
+                    WorkspaceMember.user_id == user_id,
+                    WorkspaceMember.workspace_id != current_workspace_id(),
+                )
+            )
+        ).scalars()
+    )
+    global_fields = {"name", "title", "status", "email", "avatar_color", "password"}
+    if other_memberships and any(key in body for key in global_fields):
+        return _fail(
+            403,
+            "该成员同属其他工作区，仅允许修改当前工作区角色（不可跨工作区修改密码、邮箱或全局状态）",
+        )
+    requested_role = body.get("role")
+    if requested_role is not None:
+        if requested_role not in {"admin", "editor", "reviewer", "viewer"}:
+            return _fail(400, "无效的成员角色")
+        if member.role == "admin" and requested_role != "admin":
+            admins = list(
+                (
+                    await session.execute(
+                        select(WorkspaceMember.user_id).where(
+                            WorkspaceMember.workspace_id == current_workspace_id(),
+                            WorkspaceMember.role == "admin",
+                        )
+                    )
+                ).scalars()
+            )
+            if len(admins) <= 1:
+                return _fail(400, "当前工作区至少保留一位管理员")
+        member.role = str(requested_role)
+    if not other_memberships:
+        for key in ("name", "title", "status", "email", "avatar_color"):
+            if key in body:
+                user[key] = body[key]
+        if requested_role is not None:
+            user["role"] = str(requested_role)
+        if body.get("password"):
+            new_pw = str(body["password"])
+            min_pw = 8 if settings.app_env.strip().lower() == "production" else 6
+            if len(new_pw) < min_pw:
+                return _fail(400, f"密码至少 {min_pw} 位")
+            set_password(document, user_id, new_pw)
+            await replace_user_sessions(session, user_id)
+    await session.commit()
     save(document)
     return await _publish(
         session,
@@ -1602,6 +1860,12 @@ async def remove_user(user_id: str, session: AsyncSession = Depends(get_db_sessi
     )
     if len(current_members) <= 1:
         return _fail(400, "至少保留一位成员")
+    target = next((item for item in current_members if item.user_id == user_id), None)
+    if not target:
+        return _fail(404, "当前工作区没有这个成员")
+    admins = [item for item in current_members if item.role == "admin"]
+    if target.role == "admin" and len(admins) <= 1:
+        return _fail(400, "当前工作区至少保留一位管理员")
     await session.execute(
         delete(WorkspaceMember).where(
             WorkspaceMember.workspace_id == current_workspace_id(),
@@ -1823,7 +2087,11 @@ async def patch_memory(memory_id: str, body: dict, session: AsyncSession = Depen
     if new_content:
         memory.content = ai_core.normalize_content(new_content)
         memory.content_hash = ai_core.content_hash(memory.content)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return _fail(409, "已存在相同内容的记忆")
     await session.refresh(memory)
     return await _publish(session, memory_view(ai_service.memory_to_dict(memory)))
 
@@ -1839,6 +2107,9 @@ async def remove_memory(memory_id: str, session: AsyncSession = Depends(get_db_s
 
 @router.post("/api/evolution/dream")
 async def dream(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    from app.ai import service as ai_service
+    from app.ai.compat import memory_view
+
     document = load()
     mode = str(body.get("mode") or "dream_consolidation")
     state = await build_state(session)
@@ -1847,19 +2118,40 @@ async def dream(body: dict, session: AsyncSession = Depends(get_db_session)) -> 
     signal = f"失败 {len(failed)} 格，待审批视频 {len(paused)} 条。"
     drafted = await dream_copy(mode, signal)
     stamp = now_iso()
-    memory = {
-        "id": f"mem_{uuid.uuid4().hex[:8]}",
-        **drafted["memory"],
-        "created_at": stamp,
-        "updated_at": stamp,
-    }
+    shared_skills = await ai_service.list_skills(session, current_workspace_id())
+    target_skill_id = (
+        shared_skills[0].id
+        if shared_skills
+        else (document["skills"][0]["id"] if document["skills"] else None)
+    )
+    mem_text = str(
+        drafted["memory"].get("content")
+        or drafted["memory"].get("summary")
+        or drafted["summary"]
+    ).strip()
+    if mem_text:
+        saved_mem, _ = await ai_service.add_memory(
+            session,
+            current_workspace_id(),
+            mem_text,
+            kind=str(drafted["memory"].get("category") or "lesson")[:20],
+            source="evolution",
+            actor_id=current_user_id(),
+        )
+        memory = memory_view(ai_service.memory_to_dict(saved_mem))
+    else:
+        memory = {
+            "id": f"mem_{uuid.uuid4().hex[:8]}",
+            **drafted["memory"],
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
     proposal = {
         "id": f"evo_{uuid.uuid4().hex[:8]}",
         **drafted["proposal"],
-        "target_skill_id": document["skills"][0]["id"] if document["skills"] else None,
+        "target_skill_id": target_skill_id,
         "created_at": stamp,
     }
-    document["memories"].insert(0, memory)
     document["evolutionProposals"].insert(0, proposal)
     document["evolutionHistory"].insert(
         0,
@@ -1884,14 +2176,31 @@ async def dream(body: dict, session: AsyncSession = Depends(get_db_session)) -> 
 
 @router.post("/api/evolution/proposals/{proposal_id}/apply")
 async def apply_proposal(proposal_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    from app.models import AiSkill, utc_now as _utc_now
+
     document = load()
     proposal = next((item for item in document["evolutionProposals"] if item["id"] == proposal_id), None)
     if not proposal:
         return _fail(404, "提案不存在")
     proposal["status"] = "applied"
-    skill = next((item for item in document["skills"] if item["id"] == proposal.get("target_skill_id")), None)
-    if skill and proposal.get("proposed_instructions"):
-        skill["instructions"] = f"{skill.get('instructions') or ''}\n{proposal['proposed_instructions']}".strip()
+    target_id = proposal.get("target_skill_id")
+    proposed_text = str(proposal.get("proposed_instructions") or "").strip()
+    if target_id and proposed_text:
+        shared_skill = (
+            await session.execute(
+                select(AiSkill).where(
+                    AiSkill.workspace_id == current_workspace_id(),
+                    AiSkill.id == str(target_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if shared_skill is not None:
+            shared_skill.body = f"{shared_skill.body or ''}\n{proposed_text}".strip()
+            shared_skill.updated_at = _utc_now()
+            await session.commit()
+    skill = next((item for item in document["skills"] if item["id"] == target_id), None)
+    if skill and proposed_text:
+        skill["instructions"] = f"{skill.get('instructions') or ''}\n{proposed_text}".strip()
         skill["updated_at"] = now_iso()
     save(document)
     return await _publish(session, {"ok": True})

@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.commerce.collection_service import CollectionJob, Snapshot
+from app.commerce.collection_scope import CollectionScope
+from app.commerce.collection_service import CollectionJob, Snapshot, utc_now
 
 _JOB_COLUMNS = (
     "id, workspace_id, platform, store_ref, kind, status, idempotency_key,"
@@ -23,35 +24,35 @@ _SNAPSHOT_COLUMNS = (
 
 
 class PgSnapshotStore:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, commit_creation: bool = True) -> None:
         self.session = session
+        self.commit_creation = commit_creation
 
     async def create_job(self, job: CollectionJob) -> bool:
-        try:
-            await self.session.execute(
-                text(
-                    "INSERT INTO collection_job (id, workspace_id, platform,"
-                    " store_ref, kind, status, idempotency_key, operation_sha256,"
-                    " requested_by, attempts, max_attempts, progress_json,"
-                    " result_json, retry_of)"
-                    " VALUES (:id, :workspace_id, :platform, :store_ref, :kind,"
-                    " :status, :idempotency_key, :operation_sha256, :requested_by,"
-                    " :attempts, :max_attempts, :progress_json, :result_json, :retry_of)"
-                ),
-                self._job_row(job),
-            )
+        result = await self.session.execute(
+            text(
+                "INSERT INTO collection_job (id, workspace_id, platform,"
+                " store_ref, kind, status, idempotency_key, operation_sha256,"
+                " requested_by, attempts, max_attempts, progress_json,"
+                " result_json, retry_of)"
+                " VALUES (:id, :workspace_id, :platform, :store_ref, :kind,"
+                " :status, :idempotency_key, :operation_sha256, :requested_by,"
+                " :attempts, :max_attempts, :progress_json, :result_json, :retry_of)"
+                " ON CONFLICT (workspace_id, idempotency_key) DO NOTHING"
+            ),
+            self._job_row(job),
+        )
+        if self.commit_creation:
             await self.session.commit()
-            return True
-        except IntegrityError:
-            await self.session.rollback()
-            return False
+        return result.rowcount == 1
 
-    async def get_job(self, workspace_id: str, job_id: str) -> CollectionJob | None:
+    async def get_job(self, workspace_id: str, job_id: str, *, for_update: bool = False) -> CollectionJob | None:
         row = (
             await self.session.execute(
                 text(
                     f"SELECT {_JOB_COLUMNS} FROM collection_job"
                     " WHERE workspace_id = :workspace_id AND id = :id"
+                    + (" FOR UPDATE" if for_update else "")
                 ),
                 {"workspace_id": workspace_id, "id": job_id},
             )
@@ -175,10 +176,10 @@ class PgSnapshotStore:
             text(
                 "INSERT INTO commerce_snapshot (id, workspace_id, platform,"
                 " store_ref, kind, observed_at, source_ref, source_sha256,"
-                " payload_json, created_by)"
+                " payload_json, created_by, created_at)"
                 " VALUES (:id, :workspace_id, :platform, :store_ref, :kind,"
                 " :observed_at, :source_ref, :source_sha256, :payload_json,"
-                " :created_by)"
+                " :created_by, :created_at)"
             ),
             self._snapshot_row(snapshot),
         )
@@ -188,23 +189,60 @@ class PgSnapshotStore:
     async def latest_snapshot(
         self, workspace_id: str, platform: str, store_ref: str, kind: str
     ) -> Snapshot | None:
-        row = (
+        scope = CollectionScope(workspace_id, platform, store_ref)
+        snapshots = await self.latest_store_snapshots(workspace_id, (scope,))
+        return next((snapshot for snapshot in snapshots if snapshot.kind == kind), None)
+
+    async def latest_pair(
+        self, workspace_id: str, platform: str, store_ref: str, *, now: datetime | None = None,
+    ) -> tuple[Snapshot | None, Snapshot | None]:
+        scope = CollectionScope(workspace_id, platform, store_ref)
+        snapshots = await self.latest_store_snapshots(workspace_id, (scope,), now=now)
+        by_kind = {snapshot.kind: snapshot for snapshot in snapshots}
+        return by_kind.get("sales"), by_kind.get("inventory")
+
+    async def latest_store_snapshots(
+        self, workspace_id: str, stores: tuple[CollectionScope, ...], *, now: datetime | None = None,
+    ) -> list[Snapshot]:
+        scopes = [
+            {"platform": store.platform, "store_ref": store.store_ref}
+            for store in stores if store.workspace_id == workspace_id
+        ]
+        if not scopes:
+            return []
+        # Prefer timestamp-consistent records, but return an invalid record if
+        # it is all we have so callers can explain why the store is on hold.
+        rows = (
             await self.session.execute(
-                text(
-                    f"SELECT {_SNAPSHOT_COLUMNS} FROM commerce_snapshot"
-                    " WHERE workspace_id = :workspace_id AND platform = :platform"
-                    " AND store_ref = :store_ref AND kind = :kind"
-                    " ORDER BY observed_at DESC, created_at DESC LIMIT 1"
-                ),
-                {
-                    "workspace_id": workspace_id,
-                    "platform": platform,
-                    "store_ref": store_ref,
-                    "kind": kind,
-                },
+                text(f"""
+                    WITH scoped AS (
+                        SELECT {_SNAPSHOT_COLUMNS},
+                            CAST(payload_json AS jsonb) ->> 'period_start' AS period_start,
+                            CAST(payload_json AS jsonb) ->> 'period_end' AS period_end
+                        FROM commerce_snapshot
+                        JOIN jsonb_to_recordset(CAST(:scopes AS jsonb)) AS allowed(platform text, store_ref text)
+                          USING (platform, store_ref)
+                        WHERE workspace_id = :workspace_id AND kind IN ('sales', 'inventory')
+                    )
+                    SELECT DISTINCT ON (platform, store_ref, kind) {_SNAPSHOT_COLUMNS}
+                    FROM scoped
+                    ORDER BY platform, store_ref, kind,
+                        CASE
+                            WHEN observed_at > LEAST(created_at, CAST(:now AS timestamptz)) THEN FALSE
+                            WHEN kind = 'inventory' THEN TRUE
+                            WHEN period_start ~ '(Z|[+-][0-9]{{2}}:[0-9]{{2}})$'
+                             AND period_end ~ '(Z|[+-][0-9]{{2}}:[0-9]{{2}})$'
+                             AND pg_input_is_valid(period_start, 'timestamp with time zone')
+                             AND pg_input_is_valid(period_end, 'timestamp with time zone')
+                            THEN CAST(period_end AS timestamptz) BETWEEN CAST(period_start AS timestamptz) AND observed_at
+                            ELSE FALSE
+                        END DESC,
+                        observed_at DESC, created_at DESC, id DESC
+                """),
+                {"workspace_id": workspace_id, "scopes": json.dumps(scopes), "now": now or utc_now()},
             )
-        ).mappings().first()
-        return self._to_snapshot(row) if row else None
+        ).mappings()
+        return [self._to_snapshot(row) for row in rows]
 
     async def recover_stale(self, workspace_id: str | None = None) -> int:
         where = "status = 'RUNNING' AND lease_expires_at <= now()"
@@ -280,6 +318,7 @@ class PgSnapshotStore:
                 snapshot.payload, ensure_ascii=False, separators=(",", ":")
             ),
             "created_by": snapshot.created_by,
+            "created_at": snapshot.created_at,
         }
 
     @staticmethod

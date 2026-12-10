@@ -7,6 +7,7 @@ import base64
 import copy
 from io import BytesIO
 import json
+import os
 import time
 import uuid
 import zipfile
@@ -15,15 +16,17 @@ from pathlib import Path
 import httpx
 from sqlalchemy import delete, select
 
+from app.config import get_settings
 from app.database import AsyncSessionLocal, engine
 from app.models import RenderTask, SkuProject
+from app.services.preview import PREVIEW_NOTE
 from app.services.storage import MEDIA_ROOT
 from app.workbench.extras import load, save
 from auth_test_client import authenticate_test_editor
 
 
-BASE_URL = "http://127.0.0.1:8001"
-_SOURCE_FILE = (
+BASE_URL = os.environ.get("ECOMFLOW_ACCEPTANCE_BASE_URL", "http://127.0.0.1:8001")
+_SOURCE_FILE = Path(os.environ["ECOMFLOW_ACCEPTANCE_SOURCE"]) if "ECOMFLOW_ACCEPTANCE_SOURCE" in os.environ else (
     Path(__file__).resolve().parents[2]
     / "frontend"
     / "src"
@@ -179,26 +182,26 @@ def main() -> int:
                 201,
                 "start workflow run record",
             )
-            require(
-                client.patch(
-                    f"/api/workflow/runs/{run_record['id']}",
-                    json={
-                        "status": "COMPLETED",
-                        "node_count": 3,
-                        "success_count": 3,
-                        "error_count": 0,
-                        "skipped_count": 0,
-                        "trace": [
-                            {
-                                "nodeId": "source",
-                                "status": "ok",
-                                "summary": "source contract",
-                            }
-                        ],
-                    },
-                ),
+            source_id = next(
+                node["id"] for node in run_record["execution_canvas"]["nodes"]
+                if node["type"] == "sourceNode"
+            )
+            source_result = require(
+                client.post(f"/api/workflow/runs/{run_record['id']}/nodes/{source_id}/execute"),
                 200,
-                "finish workflow run record",
+                "execute frozen source node",
+            )
+            if source_result["status"] != "ok":
+                raise RuntimeError(f"source execution failed: {source_result}")
+            early_finish = client.patch(
+                f"/api/workflow/runs/{run_record['id']}", json={"status": "COMPLETED"},
+            )
+            if early_finish.status_code != 409:
+                raise RuntimeError("workflow completed without executing all required nodes")
+            require(
+                client.post(f"/api/workflow/runs/{run_record['id']}/cancel"),
+                200,
+                "cancel source-only workflow run",
             )
             run_history = require(
                 client.get(f"/api/skus/{sku_id}/workflow/runs"),
@@ -207,8 +210,20 @@ def main() -> int:
             )
             if not run_history or run_history[0]["id"] != run_record["id"]:
                 raise RuntimeError("workflow run history was not persisted")
-            if run_history[0]["workflow_version"] != 1:
+            if run_history[0]["workflow_version"] != 1 or run_history[0]["execution_source"] != "published":
                 raise RuntimeError("workflow run was not bound to published v1")
+
+            main_task = next(item for item in tasks if item["task_type"] == "main")
+            edited = require(
+                client.patch(
+                    f"/api/tasks/{main_task['id']}",
+                    json={"positive_prompt": "draft prompt pending review"},
+                ),
+                200,
+                "edit the draft render prompt",
+            )
+            if edited["prompt_payload"]["positive_prompt"] != "draft prompt pending review":
+                raise RuntimeError("draft prompt change did not persist")
 
             patch_payload = {
                 "node_id": "draft-only-node",
@@ -293,7 +308,9 @@ def main() -> int:
             ):
                 raise RuntimeError("discarded node is still present")
 
-            main_task = next(item for item in tasks if item["task_type"] == "main")
+            restored_task = next(item for item in state["tasks"] if item["id"] == main_task["id"])
+            if restored_task["prompt_payload"] != main_task["prompt_payload"]:
+                raise RuntimeError("discard did not restore the published render parameters")
             require(
                 client.post(f"/api/tasks/{main_task['id']}/enqueue", json={}),
                 200,
@@ -319,9 +336,20 @@ def main() -> int:
                     break
                 time.sleep(1)
             if not final_task or final_task["status"] != "COMPLETED":
-                raise RuntimeError(f"offline render did not complete: {final_task}")
-            if not isinstance(final_task.get("qa_score"), (int, float)):
-                raise RuntimeError(f"completed render lost its QA score: {final_task}")
+                raise RuntimeError(f"render did not complete: {final_task}")
+            check = final_task.get("image_check") or {}
+            if get_settings().comfyui_mode.lower() == "offline":
+                if (
+                    check.get("status") != "PREVIEW" or check.get("method") != "placeholder"
+                    or final_task.get("qa_score") is not None
+                    or final_task.get("qa_feedback") != PREVIEW_NOTE
+                ):
+                    raise RuntimeError(f"placeholder was not labeled as a preview: {final_task}")
+            elif (
+                check.get("status") != "PASSED" or check.get("method") != "vision"
+                or not isinstance(final_task.get("qa_score"), (int, float))
+            ):
+                raise RuntimeError(f"render is missing passing visual QA: {final_task}")
             if not str(final_task.get("qa_feedback") or "").strip():
                 raise RuntimeError("completed render lost its QA feedback")
 
@@ -340,6 +368,12 @@ def main() -> int:
                 manifest = json.loads(archive.read("manifest.json"))
                 if not refined_files:
                     raise RuntimeError("refined PNG is missing from SKU archive")
+                main_record = next(
+                    (item for item in manifest["tasks"] if item["task_type"] == "main"),
+                    None,
+                )
+                if not main_record or main_record.get("image_check") != check:
+                    raise RuntimeError("main image QA is missing from the SKU archive")
                 if not any(
                     item.get("archive_path") == refined_files[0]
                     for item in manifest.get("artifacts", [])

@@ -104,7 +104,7 @@ def render_markdown(brief: dict[str, Any]) -> str:
         f"停滞 {_fmt_num(queue.get('stalled'))}"
     )
     lines.append("")
-    lines.append("## 上架与采集")
+    lines.append("## 平台提交与采集")
     lines.append("")
     expired_suffix = (
         f" / 批准过期 {_fmt_num(release.get('expired_approved'))}"

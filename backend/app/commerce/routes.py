@@ -1,6 +1,7 @@
 """运营域只读接口。所有路径位于 /api/commerce/*，由全局鉴权中间件保护。"""
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -149,40 +150,59 @@ async def import_sku_costs(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """按 sku_code 批量写入成本档案；坏行逐条报告，不影响好行。"""
-    from app.commerce.cost_csv import CostCsvError, parse_rows
+    from app.commerce.cost_csv import CostCsvError, merge_profile, parse_rows
 
     try:
         parsed = parse_rows(body.csv)
     except CostCsvError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    rows = (
-        await session.execute(
-            select(SkuProject).where(SkuProject.workspace_id == current_workspace_id())
-        )
-    ).scalars()
-    by_code: dict[str, SkuProject] = {}
-    for sku in rows:
-        by_code.setdefault(sku.sku_code, sku)
+    codes = Counter(row["sku_code"] for row in parsed if row["profile"])
+    by_code: dict[str, list[SkuProject]] = defaultdict(list)
+    if codes:
+        rows = (
+            await session.execute(
+                select(SkuProject)
+                .where(SkuProject.workspace_id == current_workspace_id(), SkuProject.sku_code.in_(codes))
+                .order_by(SkuProject.id)
+                .with_for_update()
+            )
+        ).scalars()
+        for sku in rows:
+            by_code[sku.sku_code].append(sku)
 
     applied = 0
+    skipped = 0
     results: list[dict[str, Any]] = []
     for item in parsed:
-        if item["error"]:
-            results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": False,
-                            "error": item["error"]})
-            continue
-        sku = by_code.get(item["sku_code"])
-        if sku is None:
-            results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": False,
-                            "error": "sku_not_found"})
-            continue
-        sku.cost_profile = item["profile"] or None
-        applied += 1
-        results.append({"line": item["line"], "sku_code": item["sku_code"], "ok": True,
-                        "error": None})
+        code = item["sku_code"]
+        error = item["error"]
+        updates = item["profile"]
+        if error is None and updates:
+            matches = by_code[code]
+            if codes[code] > 1:
+                error = "csv_duplicate_sku"
+            elif not matches:
+                error = "sku_not_found"
+            elif len(matches) > 1:
+                error = "sku_code_ambiguous"
+            else:
+                sku = matches[0]
+                try:
+                    profile = merge_profile(sku.cost_profile, updates)
+                except ValueError as exc:
+                    error = str(exc)
+                else:
+                    if profile != sku.cost_profile:
+                        sku.cost_profile = profile
+                        applied += 1
+                    else:
+                        skipped += 1
+        elif error is None:
+            skipped += 1
+        results.append({"line": item["line"], "sku_code": code, "ok": error is None, "error": error})
     await session.commit()
-    return {"applied": applied, "total": len(results), "rows": results}
+    return {"applied": applied, "skipped": skipped, "total": len(results), "rows": results}
 
 
 @router.get("/sku-costs/{sku_id}")

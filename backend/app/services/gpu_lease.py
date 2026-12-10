@@ -120,10 +120,18 @@ async def gpu_lease(owner: str, ttl_seconds: int = 1800) -> AsyncIterator[None]:
                     pass
             try:
                 await client.eval(RELEASE_SCRIPT, 1, LOCK_KEY, token)
+            except Exception as exc:
+                logger.warning("GPU lease release failed (lease will expire naturally): %s", exc)
             finally:
-                await client.aclose()
+                try:
+                    await client.aclose()
+                except Exception:
+                    pass
         else:
-            await client.aclose()
+            try:
+                await client.aclose()
+            except Exception:
+                pass
 
 
 @asynccontextmanager

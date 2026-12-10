@@ -114,10 +114,13 @@ async def ensure_workspace_member(
 async def seed_legacy_memberships(
     session: AsyncSession, users: list[dict]
 ) -> Workspace:
+    """仅为尚未归属任何工作区的历史遗留账号补挂默认工作区，避免重启后跨租户提权。"""
     workspace = await ensure_default_workspace(session)
     for user in users:
         user_id = str(user.get("id") or "").strip()
         if not user_id:
+            continue
+        if await has_any_workspace(session, user_id):
             continue
         await ensure_workspace_member(
             session,

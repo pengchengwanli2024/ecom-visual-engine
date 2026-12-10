@@ -607,7 +607,15 @@ def metric(name: str, delta: float = 1) -> None:
 
 
 @app.get("/metrics")
-def metrics_endpoint() -> Response:
+def metrics_endpoint(request: Request) -> Response:
+    configured = os.environ.get("HUB_METRICS_TOKEN", "").strip()
+    if configured:
+        auth = request.headers.get("authorization") or ""
+        provided = auth[7:].strip() if auth.lower().startswith("bearer ") else (request.headers.get("x-metrics-token") or "").strip()
+        if not hmac.compare_digest(provided, configured):
+            return Response("unauthorized\n", status_code=401, media_type="text/plain")
+    elif not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        return Response("metrics token required\n", status_code=401, media_type="text/plain")
     lines: list[str] = []
     for name, value in sorted(METRICS.items()):
         lines.append("# TYPE %s counter" % name)
@@ -1113,7 +1121,8 @@ def register(body: Credentials, response: Response) -> dict:
             (user_id, email, hash_password(password), now, now),
         )
     token = new_session(user_id)
-    response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
+    is_https = request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() == "https"
+    response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, secure=is_https, samesite="lax", path="/")
     with db() as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return {"user": public_user(row)}
@@ -1139,7 +1148,8 @@ def login(body: Credentials, request: Request, response: Response) -> dict:
         conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (time.time(), row["id"]))
     LOGIN_ATTEMPTS.pop(rate_key, None)
     token = new_session(row["id"])
-    response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
+    is_https = request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() == "https"
+    response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, secure=is_https, samesite="lax", path="/")
     return {"user": public_user(row)}
 
 
@@ -1419,19 +1429,6 @@ def get_conversation(conv_id: str, user: sqlite3.Row = Depends(require_user)) ->
         {**dict(r), "images": json.loads(r["images"] or "[]"), "sources": json.loads(r["sources"] or "[]")}
         for r in rows
     ]}
-
-
-@app.patch("/api/conversations/{conv_id}")
-def rename_conversation(conv_id: str, body: RenameIn, user: sqlite3.Row = Depends(require_user)) -> dict:
-    title = body.title.strip()[:80] or "新对话"
-    with db() as conn:
-        cur = conn.execute(
-            "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-            (title, time.time(), conv_id, user["id"]),
-        )
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404)
-    return {"ok": True, "title": title}
 
 
 @app.delete("/api/conversations/{conv_id}")
@@ -3560,6 +3557,46 @@ def tool_generations(limit: int = 10, user: sqlite3.Row = Depends(require_api_ke
             (user["id"], max(1, min(limit, 50))),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
+
+
+class ToolPluginCallIn(BaseModel):
+    name: str
+    args: dict = {}
+
+
+@app.get("/v1/tools/plugin_list")
+def tool_plugin_list(user: sqlite3.Row = Depends(require_api_key)) -> dict:
+    return {"items": [
+        {
+            "slug": p["slug"],
+            "name": p["name"],
+            "description": p.get("description", ""),
+            "when": p.get("when", ""),
+            "method": p.get("method", "GET"),
+            "args": p.get("args", {}),
+        }
+        for p in plugintool.load_plugins()
+    ]}
+
+
+@app.post("/v1/tools/plugin_call")
+async def tool_plugin_call(
+    body: ToolPluginCallIn,
+    user: sqlite3.Row = Depends(require_api_key),
+) -> dict:
+    wanted = body.name.strip()
+    candidates = plugintool.load_plugins()
+    plugin = next(
+        (p for p in candidates if p.get("slug") == wanted or p.get("name") == wanted),
+        None,
+    )
+    if plugin is None:
+        raise HTTPException(status_code=404, detail=f"plugin not found: {wanted}")
+    try:
+        result = await plugintool.call_plugin(plugin, body.args or {})
+    except plugintool.PluginError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "name": plugin["name"], "result": result[:4000]}
 
 
 # ---------------------------------------------------------------- prompt recipes (approved prompts)

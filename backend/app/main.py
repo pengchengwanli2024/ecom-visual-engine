@@ -24,13 +24,15 @@ from sqlalchemy.orm import selectinload
 from app.config import get_settings
 from app.commerce.collection_routes import router as commerce_collection_router
 from app.commerce.listing_routes import router as commerce_listing_router
+from app.commerce.ozon_price_routes import router as commerce_ozon_price_router
+from app.commerce.ozon_fbs_routes import router as commerce_ozon_fbs_router
 from app.commerce.routes import router as commerce_router
 from app.agent.router import mcp_router, router as agent_router
 from app.ai.routes import bridge_router as ai_bridge_router, router as ai_router
 from app.database import AsyncSessionLocal, engine, get_db_session
 from app.intel.routes import router as intel_router
-from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuProject, utc_now
-from app.realtime import ws_hub
+from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuArtifact, SkuProject, utc_now
+from app.realtime import publish_task_event, ws_hub
 from app.routes import router
 from app.workbench.routes import router as workbench_router
 from app.workbench.authz import required_write_role, role_allows
@@ -44,6 +46,7 @@ from app.workbench.sessions import (
 )
 from app.workbench.workspaces import (
     WORKSPACE_HEADER,
+    current_user_id,
     current_workspace_id,
     resolve_workspace_access,
     reset_workspace_context,
@@ -54,10 +57,24 @@ from app.schemas import (
     ApproveVideoRequest,
     BrandPresetRead,
     RenderTaskRead,
+    WsTaskEvent,
 )
-from app.services.storage import MEDIA_ROOT
-from app.services.qa_policy import is_approved_video_source
+from app.services.storage import (
+    MEDIA_ROOT,
+    ObjectStorageUnavailable,
+    WORKSPACE_OBJECT_PREFIX,
+    workspace_object_prefix,
+)
+from app.services.task_control import render_job_id
 from app.services.comfy_client import get_render_executor
+from app.services.comfy_dispatch import UNRESOLVED_RENDER_DETAIL, has_unresolved_dispatch
+from app.services.preview import LocalPreviewExecutor
+from app.services import product_composite
+from app.services.media_review import reference_sha256
+from app.services.video_evidence import (
+    VIDEO_FRAME_ARTIFACT_TYPES, VideoEvidenceError, freeze_video_frame, read_artifact_frame,
+)
+from app.workbench.service import WorkbenchError, prepare_approved_video, validate_video_plan, validate_video_plan_source
 from app.telemetry import configure_telemetry, shutdown_telemetry
 
 logger = logging.getLogger(__name__)
@@ -78,11 +95,22 @@ PUBLIC_API_PATHS = {
 def run_alembic_upgrade() -> None:
     from alembic import command
     from alembic.config import Config
+    from sqlalchemy import create_engine, text as sa_text
 
     cfg_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     cfg = Config(str(cfg_path))
     cfg.set_main_option("script_location", str(cfg_path.parent / "alembic"))
-    command.upgrade(cfg, "head")
+    sync_url = settings.database_url.replace("+asyncpg", "+psycopg")
+    lock_engine = create_engine(sync_url, future=True)
+    try:
+        with lock_engine.connect() as conn:
+            conn.execute(sa_text("SELECT pg_advisory_lock(55102932)"))
+            try:
+                command.upgrade(cfg, "head")
+            finally:
+                conn.execute(sa_text("SELECT pg_advisory_unlock(55102932)"))
+    finally:
+        lock_engine.dispose()
 
 
 @asynccontextmanager
@@ -152,6 +180,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        ws_hub.remove_listener(_refresh_workbench)
         listener_task.cancel()
         await app.state.arq_pool.close()
         shutdown_telemetry()
@@ -162,6 +191,8 @@ configure_telemetry("ecomflow-api", fastapi_app=app)
 app.include_router(workbench_router)
 app.include_router(commerce_router)
 app.include_router(commerce_listing_router)
+app.include_router(commerce_ozon_price_router)
+app.include_router(commerce_ozon_fbs_router)
 app.include_router(commerce_collection_router)
 app.include_router(intel_router)
 app.include_router(agent_router)
@@ -170,6 +201,14 @@ app.include_router(ai_router)
 app.include_router(ai_bridge_router)
 app.include_router(router)
 
+
+@app.exception_handler(ObjectStorageUnavailable)
+async def object_storage_unavailable(_request: Request, _error: ObjectStorageUnavailable) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "素材存储暂时不可用，请稍后重新读取。"},
+        status_code=503,
+        headers={"Retry-After": "1", "Cache-Control": "no-store"},
+    )
 
 
 async def _rewrite_media_urls(response, base_url: str):
@@ -189,20 +228,45 @@ async def _rewrite_media_urls(response, base_url: str):
     body = b"".join(chunks)
     if prefix in body:
         body = body.replace(prefix, b"/api/media/raw/")
-    headers = {
-        key: value
-        for key, value in response.headers.items()
-        if key.lower() not in {"content-length", "transfer-encoding", "content-encoding"}
-    }
-    headers["content-length"] = str(len(body))
-    return Response(content=body, status_code=response.status_code, headers=headers, media_type=response.media_type)
+    rebuilt = Response(
+        content=body,
+        status_code=response.status_code,
+        media_type=response.media_type,
+    )
+    for raw_key, raw_value in response.raw_headers:
+        key_lower = raw_key.decode("latin-1").lower()
+        if key_lower in {"content-length", "transfer-encoding", "content-encoding"}:
+            continue
+        rebuilt.raw_headers.append((raw_key, raw_value))
+    rebuilt.headers["content-length"] = str(len(body))
+    return rebuilt
+
+
+class _PayloadTooLarge(Exception):
+    pass
+
+
+def _wrap_receive_with_limit(receive, limit: int):
+    received = 0
+
+    async def limited_receive():
+        nonlocal received
+        message = await receive()
+        if message.get("type") == "http.request":
+            body = message.get("body") or b""
+            received += len(body)
+            if received > limit:
+                raise _PayloadTooLarge()
+        return message
+
+    return limited_receive
 
 
 @app.middleware("http")
 async def enforce_workbench_access(request, call_next):
     """Authenticate API/media access and resolve the active workspace membership."""
     path = request.url.path
-    # 先按 Content-Length 拒绝超大请求体，避免把整个 body 读进内存后才失败。
+    # 先按 Content-Length 拒绝超大请求体，并对流式/分块请求同样套用字节上限，避免绕过限制打爆内存。
     limit = int(getattr(settings, "max_request_bytes", 0) or 0)
     if limit and request.method.upper() in {"POST", "PUT", "PATCH"}:
         raw_length = request.headers.get("content-length")
@@ -211,6 +275,7 @@ async def enforce_workbench_access(request, call_next):
                 {"error": f"请求体超过上限 {limit // (1024 * 1024)}MB"},
                 status_code=413,
             )
+        request._receive = _wrap_receive_with_limit(request._receive, limit)
     protected = path.startswith("/api/") or path == "/media" or path.startswith("/media/")
     # The bridge authenticates with a service token, not a user session; the route
     # itself fails closed when AI_BRIDGE_TOKEN is unset.
@@ -221,12 +286,20 @@ async def enforce_workbench_access(request, call_next):
         or request.method.upper() == "OPTIONS"
         or path in PUBLIC_API_PATHS
     ):
-        return await call_next(request)
+        try:
+            return await call_next(request)
+        except _PayloadTooLarge:
+            return JSONResponse(
+                {"error": f"请求体超过上限 {limit // (1024 * 1024)}MB"},
+                status_code=413,
+            )
     header = request.headers.get("authorization") or ""
     token = header[7:].strip() if header.lower().startswith("bearer ") else None
     token = token or request.cookies.get(SESSION_COOKIE_NAME)
+    stream_workspace = request.query_params.get("workspaceId") if path == "/api/events" else None
     requested_workspace = (
         request.headers.get(WORKSPACE_HEADER)
+        or stream_workspace
         or request.cookies.get(WORKSPACE_COOKIE_NAME)
     )
     async with AsyncSessionLocal() as session:
@@ -258,6 +331,14 @@ async def enforce_workbench_access(request, call_next):
             },
             status_code=403,
         )
+    if path.startswith("/media/"):
+        media_rel = path[len("/media/"):].lstrip("/")
+        if ".." in media_rel.split("/"):
+            return JSONResponse({"error": "非法媒体路径"}, status_code=400)
+        if media_rel.startswith(WORKSPACE_OBJECT_PREFIX) and not media_rel.startswith(
+            workspace_object_prefix(access.workspace.id)
+        ):
+            return JSONResponse({"error": "对象不存在"}, status_code=404)
     request.state.workbench_user = effective_user
     request.state.workspace_id = access.workspace.id
     request.state.workspace_name = access.workspace.name
@@ -266,7 +347,13 @@ async def enforce_workbench_access(request, call_next):
         str(user["id"]), access.workspace.id, access.member.role
     )
     try:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except _PayloadTooLarge:
+            return JSONResponse(
+                {"error": f"请求体超过上限 {limit // (1024 * 1024)}MB"},
+                status_code=413,
+            )
         if not path.startswith("/api/commerce/"):
             response = await _rewrite_media_urls(
                 response, getattr(settings, "s3_public_base_url", "")
@@ -368,71 +455,130 @@ async def approve_and_enqueue_videos(
 ) -> dict:
     """高算力卡点放行：运营勾选满意的场景图后，将其绑定为视频首帧并触发 ARQ 入队"""
     try:
-        get_render_executor("video")
+        preview_only = isinstance(get_render_executor("video"), LocalPreviewExecutor)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"视频渲染服务器未就绪: {exc}")
     arq_pool: ArqRedis = app.state.arq_pool
-    res = await db.execute(
+    approved_ids = list(dict.fromkeys(req.approved_scene_task_ids))
+    workspace_id = current_workspace_id()
+    # Lock the source before the video, as in the media review route.
+    artifact = None
+    approved_by_id = {}
+    artifact_id = req.scene_artifact_id or req.composite_artifact_id
+    if artifact_id:
+        artifact_types = (product_composite.ARTIFACT_TYPE,) if req.composite_artifact_id else VIDEO_FRAME_ARTIFACT_TYPES
+        artifact = await db.scalar(select(SkuArtifact).where(
+            SkuArtifact.id == artifact_id, SkuArtifact.sku_id == sku_id,
+            SkuArtifact.workspace_id == workspace_id, SkuArtifact.artifact_type.in_(artifact_types),
+        ).with_for_update())
+        if artifact is None:
+            raise HTTPException(status_code=404, detail="当前商品中未找到可用的首帧素材")
+    else:
+        approved_res = await db.scalars(
+            select(RenderTask)
+            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+            .where(
+                RenderTask.id.in_(approved_ids), RenderTask.sku_id == sku_id,
+                RenderTask.task_type == "scene", SkuProject.workspace_id == workspace_id,
+            )
+            .order_by(RenderTask.id)
+            .with_for_update(of=RenderTask)
+        )
+        approved_by_id = {task.id: task for task in approved_res}
+    statement = (
         select(RenderTask)
         .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-        .where(RenderTask.sku_id == sku_id, RenderTask.task_type == "video")
-        .where(SkuProject.workspace_id == current_workspace_id())
-        .order_by(RenderTask.slot_index)
+        .where(RenderTask.sku_id == sku_id, RenderTask.task_type == "video", SkuProject.workspace_id == workspace_id)
+        .order_by(RenderTask.id)
+        .with_for_update(of=RenderTask)
     )
-    video_tasks = list(res.scalars().all())
+    if req.video_task_id:
+        statement = statement.where(RenderTask.id == req.video_task_id)
+    video_tasks = sorted(await db.scalars(statement), key=lambda task: task.slot_index)
     if not video_tasks:
         raise HTTPException(status_code=404, detail="No video tasks found for SKU")
-
-    approved_ids = list(dict.fromkeys(req.approved_scene_task_ids))
-    approved_res = await db.execute(
-        select(RenderTask)
-        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-        .where(
-            RenderTask.id.in_(approved_ids),
-            SkuProject.workspace_id == current_workspace_id(),
-        )
-    )
-    approved_by_id = {task.id: task for task in approved_res.scalars().all()}
     if len(approved_by_id) != len(approved_ids):
         raise HTTPException(status_code=400, detail="部分视频首帧任务不存在")
-    for task_id in approved_ids:
-        source = approved_by_id[task_id]
-        if not is_approved_video_source(
-            task_sku_id=source.sku_id,
-            request_sku_id=sku_id,
-            task_type=source.task_type,
-            status=source.status,
-            qa_score=source.qa_score,
-            output_url=source.output_url,
-            pass_score=settings.qa_pass_score,
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=f"场景任务 {task_id} 不属于当前 SKU、未完成质检或没有可用首帧",
+    sku = await db.scalar(select(SkuProject).where(SkuProject.id == sku_id, SkuProject.workspace_id == workspace_id))
+    if sku is None:
+        raise HTTPException(status_code=404, detail="当前工作区中未找到商品")
+    approvals = []
+    approved_at = utc_now().isoformat()
+    if artifact:
+        if video_tasks[0].status != "PAUSED_FOR_APPROVAL":
+            raise HTTPException(status_code=409, detail="该视频已离开待审批状态，请刷新任务")
+        source_sha = await reference_sha256((sku.source_images or [""])[0], workspace_id, raise_on_unavailable=True)
+        review = artifact.media_review or {}
+        if req.expected_scene_review_id is not None and review.get("id") != req.expected_scene_review_id:
+            raise HTTPException(status_code=409, detail="素材审校已更新，请重新选择首帧")
+        metadata = artifact.meta_json or {}
+        approval = {
+            "scene_artifact_id": artifact.id,
+            "scene_artifact_type": artifact.artifact_type,
+            "scene_review_id": review.get("id"),
+            "product_source_sha256": review.get("source_sha256"),
+            "source_ref": artifact.url,
+            "source_sha256": metadata.get("content_sha256"),
+            "semantic_frame": not preview_only,
+            "approved_by": current_user_id(),
+            "approved_at": approved_at,
+            "preview_only": preview_only,
+        }
+        try:
+            await read_artifact_frame(
+                approval, workspace_id=workspace_id, product_source_sha256=source_sha,
+                artifact_type=artifact.artifact_type, artifact_ref=artifact.url,
+                metadata=metadata, review=review, raise_on_unavailable=True,
             )
+        except VideoEvidenceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        approvals.append(approval)
+    for task_id in approved_ids:
+        try:
+            approvals.append(await freeze_video_frame(
+                approved_by_id[task_id], sku_id=sku_id, workspace_id=workspace_id,
+                approved_by=current_user_id(), approved_at=approved_at, preview_only=preview_only,
+            ))
+        except VideoEvidenceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    enqueued: list[str] = []
+    enqueued_tasks: list[RenderTask] = []
+    engine = load().get("engineConfig", {})
     for idx, vtask in enumerate(video_tasks):
         if vtask.status == "PAUSED_FOR_APPROVAL":
-            ref_id = approved_ids[idx % len(approved_ids)]
-            vtask.source_frame_task_id = ref_id
-            vtask.status = "PENDING"
-            enqueued.append(vtask.id)
+            if await has_unresolved_dispatch(db, vtask.id):
+                raise HTTPException(status_code=409, detail=UNRESOLVED_RENDER_DETAIL)
+            approval = approvals[idx % len(approvals)]
+            try:
+                validate_video_plan(vtask, req.expected_video_plan_ids)
+                await validate_video_plan_source(vtask, sku)
+                prepare_approved_video(vtask, approval, engine)
+            except WorkbenchError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+            enqueued_tasks.append(vtask)
+    enqueued = [vtask.id for vtask in enqueued_tasks]
     if enqueued:
-        sku = (
-            await db.execute(
-                select(SkuProject).where(
-                    SkuProject.id == sku_id,
-                    SkuProject.workspace_id == current_workspace_id(),
-                )
-            )
-        ).scalar_one_or_none()
-        if sku:
-            sku.status = "RUNNING"
+        sku.status = "RUNNING"
     await db.commit()
 
-    for tid in enqueued:
-        await arq_pool.enqueue_job("execute_render_task", tid)
+    for vtask in enqueued_tasks:
+        await arq_pool.enqueue_job(
+            "execute_render_task",
+            vtask.id,
+            _job_id=render_job_id(vtask),
+        )
+        try:
+            await publish_task_event(
+                arq_pool,
+                WsTaskEvent(
+                    sku_id=sku_id,
+                    task_id=vtask.id,
+                    status=vtask.status,
+                    sku_status="RUNNING",
+                ),
+            )
+        except Exception:
+            logger.exception("failed to publish video approval event")
     return {"enqueued_video_task_ids": enqueued}
 
 

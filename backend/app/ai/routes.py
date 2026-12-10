@@ -11,15 +11,20 @@ import hmac
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import core, service
-from app.config import get_settings
+from app.config import get_settings, usable_secret
 from app.database import get_db_session
-from app.models import AiSkill, utc_now
-from app.workbench.workspaces import current_user_id, current_workspace_id
+from app.models import AiSkill, Workspace, utc_now
+from app.workbench.workspaces import (
+    DEFAULT_WORKSPACE_ID,
+    WORKSPACE_HEADER,
+    current_user_id,
+    current_workspace_id,
+)
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 bridge_router = APIRouter(prefix="/api/ai/bridge", tags=["ai-bridge"])
@@ -28,8 +33,8 @@ bridge_router = APIRouter(prefix="/api/ai/bridge", tags=["ai-bridge"])
 class SkillBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    slug: str | None = None
-    name: str
+    slug: str | None = Field(default=None, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
     description: str = ""
     when_to_use: str = ""
     body: str = ""
@@ -41,7 +46,7 @@ class SkillBody(BaseModel):
 class SkillPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
     when_to_use: str | None = None
     body: str | None = None
@@ -67,11 +72,24 @@ class BridgeMemoryBody(BaseModel):
 
 def require_bridge_token(request: Request) -> None:
     expected = (get_settings().ai_bridge_token or "").strip()
-    if not expected:
+    if not usable_secret(expected):
         raise HTTPException(status_code=503, detail="ai_bridge_not_configured")
     provided = (request.headers.get("x-bridge-token") or "").strip()
     if not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="ai_bridge_unauthorized")
+
+
+async def _resolve_bridge_workspace_id(request: Request, session: AsyncSession) -> str:
+    """尊重 bridge 请求头的 X-Workspace-Id，防止多工作区记忆/技能串写入 workspace_default。"""
+    requested = (request.headers.get(WORKSPACE_HEADER) or "").strip()
+    if not requested:
+        return current_workspace_id(DEFAULT_WORKSPACE_ID)
+    if requested == DEFAULT_WORKSPACE_ID:
+        return DEFAULT_WORKSPACE_ID
+    exists = await session.scalar(select(Workspace.id).where(Workspace.id == requested).limit(1))
+    if not exists:
+        raise HTTPException(status_code=404, detail="workspace_not_found")
+    return requested
 
 
 # ------------------------------------------------------------------ workbench
@@ -131,7 +149,8 @@ async def list_memories(
     limit: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    rows = await service.list_memories(session, current_workspace_id(), limit)
+    fetch_limit = 500 if query.strip() else limit
+    rows = await service.list_memories(session, current_workspace_id(), fetch_limit)
     items = [service.memory_to_dict(row) for row in rows]
     if query.strip():
         items = core.pick_memories(query, items, limit)
@@ -175,9 +194,10 @@ async def bridge_context(
 ) -> dict[str, Any]:
     """What the hub injects into a turn: applicable skills + relevant memories."""
     require_bridge_token(request)
+    workspace_id = await _resolve_bridge_workspace_id(request, session)
     return await service.build_context(
         session,
-        current_workspace_id(),
+        workspace_id,
         query,
         skills_limit=skills,
         memories_limit=memories,
@@ -191,10 +211,11 @@ async def bridge_memory(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     require_bridge_token(request)
+    workspace_id = await _resolve_bridge_workspace_id(request, session)
     try:
         memory, created = await service.add_memory(
             session,
-            current_workspace_id(),
+            workspace_id,
             body.content,
             kind=body.kind,
             source=body.source,
@@ -207,8 +228,8 @@ async def bridge_memory(
 class BridgeSkillBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    slug: str
-    name: str
+    slug: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
     description: str = ""
     when_to_use: str = ""
     body: str = ""
@@ -224,9 +245,10 @@ async def bridge_upsert_skill(
 ) -> dict[str, Any]:
     """Push one skill from the hub's markdown files into the shared store."""
     require_bridge_token(request)
+    workspace_id = await _resolve_bridge_workspace_id(request, session)
     payload = body.model_dump()
     payload["source"] = "hub"
-    skill = await service.upsert_skill(session, current_workspace_id(), payload)
+    skill = await service.upsert_skill(session, workspace_id, payload)
     return service.skill_to_dict(skill)
 
 
@@ -238,7 +260,8 @@ async def bridge_delete_memory(
 ) -> dict[str, Any]:
     """Let the hub delete the shared row too (its own table may be the mirror)."""
     require_bridge_token(request)
-    if not await service.delete_memory(session, current_workspace_id(), memory_id):
+    workspace_id = await _resolve_bridge_workspace_id(request, session)
+    if not await service.delete_memory(session, workspace_id, memory_id):
         raise HTTPException(status_code=404, detail="ai_memory_not_found")
     return {"deleted": True, "id": memory_id}
 
@@ -249,5 +272,6 @@ async def bridge_skills(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     require_bridge_token(request)
-    rows = await service.list_skills(session, current_workspace_id())
+    workspace_id = await _resolve_bridge_workspace_id(request, session)
+    rows = await service.list_skills(session, workspace_id)
     return {"items": [service.skill_to_dict(row) for row in rows if row.enabled]}

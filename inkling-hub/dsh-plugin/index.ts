@@ -7,6 +7,7 @@ export const inject = ['tools', 'webServer']
 
 const BASE = process.env.HUB_BASE ?? 'http://127.0.0.1:8096'
 const KEY = process.env.HUB_KEY ?? ''
+const UPLOAD_DIR = (process.env.HUB_UPLOAD_DIR ?? '/opt/inkling-hub/data/uploads').replace(/\/+$/, '')
 
 async function call(path: string, body?: unknown): Promise<any> {
   const res = await fetch(BASE + path, {
@@ -66,7 +67,7 @@ export function apply(ctx: Context) {
         : lower.endsWith('.gif') ? 'image/gif' : lower.endsWith('.mp4') ? 'video/mp4'
         : lower.endsWith('.webm') ? 'video/webm' : lower.endsWith('.mov') ? 'video/quicktime' : 'image/jpeg'
       try {
-        const bytes = await readFile('/opt/inkling-hub/data/uploads/' + name)
+        const bytes = await readFile(UPLOAD_DIR + '/' + name)
         res.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=31536000' })
         res.end(bytes)
       } catch {

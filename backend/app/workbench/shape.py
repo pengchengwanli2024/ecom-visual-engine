@@ -610,7 +610,12 @@ def brand_meta_from_body(body: dict) -> dict:
 
 
 def task_to_studio(task: Any) -> dict:
+    from app.services.media_review import effective_media_review, video_media_submitter
+    from app.services.video_evidence import public_video_approval
+    from app.services.video_spec import public_video_plan
+
     payload = dict(task.prompt_payload or {})
+    video_check = getattr(task, "video_check", None)
     payload.setdefault("positive_prompt", "")
     payload.setdefault("safe_area", "left")
     payload.setdefault("overlay_copy_title", "")
@@ -628,10 +633,15 @@ def task_to_studio(task: Any) -> dict:
         "prompt_payload": payload,
         "status": task.status,
         "retry_count": task.retry_count,
-        "qa_score": task.qa_score,
+        "qa_score": None if task.task_type == "video" else task.qa_score,
         "qa_feedback": task.qa_feedback,
         "output_url": task.output_url,
         "source_frame_task_id": task.source_frame_task_id,
+        "video_approval": public_video_approval(getattr(task, "video_approval", None)),
+        "video_plan": public_video_plan(getattr(task, "queued_inputs_json", None)) if task.task_type == "video" else None,
+        "video_check": video_check,
+        "image_check": getattr(task, "image_check", None),
+        "media_review": effective_media_review(getattr(task, "media_review", None), video_media_submitter(video_check)),
         "timeout_seconds": int(task.timeout_seconds or 600),
         "queue_generation": int(task.queue_generation or 0),
         "cancel_requested_at": (
@@ -644,7 +654,9 @@ def task_to_studio(task: Any) -> dict:
     }
 
 
-def sku_to_studio(sku: Any, meta: dict) -> dict:
+def sku_to_studio(sku: Any, meta: dict, tasks: list[dict] | None = None) -> dict:
+    from app.workbench.workflow_inputs import sku_inputs, task_definition
+
     draft_canvas = upgrade_canvas(sku.canvas_json or {}, sku.id)
     published_canvas = (
         upgrade_canvas(sku.published_canvas_json, sku.id)
@@ -656,7 +668,8 @@ def sku_to_studio(sku: Any, meta: dict) -> dict:
         or json.dumps(draft_canvas, sort_keys=True, separators=(",", ":"))
         != json.dumps(published_canvas, sort_keys=True, separators=(",", ":"))
     )
-    return {
+    published_inputs = getattr(sku, "published_workflow_json", None)
+    result = {
         "id": sku.id,
         "sku_code": sku.sku_code,
         "brand_id": sku.brand_id or "",
@@ -687,6 +700,7 @@ def sku_to_studio(sku: Any, meta: dict) -> dict:
         "canvas_json": draft_canvas,
         "canvas_revision": int(sku.canvas_revision or 0),
         "workflow_version": int(sku.canvas_version or 0),
+        "workflow_has_published_inputs": bool(published_inputs),
         "workflow_published_at": format_stamp(sku.canvas_published_at)
         if sku.canvas_published_at
         else None,
@@ -694,6 +708,14 @@ def sku_to_studio(sku: Any, meta: dict) -> dict:
         "status": sku.status,
         "created_at": format_stamp(sku.created_at),
     }
+    if published_inputs:
+        frozen = {task["id"]: task for task in published_inputs["tasks"]}
+        if sku_inputs(result) != published_inputs["sku"] or any(
+            task["id"] in frozen and task_definition(task) != frozen[task["id"]]
+            for task in (tasks or [])
+        ):
+            result["workflow_has_unpublished_changes"] = True
+    return result
 
 
 def brand_to_studio(brand: Any, meta: dict) -> dict:

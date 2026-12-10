@@ -53,6 +53,12 @@ def login_rate_keys(
     )
 
 
+def login_email_key(email: str) -> str:
+    normalized_email = email.strip().lower()
+    email_digest = hashlib.sha256(normalized_email.encode("utf-8")).hexdigest()
+    return f"ecom:auth:login:email:{email_digest}"
+
+
 class LoginRateLimiter:
     def __init__(
         self,
@@ -60,11 +66,24 @@ class LoginRateLimiter:
         window_seconds: int = 900,
         *,
         clock: Callable[[], float] = time.monotonic,
+        max_fallback_keys: int = 10_000,
     ) -> None:
         self.attempts = max(1, attempts)
         self.window_seconds = max(1, window_seconds)
         self._clock = clock
+        self._max_fallback_keys = max(100, max_fallback_keys)
         self._fallback: dict[str, list[float]] = defaultdict(list)
+
+    def _evict_if_full(self) -> None:
+        if len(self._fallback) < self._max_fallback_keys:
+            return
+        cutoff = self._clock() - self.window_seconds
+        expired = [k for k, vals in self._fallback.items() if not vals or vals[-1] <= cutoff]
+        for k in expired:
+            self._fallback.pop(k, None)
+        while len(self._fallback) >= self._max_fallback_keys:
+            oldest = next(iter(self._fallback))
+            self._fallback.pop(oldest, None)
 
     def _prune(self, key: str) -> list[float]:
         cutoff = self._clock() - self.window_seconds
@@ -85,10 +104,12 @@ class LoginRateLimiter:
             return None
 
     async def check(
-        self, redis_client, identity_key: str, ip_key: str
+        self, redis_client, identity_key: str, ip_key: str, *extra_keys: str
     ) -> tuple[bool, int]:
         retry_after = 0
-        for key in (identity_key, ip_key):
+        for key in (identity_key, ip_key, *extra_keys):
+            if not key:
+                continue
             count = await self._redis_count(redis_client, key)
             if count is None:
                 values = self._prune(key)
@@ -122,9 +143,11 @@ class LoginRateLimiter:
         return False, 0
 
     async def record_failure(
-        self, redis_client, identity_key: str, ip_key: str
+        self, redis_client, identity_key: str, ip_key: str, *extra_keys: str
     ) -> None:
-        for key in (identity_key, ip_key):
+        for key in (identity_key, ip_key, *extra_keys):
+            if not key:
+                continue
             if redis_client is not None:
                 try:
                     await redis_client.eval(
@@ -138,12 +161,15 @@ class LoginRateLimiter:
                     pass
             now = self._clock()
             self._prune(key)
+            self._evict_if_full()
             self._fallback[key].append(now)
 
     async def clear(
-        self, redis_client, identity_key: str, ip_key: str
+        self, redis_client, identity_key: str, ip_key: str = "", *extra_keys: str
     ) -> None:
-        for key in (identity_key, ip_key):
+        for key in (identity_key, ip_key, *extra_keys):
+            if not key:
+                continue
             self._fallback.pop(key, None)
             if redis_client is not None:
                 try:

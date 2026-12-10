@@ -13,7 +13,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.config import get_settings
+from app.commerce import operations
+from app.commerce.collection_scope import CollectionScope, parse_collection_scopes
+from app.config import get_settings, usable_secret
 
 JOB_QUEUED = "QUEUED"
 JOB_RUNNING = "RUNNING"
@@ -28,12 +30,21 @@ TERMINAL_JOB_STATUSES = {
     JOB_CANCELLED,
 }
 SNAPSHOT_KINDS = {"sales", "inventory"}
+SKU_NAMESPACES = {"seller_offer_id", "platform_sku"}
 LEGACY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 
 
 class CollectionError(ValueError):
     """Stable commerce collection error."""
+
+
+SNAPSHOT_TIME_ERRORS = frozenset({
+    "commerce_snapshot_observed_at_invalid",
+    "commerce_snapshot_observed_at_future",
+    "sales_snapshot_period_invalid",
+    "sales_snapshot_period_after_observation",
+})
 
 
 def canonical(value: Any) -> str:
@@ -72,7 +83,26 @@ def _time(value: Any, code: str) -> datetime:
         raise CollectionError(code)
     if parsed.tzinfo is None:
         raise CollectionError(code)
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError) as exc:
+        raise CollectionError(code) from exc
+
+
+def _validate_observation_time(
+    kind: str, payload: dict[str, Any], observed_at: datetime, latest_possible: datetime,
+) -> datetime:
+    observed = _time(observed_at, "commerce_snapshot_observed_at_invalid")
+    if observed > latest_possible:
+        raise CollectionError("commerce_snapshot_observed_at_future")
+    if kind == "sales":
+        start = _time(payload.get("period_start"), "sales_snapshot_period_invalid")
+        end = _time(payload.get("period_end"), "sales_snapshot_period_invalid")
+        if end < start:
+            raise CollectionError("sales_snapshot_period_invalid")
+        if end > observed:
+            raise CollectionError("sales_snapshot_period_after_observation")
+    return observed
 
 
 def _int(value: Any, code: str, *, minimum: int = 0) -> int:
@@ -154,6 +184,11 @@ def validate_snapshot(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise CollectionError(f"{kind}_snapshot_payload_invalid")
     rows = _rows(payload, kind)
     result: dict[str, Any] = {"rows": rows}
+    if "sku_namespace" in payload:
+        namespace = payload["sku_namespace"]
+        if not isinstance(namespace, str) or namespace not in SKU_NAMESPACES:
+            raise CollectionError("commerce_snapshot_sku_namespace_invalid")
+        result["sku_namespace"] = namespace
     if kind == "sales":
         currency = str(payload.get("currency") or "").upper()
         if not CURRENCY_PATTERN.fullmatch(currency):
@@ -226,12 +261,16 @@ class Snapshot:
     def public(self) -> dict[str, Any]:
         return asdict(self)
 
+    def verified_observed_at(self, now: datetime) -> datetime:
+        return _validate_observation_time(self.kind, self.payload, self.observed_at, min(now, self.created_at))
+
 
 @dataclass(frozen=True)
 class CollectionResult:
     observed_at: datetime
     payload: dict[str, Any]
-    source_ref: str = ""
+    source_ref: str
+    gateway_scope: dict[str, str] | None = None
 
 
 class SnapshotStore(Protocol):
@@ -340,7 +379,16 @@ class MemorySnapshotStore:
             and item.store_ref == store_ref
             and item.kind == kind
         ]
-        return max(values, key=lambda item: item.observed_at) if values else None
+        now = utc_now()
+
+        def rank(item: Snapshot):
+            try:
+                observed = item.verified_observed_at(now)
+            except CollectionError:
+                return False, item.created_at, item.created_at, item.id
+            return True, observed, item.created_at, item.id
+
+        return max(values, key=rank, default=None)
 
     async def recover_stale(self, workspace_id: str | None = None) -> int:
         count = 0
@@ -376,19 +424,44 @@ class Collector(Protocol):
 
 
 class UnavailableCollector:
+    def __init__(self, reason: str = "commerce_data_gateway_not_configured") -> None:
+        self.reason = reason
+
+    def require_scope(self, scope: CollectionScope) -> None:
+        raise CollectionError(self.reason)
+
     async def collect(self, job: CollectionJob, *, idempotency_key: str) -> CollectionResult:
-        raise CollectionError("commerce_data_gateway_not_configured")
+        raise CollectionError(self.reason)
 
 
 class HTTPCollector:
-    def __init__(self, url: str, token: str, timeout_seconds: float = 45.0) -> None:
-        if urlparse(url).scheme != "https":
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        scopes: tuple[CollectionScope, ...],
+        timeout_seconds: float = 45.0,
+    ) -> None:
+        try:
+            parsed_url = urlparse(url)
+            https_url = parsed_url.scheme == "https" and parsed_url.hostname and not parsed_url.username
+        except ValueError:
+            https_url = False
+        if not https_url:
             raise CollectionError("commerce_data_gateway_https_required")
         self.url = url
         self.token = token
+        self.scopes = frozenset(scopes)
         self.timeout_seconds = timeout_seconds
 
+    def require_scope(self, scope: CollectionScope) -> None:
+        if scope not in self.scopes:
+            raise CollectionError("collection_store_not_authorized")
+
     async def collect(self, job: CollectionJob, *, idempotency_key: str) -> CollectionResult:
+        scope = CollectionScope(job.workspace_id, job.platform, job.store_ref)
+        self.require_scope(scope)
+        identity = scope.gateway_identity(job.kind)
         headers = {
             "Content-Type": "application/json",
             "Idempotency-Key": idempotency_key,
@@ -399,43 +472,53 @@ class HTTPCollector:
             response = await client.post(
                 self.url,
                 headers=headers,
-                json={
-                    "platform": job.platform,
-                    "store_ref": job.store_ref,
-                    "kind": job.kind,
-                    "idempotency_key": idempotency_key,
-                },
+                json={**identity, "idempotency_key": idempotency_key},
             )
             response.raise_for_status()
             body = response.json()
         if not isinstance(body, dict):
             raise CollectionError("commerce_data_gateway_response_invalid")
+        if body.get("scope") != identity:
+            raise CollectionError("commerce_data_gateway_scope_mismatch")
         observed_at = _time(
             body.get("observed_at"), "commerce_snapshot_observed_at_invalid"
         )
-        source_ref = body.get("source_ref", "")
-        if not isinstance(source_ref, str) or len(source_ref) > 500:
-            raise CollectionError("commerce_data_gateway_source_ref_invalid")
+        source_ref = _text(
+            body.get("source_ref"), "commerce_data_gateway_source_ref_invalid", 500
+        )
         payload = body.get("payload")
         return CollectionResult(
             observed_at=observed_at,
             payload=validate_snapshot(job.kind, payload),
             source_ref=source_ref,
+            gateway_scope=identity,
         )
+
+
+def authorized_collection_stores(workspace_id: str) -> tuple[CollectionScope, ...]:
+    try:
+        scopes = parse_collection_scopes(get_settings().commerce_data_gateway_scopes)
+    except ValueError:
+        return ()
+    return tuple(scope for scope in scopes if scope.workspace_id == workspace_id)
 
 
 def configured_collector() -> Collector:
     settings = get_settings()
     url = str(getattr(settings, "commerce_data_gateway_url", "") or "").strip()
-    if url:
-        return HTTPCollector(
-            url,
-            str(getattr(settings, "commerce_data_gateway_token", "") or "").strip(),
-            float(getattr(settings, "commerce_data_gateway_timeout_seconds", 45)),
-        )
-    if settings.app_env.strip().lower() == "production":
+    token = settings.commerce_data_gateway_token.strip()
+    if not url or not usable_secret(token):
         return UnavailableCollector()
-    return UnavailableCollector()
+    try:
+        scopes = parse_collection_scopes(settings.commerce_data_gateway_scopes)
+    except ValueError:
+        return UnavailableCollector("commerce_data_gateway_scopes_invalid")
+    if not scopes:
+        return UnavailableCollector("commerce_data_gateway_scopes_invalid")
+    try:
+        return HTTPCollector(url, token, scopes, settings.commerce_data_gateway_timeout_seconds)
+    except CollectionError as exc:
+        return UnavailableCollector(str(exc))
 
 
 class CollectionService:
@@ -476,6 +559,8 @@ class CollectionService:
             raise CollectionError("collection_kind_invalid")
         if not LEGACY_ID_PATTERN.fullmatch(idempotency_key):
             raise CollectionError("invalid_idempotency_key")
+        if isinstance(self.collector, (HTTPCollector, UnavailableCollector)):
+            self.collector.require_scope(CollectionScope(workspace_id, platform, store_ref))
         operation_sha = digest(
             [
                 "collection",
@@ -496,7 +581,8 @@ class CollectionService:
             return existing
         if retry_of:
             original = await self._job(workspace_id, retry_of)
-            if original.status not in {JOB_FAILED, JOB_UNKNOWN, JOB_CANCELLED}:
+            effective_status = original.public()["status"]
+            if effective_status not in {JOB_FAILED, JOB_UNKNOWN, JOB_CANCELLED}:
                 raise CollectionError("collection_retry_state_invalid")
             if (
                 original.platform != platform
@@ -614,12 +700,21 @@ class CollectionService:
             result = await self.collector.collect(
                 job, idempotency_key=job.idempotency_key
             )
+            source_ref = _text(
+                result.source_ref, "commerce_data_gateway_source_ref_invalid", 500
+            )
             payload = validate_snapshot(job.kind, result.payload)
+            received_at = utc_now()
+            observed_at = _validate_observation_time(job.kind, payload, result.observed_at, received_at)
+            if result.gateway_scope is not None:
+                payload["gateway_scope"] = result.gateway_scope
         except CollectionError as exc:
             code = str(exc)
             before_dispatch = code in {
                 "commerce_data_gateway_not_configured",
                 "commerce_data_gateway_https_required",
+                "commerce_data_gateway_scopes_invalid",
+                "collection_store_not_authorized",
             }
             updated = replace(
                 job,
@@ -630,11 +725,26 @@ class CollectionService:
                     "stage": "not_dispatched" if before_dispatch else "outcome_unknown",
                 },
             )
-            await self.store.update_job(
+            saved = await self.store.update_job(
                 updated,
                 expected_statuses={JOB_RUNNING},
                 expected_cancel=False,
             )
+            if not saved:
+                current = await self.store.get_job(job.workspace_id, job.id)
+                if current and current.cancel_requested_at:
+                    cancelled = replace(
+                        current,
+                        status=JOB_CANCELLED,
+                        error_code=code,
+                        progress={"percent": 0, "stage": "cancelled_during_error"},
+                    )
+                    await self.store.update_job(
+                        cancelled,
+                        expected_statuses={JOB_RUNNING},
+                        expected_cancel=True,
+                    )
+                    return cancelled
             return updated
         except Exception:
             updated = replace(
@@ -643,11 +753,26 @@ class CollectionService:
                 error_code="collection_outcome_unknown",
                 progress={"percent": 0, "stage": "outcome_unknown"},
             )
-            await self.store.update_job(
+            saved = await self.store.update_job(
                 updated,
                 expected_statuses={JOB_RUNNING},
                 expected_cancel=False,
             )
+            if not saved:
+                current = await self.store.get_job(job.workspace_id, job.id)
+                if current and current.cancel_requested_at:
+                    cancelled = replace(
+                        current,
+                        status=JOB_CANCELLED,
+                        error_code="collection_outcome_unknown",
+                        progress={"percent": 0, "stage": "cancelled_during_error"},
+                    )
+                    await self.store.update_job(
+                        cancelled,
+                        expected_statuses={JOB_RUNNING},
+                        expected_cancel=True,
+                    )
+                    return cancelled
             return updated
 
         current = await self.store.get_job(job.workspace_id, job.id)
@@ -671,11 +796,12 @@ class CollectionService:
             platform=job.platform,
             store_ref=job.store_ref,
             kind=job.kind,
-            observed_at=result.observed_at,
-            source_ref=result.source_ref,
+            observed_at=observed_at,
+            source_ref=source_ref,
             source_sha256=digest(payload),
             payload=payload,
             created_by=job.requested_by,
+            created_at=received_at,
         )
         completed = replace(
             job,
@@ -705,14 +831,33 @@ def build_operating_overview(
     *,
     now: datetime | None = None,
     stale_after_hours: int = 24,
+    require_gateway_scope: bool = False,
 ) -> dict[str, Any]:
     missing: list[str] = []
-    if sales is None:
-        missing.append("sales_snapshot")
-    if inventory is None:
-        missing.append("inventory_snapshot")
-    observations = [item.observed_at for item in (sales, inventory) if item]
+    observations: list[datetime] = []
     current = now or utc_now()
+    for kind, snapshot in (("sales", sales), ("inventory", inventory)):
+        if snapshot is None:
+            missing.append(f"{kind}_snapshot")
+        elif not snapshot.source_ref.strip():
+            missing.append(f"{kind}_snapshot_source_ref")
+        elif require_gateway_scope and snapshot.payload.get("gateway_scope") != CollectionScope(
+            snapshot.workspace_id, snapshot.platform, snapshot.store_ref,
+        ).gateway_identity(kind):
+            missing.append(f"{kind}_snapshot_gateway_scope")
+        if snapshot is not None:
+            try:
+                observations.append(snapshot.verified_observed_at(current))
+            except CollectionError as exc:
+                if str(exc) not in missing:
+                    missing.append(str(exc))
+    if sales and inventory and (
+        (sales.workspace_id, sales.platform, sales.store_ref) !=
+        (inventory.workspace_id, inventory.platform, inventory.store_ref)
+    ):
+        missing.append("snapshot_store_mismatch")
+    if sales and inventory and sales.payload.get("sku_namespace") != inventory.payload.get("sku_namespace"):
+        missing.append("snapshot_sku_namespace_mismatch")
     stale = any(
         (current - observed).total_seconds() > stale_after_hours * 3600
         for observed in observations
@@ -780,11 +925,22 @@ def build_operating_overview(
         "review_required": True,
         "marketplace_writes": False,
         "data_source": "authorized_store_snapshots",
+        "store": {"platform": sales.platform, "store_ref": sales.store_ref},
+        "sku_namespace": sales.payload.get("sku_namespace"),
         "currency": sales.payload["currency"],
         "period_start": sales.payload["period_start"],
         "period_end": sales.payload["period_end"],
         "sales_observed_at": sales.observed_at,
         "inventory_observed_at": inventory.observed_at,
+        "snapshot_sources": {
+            kind: {
+                "snapshot_id": snapshot.id,
+                "source_ref": snapshot.source_ref,
+                "source_sha256": snapshot.source_sha256,
+                "observed_at": snapshot.observed_at,
+            }
+            for kind, snapshot in (("sales", sales), ("inventory", inventory))
+        },
         "totals": {
             "gross_revenue": str(total_gross.quantize(Decimal("0.01"))),
             "refunds": str(total_refunds.quantize(Decimal("0.01"))),
@@ -800,4 +956,59 @@ def build_operating_overview(
             "可覆盖天数按观察期销量外推；库存为零直接标记缺货。",
             "低于 7 天覆盖仅用于提示复核，不自动采购或修改平台库存。",
         ],
+    }
+
+
+def build_snapshot_restock(
+    sales: Snapshot | None,
+    inventory: Snapshot | None,
+    *,
+    sku: str,
+    sales_snapshot_id: str,
+    inventory_snapshot_id: str,
+    parameters: dict[str, Any],
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    current = now or utc_now()
+    overview = build_operating_overview(
+        sales, inventory, now=current, require_gateway_scope=True,
+    )
+    if overview["status"] != "READY":
+        if SNAPSHOT_TIME_ERRORS.intersection(overview["missing"]):
+            raise CollectionError("restock_snapshot_period_invalid")
+        raise CollectionError("restock_snapshot_unavailable")
+    assert sales is not None and inventory is not None
+    if (sales.id, inventory.id) != (sales_snapshot_id, inventory_snapshot_id):
+        raise CollectionError("restock_snapshot_changed")
+
+    item = next((row for row in overview["items"] if row["sku"] == sku), None)
+    if item is None or item["stock_state"] == "INCOMPLETE":
+        raise CollectionError("restock_sku_incomplete")
+
+    start = _time(overview["period_start"], "restock_snapshot_period_invalid")
+    end = _time(overview["period_end"], "restock_snapshot_period_invalid")
+    span = end - start
+    window_days = Decimal(span.days) + (
+        Decimal(span.seconds) + Decimal(span.microseconds).scaleb(-6)
+    ) / Decimal(86400)
+    if not 1 <= window_days <= 365:
+        raise CollectionError("restock_snapshot_period_invalid")
+
+    result = operations.restock_plan(
+        {**parameters, "available": item["available"], "sold_units": item["units"]},
+        snapshot_window_days=window_days,
+    )
+    return {
+        **result,
+        "data_source": "authorized_store_snapshots",
+        "snapshot_basis": {
+            **overview["store"],
+            "sku": sku,
+            "sku_namespace": overview["sku_namespace"],
+            "available": item["available"],
+            "sold_units": item["units"],
+            "period_start": overview["period_start"],
+            "period_end": overview["period_end"],
+            "snapshot_sources": overview["snapshot_sources"],
+        },
     }

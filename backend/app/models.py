@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -190,6 +191,7 @@ class SkuProject(Base):
     published_canvas_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
     )
+    published_workflow_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     canvas_version: Mapped[int] = mapped_column(Integer, default=0)
     canvas_revision: Mapped[int] = mapped_column(Integer, default=0)
     canvas_published_at: Mapped[datetime | None] = mapped_column(
@@ -218,14 +220,23 @@ class RenderTask(Base):
     task_type: Mapped[str] = mapped_column(String(30), nullable=False)
     workflow_key: Mapped[str] = mapped_column(String(50), nullable=False)
     prompt_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    queued_inputs_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     qa_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     qa_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_check: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    media_review: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     source_frame_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    video_approval: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    video_check: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     output_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=600)
     queue_generation: Mapped[int] = mapped_column(Integer, default=0)
+    intel_retry_attempt_id: Mapped[str | None] = mapped_column(
+        ForeignKey("intel_render_retry_attempts.id", name="fk_render_tasks_intel_retry_attempt", ondelete="SET NULL"),
+        nullable=True,
+    )
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -243,6 +254,35 @@ class RenderTask(Base):
     )
 
     sku_project: Mapped[SkuProject] = relationship(back_populates="render_tasks")
+    intel_retry_attempt: Mapped["IntelRenderRetryAttempt | None"] = relationship()
+
+
+class ComfyRenderDispatch(Base):
+    """Unresolved render submission, retained even if its task is removed."""
+
+    __tablename__ = "comfy_render_dispatches"
+
+    task_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    queue_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    client_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    prompt_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    origin_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    restore_held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IntelRenderRetryAttempt(Base):
+    """A render retry requested by an operations suggestion."""
+
+    __tablename__ = "intel_render_retry_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    # Keep the result when the task is removed or replaced.
+    task_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING")
+    qa_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    qa_threshold: Mapped[float] = mapped_column(Float, nullable=False)
 
 
 class LayoutTemplate(Base):
@@ -298,6 +338,7 @@ class SkuArtifact(Base):
     url: Mapped[str] = mapped_column(String(500), nullable=False)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    media_review: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -324,6 +365,7 @@ class WorkflowRun(Base):
         String(36), ForeignKey("sku_projects.id", ondelete="CASCADE"), index=True
     )
     workflow_version: Mapped[int] = mapped_column(Integer, default=0)
+    execution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     resumed_from_run_id: Mapped[str | None] = mapped_column(
         String(36),
         ForeignKey("workflow_runs.id", ondelete="SET NULL"),
@@ -354,6 +396,27 @@ class WorkflowRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class WorkflowHttpDispatch(Base):
+    """An unresolved outgoing write, independent of workflow history retention."""
+
+    __tablename__ = "workflow_http_dispatches"
+    __table_args__ = (UniqueConstraint(
+        "workspace_id", "sku_id", "target_sha256", name="uq_workflow_http_dispatch_target",
+    ),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=gen_id)
+    workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"))
+    sku_id: Mapped[str] = mapped_column(String(36))
+    run_id: Mapped[str | None] = mapped_column(String(36))
+    actor_id: Mapped[str | None] = mapped_column(String(36))
+    node_id: Mapped[str] = mapped_column(String(120))
+    target_sha256: Mapped[str] = mapped_column(String(64))
+    target_host: Mapped[str] = mapped_column(String(253))
+    method: Mapped[str] = mapped_column(String(5))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AIPatchEvent(Base):
@@ -411,6 +474,20 @@ class AuditEvent(Base):
     )
 
 
+class IntelCollectionRetry(Base):
+    """One operations recommendation retry, including after job retention cleanup."""
+
+    __tablename__ = "intel_collection_retries"
+    __table_args__ = (Index("ix_intel_collection_retries_workspace_original", "workspace_id", "original_job_id"),)
+
+    job_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    original_job_id: Mapped[str] = mapped_column(String(36))
+    audit_id: Mapped[str] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(20))
+    snapshot_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
 class ListingRelease(Base):
     """Frozen external submission and approval state used by raw SQL commerce stores."""
 
@@ -419,6 +496,7 @@ class ListingRelease(Base):
         Index("ix_listing_release_workspace_status", "workspace_id", "status"),
         Index("ix_listing_release_workspace_created", "workspace_id", "created_at"),
         Index("ix_listing_release_workspace", "workspace_id"),
+        Index("ix_listing_release_submitting", "updated_at", "id", postgresql_where=text("status = 'SUBMITTING'")),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -426,8 +504,11 @@ class ListingRelease(Base):
     platform: Mapped[str] = mapped_column(String(32), nullable=False)
     store_ref: Mapped[str] = mapped_column(String(120), nullable=False)
     market: Mapped[str] = mapped_column(String(16), nullable=False)
+    operation_kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="listing")
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     frozen_json: Mapped[str] = mapped_column(Text, nullable=False)
+    preparation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     preview_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     freeze_key: Mapped[str] = mapped_column(String(160), nullable=False)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -443,6 +524,7 @@ class ListingRelease(Base):
     rejection_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     external_ref: Mapped[str] = mapped_column(String(240), nullable=False, default="")
     result_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    readback_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -479,6 +561,21 @@ class ListingReleaseOperation(Base):
     )
 
 
+class OzonFbsLabelBatch(Base):
+    """Seller label task identity for a confirmed set of packages."""
+
+    __tablename__ = "ozon_fbs_label_batch"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    release_id: Mapped[str] = mapped_column(ForeignKey("listing_release.id", ondelete="CASCADE"), index=True)
+    posting_numbers: Mapped[list[str]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16))
+    generation: Mapped[int] = mapped_column(Integer)
+    tasks: Mapped[dict[str, str]] = mapped_column(JSON)
+    missing_postings: Mapped[list[str]] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class CollectionJob(Base):
     """Durable commerce read job with leases, cancellation and explicit retry."""
 
@@ -496,6 +593,7 @@ class CollectionJob(Base):
             "created_at",
         ),
         Index("ix_collection_job_lease", "status", "lease_expires_at"),
+        Index("ix_collection_job_workspace_retry_of", "workspace_id", "retry_of"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -626,6 +724,7 @@ class IntelReport(Base):
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+    restore_held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     summary_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)

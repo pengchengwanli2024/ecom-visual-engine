@@ -68,9 +68,11 @@ async def _public_host(host: str) -> bool:
         return False
     for info in infos:
         try:
-            ip = ipaddress.ip_address(info[4][0])
+            ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
         except ValueError:
             return False
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
             return False
     return True
@@ -87,7 +89,10 @@ async def call_plugin(plugin: dict[str, Any], args: dict[str, Any]) -> str:
     body = plugin.get("body") or ""
     headers = {"User-Agent": "InklingHub/1.0", "Accept": "application/json, text/plain, */*"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=6.0, read=30.0, write=10.0, pool=5.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=6.0, read=30.0, write=10.0, pool=5.0),
+            follow_redirects=False,
+        ) as client:
             if method == "POST":
                 payload = None
                 if body:

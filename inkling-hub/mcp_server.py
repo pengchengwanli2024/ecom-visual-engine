@@ -215,11 +215,31 @@ def skill_save(name: str, body: str, when: str = "", description: str = "") -> s
     return "技能已保存：%s（%s）" % (name, path.name)
 
 
+def _skill_frontmatter_name(text: str) -> str:
+    if not text.startswith("---"):
+        return ""
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return ""
+    for line in parts[1].splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            if k.strip().lower() == "name":
+                return v.strip()
+    return ""
+
+
 def skill_delete(key: str) -> str:
     key = (key or "").strip()
+    if not key:
+        return "未找到技能："
     for path in (BASE / "skills").glob("*.md"):
-        head = path.read_text(encoding="utf-8")[:400]
-        if key and (key in head or path.stem == key):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        front_name = _skill_frontmatter_name(text)
+        if path.stem == key or (front_name and front_name == key):
             path.unlink()
             return "已删除技能：%s" % path.name
     return "未找到技能：%s" % key
@@ -268,27 +288,19 @@ def plugins_list() -> str:
 
 
 async def plugin_call(name: str, args: dict) -> str:
-    import re
-    import urllib.parse
+    import plugins as plugintool
+
     target = None
-    for path in sorted((BASE / "plugins").glob("*.json")):
-        try:
-            item = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if item.get("name") == name or path.stem == name:
+    for item in plugintool.load_plugins():
+        if item.get("name") == name or item.get("slug") == name:
             target = item
             break
     if target is None:
         return "未找到插件：%s" % name
-    url = re.sub(r"\{([a-zA-Z0-9_]+)\}", lambda m: urllib.parse.quote(str(args.get(m.group(1), "")), safe=""), target.get("url", ""))
-    method = (target.get("method") or "GET").upper()
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        if method == "POST":
-            resp = await client.post(url, json=args)
-        else:
-            resp = await client.get(url)
-    return "HTTP %d\n%s" % (resp.status_code, resp.text[:2000])
+    try:
+        return await plugintool.call_plugin(target, args or {})
+    except plugintool.PluginError as exc:
+        return "插件调用被拒绝或失败：%s" % exc
 
 
 def generations_list(limit: int = 10) -> str:

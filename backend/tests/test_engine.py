@@ -95,7 +95,7 @@ def test_legacy_builtin_workflow_metadata_is_upgraded() -> None:
 
     video = workspace["engineConfig"]["workflows"][0]
     assert video["default_model"] == "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
-    assert (video["width"], video["height"]) == (768, 768)
+    assert (video["width"], video["height"]) == (1024, 576)
     assert workspace["engineConfig"]["default_video_model"] == "minimax-h3-i2v"
 
 
@@ -198,7 +198,8 @@ def test_workflow_bindings_are_injected_and_metadata_removed() -> None:
         camera_movement="slow dolly-in",
     )
     assert video["5"]["inputs"]["image"] == "frame.png"
-    assert video["11"]["inputs"]["prompt"] == "orbit"
+    assert video["11"]["inputs"]["prompt"] == "orbit\nCamera movement: slow dolly-in"
+    assert video["6"]["class_type"] == "ResizeAndPadImage"
     assert video["10"]["inputs"]["noise_seed"] == 9
     assert video["11"]["class_type"] == "MiniMaxH3ImageToVideo"
     assert video["17"]["class_type"] == "SaveVideo"
@@ -261,7 +262,7 @@ def test_local_pixel_qa_uses_actual_images() -> None:
 def test_local_visual_qa_parser_accepts_fenced_mixed_case_json() -> None:
     result = _parse_local_qa_response(
         '```json\n{"geometry_fidelity":4,"lighting_BLEND":2,'
-        '"safe_area_cleanliness":3,"qa_feedback":"结构和留白良好"}\n```'
+        '"safe_area_cleanliness":3,"product_identity":"same","qa_feedback":"结构和留白良好"}\n```'
     )
 
     assert result.geometry_fidelity == 4
@@ -281,7 +282,8 @@ def test_video_source_must_be_same_sku_completed_and_qualified() -> None:
         "pass_score": 7.5,
     }
     assert is_approved_video_source(**valid)
-    assert is_approved_video_source(**{**valid, "qa_score": None})
+    assert not is_approved_video_source(**{**valid, "qa_score": None})
+    assert is_approved_video_source(**{**valid, "qa_score": None}, allow_unscored_preview=True)
     assert not is_approved_video_source(**{**valid, "task_sku_id": "sku-2"})
     assert not is_approved_video_source(**{**valid, "task_type": "detail"})
     assert not is_approved_video_source(**{**valid, "status": "FAILED"})
@@ -498,6 +500,79 @@ def test_local_upload_and_serverless_run() -> None:
     uploaded, output = asyncio.run(scenario())
     assert uploaded == "input/cutout.png"
     assert output == "https://cdn.example/b.png"
+
+
+def test_worker_records_serverless_submission_before_send(monkeypatch) -> None:
+    steps = []
+
+    class Dispatch:
+        client_id = "sample-request-id"
+
+        def __init__(self, task_id, generation):
+            assert (task_id, generation) == ("serverless-task", 3)
+
+        async def begin(self, origin):
+            assert "serverless.local" in origin and "secret" not in origin
+            steps.append("intent")
+            return True
+
+        async def accepted(self, run_id):
+            steps.append(("receipt", run_id))
+
+        async def clear(self):
+            steps.append("terminal")
+
+    def respond(request):
+        if request.method == "POST":
+            steps.append("send")
+            return httpx.Response(200, json={"run_id": "serverless_run_1"})
+        steps.append("poll")
+        return httpx.Response(200, json={"status": "completed", "output_url": "https://cdn.example/result.png"})
+
+    async def persist(url, _persist):
+        return url
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            remote = ServerlessComfyAdapter("https://serverless.local", "secret", http=http)
+            return await _render_with_control(remote, {"10": {}}, "serverless-task", expected_generation=3)
+
+    monkeypatch.setattr("app.worker.ComfyDispatch", Dispatch)
+    monkeypatch.setattr("app.services.comfy_client._maybe_persist", persist)
+    assert asyncio.run(run()) == ("https://cdn.example/result.png", None)
+    assert steps == ["intent", "send", ("receipt", "serverless_run_1"), "poll", "terminal"]
+
+
+@pytest.mark.parametrize(("payload", "error"), [
+    ({"run_id": "run-1", "request_id": "sent-request", "status": "cancelled"}, None),
+    ({"run_id": "run-1", "request_id": "sent-request", "status": "completed"}, None),
+    ({"run_id": "run-1", "status": "cancelled"}, "原请求编号"),
+    ({"run_id": "run-1", "request_id": "another-request", "status": "cancelled"}, "原请求编号"),
+    ({"request_id": "sent-request", "status": "cancelled"}, "远端任务号"),
+    ({"run_id": "run-2", "request_id": "sent-request", "status": "cancelled"}, "远端任务号"),
+    ({"run_id": "run-1", "request_id": "sent-request", "status": "running"}, "结束"),
+    ({"run_id": "run-1", "request_id": "sent-request", "status": "error"}, "结束"),
+    ({"run_id": "run-1", "request_id": "sent-request", "outputs": [{"url": "https://fixture.local/a"}]}, "结束"),
+])
+def test_serverless_manual_receipt_requires_original_request_and_terminal_run(payload, error) -> None:
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json=payload)
+
+    async def verify() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as http:
+            await ServerlessComfyAdapter("https://serverless.local", http=http).verify_terminal_receipt(
+                "run-1", "sent-request",
+            )
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            asyncio.run(verify())
+    else:
+        asyncio.run(verify())
+    assert calls == [("GET", "/api/run/run-1")]
 
 
 def test_video_executor_requires_serverless_configuration(monkeypatch) -> None:

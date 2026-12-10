@@ -10,6 +10,7 @@ def is_approved_video_source(
     qa_score: float | None,
     output_url: str | None,
     pass_score: float | None = None,
+    allow_unscored_preview: bool = False,
 ) -> bool:
     """视频首帧必须是同一 SKU 已完成、达标且确有输出的场景图。"""
     if task_sku_id != request_sku_id or task_type != "scene" or status != "COMPLETED":
@@ -17,8 +18,7 @@ def is_approved_video_source(
     if not output_url:
         return False
     threshold = get_settings().qa_pass_score if pass_score is None else pass_score
-    # 仓库既有契约：历史/预览任务可能没有分数，允许作为视频首帧（视频另有审批门）
-    return qa_score is None or qa_score >= threshold
+    return allow_unscored_preview if qa_score is None else qa_score >= threshold
 
 
 def decide_after_qa(
@@ -42,8 +42,10 @@ def decide_after_qa(
     return "failed"
 
 
-def project_status_after_render(*, active: bool, paused: bool) -> str | None:
+def project_status_after_render(*, active: bool, paused: bool, failed: bool = False) -> str | None:
     """图片还在跑时不改批次状态；全部停下后，有待审视频则等待放行，否则完成。"""
     if active:
         return None
-    return "AWAITING_VIDEO" if paused else "COMPLETED"
+    if paused:
+        return "AWAITING_VIDEO"
+    return "FAILED" if failed else "COMPLETED"

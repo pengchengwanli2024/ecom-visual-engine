@@ -46,6 +46,12 @@ services:
       timeout: 8s
       retries: 5
 
+  metrics-token-init:
+    environment:
+      PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:?configure the long-term metrics endpoint}
+      PROMETHEUS_REMOTE_WRITE_TOKEN: ${PROMETHEUS_REMOTE_WRITE_TOKEN:?configure the long-term metrics token}
+      PROMETHEUS_DEPLOYMENT: ${APP_DOMAIN:?APP_DOMAIN is required}
+
   prometheus:
     ports: !reset []
 
@@ -78,8 +84,15 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
+      api:
+        condition: service_healthy
       frontend:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   redis_data:

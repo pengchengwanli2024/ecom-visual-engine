@@ -6,16 +6,21 @@ import argparse
 import ipaddress
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
-from cryptography.fernet import Fernet
 from dotenv import dotenv_values
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.commerce.collection_scope import parse_collection_scopes
+from app.config import oauth_fernet_keys
+
 DOMAIN_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 
 
@@ -31,7 +36,14 @@ def _web_url(value: str | None, *, https_only: bool = True) -> bool:
         if url.scheme not in ({"https"} if https_only else {"http", "https"}):
             return False
         host = url.hostname
-        if not host or host == "localhost" or url.username or url.password or url.port == 0:
+        if (
+            not host
+            or host == "localhost"
+            or _example_host(host.lower())
+            or url.username
+            or url.password
+            or url.port == 0
+        ):
             return False
         try:
             address = ipaddress.ip_address(host)
@@ -108,15 +120,25 @@ def main() -> int:
         "OAUTH_TOKEN_ENCRYPTION_KEY",
         "METRICS_TOKEN",
         "GRAFANA_ADMIN_PASSWORD",
-        "DEEPSEEK_API_KEY",
     ):
         if not _present(values, key):
             errors.append(f"{key} 未设置有效值")
+
+    provider = (values.get("VLM_PROVIDER") or "deepseek").strip().lower()
+    provider_key_map = {
+        "deepseek": "DEEPSEEK_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+    }
+    if provider not in provider_key_map:
+        errors.append("VLM_PROVIDER 生产环境必须为 deepseek、openai 或 gemini")
+    elif not _present(values, provider_key_map[provider]):
+        errors.append(f"{provider_key_map[provider]} 未设置有效值")
     if _present(values, "OAUTH_TOKEN_ENCRYPTION_KEY"):
         try:
-            Fernet(str(values["OAUTH_TOKEN_ENCRYPTION_KEY"]).strip().encode("ascii"))
-        except ValueError:
-            errors.append("OAUTH_TOKEN_ENCRYPTION_KEY 须为有效的 Fernet 密钥")
+            oauth_fernet_keys(str(values["OAUTH_TOKEN_ENCRYPTION_KEY"]), values.get("OAUTH_TOKEN_DECRYPTION_KEYS") or "")
+        except ValueError as exc:
+            errors.append(str(exc))
 
     s3_key = str(values.get("S3_ACCESS_KEY") or "").lower()
     s3_secret = str(values.get("S3_SECRET_KEY") or "").lower()
@@ -155,7 +177,6 @@ def main() -> int:
         errors.append("CORS_ORIGINS 必须包含 APP_PUBLIC_URL，并仅使用 HTTPS 源")
 
     visual_qa = str(values.get("LOCAL_VLM_QA_ENABLED") or "").lower() == "true"
-    provider = (values.get("VLM_PROVIDER") or "").strip().lower()
     cloud_visual = provider in {"openai", "gemini"} and _present(values, f"{provider.upper()}_API_KEY")
     if visual_qa and not _web_url(values.get("LOCAL_VLM_BASE_URL"), https_only=False):
         errors.append("启用本地视觉 QA 时，LOCAL_VLM_BASE_URL 须为容器可访问的地址")
@@ -183,6 +204,12 @@ def main() -> int:
     if "local" in {image_mode, video_mode} and not _web_url(values.get("COMFYUI_BASE_URL"), https_only=False):
         errors.append("COMFYUI_BASE_URL 须为容器可访问的 ComfyUI 地址")
 
+    listing_mode = str(values.get("LISTING_WRITES_ENABLED", "true") or "").strip().lower()
+    if listing_mode not in {"true", "false"}:
+        errors.append("LISTING_WRITES_ENABLED 须为 true 或 false")
+    listing_writes_enabled = listing_mode == "true"
+    if listing_mode == "false":
+        warnings.append("上架写入已暂停，仍可通过已配置的 Seller 凭据核对 Ozon 台账。")
     listing_publisher = str(values.get("LISTING_PUBLISHER_URL") or "").strip()
     gateway_ready = (
         _web_url(listing_publisher)
@@ -190,6 +217,8 @@ def main() -> int:
     )
     if listing_publisher and not _web_url(listing_publisher):
         errors.append("LISTING_PUBLISHER_URL 必须是 HTTPS 上架提交网关")
+    if listing_writes_enabled and listing_publisher and not _present(values, "LISTING_PUBLISHER_TOKEN"):
+        errors.append("已配置 LISTING_PUBLISHER_URL，必须同时填写有效的 LISTING_PUBLISHER_TOKEN")
     ozon_client = _present(values, "LISTING_OZON_CLIENT_ID")
     ozon_key = _present(values, "LISTING_OZON_API_KEY")
     if ozon_client != ozon_key:
@@ -200,19 +229,86 @@ def main() -> int:
         currency = str(values.get("LISTING_OZON_CURRENCY") or "RUB").strip().upper()
         if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             errors.append("LISTING_OZON_CURRENCY 必须是 ISO 4217 币种")
-    if not gateway_ready and not (ozon_client and ozon_key):
+        if not _web_url(values.get("S3_PUBLIC_BASE_URL"), https_only=True):
+            warnings.append(
+                "S3_PUBLIC_BASE_URL 非公网 HTTPS：Ozon 自动传图无法通过预检，仅可使用手动传图模式"
+            )
+    if listing_writes_enabled and not gateway_ready and not (ozon_client and ozon_key):
         errors.append("必须配置上架网关或 Ozon Seller 直连凭据")
+    listing_platform = str(values.get("LISTING_WRITE_PLATFORM") or "").strip().lower()
+    if listing_platform == "ozon" and (gateway_ready or not listing_writes_enabled) and not (ozon_client and ozon_key):
+        errors.append("Ozon 上架网关需要同一店铺的 Seller 读取凭据，才能独立回读商品。")
+    for name in (
+        "LISTING_WRITE_WORKSPACE_ID", "LISTING_WRITE_PLATFORM", "LISTING_WRITE_STORE_REF", "LISTING_WRITE_MARKET",
+    ):
+        if not _present(values, name):
+            errors.append(f"{name} 未配置，平台写入需要明确的店铺授权范围")
+    if listing_writes_enabled and not _present(values, "LISTING_WRITE_AUTHORIZATION_VERSION"):
+        errors.append("LISTING_WRITE_AUTHORIZATION_VERSION 未配置，平台写入需要明确的授权版本")
+    market = str(values.get("LISTING_WRITE_MARKET") or "").strip().upper()
+    if (listing_platform == "ozon" and market != "RU") or (
+        listing_writes_enabled and not listing_publisher and ozon_client and ozon_key and listing_platform != "ozon"
+    ):
+        errors.append("Ozon 上架和独立回读的授权范围必须为 ozon / RU")
+    price_mode = str(values.get("LISTING_OZON_PRICE_WRITES_ENABLED", "false") or "").strip().lower()
+    if price_mode not in {"true", "false"}:
+        errors.append("LISTING_OZON_PRICE_WRITES_ENABLED 须为 true 或 false")
+    ozon_price_writes_enabled = listing_writes_enabled and price_mode == "true"
+    if ozon_price_writes_enabled:
+        if not _present(values, "LISTING_OZON_PRICE_AUTHORIZATION_VERSION"):
+            errors.append("启用改价须配置 LISTING_OZON_PRICE_AUTHORIZATION_VERSION")
+        if not (ozon_client and ozon_key and (listing_platform, market) == ("ozon", "RU")):
+            errors.append("Ozon 改价需要直连 Seller 凭据和 ozon / RU 授权范围")
+    fbs_mode = str(values.get("LISTING_OZON_FBS_WRITES_ENABLED", "false") or "").strip().lower()
+    if fbs_mode not in {"true", "false"}:
+        errors.append("LISTING_OZON_FBS_WRITES_ENABLED 须为 true 或 false")
+    ozon_fbs_writes_enabled = listing_writes_enabled and fbs_mode == "true"
+    if ozon_fbs_writes_enabled:
+        if not _present(values, "LISTING_OZON_FBS_AUTHORIZATION_VERSION"):
+            errors.append("启用 FBS 发货须配置 LISTING_OZON_FBS_AUTHORIZATION_VERSION")
+        if not (ozon_client and ozon_key and (listing_platform, market) == ("ozon", "RU")):
+            errors.append("Ozon FBS 发货需要直连 Seller 凭据和 ozon / RU 授权范围")
     commerce_gateway = str(values.get("COMMERCE_DATA_GATEWAY_URL") or "").strip()
     if not _web_url(commerce_gateway):
         errors.append("COMMERCE_DATA_GATEWAY_URL 必须是 HTTPS 只读数据网关")
     if not _present(values, "COMMERCE_DATA_GATEWAY_TOKEN"):
         errors.append("COMMERCE_DATA_GATEWAY_TOKEN 未配置")
+    try:
+        scopes = parse_collection_scopes(values.get("COMMERCE_DATA_GATEWAY_SCOPES") or "")
+    except ValueError:
+        scopes = ()
+    if not scopes or not _present(values, "COMMERCE_DATA_GATEWAY_SCOPES"):
+        errors.append("COMMERCE_DATA_GATEWAY_SCOPES 必须配置有效的工作区及店铺授权")
     if str(values.get("GPU_LEASE_ENABLED") or "").lower() != "true":
         errors.append("GPU_LEASE_ENABLED 必须为 true，避免本地模型与渲染争用显存")
 
     alert_url = str(values.get("ALERT_WEBHOOK_URL") or "").strip()
     if not _web_url(alert_url) or urlparse(alert_url).hostname == "host.docker.internal":
         errors.append("ALERT_WEBHOOK_URL 必须是外部 HTTPS 地址")
+    metrics_url = str(values.get("PROMETHEUS_REMOTE_WRITE_URL") or "").strip()
+    if not _web_url(metrics_url) or not re.fullmatch(r"[!-~]+", metrics_url) or any(
+        char in "@?#" for char in metrics_url
+    ):
+        errors.append("PROMETHEUS_REMOTE_WRITE_URL 须为不含凭据、查询或片段的 HTTPS 指标接收地址")
+    if not _present(values, "PROMETHEUS_REMOTE_WRITE_TOKEN") or not re.fullmatch(
+        r"[!-~]+", values.get("PROMETHEUS_REMOTE_WRITE_TOKEN") or ""
+    ):
+        errors.append("PROMETHEUS_REMOTE_WRITE_TOKEN 未配置有效令牌")
+    digest_mode = str(values.get("INTEL_DIGEST_DELIVERY_ENABLED", "true") or "").strip().lower()
+    digest_delivery_enabled = digest_mode == "true"
+    digest_url = str(values.get("INTEL_DIGEST_WEBHOOK") or "").strip()
+    if digest_mode not in {"true", "false"}:
+        errors.append("INTEL_DIGEST_DELIVERY_ENABLED 须为 true 或 false")
+    elif not digest_delivery_enabled:
+        warnings.append("运营日报推送已暂停，日报仍保存在工作区。")
+    elif digest_url:
+        if not _web_url(digest_url):
+            errors.append("INTEL_DIGEST_WEBHOOK 必须是支持送达回执的 HTTPS 中继")
+        for name in ("INTEL_DIGEST_WORKSPACE_ID", "INTEL_DIGEST_CHANNEL_REF", "INTEL_DIGEST_AUTHORIZATION_VERSION"):
+            if not _present(values, name):
+                errors.append(f"{name} 未配置，运营日报需要明确的渠道和发送授权")
+    else:
+        warnings.append("运营日报中继未配置，日报将保存在工作区。")
     if not _web_url(values.get("OTEL_EXPORTER_OTLP_ENDPOINT"), https_only=False):
         errors.append("OTEL_EXPORTER_OTLP_ENDPOINT 未配置")
 
@@ -221,7 +317,7 @@ def main() -> int:
         checks = (
             ("image", image_url if image_mode == "serverless" else "", "COMFYUI_API_KEY", "图片服务"),
             ("video", video_url if video_mode == "serverless" else "", "COMFYUI_VIDEO_API_KEY", "视频服务"),
-            ("listing", listing_publisher, "LISTING_PUBLISHER_TOKEN", "上架网关"),
+            ("listing", listing_publisher if listing_writes_enabled else "", "LISTING_PUBLISHER_TOKEN", "上架网关"),
             ("commerce_data", commerce_gateway, "COMMERCE_DATA_GATEWAY_TOKEN", "只读数据网关"),
         )
         for label, endpoint, token_key, display_name in checks:
@@ -250,6 +346,10 @@ def main() -> int:
         "warnings": warnings,
         "network": network,
         "public_url": public_url,
+        "listing_writes_enabled": listing_writes_enabled,
+        "ozon_price_writes_enabled": ozon_price_writes_enabled,
+        "ozon_fbs_writes_enabled": ozon_fbs_writes_enabled,
+        "digest_delivery_enabled": digest_delivery_enabled,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ready"] else 1

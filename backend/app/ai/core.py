@@ -14,12 +14,15 @@ WORD = re.compile(r"[a-z0-9_]{2,}")
 
 
 def tokens(text: str) -> set[str]:
-    """Latin words plus CJK bigrams; cheap and language-agnostic enough for tags."""
+    """Latin words plus CJK bigrams (with single-character CJK fallback)."""
     lowered = (text or "").lower()
     words = set(WORD.findall(lowered))
     cjk = "".join(CJK.findall(lowered))
-    bigrams = {cjk[i : i + 2] for i in range(len(cjk) - 1)}
-    return words | bigrams
+    if len(cjk) == 1:
+        cjk_tokens = {cjk}
+    else:
+        cjk_tokens = {cjk[i : i + 2] for i in range(len(cjk) - 1)}
+    return words | cjk_tokens
 
 
 def overlap(query_tokens: set[str], text_tokens: set[str]) -> int:
@@ -37,9 +40,13 @@ def rank(
     query_tokens = tokens(query)
     if not query_tokens:
         return []
+    single_cjk = {tok for tok in query_tokens if len(tok) == 1 and CJK.fullmatch(tok)}
     scored: list[tuple[int, dict[str, Any]]] = []
     for item in items:
-        score = overlap(query_tokens, tokens(text_of(item)))
+        raw_text = text_of(item) or ""
+        score = overlap(query_tokens, tokens(raw_text))
+        if single_cjk:
+            score += sum(1 for tok in single_cjk if tok in raw_text)
         if score >= min_score:
             scored.append((score, item))
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("id") or "")))

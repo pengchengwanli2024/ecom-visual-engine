@@ -188,7 +188,10 @@ def build_snapshot(
 
     collection_counts = {
         "running": sum(1 for c in collections if status_of(c) == "RUNNING"),
-        "failed": sum(1 for c in collections if status_of(c) in {"FAILED", "TIMED_OUT"}),
+        "failed": sum(
+            1 for c in collections if status_of(c) in {"FAILED", "TIMED_OUT", "UNKNOWN"}
+        ),
+        "unknown": sum(1 for c in collections if status_of(c) == "UNKNOWN"),
         "stalled": sum(
             1 for c in collections
             if status_of(c) == "RUNNING"

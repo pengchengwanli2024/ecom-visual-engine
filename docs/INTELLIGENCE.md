@@ -67,11 +67,11 @@ CSV-B,EUR,,,,,,,,,,
 
 规则：
 
-- 表头必须含 `sku_code`，未知列**直接拒绝**（防拼写错误静默丢数据）；
-- 空格子 = 该字段不填（**不是 0**），因此不完整档案照样可以存，只是会算 HOLD；
-- 每一行都过与单条保存相同的校验（`validate_partial`）；坏行返回 `{line, sku_code, error}`，
-  **不影响其它行**；
-- 导出包含全部 SKU（未填的行留空），改完直接导回即可。
+- 表头必须含 `sku_code`。未知列和重复列会阻止导入。
+- 只更新非空单元格。空白保留已有值，明确输入 `0` 才保存零值。清空档案可在单个 SKU 的成本卡片操作。
+- 更换已有档案的币种时，同一行须填写档案已有的全部金额项。系统不做汇率换算。
+- 文件中同一编号的有效数据行重复，或工作区有多个同编号商品时，相应行不更新。按行显示错误，其它有效行继续导入。
+- 返回实际更新的行数和无变更的行数。导出的模板包含空白成本档案，可按需填写后导回。
 | POST | `/api/intel/reports/{id}/push?force=false` | 把日报推到配置的 webhook（已发过则跳过，`force=true` 才重发） |
 | GET | `/api/agent/tools` | 工具目录（13 个只读工具，含 `intel.readiness`、`listing.ozon_*`、`system.queue_capacity` 与管理员只读 `maintenance.retention_preview`） |
 | POST | `/api/agent/tools/{name}` | 调用一个工具（HTTP 直调形态） |
@@ -144,11 +144,12 @@ MCP CLIENT OK
 | `quality_drop` | 样本 ≥5 且通过率 <60% | 人工 | 先查提示词与货源图，加队列只会放大废片 |
 | `missing_source_images` | SKU 有任务但无货源图 | 人工 | 无图时几何分只能给中性分，天花板约 7.48 |
 | `stale_frozen_release` | FROZEN 超 24 小时 | 人工 | 四眼原则：申请人不能自批 |
-| `unknown_release` | 上架回执 UNKNOWN | 人工 | 结果不确定只允许只读复核，重发会造成重复商品 |
+| `unknown_release` | 上架、改价或 FBS 备货回执待核对 | 人工 | 「查看申请」打开原台账记录，等待中的提交按回执期限判断，未核清前禁止重发 |
 | `collection_stalled` | 采集租约过期仍 RUNNING | **无动作**（信息） | 任务还是 RUNNING，采集服务不接受重试；守护进程每分钟会把它标记为 UNKNOWN |
 | `collection_retry` | 采集已 FAILED/UNKNOWN 且未用满次数 | retry_collection（一键） | 终态才能 `retry_of`；幂等键由 job id 派生，重复点不会重复请求 |
 | `commerce_not_connected` | 没有销售/库存快照 | 无（说明性） | 缺数据就不给库存结论，避免误补货 |
 | `commerce_snapshot_stale` | 快照超过 24 小时 | 无（去采集面板） | 过期快照的覆盖天数不可信 |
+| `commerce_snapshot_time_invalid` | 只有采集时间或销售观察期异常的快照可用 | 无（核对网关时钟、时区和观察期） | 暂停库存与补货建议 |
 | `stock_out` | 库存 0 但有销量 | 无（人工决策） | 补货量与资金是业务决策，系统不代采、不改平台库存 |
 | `low_cover` | 覆盖天数 < 7 天 | 无（人工决策） | 同上；提示里给出覆盖天数与日销 |
 | `inventory_incomplete` | 只在销售或只在库存里出现 | 无（补采集） | 数据不全会让经营概览保持 HOLD |
@@ -177,7 +178,7 @@ MCP CLIENT OK
 
 规则不是永久信任的。`build_brief` 每次都会把近 **30 天**的执行效果喂回规则引擎：
 
-- 同一规则**执行 ≥5 次**、且所有有结论的任务里**一次都没回收** → 该规则的建议**降一级**
+- 同一规则有至少 **5 次取得结论的执行**，且其中没有任务恢复达标时，建议优先级降低一级。
   （high→medium、medium→low），并在 `detail` 末尾写明「过去 N 次执行、M 个有结论的任务里 0 个回收，已自动降低优先级」；
 - **只降不升**：自动机制永远不会把规则提回来；
 - 一旦出现回收（回收率 > 0），降级立即解除——说明规则又有用了；
@@ -362,7 +363,7 @@ payload.delivery.status = sent（已写回报告行）
 
 ### 8.4 规则降级演练（`backend/scripts/intel_effect_drill.py`）
 
-真库上把同一个失败任务重试 5 次、每次都失败，观察规则是否会被降级：
+隔离 PostgreSQL 中，对同一组两个任务执行 5 次重试并记录失败。第 6 次重试让其中一个达标。
 
 ```
 PASS  a fresh near-miss rule is high priority
@@ -370,13 +371,13 @@ PASS  five applications recorded  [{applies: 5, recovered: 0, failed: 10, recove
 PASS  useless rule is demoted to medium
 PASS  demotion explains itself  (... 过去 5 次执行、10 个有结论的任务里 0 个回收，已自动降低优先级)
 PASS  action is kept, only priority drops
-PASS  a recovery shows up in the effect report  [{recovered: 5, recovery_rate: 0.5}]
+PASS  a recovery preserves the eleven previous failures  [{applies: 6, recovered: 1, failed: 11, recovery_rate: 0.0833}]
 PASS  a recovery restores priority  [high]
+PASS  recorded results survive deleting the render task
 DRILL OK
 ```
 
-注意统计口径：`tasks` 是「每次 apply 判定一次」，同一个任务重试 5 次就算 5 条判定，
-所以 5 次 apply × 2 个任务 = 10 条结论；这样回收率反映的是「尝试的成功率」，不是「任务的存活率」。
+每次从运营建议成功提交的渲染重试都有独立记录，自动队列恢复沿用该记录。数据库保存首次终态和当时的质检阈值，后续重试或移除任务不影响原结果。没有绑定当次结果的旧记录保留在统计里，结论记为未确认。
 
 ### 8.4.1 线上浏览器走查（2026-12-01 23:12）
 
@@ -420,14 +421,7 @@ worker 日志：`08:00:00 → cron:generate_daily_intel_reports()` / `0.19s ←`
 
 ### 8.5 采集建议演练（`backend/scripts/intel_collection_drill.py`）
 
-第一次实现时我以为「卡住的 RUNNING 任务」可以直接重试，演练立刻推翻了它：
-
-1. `CollectionService.retry` 只接受 `FAILED / UNKNOWN / CANCELLED` 的 `retry_of`，
-   RUNNING 直接抛 `collection_retry_state_invalid`；
-2. 退一步先 `cancel` 也不行——对 RUNNING 的取消只是写入 `cancel_requested_at`，
-   要等 worker 执行时才转 CANCELLED，而 worker 正是挂掉的那一个。
-
-所以最终按系统真实语义拆成两条规则，并写了演练钉住：
+采集任务的租约过期后，由 Worker 恢复流程将其置为 `UNKNOWN`。运营建议随后提供显式重试。两次并发提交同一条建议共用一个采集任务和审计号。已处理的建议从列表中移除。
 
 ```
 PASS  stuck RUNNING job is reported
@@ -438,9 +432,12 @@ PASS  action is retry_collection  [{'type': 'retry_collection', ...}]
 PASS  retry produced a new job / retry was enqueued / arq got execute_collection_job
 PASS  new job records retry_of / new job is QUEUED
 PASS  idempotency key is derived from the job  [intel-retry-job_failed_…]
-PASS  original job is untouched / second click reuses the retry job
+PASS  original job is untouched / already applied advice is stale
+PASS  pending retry is counted once
 COLLECTION DRILL OK
 ```
+
+采集重试只有保存快照才算恢复。明确失败计为失败，取消和未确认结果不进入回收率。终态保存在重试记录里，清理旧采集任务后仍可核对。升级时，能与原审计和同工作区采集任务匹配的记录会合并，同一次重试只计一次。
 
 ### 8.6 经营域演练（`backend/scripts/intel_commerce_drill.py`）
 
@@ -500,9 +497,9 @@ COST DRILL OK
 | 单工作区窗口 | 快照按工作区聚合，跨工作区对比未做 |
 | 任务回看 7 天 | 最近 7 天 + 所有进行中任务，更早的历史不进快照（避免全表扫） |
 | 前端未做窗口切换 | 面板固定 24 小时；`apply` 已支持 `window_hours`，接入时保持一致即可 |
-| 效果回流只看重试 | 只统计 `apply` 重试过的任务；人工在矩阵里点的重试不进入回收率 |
+| 重试效果 | 统计从运营建议发起的渲染和采集重试。缺少当次结果的历史记录显示为未确认。 |
 | 经营建议依赖快照 | 没有销售/库存快照（`COMMERCE_DATA_GATEWAY_URL` 未配置）时只有一条"未接入"，不产生库存结论 |
-| 成本靠手工录入 | 每个 SKU 一条档案；没有批量导入，也没有币种换算（缺少成本就只能是 HOLD） |
+| 成本依赖录入数据 | 每个 SKU 一条档案，可单独录入或批量导入 CSV。金额由运营以同一币种填写，缺项时毛利测算为 HOLD。 |
 | MCP 无推送 | 只做请求/响应，没有 SSE 流；需要服务端主动通知时要补 |
 | 推送是全局单通道 | `INTEL_DIGEST_WEBHOOK` 一个环境变量，所有工作区共用；按工作区配渠道要另做 |
 | 推送不做重试 | 自动投递只试一次（避免重复早报）；需要更强送达保证时应接队列而不是内联发送 |

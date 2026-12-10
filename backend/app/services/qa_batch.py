@@ -24,7 +24,6 @@ from app.services.vlm_planner import (
     _compatible_json,
     _load_qa_image,
     _local_pixel_qa,
-    _parse_local_qa_response,
 )
 
 PANEL = 300

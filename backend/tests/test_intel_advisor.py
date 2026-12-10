@@ -68,6 +68,25 @@ def test_advice_never_auto_acts_on_manual_items():
     assert "禁止重发" in item["detail"]
 
 
+@pytest.mark.parametrize(("kind", "label", "control"), [
+    ("listing", "上架", "上架审批"),
+    ("ozon_price", "改价", "改价审批"),
+    ("ozon_fbs", "FBS 备货", "FBS 发货"),
+])
+def test_unknown_release_suggestion_routes_to_the_original_operation(kind, label, control):
+    records = [
+        {"id": "unconfirmed", "status": "UNKNOWN", "operation_kind": kind, "store_ref": "my-store", "platform": "ozon"},
+        {"id": "waiting", "status": "SUBMITTING", "operation_kind": kind, "store_ref": "my-store", "platform": "ozon"},
+    ]
+    items = by_id(suggest([], releases=records))
+
+    item = items["unknown_release:unconfirmed"]
+    assert label in item["title"] and control in item["detail"]
+    assert item["evidence"]["operation_kind"] == kind and item["evidence"]["store_ref"] == "my-store"
+    assert item["evidence"]["release_id"] == "unconfirmed" and item["action"] is None
+    assert "unknown_release:waiting" not in items
+
+
 def test_missing_source_images_explains_the_score_ceiling():
     items = suggest(
         [task(id="a", sku_id="sku1")],
@@ -334,13 +353,29 @@ def test_retry_collection_refuses_without_queue():
 def test_retry_collection_uses_the_existing_service(monkeypatch):
     import asyncio
 
-    from app.commerce import collection_service as service_module
+    from app.commerce import collection_pg, collection_service as service_module
     from app.intel import actions
 
     seen = {}
 
     class Job:
         id = "job_retry"
+
+    class FakeStore:
+        def __init__(self, session, *, commit_creation):
+            assert commit_creation is False
+
+        async def get_job(self, workspace_id, job_id, *, for_update):
+            assert for_update is True
+            return object()
+
+        async def find_job_by_idempotency(self, workspace_id, key):
+            return None
+
+    class FakeSession:
+        async def get(self, model, job_id):
+            assert job_id == "job_retry"
+            return None
 
     class FakeService:
         def __init__(self, store):
@@ -350,22 +385,14 @@ def test_retry_collection_uses_the_existing_service(monkeypatch):
             seen.update(job_id=job_id, actor=actor_id, key=idempotency_key)
             return Job()
 
-    class Arq:
-        def __init__(self):
-            self.calls = []
-
-        async def enqueue_job(self, name, *args, **kwargs):
-            self.calls.append((name, args, kwargs))
-            return "queued"
-
+    monkeypatch.setattr(collection_pg, "PgSnapshotStore", FakeStore)
     monkeypatch.setattr(service_module, "CollectionService", FakeService)
-    arq = Arq()
-    result = asyncio.run(actions.retry_collection(object(), "job_failed", arq))
+    result = asyncio.run(actions.retry_collection(FakeSession(), "job_failed", object()))
 
-    assert result == {"job_id": "job_retry", "original_job_id": "job_failed", "enqueued": True}
+    assert result["job_id"] == "job_retry" and result["original_job_id"] == "job_failed"
+    assert result["enqueued"] is False and result["reused_audit_id"] is None
+    assert isinstance(result["collection_job"], Job)
     assert seen["key"] == "intel-retry-job_failed"
-    assert arq.calls[0][0] == "execute_collection_job"
-    assert arq.calls[0][2]["_job_id"] == "collection-job_retry"
 
 # ---------------------------------------------------------------- 毛利建议
 def _profile(**kwargs):

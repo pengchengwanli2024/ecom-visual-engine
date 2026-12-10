@@ -5,12 +5,24 @@ import argparse
 import asyncio
 import getpass
 import os
+import sys
+from pathlib import Path
 
+from dotenv import load_dotenv
 from sqlalchemy import select, update
 
-from app.database import AsyncSessionLocal
-from app.models import AppSetting, AppUser, AuthSession, utc_now
-from app.workbench.extras import _hash_password, load
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+
+def _load_env_file(env_file: str | None) -> None:
+    if not env_file:
+        return
+    path = Path(env_file)
+    if not path.is_file():
+        raise SystemExit(f"env file not found: {path}")
+    load_dotenv(path, override=True)
 
 
 def read_password() -> str:
@@ -25,6 +37,10 @@ def read_password() -> str:
 
 
 async def reset(email: str | None) -> str:
+    from app.database import AsyncSessionLocal
+    from app.models import AppSetting, AppUser, AuthSession, utc_now
+    from app.workbench.extras import _hash_password, load
+
     password = read_password()
     if len(password) < 8:
         raise SystemExit("password must contain at least 8 characters")
@@ -66,7 +82,9 @@ async def reset(email: str | None) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--email")
+    parser.add_argument("--env-file", help="Path to .env / .env.production file")
     args = parser.parse_args()
+    _load_env_file(args.env_file)
     email = asyncio.run(reset(args.email))
     print(f"administrator password reset: {email}")
     return 0

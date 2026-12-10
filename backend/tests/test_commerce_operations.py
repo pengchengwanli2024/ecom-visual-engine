@@ -111,6 +111,7 @@ def test_api_models_reject_unknown_and_coerced_fields():
 def test_commerce_calculation_endpoints_are_viewer_operations():
     assert required_write_role("POST", "/api/commerce/unit-economics") == "viewer"
     assert required_write_role("POST", "/api/commerce/restock-plan") == "viewer"
+    assert required_write_role("POST", "/api/commerce/restock-plan/from-snapshots") == "viewer"
 
 
 def test_public_schema_does_not_invite_defaults():

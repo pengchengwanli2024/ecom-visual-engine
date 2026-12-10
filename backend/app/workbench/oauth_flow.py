@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -13,24 +14,103 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import OAuthCredential, utc_now
 from app.workbench.secure_tokens import decrypt_external_token, encrypt_external_token
 from app.workbench.shape import assert_public_http_url
 from app.workbench.workspaces import current_workspace_id
 
 _PENDING: dict[str, dict[str, Any]] = {}
+_PENDING_REDIS_PREFIX = "ecom:oauth:pending:"
+_PENDING_TTL_SECONDS = 600
 _SHOP = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
+_ENV_NAME = re.compile(r"^[A-Z0-9_]{3,64}$")
+_OAUTH_DEFAULT_SECRET_ENVS = frozenset(
+    {
+        "GITHUB_CLIENT_SECRET",
+        "NOTION_CLIENT_SECRET",
+        "SHOPIFY_CLIENT_SECRET",
+        "CUSTOM_OAUTH_CLIENT_SECRET",
+    }
+)
+_OAUTH_SAFE_SECRET_PREFIXES = ("OAUTH_CUSTOM_SECRET_",)
+
+
+def is_allowed_oauth_secret_env(env_name: str) -> bool:
+    """只允许专用 OAuth 环境变量名，避免通过自定义 OAuth 配置外泄数据库/对象存储等系统密钥。"""
+    cleaned = str(env_name or "").strip()
+    if not _ENV_NAME.match(cleaned):
+        return False
+    if cleaned in _OAUTH_DEFAULT_SECRET_ENVS or cleaned.startswith(_OAUTH_SAFE_SECRET_PREFIXES):
+        return True
+    raw = str(getattr(get_settings(), "oauth_allowed_secret_env_vars", "") or "")
+    extra = {item.strip() for item in raw.split(",") if item.strip()}
+    return cleaned in extra
 
 
 def _prune() -> None:
     now = time.time()
-    stale = [key for key, item in _PENDING.items() if now - float(item["created"]) > 600]
+    stale = [key for key, item in _PENDING.items() if now - float(item["created"]) > _PENDING_TTL_SECONDS]
     for key in stale:
         _PENDING.pop(key, None)
 
 
 def secret_ready(env_name: str) -> bool:
-    return bool(os.environ.get(env_name, "").strip())
+    if not is_allowed_oauth_secret_env(env_name):
+        return False
+    return bool(os.environ.get(env_name.strip(), "").strip())
+
+
+async def save_pending_state(state: str, payload: dict[str, Any], redis_client: Any = None) -> None:
+    _PENDING[state] = payload
+    if redis_client is not None:
+        try:
+            await redis_client.set(
+                f"{_PENDING_REDIS_PREFIX}{state}",
+                json.dumps(payload),
+                ex=_PENDING_TTL_SECONDS,
+            )
+        except Exception:
+            pass
+
+
+async def peek_pending_state(state: str, redis_client: Any = None) -> dict[str, Any] | None:
+    _prune()
+    if not state:
+        return None
+    if redis_client is not None:
+        try:
+            raw = await redis_client.get(f"{_PENDING_REDIS_PREFIX}{state}")
+            if raw:
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8")
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return _PENDING.get(state)
+
+
+async def pop_pending_state(state: str, redis_client: Any = None) -> dict[str, Any] | None:
+    _prune()
+    if not state:
+        return None
+    local = _PENDING.pop(state, None)
+    if redis_client is not None:
+        try:
+            key = f"{_PENDING_REDIS_PREFIX}{state}"
+            raw = await redis_client.get(key)
+            if raw:
+                await redis_client.delete(key)
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8")
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return local
 
 
 async def session_snapshot(session: AsyncSession, provider: str) -> dict[str, Any]:
@@ -60,10 +140,28 @@ async def disconnect(session: AsyncSession, provider: str) -> None:
     await session.commit()
 
 
+async def pending_workspace_id_async(state: str, redis_client: Any = None) -> str | None:
+    pending = await peek_pending_state(state, redis_client)
+    return str(pending.get("workspace_id")) if pending else None
+
+
 def pending_workspace_id(state: str) -> str | None:
     _prune()
     pending = _PENDING.get(state)
     return str(pending.get("workspace_id")) if pending else None
+
+
+def _allowed_app_hosts() -> set[str]:
+    cfg = get_settings()
+    hosts: set[str] = {"127.0.0.1", "localhost"}
+    domain = str(getattr(cfg, "app_domain", "") or "").strip().lower()
+    if domain:
+        hosts.add(domain)
+    for origin in str(getattr(cfg, "cors_origins", "") or "").split(","):
+        parsed = urlparse(origin.strip())
+        if parsed.hostname:
+            hosts.add(parsed.hostname.lower())
+    return hosts
 
 
 def safe_app_origin(origin: str) -> str:
@@ -71,13 +169,19 @@ def safe_app_origin(origin: str) -> str:
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in {"http", "https"} or not host:
         raise ValueError("回调地址无效")
-    if host not in {"127.0.0.1", "localhost"} and not host.endswith(".local"):
-        raise ValueError("授权回调只能回到本机工作台")
+    cfg = get_settings()
+    is_local = host in {"127.0.0.1", "localhost"} or host.endswith(".local")
+    if not is_local and host not in _allowed_app_hosts():
+        raise ValueError("授权回调地址不在允许的工作台域名内")
+    if cfg.app_env.strip().lower() == "production" and not is_local and parsed.scheme != "https":
+        raise ValueError("生产环境授权回调必须使用 HTTPS")
     return origin.rstrip("/")
 
 
 def _config_secret(config: dict) -> str:
-    env_name = str(config.get("secret_env_var") or "")
+    env_name = str(config.get("secret_env_var") or "").strip()
+    if not is_allowed_oauth_secret_env(env_name):
+        raise ValueError("OAuth 密钥环境变量名不在允许的白名单中")
     secret = os.environ.get(env_name, "").strip()
     if not config.get("client_id") or not secret:
         raise ValueError(f"请先填写 Client ID，并在环境变量 {env_name or '密钥'} 中设置密钥")
@@ -131,7 +235,11 @@ def begin_authorize(provider: str, config: dict | None, origin: str) -> dict:
         url = f"https://{shop}/admin/oauth/authorize?{query}"
     elif provider == "custom":
         auth_url = assert_public_http_url(str(config.get("auth_url") or ""))
-        assert_public_http_url(str(config.get("token_url") or ""))
+        token_url = assert_public_http_url(str(config.get("token_url") or ""))
+        if get_settings().app_env.strip().lower() == "production" and (
+            not auth_url.startswith("https://") or not token_url.startswith("https://")
+        ):
+            raise ValueError("生产环境自定义 OAuth 地址必须使用 HTTPS")
         parsed = urlparse(auth_url)
         query = urlencode(
             {
@@ -146,13 +254,14 @@ def begin_authorize(provider: str, config: dict | None, origin: str) -> dict:
         url = f"{auth_url}{joiner}{query}"
     else:
         raise ValueError("不支持这个授权方")
-    _PENDING[state] = {
+    pending_payload = {
         "provider": provider,
         "created": time.time(),
         "redirect": redirect_uri,
         "workspace_id": current_workspace_id(),
     }
-    return {"url": url, "redirectUri": redirect_uri, "provider": provider}
+    _PENDING[state] = pending_payload
+    return {"url": url, "redirectUri": redirect_uri, "provider": provider, "state": state, "_pending": pending_payload}
 
 
 async def finish_callback(
@@ -160,9 +269,10 @@ async def finish_callback(
     state: str,
     configs: list[dict],
     session: AsyncSession,
+    *,
+    redis_client: Any = None,
 ) -> str:
-    _prune()
-    pending = _PENDING.pop(state, None)
+    pending = await pop_pending_state(state, redis_client)
     if not pending or not code:
         raise ValueError("授权状态已过期，请重新发起")
     provider = str(pending["provider"])
@@ -170,7 +280,7 @@ async def finish_callback(
     config = next((item for item in configs if item.get("provider") == provider), None)
     if not config:
         raise ValueError("授权配置不存在")
-    secret = os.environ.get(str(config.get("secret_env_var") or ""), "").strip()
+    secret = _config_secret(config)
     client_id = str(config.get("client_id") or "")
     redirect_uri = str(pending["redirect"])
     account = "已连接"

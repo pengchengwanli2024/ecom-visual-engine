@@ -17,6 +17,18 @@ async def publish_task_event(redis_conn: aioredis.Redis, event: WsTaskEvent) -> 
     await redis_conn.publish(settings.redis_pubsub_channel, payload)
 
 
+async def publish_workspace_invalidation(
+    redis_conn: aioredis.Redis, workspace_id: str, *, reason: str, sku_ids: set[str] | None = None,
+) -> None:
+    await redis_conn.publish(
+        settings.redis_pubsub_channel,
+        json.dumps({
+            "event_type": "STATE_INVALIDATE", "workspace_id": workspace_id,
+            "reason": reason, "sku_ids": sorted(sku_ids or set()),
+        }, ensure_ascii=False),
+    )
+
+
 class WebSocketHub:
     """FastAPI 进程内连接池 + Redis Pub/Sub 订阅转发器"""
 
@@ -27,7 +39,12 @@ class WebSocketHub:
         self._listeners: list = []
 
     def add_listener(self, callback) -> None:
-        self._listeners.append(callback)
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+
+    def remove_listener(self, callback) -> None:
+        if callback in self._listeners:
+            self._listeners.remove(callback)
 
     async def connect(self, ws: WebSocket, sku_id: str | None = None) -> None:
         await ws.accept()
@@ -39,6 +56,8 @@ class WebSocketHub:
     def disconnect(self, ws: WebSocket, sku_id: str | None = None) -> None:
         if sku_id and sku_id in self._sku_rooms:
             self._sku_rooms[sku_id].discard(ws)
+            if not self._sku_rooms[sku_id]:
+                self._sku_rooms.pop(sku_id, None)
         self._global_clients.discard(ws)
 
     async def broadcast(self, raw_message: str) -> None:
@@ -68,19 +87,41 @@ class WebSocketHub:
                 logger.exception("workbench listener failed")
 
     async def start_redis_listener(self) -> None:
-        redis_client = aioredis.from_url(settings.redis_url, decode_responses=True)
-        pubsub = redis_client.pubsub()
-        await pubsub.subscribe(settings.redis_pubsub_channel)
-        logger.info("Subscribed to Redis Pub/Sub channel: %s", settings.redis_pubsub_channel)
-        try:
-            async for msg in pubsub.listen():
-                if msg.get("type") == "message" and msg.get("data"):
-                    await self.broadcast(str(msg["data"]))
-        except asyncio.CancelledError:
-            await pubsub.unsubscribe(settings.redis_pubsub_channel)
-            await pubsub.close()
-            await redis_client.aclose()
-            raise
+        backoff = 0.5
+        while True:
+            redis_client = aioredis.from_url(settings.redis_url, decode_responses=True)
+            pubsub = redis_client.pubsub()
+            try:
+                await pubsub.subscribe(settings.redis_pubsub_channel)
+                logger.info(
+                    "Subscribed to Redis Pub/Sub channel: %s",
+                    settings.redis_pubsub_channel,
+                )
+                backoff = 0.5
+                async for msg in pubsub.listen():
+                    if msg.get("type") == "message" and msg.get("data"):
+                        await self.broadcast(str(msg["data"]))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "Redis Pub/Sub listener error; retrying in %.1fs", backoff
+                )
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 15.0)
+            finally:
+                try:
+                    await pubsub.unsubscribe(settings.redis_pubsub_channel)
+                except Exception:
+                    pass
+                try:
+                    await pubsub.close()
+                except Exception:
+                    pass
+                try:
+                    await redis_client.aclose()
+                except Exception:
+                    pass
 
 
 ws_hub = WebSocketHub()

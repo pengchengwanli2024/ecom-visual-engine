@@ -11,7 +11,7 @@ $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Backend = Join-Path $Root "backend"
 $EnvPath = Join-Path $Root ".env"
 $PgRestore = Join-Path $Root ".local\pgsql-dist\pgsql\bin\pg_restore.exe"
-$Psql = Join-Path $Root ".local\pgsql-dist\pgsql\bin\psql.exe"
+$Python = Join-Path $Backend ".venv\Scripts\python.exe"
 $BackupDirectory = (Resolve-Path $BackupDirectory).Path
 $Manifest = Get-ChildItem -LiteralPath $BackupDirectory -Filter "manifest_*.json" |
     Sort-Object LastWriteTime -Descending |
@@ -51,8 +51,8 @@ if (-not $Apply) {
 if (-not (Test-Path $PgRestore)) {
     throw "Bundled pg_restore was not found at $PgRestore"
 }
-if (-not (Test-Path $Psql)) {
-    throw "Bundled psql was not found at $Psql"
+if (-not (Test-Path $Python)) {
+    throw "Backend Python was not found at $Python"
 }
 if ($DatabaseUrl) {
     $databaseUrl = $DatabaseUrl
@@ -66,22 +66,36 @@ if ($DatabaseUrl) {
 $databaseUrl = $databaseUrl -replace 'postgresql\+asyncpg', 'postgresql'
 $uri = [Uri]$databaseUrl
 $userInfo = $uri.UserInfo.Split(':', 2)
+$databaseName = [Uri]::UnescapeDataString($uri.AbsolutePath.Trim('/'))
+$port = if ($uri.Port -gt 0) { $uri.Port } else { 5432 }
+if ($uri.Scheme -ne "postgresql" -or $uri.Host -notin @("127.0.0.1", "localhost") -or
+    -not $databaseName -or $userInfo.Length -ne 2) {
+    throw "Provide a local PostgreSQL URL with a database name, username and password."
+}
 
+$previousPassword = $env:PGPASSWORD
+$previousDatabase = $env:DATABASE_URL
 $env:PGPASSWORD = [Uri]::UnescapeDataString($userInfo[1])
+$env:DATABASE_URL = $databaseUrl -replace '^postgresql:', 'postgresql+asyncpg:'
+Push-Location $Backend
 try {
-    & $PgRestore -h 127.0.0.1 -p 5432 -U $userInfo[0] -d $uri.AbsolutePath.Trim('/') `
-        --clean --if-exists --no-owner --no-privileges $databaseBackup
+    & $PgRestore -h $uri.Host -p $port -U ([Uri]::UnescapeDataString($userInfo[0])) -d $databaseName `
+        --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges $databaseBackup
     if ($LASTEXITCODE -ne 0) {
         throw "pg_restore failed with exit code $LASTEXITCODE"
     }
-    & $Psql -h 127.0.0.1 -p 5432 -U $userInfo[0] -d $uri.AbsolutePath.Trim('/') `
-        -v ON_ERROR_STOP=1 `
-        -c "UPDATE auth_sessions SET revoked_at = now() WHERE revoked_at IS NULL;"
+    & $Python -m alembic upgrade head
     if ($LASTEXITCODE -ne 0) {
-        throw "failed to revoke restored sessions"
+        throw "Restored database migration failed. Keep API and Worker stopped."
+    }
+    & $Python -m scripts.prepare_restored_database
+    if ($LASTEXITCODE -ne 0) {
+        throw "Restored database preparation failed. Keep API and Worker stopped."
     }
 } finally {
-    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    Pop-Location
+    $env:PGPASSWORD = $previousPassword
+    $env:DATABASE_URL = $previousDatabase
 }
 
 if ($mediaBackup -and -not $SkipMedia) {
@@ -90,5 +104,5 @@ if ($mediaBackup -and -not $SkipMedia) {
     Expand-Archive -LiteralPath $mediaBackup -DestinationPath $mediaTarget -Force
 }
 
-Write-Host "Restore completed. All restored login sessions were revoked."
-Write-Host "Restart API and Worker before accepting traffic."
+Write-Host "Restore completed. Review the paused workflow, listing, render receipt, and digest counts before accepting traffic."
+Write-Host "Start with WORKFLOW_HTTP_WRITES_ENABLED=false, LISTING_WRITES_ENABLED=false, and INTEL_DIGEST_DELIVERY_ENABLED=false while reconciling external records."

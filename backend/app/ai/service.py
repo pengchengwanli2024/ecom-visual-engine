@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import core
@@ -68,7 +69,10 @@ async def upsert_skill(
     skill = existing or AiSkill(workspace_id=workspace_id, slug=slug, created_by=actor_id or "")
     for field in ("name", "description", "when_to_use", "body"):
         if field in payload and payload[field] is not None:
-            setattr(skill, field, str(payload[field]))
+            value = str(payload[field])
+            if field == "name":
+                value = value.strip()[:120]
+            setattr(skill, field, value)
     if "tags" in payload and payload["tags"] is not None:
         skill.tags = [str(tag) for tag in payload["tags"]]
     if "enabled" in payload and payload["enabled"] is not None:
@@ -77,7 +81,31 @@ async def upsert_skill(
         skill.source = str(payload["source"])[:40]
     skill.updated_at = utc_now()
     session.add(skill)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (
+            await session.execute(
+                select(AiSkill).where(AiSkill.workspace_id == workspace_id, AiSkill.slug == slug)
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            raise
+        for field in ("name", "description", "when_to_use", "body"):
+            if field in payload and payload[field] is not None:
+                value = str(payload[field])
+                if field == "name":
+                    value = value.strip()[:120]
+                setattr(existing, field, value)
+        if "tags" in payload and payload["tags"] is not None:
+            existing.tags = [str(tag) for tag in payload["tags"]]
+        if "enabled" in payload and payload["enabled"] is not None:
+            existing.enabled = bool(payload["enabled"])
+        existing.updated_at = utc_now()
+        await session.commit()
+        await session.refresh(existing)
+        return existing
     await session.refresh(skill)
     return skill
 
@@ -127,7 +155,20 @@ async def add_memory(
         created_by=actor_id or "",
     )
     session.add(memory)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (
+            await session.execute(
+                select(AiMemory).where(
+                    AiMemory.workspace_id == workspace_id, AiMemory.content_hash == digest
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing, False
+        raise
     await session.refresh(memory)
     return memory, True
 
@@ -173,14 +214,22 @@ async def build_context(
     picked_memories = core.pick_memories(query, memories, memories_limit)
     if picked_memories:
         ids = {item["id"] for item in picked_memories}
-        rows = list(
-            (await session.execute(select(AiMemory).where(AiMemory.id.in_(ids)))).scalars()
-        )
         now = utc_now()
-        for row in rows:
-            row.use_count = int(row.use_count or 0) + 1
-            row.last_used_at = now
+        await session.execute(
+            update(AiMemory)
+            .where(AiMemory.workspace_id == workspace_id, AiMemory.id.in_(ids))
+            .values(use_count=AiMemory.use_count + 1, last_used_at=now)
+        )
         await session.commit()
+        rows = list(
+            (
+                await session.execute(
+                    select(AiMemory).where(
+                        AiMemory.workspace_id == workspace_id, AiMemory.id.in_(ids)
+                    )
+                )
+            ).scalars()
+        )
         # Reflect the bumped counters in the response, not just in the database.
         refreshed = {row.id: memory_to_dict(row) for row in rows}
         picked_memories = [refreshed.get(item["id"], item) for item in picked_memories]

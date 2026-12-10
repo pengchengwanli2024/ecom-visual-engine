@@ -177,6 +177,46 @@ class ConfirmedPublisher:
         return PublishResult(STATUS_CONFIRMED, external_ref="job-1")
 
 
+@pytest.mark.parametrize(("status", "import_task"), [(STATUS_CONFIRMED, None), (STATUS_REJECTED, "42")])
+def test_ozon_retains_receipt_and_holds_offer_until_independent_readback(status, import_task):
+    class Publisher:
+        async def publish(self, payload, *, idempotency_key):
+            return PublishResult(status, "42", {"message": "seller receipt"}, ozon_import_task_id=import_task)
+
+    async def flow():
+        svc = make(Publisher())
+        draft = {**DRAFT, "offer_id": "SAME-OFFER"}
+        release = await svc.freeze(
+            workspace_id=WORKSPACE, actor_id=CREATOR, platform="ozon", store_ref="store-1", market="RU",
+            draft=draft, idempotency_key="freeze-ozon",
+        )
+        await svc.approve(
+            WORKSPACE, release.id, actor_id=APPROVER, expected_sha=release.preview_sha256,
+            idempotency_key="approve-ozon",
+        )
+        pending = await svc.submit(
+            WORKSPACE, release.id, actor_id=OPERATOR, expected_sha=release.preview_sha256,
+            payload=draft, idempotency_key="send-ozon",
+        )
+        assert pending.status == STATUS_UNKNOWN
+        assert pending.external_ref == ""
+        assert pending.result["ozon_submission_receipt"]["status"] == status
+        assert pending.result["ozon_submission_receipt"]["reference"] == "42"
+        assert pending.result.get("ozon_import_task_id") == import_task
+        with pytest.raises(ReleaseError, match="listing_ozon_readback_required"):
+            await svc.resolve(
+                WORKSPACE, pending.id, actor_id=APPROVER, resolved_status=STATUS_CONFIRMED,
+                external_ref="42", idempotency_key="resolve-ozon",
+            )
+        with pytest.raises(ReleaseError, match="listing_release_unknown_requires_refresh"):
+            await svc.freeze(
+                workspace_id=WORKSPACE, actor_id=CREATOR, platform="ozon", store_ref="store-1", market="RU",
+                draft={**draft, "price": 20}, idempotency_key="freeze-repriced",
+            )
+
+    asyncio.run(flow())
+
+
 def test_unknown_blocks_resubmit_and_refresh_is_read_only():
     svc = make(UnknownPublisher())
 
@@ -219,6 +259,47 @@ def test_submitting_row_is_surfaced_as_unknown_after_interruption():
     )
     assert release.public()["status"] == STATUS_UNKNOWN
     assert release.public()["result"]["automatic_retry"] is False
+
+
+def test_an_active_gateway_attempt_cannot_be_manually_rejected():
+    async def flow():
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        class SlowPublisher:
+            async def publish(self, draft, *, idempotency_key):
+                entered.set()
+                await finish.wait()
+                raise TimeoutError("gateway closed before responding")
+
+        svc = make(SlowPublisher())
+        release = await frozen(svc)
+        await svc.approve(
+            WORKSPACE, release.id, actor_id=APPROVER,
+            expected_sha=release.preview_sha256, idempotency_key="approve-1",
+        )
+        submission = asyncio.create_task(svc.submit(
+            WORKSPACE, release.id, actor_id=OPERATOR, expected_sha=release.preview_sha256,
+            payload=DRAFT, idempotency_key="submit-1",
+        ))
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        try:
+            with pytest.raises(ReleaseError, match="listing_release_submission_in_progress"):
+                await svc.resolve(
+                    WORKSPACE, release.id, actor_id=APPROVER, resolved_status="REJECTED",
+                    idempotency_key="resolve-1", note="刚才未找到此商品",
+                )
+            assert (await svc.refresh(WORKSPACE, release.id)).public()["status"] == STATUS_SUBMITTING
+        finally:
+            finish.set()
+            [unknown] = await asyncio.gather(submission, return_exceptions=True)
+        assert not isinstance(unknown, BaseException), str(unknown)
+        assert unknown.status == STATUS_UNKNOWN
+        assert (await svc.resolve(
+            WORKSPACE, release.id, actor_id=APPROVER, resolved_status="REJECTED",
+            idempotency_key="resolve-1", note="平台后台明确确认未创建",
+        )).status == STATUS_REJECTED
+
+    asyncio.run(flow())
 
 
 def test_expired_approval_cannot_submit():
@@ -347,6 +428,45 @@ def test_ozon_publisher_mode_is_not_reported_as_local_simulation(monkeypatch):
         listing_routes, "configured_publisher", lambda: publisher
     )
     assert listing_routes._publisher_mode() == "ozon"
+
+
+def test_ozon_task_id_is_durable_before_polling_and_survives_interruption():
+    async def scenario():
+        polling = asyncio.Event()
+
+        async def seller(request):
+            if request.url.path == "/v3/product/import":
+                return httpx.Response(200, json={"result": {"task_id": 481}})
+            assert request.url.path == "/v1/product/import/info"
+            polling.set()
+            await asyncio.Future()
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(seller)) as client:
+            publisher = OzonSellerPublisher("fixture-seller", "test-key", "https://seller.test",
+                                            client=client, poll_interval=0)
+            service = make(publisher)
+            draft = {**DRAFT, "offer_id": "SKU-1", "currency": "RUB", "images_manual": True,
+                     "description_category_id": 10, "type_id": 11}
+            row = await service.freeze(workspace_id=WORKSPACE, actor_id=CREATOR, platform="ozon",
+                                       store_ref="store-1", market="RU", draft=draft, idempotency_key="freeze-ozon")
+            await service.approve(WORKSPACE, row.id, actor_id=APPROVER, expected_sha=row.preview_sha256,
+                                  idempotency_key="approve-ozon")
+            sender = asyncio.create_task(service.submit(
+                WORKSPACE, row.id, actor_id=OPERATOR, expected_sha=row.preview_sha256, payload=draft,
+                idempotency_key="submit-ozon",
+            ))
+            try:
+                await asyncio.wait_for(polling.wait(), timeout=2)
+                active = await service.refresh(WORKSPACE, row.id)
+                assert active.submission_in_progress
+                assert active.result["ozon_import_task_id"] == "481"
+            finally:
+                sender.cancel()
+                await asyncio.gather(sender, return_exceptions=True)
+            assert (await service.refresh(WORKSPACE, row.id)).result["ozon_import_task_id"] == "481"
+
+    asyncio.run(scenario())
+
 
 def test_freeze_is_content_idempotent_while_live():
     """重复点冻结不该在账本里堆出多条 FROZEN。"""

@@ -1,7 +1,7 @@
 """Cost CSV: parsing, validation and round-trip."""
 import pytest
 
-from app.commerce.cost_csv import HEADER, CostCsvError, parse_rows, to_csv
+from app.commerce.cost_csv import HEADER, CostCsvError, merge_profile, parse_rows, to_csv
 
 GOOD = (
     "sku_code,currency,price,purchase_cost,domestic_shipping,packaging,fulfillment_cost,"
@@ -26,6 +26,11 @@ def test_unknown_columns_are_rejected():
     assert "csv_unknown_columns" in str(caught.value)
 
 
+def test_duplicate_columns_are_rejected_after_header_normalization():
+    with pytest.raises(CostCsvError, match="csv_duplicate_columns"):
+        parse_rows("sku_code,price, price\nSKU-1,10,5\n")
+
+
 def test_no_cost_columns_is_rejected():
     with pytest.raises(CostCsvError):
         parse_rows("sku_code,note\nSKU-1,hello\n")
@@ -45,6 +50,25 @@ def test_valid_row_is_parsed():
 def test_empty_cells_are_omitted_not_zero():
     rows = parse_rows("sku_code,currency,price,purchase_cost\nSKU-1,EUR,10,\n")
     assert rows[0]["profile"] == {"currency": "EUR", "price": 10.0}
+
+
+def test_sparse_import_preserves_existing_costs_and_accepts_explicit_zero():
+    current = {"currency": "EUR", "price": 19.9, "purchase_cost": 8, "packaging": 0.4}
+    changes = parse_rows("sku_code,price,purchase_cost,packaging\nSKU-1,20,,0\n")[0]["profile"]
+
+    assert merge_profile(current, changes) == {"currency": "EUR", "price": 20, "purchase_cost": 8, "packaging": 0}
+    assert merge_profile(current, {}) == current
+
+
+def test_currency_change_requires_all_known_amounts_and_preserves_rates():
+    current = {"currency": "EUR", "price": 19.9, "purchase_cost": 0, "commission_rate": 0.15}
+
+    with pytest.raises(CostCsvError, match="csv_currency_change_requires_amounts"):
+        merge_profile(current, {"currency": "USD", "price": 25})
+
+    assert merge_profile(current, {"currency": "USD", "price": 25, "purchase_cost": 0}) == {
+        "currency": "USD", "price": 25, "purchase_cost": 0, "commission_rate": 0.15,
+    }
 
 
 def test_bad_number_only_fails_that_row():

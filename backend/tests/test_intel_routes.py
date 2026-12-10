@@ -103,10 +103,14 @@ def test_reports_list_is_paginated(client, monkeypatch):
     class Row:
         id = "rep-1"
         generated_at = NOW
+        restore_held_at = NOW
         window_hours = 24
         created_by = "user_1"
         summary_json = {"completed": 3}
-        payload_json = {"delivery": {"status": "sent", "http_status": 200}}
+        payload_json = {"delivery": {
+            "status": "sent", "http_status": 200,
+            "delivery_id": "delivery-1", "receipt_id": "receipt-1", "receipt_sha256": "a" * 64,
+        }}
 
     async def fake_list(session, *, workspace_id, limit):
         return [Row()] if limit == 20 else []
@@ -114,9 +118,9 @@ def test_reports_list_is_paginated(client, monkeypatch):
     monkeypatch.setattr(intel_routes.collect, "list_reports", fake_list)
     body = client.get("/api/intel/reports").json()
     assert body["items"][0]["id"] == "rep-1"
-    # 列表项要带投递状态，否则刷新后无法对历史日报"强制重发"
     assert body["items"][0]["already_sent"] is True
     assert body["items"][0]["delivery"]["status"] == "sent"
+    assert body["items"][0]["restore_held_at"] == NOW.isoformat()
     assert client.get("/api/intel/reports?limit=1").json()["items"] == []
 
 

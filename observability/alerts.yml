@@ -37,22 +37,61 @@ groups:
           summary: "EcomFlow object storage is unreachable"
           description: "The configured S3 endpoint has been unreachable for more than two minutes."
 
+      - alert: EcomFlowMetricsRemoteWriteUnhealthy
+        expr: |
+          (time() - prometheus_remote_storage_queue_highest_sent_timestamp_seconds{remote_name="ecomflow-long-term"} > 180)
+          or on (remote_name, url)
+          (increase(prometheus_remote_storage_samples_failed_total{remote_name="ecomflow-long-term"}[5m]) > 0)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EcomFlow metrics are not reaching long-term storage"
+          description: "The remote write queue is stalled or has dropped rejected samples. Check receiver connectivity and credentials."
+
   - name: ecomflow-production-health
     rules:
       - alert: EcomFlowRenderFailures
-        expr: ecomflow_render_tasks{status="failed"} > 0
+        expr: ecomflow_render_failed_recent_30m > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "EcomFlow has failed render tasks"
-          description: "At least one render task has remained failed for five minutes."
+          summary: "New render failures in the last 30 minutes"
+          description: "Failed render task count grew by {{ $value }} within 30 minutes."
+
+      - alert: EcomFlowRenderFailuresChronic
+        expr: ecomflow_render_tasks{status="failed"} > 2
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "Chronic failed render tasks"
+          description: "{{ $value }} render tasks have remained failed for over an hour."
 
       - alert: EcomFlowWorkflowFailures
-        expr: ecomflow_workflow_runs{status="failed"} > 0
+        expr: ecomflow_workflow_failed_recent_30m > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "EcomFlow has failed workflow runs"
-          description: "At least one persisted workflow run is in FAILED state."
+          summary: "New workflow failures in the last 30 minutes"
+          description: "{{ $value }} workflow run(s) failed or timed out in the last 30 minutes."
+
+      - alert: EcomFlowRenderBacklog
+        expr: ecomflow_render_queued > 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Render queue is backing up"
+          description: "The render queue has exceeded 20 submitted tasks for 15 minutes. {{ $value }} are currently waiting."
+
+      - alert: EcomFlowRenderStuck
+        expr: ecomflow_render_stale_active > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Render tasks stopped reporting heartbeats"
+          description: "{{ $value }} active render task(s) have exceeded the worker heartbeat threshold."

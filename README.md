@@ -109,7 +109,8 @@ ecom-visual-engine/
 - 所有写请求自动写入追加式 PostgreSQL 审计表；数据库触发器禁止 UPDATE/DELETE，管理员可在设置页查看。
 - Render 队列支持任务级取消、可配置超时、心跳、队列代次和原子领取；重复 ARQ Job 不会重复执行，已取消或超时任务可手动重新生成。
 - ARQ 每分钟执行僵尸任务恢复：Worker 心跳消失时按重试额度重新入队，额度耗尽后进入 `TIMED_OUT`，避免任务永久卡在 `RENDERING/QA_CHECK`。
-- 工作台首屏改为分页 SKU/任务快照并支持“加载更多”；SSE 任务事件直接合并 `task_patch`，其他变更通过 `state_invalidate` 触发按 SKU 定向刷新，不再广播完整状态。
+- 工作台支持分页加载 SKU 和任务。SSE 的 `task_patch` 更新已加载任务，`state_invalidate` 触发数据刷新。实时队列通过 `GET /api/state/queue` 读取全工作区统计，包含 PostgreSQL 生成的观察时间 `asOf`。未提交草稿不计入排队。事件集中到达时合并请求，旧分页响应不会覆盖更新的计数。
+- `GET /api/state` 的 SKU 分页返回当前位置 `pagination.cursor` 和本页实际数量 `pagination.count`。继续加载时将游标传给 `sku_before`。重连时工作台用 `sku_through` 分页重读原浏览范围，全部读取成功后一次更新列表和选中的 SKU。
 - 资源库也能增量加载后续 SKU 的货源/竞品素材，并补充素材搜索、类型筛选和加载状态的可访问性标签。
 - 批量矩阵使用固定行高窗口化，只渲染视口附近 SKU 行；服务器分页、资源库增量加载和上下占位行共同控制大型工作区 DOM 规模。
 - 批量导出 ZIP 会打包清单、文案、货源/竞品、任务输出媒体和已归档的 Konva 精修 PNG；每次精修导出都会形成独立版本资产。
@@ -144,8 +145,31 @@ ecom-visual-engine/
 
 ## 快速启动
 
+### macOS / Linux 本地工作台
+
+启动 Docker Desktop 或 Docker Engine，然后在仓库根目录运行：
+
 ```bash
-Copy-Item .env.example .env
+docker compose -p ecomflow-local -f docker-compose.yml -f docker-compose.local.yml up --build -d --wait
+curl -fsS http://127.0.0.1:5173/api/ready
+```
+
+打开 `http://127.0.0.1:5173`。空库首次访问时，在登录页初始化本机管理员。
+工作台通过同源代理访问 API，PostgreSQL、Redis 和私有对象存储只在 Compose 网络内提供服务。
+本地配置启用离线策划、媒体预览和模拟上架回执，可用来核对 SKU 建档、画布执行、
+素材导出和独立审批。真实模型、销售库存网关和店铺发布须在相应的集成环境单独配置。
+
+如本机端口已被占用，在启动命令前设置 `ECOMFLOW_LOCAL_PORT=15173`，随后使用对应端口访问。
+暂停环境使用同一组 `-p` 和 `-f` 参数执行 `stop`。再次启动时沿用本地数据库和媒体卷。
+
+### Windows 台式机视频验收
+
+使用 Docker Desktop 启动隔离工作台，Windows 主机运行本地 ComfyUI 和视觉质检服务。启动脚本会先在 Worker 容器中检查节点、模型与 `ffprobe`。详见 [Windows 台式机视频验收](docs/WINDOWS_VIDEO_ACCEPTANCE.md)。
+
+### 通用 Compose 配置
+
+```bash
+cp .env.example .env # PowerShell: Copy-Item .env.example .env
 docker compose up --build -d
 # 工作台：http://localhost:5173
 # API 文档：http://localhost:8000/docs
@@ -169,9 +193,8 @@ ComfyUI 使用 `.local/ComfyUI` 隔离环境，模型和生成结果不会写入
 当前本地媒体引擎：
 
 - 图片：ComfyUI 核心节点 + `v1-5-pruned-emaonly.safetensors`，主图、场景和细节均走真实 img2img。
-- 视频：本机只保留人工审批与首帧校验，实际渲染改为服务器执行；配置
-  `COMFYUI_VIDEO_SERVERLESS_URL` 和 `COMFYUI_VIDEO_API_KEY` 后启用。
-  未配置时视频放行接口返回 503，不会误占用本机 GPU。
+- 视频：人工审批并校验首帧后，Windows 验收配置使用本地 ComfyUI。Serverless 环境通过
+  `COMFYUI_VIDEO_SERVERLESS_URL` 和 `COMFYUI_VIDEO_API_KEY` 指定渲染服务。
 - 本地视觉：LM Studio `qwen2.5-vl-3b-instruct` 对货源/成片拼接图做语义 QA，
   完整加载约 4 秒、单次评分约 1 秒；结果再与真实像素检查按 35% / 65% 校准。
   本地 Planner 可使用快速 `qwen3-1.7b`，并保留确定性 10 格兜底。
@@ -207,6 +230,14 @@ npm.cmd run test:e2e:session:update
 ```
 
 资源库和移动端矩阵截图使用像素容差回归：仅当差异超过阈值时失败，不会因浏览器抗锯齿产生误报。
+
+在已安装 Docker Compose、Chrome 且已安装前端依赖的环境，从仓库根目录运行 `bash scripts/accept-browser.sh`。它启动独立的 PostgreSQL、Redis、MinIO 和 ARQ Worker。从「新建 SKU」上传并回读货源图，在画布上仅规划十格，再发布、运行工作流并回读审校 ZIP。随后导入本地生成的 PNG 和 WebM 测试文件，验证上传者无法批准、另一位成员可以审校，以及 Ozon 图片包和 TikTok 视频包保留审校通过的原始字节。用同一 SKU 验证素材退回后，旧上架申请的批准和提交均被拦截。重新审校、冻结和批准后执行本地模拟提交。脚本也验证缺货源图时表单不会提交，主动选择示例图后可以单独建档。
+
+脚本使用独立 PostgreSQL 事务演练素材正在写入、读取期间退回和读取期间更换原图，确认审批与提交被拦截。它还短暂暂停本次创建的 MinIO 容器，复测 390 px 下的审校与正式导出返回 503、备注保留、恢复后重新读取并通过审校。证据目录包含 `storage-recovery.json`、故障截图和交付包校验结果。
+
+默认使用本机 `55173` 端口，可通过 `ECOMFLOW_LOCAL_PORT` 调整，通过 `CHROME_PATH` 指定 Chrome。每次运行在 `.local/e2e/` 内生成单独的证据目录，失败时也保留诊断日志。运行结束会清理本次临时容器和数据卷。
+
+GitHub CI 使用同一脚本。验收以离线预览验证业务流程，实际成片、平台写入和正式部署按全面验收计划执行。[全面验收计划](docs/ACCEPTANCE_PLAN.md)
 
 后端契约检查：
 

@@ -15,6 +15,10 @@ rule_files:
 scrape_configs:
   - job_name: ecomflow-api
     metrics_path: /api/metrics
+    # 生产环境配置了 METRICS_TOKEN 时，取消下方三行注释并写入 token 文件（chmod 600 prometheus:prometheus）：
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/ecomflow_metrics_token
     static_configs:
       - targets: ['127.0.0.1:8000']
 

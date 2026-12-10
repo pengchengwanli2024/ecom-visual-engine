@@ -461,6 +461,10 @@ def test_ozon_tools_return_ok_with_mocked_client(monkeypatch, audit_calls):
             listing_ozon_client_id="cid",
             listing_ozon_api_key="key",
             listing_ozon_base_url="http://ozon.test",
+            listing_write_workspace_id="workspace_test",
+            listing_write_platform="ozon",
+            listing_write_store_ref="primary-store",
+            listing_write_market="RU",
         ),
     )
 
@@ -489,6 +493,14 @@ def test_ozon_tools_return_ok_with_mocked_client(monkeypatch, audit_calls):
     card = run(invoke_tool("listing.ozon_card", {"offer_id": "SKU-EXAMPLE-01"}))["result"]
     assert card["status"] == "ok"
     assert card["card"]["product_id"] == 123456789
+
+    tokens = set_workspace_context("viewer-user", "another-workspace", "viewer")
+    try:
+        denied = run(invoke_tool("listing.ozon_card", {"offer_id": "SKU-EXAMPLE-01"}))["result"]
+    finally:
+        reset_workspace_context(tokens)
+    assert denied["status"] == "not_ready"
+    assert denied["reason"] == "listing_ozon_read_not_authorized"
 
 
 def test_queue_capacity_and_admin_retention_preview_tools(monkeypatch, audit_calls):

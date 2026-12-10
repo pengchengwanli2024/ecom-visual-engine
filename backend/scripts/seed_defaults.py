@@ -1,13 +1,15 @@
 """预置品牌基因与 Konva 排版模板。在 backend 目录执行：python -m scripts.seed_defaults"""
 
+import argparse
 import asyncio
 from typing import Any
 
 from sqlalchemy import select
 
 from app.database import AsyncSessionLocal
-from app.models import BrandPreset, LayoutTemplate
+from app.models import BrandPreset, LayoutTemplate, Workspace
 from app.schemas import ColorPalette
+from app.workbench.workspaces import DEFAULT_WORKSPACE_ID
 
 BRAND_SEEDS: list[dict[str, Any]] = [
     {
@@ -62,31 +64,38 @@ LAYOUT_SEEDS: list[dict[str, Any]] = [
 ]
 
 
-async def seed() -> None:
+async def seed(*, if_empty: bool = False) -> None:
+    for item in BRAND_SEEDS:
+        ColorPalette.model_validate(item["color_palette"])
+    counts = {}
     async with AsyncSessionLocal() as session:
-        for item in BRAND_SEEDS:
-            ColorPalette.model_validate(item["color_palette"])
-            res = await session.execute(select(BrandPreset).where(BrandPreset.name == item["name"]))
-            row = res.scalar_one_or_none()
-            if row is None:
-                session.add(BrandPreset(**item))
-            else:
-                for key, value in item.items():
-                    setattr(row, key, value)
-        for item in LAYOUT_SEEDS:
-            res = await session.execute(select(LayoutTemplate).where(LayoutTemplate.name == item["name"]))
-            row = res.scalar_one_or_none()
-            if row is None:
-                session.add(LayoutTemplate(**item))
-            else:
-                for key, value in item.items():
-                    setattr(row, key, value)
+        workspace = await session.get(Workspace, DEFAULT_WORKSPACE_ID, with_for_update=True)
+        if workspace is None:
+            raise RuntimeError("Run the database migrations before seeding defaults.")
+        for name, model, defaults in (
+            ("brands", BrandPreset, BRAND_SEEDS), ("layouts", LayoutTemplate, LAYOUT_SEEDS),
+        ):
+            scoped = select(model).where(model.workspace_id == workspace.id)
+            if if_empty and await session.scalar(scoped.limit(1)) is not None:
+                counts[name] = 0
+                continue
+            for item in defaults:
+                row = await session.scalar(scoped.where(model.name == item["name"]).limit(1))
+                if row is None:
+                    session.add(model(workspace_id=workspace.id, **item))
+                else:
+                    for key, value in item.items():
+                        setattr(row, key, value)
+            counts[name] = len(defaults)
         await session.commit()
-    print(f"seeded brands={len(BRAND_SEEDS)} layouts={len(LAYOUT_SEEDS)}")
+    print(f"seeded brands={counts['brands']} layouts={counts['layouts']}")
 
 
 def main() -> None:
-    asyncio.run(seed())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--if-empty", action="store_true", help="Seed only empty libraries in the default workspace.")
+    args = parser.parse_args()
+    asyncio.run(seed(if_empty=args.if_empty))
 
 
 if __name__ == "__main__":

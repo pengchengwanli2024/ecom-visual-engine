@@ -1,4 +1,5 @@
 from app.workbench.workflow import validate_workflow
+from app.workbench.workflow_inputs import blocked_by_branch
 
 
 def base_canvas() -> dict:
@@ -85,3 +86,19 @@ def test_workflow_validation_requires_planner_inputs() -> None:
     codes = {item["code"] for item in issues if item["severity"] == "error"}
     assert "planner_missing_image" in codes
     assert "planner_missing_brand" in codes
+
+
+def test_workflow_checkpoint_requires_nodes_on_the_taken_path() -> None:
+    canvas = {
+        "edges": [
+            {"source": "condition", "target": "matched", "sourceHandle": "true"},
+            {"source": "condition", "target": "other", "sourceHandle": "false"},
+            {"source": "other", "target": "other_child"},
+            {"source": "other_child", "target": "join"},
+            {"source": "matched", "target": "join"},
+            {"source": "condition", "target": "shared", "sourceHandle": ""},
+        ],
+    }
+    assert blocked_by_branch(canvas, {}) == set()
+    assert blocked_by_branch(canvas, {"condition": "true"}) == {"other", "other_child"}
+    assert blocked_by_branch(canvas, {"condition": "false"}) == {"matched"}

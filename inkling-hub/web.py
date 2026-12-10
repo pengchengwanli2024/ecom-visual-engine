@@ -208,15 +208,24 @@ async def _search_bing(client: httpx.AsyncClient, query: str, limit: int) -> lis
 
 
 async def _resolve(client: httpx.AsyncClient, url: str) -> str:
-    """Baidu/360 wrap results in redirect links; resolve them to the real page."""
+    """Baidu/360 wrap results in redirect links; resolve them safely to the real public page."""
+    from urllib.parse import urljoin
+
     host = urlparse(url).hostname or ""
     if not any(host.endswith(h) for h in ("baidu.com", "so.com", "bing.com")):
         return url
+    current = url
     try:
-        resp = await client.get(url, follow_redirects=True, timeout=10)
-        final = str(resp.url)
-        if final and not any((urlparse(final).hostname or "").endswith(h) for h in SKIP_HOSTS):
-            return final
+        for _ in range(5):
+            safe_url = await assert_public_url(current)
+            resp = await client.get(safe_url, follow_redirects=False, timeout=10)
+            if resp.is_redirect and resp.headers.get("location"):
+                current = urljoin(safe_url, resp.headers["location"])
+                continue
+            final = str(resp.url)
+            if final and not any((urlparse(final).hostname or "").endswith(h) for h in SKIP_HOSTS):
+                return await assert_public_url(final)
+            break
     except Exception:
         pass
     return url
@@ -365,24 +374,39 @@ def detect_block(html: str, text: str) -> bool:
 
 
 async def fetch(url: str, max_chars: int = 12000) -> dict[str, Any]:
-    url = await assert_public_url(url)
-    result: dict[str, Any] = {"url": url, "engine": "httpx", "blocked": False, "chars": 0}
+    from urllib.parse import urljoin
+
+    current_url = await assert_public_url(url)
+    result: dict[str, Any] = {"url": current_url, "engine": "httpx", "blocked": False, "chars": 0}
+    status = 0
+    html = ""
+    final_url = current_url
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=20.0, write=10.0, pool=5.0),
-            follow_redirects=True, headers=HEADERS,
+            follow_redirects=False, headers=HEADERS,
         ) as client:
-            async with client.stream("GET", url) as resp:
-                status = resp.status_code
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in resp.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_BYTES:
-                        break
-                    chunks.append(chunk)
-                html = b"".join(chunks).decode(resp.encoding or "utf-8", "replace")
-                final_url = str(resp.url)
+            for _ in range(5):
+                safe_url = await assert_public_url(current_url)
+                async with client.stream("GET", safe_url) as resp:
+                    if resp.is_redirect and resp.headers.get("location"):
+                        current_url = urljoin(safe_url, resp.headers["location"])
+                        continue
+                    status = resp.status_code
+                    chunks: list[bytes] = []
+                    size = 0
+                    async for chunk in resp.aiter_bytes():
+                        size += len(chunk)
+                        if size > MAX_BYTES:
+                            break
+                        chunks.append(chunk)
+                    html = b"".join(chunks).decode(resp.encoding or "utf-8", "replace")
+                    final_url = str(resp.url)
+                    break
+            else:
+                raise FetchError("重定向次数过多")
+    except FetchError:
+        raise
     except Exception as exc:
         raise FetchError("抓取失败：%s" % exc) from exc
     result["status"] = status

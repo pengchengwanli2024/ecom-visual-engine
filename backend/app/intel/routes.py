@@ -9,12 +9,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db_session
-from app.intel import actions, collect
+from app.intel import actions, collect, digest
 from app.intel.brief import render_markdown
+from app.models import utc_now
 from app.workbench.workspaces import current_user_id, current_workspace_id, current_workspace_role
 
 router = APIRouter(prefix="/api/intel", tags=["intel"])
@@ -23,13 +24,19 @@ router = APIRouter(prefix="/api/intel", tags=["intel"])
 class ReportBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    window_hours: int = 24
+    window_hours: int = Field(default=24, ge=1, le=168)
+
+
+class PushReportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_delivery_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class ApplyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    window_hours: int = 24
+    window_hours: int = Field(default=24, ge=1, le=168)
 
 
 def _arq(request: Request) -> Any:
@@ -73,7 +80,7 @@ async def apply_suggestion(
     body: ApplyBody | None = None,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """执行一条建议（当前只允许 retry_tasks）。建议失效返回 409，不猜。
+    """执行一条已允许的重试建议。建议失效返回 409。
 
     `window_hours` 必须和产生这条建议时的窗口一致，否则重算结果对不上会返回 409。
     """
@@ -125,23 +132,21 @@ async def list_reports(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     rows = await collect.list_reports(session, workspace_id=current_workspace_id(), limit=limit)
-    return {
-        "items": [
-            {
-                "id": row.id,
-                "generated_at": row.generated_at.isoformat() if row.generated_at else None,
-                "window_hours": row.window_hours,
-                "created_by": row.created_by,
-                "summary": row.summary_json or {},
-                # Delivery state travels with the list so the panel can offer
-                # "force resend" for old reports, not only for ones pushed in
-                # this browser session.
-                "delivery": (row.payload_json or {}).get("delivery"),
-                "already_sent": ((row.payload_json or {}).get("delivery") or {}).get("status") == "sent",
-            }
-            for row in rows
-        ]
-    }
+    now = utc_now()
+    items = []
+    for row in rows:
+        delivery = digest.public_delivery((row.payload_json or {}).get("delivery"), now)
+        items.append({
+            "id": row.id,
+            "generated_at": row.generated_at.isoformat() if row.generated_at else None,
+            "window_hours": row.window_hours,
+            "created_by": row.created_by,
+            "restore_held_at": row.restore_held_at.isoformat() if row.restore_held_at else None,
+            "summary": row.summary_json or {},
+            "delivery": delivery,
+            "already_sent": digest.verified_delivery(delivery),
+        })
+    return {"items": items}
 
 
 @router.post("/reports", status_code=201)
@@ -168,13 +173,11 @@ async def create_report(
 async def push_report(
     report_id: str,
     request: Request,
-    force: bool = Query(default=False, description="已成功推送过的日报是否重发"),
+    body: PushReportBody | None = None,
+    force: bool = Query(default=False, description="按指定回执显式重发已送达日报"),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """把一份日报推送到配置的渠道；未配置时返回 skipped 而不是假装成功。
-
-    已成功推送过的日报默认不再重发（`already_sent: true`），避免重复刷屏。
-    """
+    """Push to the configured relay and return its verified delivery status."""
     result = await collect.push_report_digest(
         session,
         report_id,
@@ -182,6 +185,7 @@ async def push_report(
         actor_id=current_user_id(),
         actor_role=current_workspace_role(),
         force=force,
+        expected_delivery_id=body.expected_delivery_id if body is not None else None,
     )
     if result is None:
         raise HTTPException(status_code=404, detail="intel_report_not_found")
@@ -197,13 +201,17 @@ async def get_report(
     report = await collect.get_report(session, report_id, workspace_id=current_workspace_id())
     if report is None:
         raise HTTPException(status_code=404, detail="intel_report_not_found")
+    payload = dict(report.payload_json or {})
+    if "delivery" in payload:
+        payload["delivery"] = digest.public_delivery(payload["delivery"], utc_now())
     return {
         "id": report.id,
         "generated_at": report.generated_at.isoformat() if report.generated_at else None,
         "window_hours": report.window_hours,
         "markdown": report.markdown,
         "summary": report.summary_json or {},
-        "payload": report.payload_json or {},
+        "payload": payload,
+        "restore_held_at": report.restore_held_at.isoformat() if report.restore_held_at else None,
     }
 
 

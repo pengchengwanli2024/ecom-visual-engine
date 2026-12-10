@@ -81,7 +81,12 @@ def _listing_preflight(payload: dict[str, Any]) -> dict[str, Any]:
             "platform": platform,
             "errors": ["listing_publisher_platform_unsupported"],
         }
-    errors = ozon_preflight_errors(draft)
+    from app.config import get_settings
+
+    errors = ozon_preflight_errors(
+        draft,
+        currency=str(getattr(get_settings(), "listing_ozon_currency", "RUB") or "RUB"),
+    )
     return {"ok": not errors, "platform": platform, "errors": errors}
 
 
@@ -154,22 +159,18 @@ def _intel_readiness(payload: dict[str, Any]) -> dict[str, Any]:
     return {**report, "marketplace_writes": False}
 
 
-def _ozon_tool_credentials() -> tuple[str, str, str] | None:
+def _ozon_tool_credentials() -> tuple[str, str, str]:
+    from app.commerce.ozon_readback import read_credentials
     from app.config import get_settings
+    from app.workbench.workspaces import current_workspace_id
 
-    settings = get_settings()
-    client_id = str(getattr(settings, "listing_ozon_client_id", "") or "").strip()
-    api_key = str(getattr(settings, "listing_ozon_api_key", "") or "").strip()
-    if not client_id or not api_key:
-        return None
-    base_url = str(getattr(settings, "listing_ozon_base_url", "") or "https://api-seller.ozon.ru")
-    return client_id, api_key, base_url
+    return read_credentials(current_workspace_id(), settings=get_settings())
 
 
-def _ozon_not_ready() -> dict[str, Any]:
+def _ozon_not_ready(reason: str) -> dict[str, Any]:
     return {
         "status": "not_ready",
-        "reason": "listing_ozon_credentials_missing",
+        "reason": reason,
         "marketplace_writes": False,
         "platform": "ozon",
     }
@@ -189,10 +190,10 @@ async def _listing_ozon_lookup(payload: dict[str, Any]) -> dict[str, Any]:
     from app.commerce import ozon_publisher
     from app.commerce.listing_release import ReleaseError
 
-    creds = _ozon_tool_credentials()
-    if creds is None:
-        return _ozon_not_ready()
-    client_id, api_key, base_url = creds
+    try:
+        client_id, api_key, base_url = _ozon_tool_credentials()
+    except ReleaseError as exc:
+        return _ozon_not_ready(str(exc))
     query = str(payload.get("query") or "")
     limit = int(payload.get("limit") or 20)
     try:
@@ -216,10 +217,10 @@ async def _listing_ozon_attributes(payload: dict[str, Any]) -> dict[str, Any]:
     from app.commerce import ozon_publisher
     from app.commerce.listing_release import ReleaseError
 
-    creds = _ozon_tool_credentials()
-    if creds is None:
-        return _ozon_not_ready()
-    client_id, api_key, base_url = creds
+    try:
+        client_id, api_key, base_url = _ozon_tool_credentials()
+    except ReleaseError as exc:
+        return _ozon_not_ready(str(exc))
     cat_id = int(payload["description_category_id"])
     type_id = int(payload["type_id"])
     required_only = bool(payload.get("required_only", True))
@@ -251,11 +252,18 @@ async def _listing_ozon_card(payload: dict[str, Any]) -> dict[str, Any]:
     from app.commerce import ozon_publisher
     from app.commerce.listing_release import ReleaseError
 
-    creds = _ozon_tool_credentials()
-    if creds is None:
-        return _ozon_not_ready()
-    client_id, api_key, base_url = creds
+    try:
+        client_id, api_key, base_url = _ozon_tool_credentials()
+    except ReleaseError as exc:
+        return _ozon_not_ready(str(exc))
     offer_id = str(payload["offer_id"]).strip()
+    if not offer_id:
+        return {
+            "status": "invalid",
+            "reason": "listing_ozon_offer_id_missing",
+            "marketplace_writes": False,
+            "platform": "ozon",
+        }
     try:
         card = await ozon_publisher.fetch_ozon_product_card(
             client_id,

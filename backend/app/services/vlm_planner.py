@@ -1,14 +1,17 @@
 import base64
+import hashlib
 import json
 import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
 
 import httpx
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from app.config import get_settings, usable_secret
-from app.schemas import MarketplaceProfile, QACheckResult, SkuVisualPlan, TaskSpec
+from app.schemas import ImageQAResult, MarketplaceProfile, QACheckResult, SkuVisualPlan, TaskSpec, VisualQAReport
 from app.services.gpu_lease import local_model_lease
 from app.services.ozon_product_image import (
     OZON_PLANNER_RULES,
@@ -18,6 +21,16 @@ from app.services.ozon_product_image import (
 )
 
 settings = get_settings()
+LOCAL_STORYBOARD_SLOTS = (
+    "main", "scene_1", "scene_2", "scene_3", "scene_4",
+    "detail_1", "detail_2", "detail_3", "video_1", "video_2",
+)
+LOCAL_STORYBOARD_SCHEMA = {
+    "type": "object",
+    "properties": {slot: {"type": "string"} for slot in LOCAL_STORYBOARD_SLOTS},
+    "required": list(LOCAL_STORYBOARD_SLOTS),
+    "additionalProperties": False,
+}
 
 PLANNER_SYSTEM_PROMPT = """你是一位资深跨境电商视觉总监。你将收到：
 1. [货源图与卖点]：需要售卖的真实产品名称与核心卖点。
@@ -36,11 +49,31 @@ PLANNER_SYSTEM_PROMPT = """你是一位资深跨境电商视觉总监。你将�
 
 请严格按 SkuVisualPlan JSON 结构输出 10 个任务（1主图 main + 4场景 scene + 3细节 detail + 2视频 video）。"""
 
-QA_SYSTEM_PROMPT = """你是跨境电商视觉质检员。对比货源原图与 AI 生成图，只按三个维度打分并给出 qa_feedback：
-1. geometry_fidelity：产品几何保真度，0 到 4 分。检查形变、比例失真、多余肢体或结构穿帮。
-2. lighting_blend：光影融合自然度，0 到 3 分。
-3. safe_area_cleanliness：指定留白区是否干净、没有乱码字母或水印，0 到 3 分。
-qa_score 等于三项之和。严格按 QACheckResult JSON 输出。"""
+QA_SYSTEM_PROMPT = (
+    "Compare the PRODUCT on the left (reference) and on the right (output). "
+    "First classify product_identity. 'same' means the product shape, main parts and distinctive "
+    "features agree. Differences in viewpoint, lighting, background, or image quality alone still "
+    "mean 'same'. 'changed' requires a visibly different product or a specific altered product part. "
+    "'uncertain' means a key part cannot be seen or a match cannot be established. "
+    "If you classify 'changed', identify the visibly different product part in qa_feedback. "
+    "Score geometry_fidelity from 0 to 4, lighting_blend from 0 to 3, and safe_area_cleanliness "
+    "from 0 to 3. Give a brief observed reason in Chinese in qa_feedback. Return only JSON."
+)
+VISUAL_QA_SCHEMA = VisualQAReport.model_json_schema()
+VISUAL_QA_SCHEMA["properties"].pop("qa_score")
+identity_schema = VISUAL_QA_SCHEMA["properties"].pop("product_identity")
+VISUAL_QA_SCHEMA["properties"] = {"product_identity": identity_schema, **VISUAL_QA_SCHEMA["properties"]}
+VISUAL_QA_SCHEMA["additionalProperties"] = False
+
+
+class VisualQAUnavailable(ValueError):
+    """A semantic assessment could not be completed for these inputs."""
+
+
+@dataclass(frozen=True)
+class QAImage:
+    image: Image.Image
+    sha256: str
 
 
 def build_openai_messages(system: str, text: str, image_urls: list[str]) -> list[dict[str, Any]]:
@@ -59,7 +92,7 @@ async def _gemini_json(
     system: str,
     text: str,
     image_urls: list[str],
-    schema: type[SkuVisualPlan] | type[QACheckResult],
+    schema: type[SkuVisualPlan] | type[VisualQAReport],
 ) -> str:
     from google import genai
     from google.genai import types
@@ -100,6 +133,9 @@ async def _compatible_json(
     supports_images: bool,
     json_mode: bool = True,
     timeout_seconds: float = 90.0,
+    response_schema: dict[str, Any] | None = None,
+    temperature: float = 0.2,
+    max_tokens: int | None = None,
 ) -> str:
     materialized_images = (
         await _materialize_compatible_images(image_urls) if supports_images else []
@@ -108,14 +144,24 @@ async def _compatible_json(
         async with httpx.AsyncClient(timeout=timeout_seconds) as client:
             payload: dict[str, Any] = {
                 "model": model,
-                "temperature": 0.2,
+                "temperature": temperature,
                 "messages": build_openai_messages(
                     system,
                     text,
                     materialized_images,
                 ),
             }
-            if json_mode:
+            if max_tokens is not None:
+                payload["max_tokens"] = max_tokens
+            if response_schema is not None:
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": response_schema.get("title", "sku_storyboard"),
+                        "strict": True, "schema": response_schema,
+                    },
+                }
+            elif json_mode:
                 payload["response_format"] = {"type": "json_object"}
             resp = await client.post(
                 f"{base_url.rstrip('/')}/chat/completions",
@@ -239,7 +285,7 @@ def build_offline_visual_plan(
             TaskSpec(
                 task_type="video",
                 title=title,
-                positive_prompt=f"Cinematic five second product showcase of {subject}, {lighting}, {move}",
+                positive_prompt=f"Cinematic product showcase of {subject}, {lighting}, {move}",
                 camera_movement=move,
                 safe_area="bottom",
                 overlay_copy_title=title,
@@ -314,6 +360,10 @@ def _plan_root(data: Any) -> dict[str, Any] | None:
 
 
 def _coerce_visual_plan(raw: str, fallback: SkuVisualPlan) -> SkuVisualPlan:
+    raw = raw.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", raw, flags=re.IGNORECASE | re.DOTALL)
+    if fence:
+        raw = fence.group(1)
     try:
         return SkuVisualPlan.model_validate_json(raw)
     except Exception:
@@ -322,12 +372,28 @@ def _coerce_visual_plan(raw: str, fallback: SkuVisualPlan) -> SkuVisualPlan:
         data = json.loads(raw)
     except Exception:
         return fallback
+    if isinstance(data, list):
+        data = {"tasks": data}
+    if not isinstance(data, dict):
+        return fallback
+    if data.keys() == LOCAL_STORYBOARD_SCHEMA["properties"].keys() and all(
+        isinstance(value, str) and value.strip() for value in data.values()
+    ):
+        return fallback.model_copy(update={
+            "competitor_layout_analysis": "按商品名称与已登记卖点生成分镜。",
+            "tasks": [
+                template.model_copy(update={
+                    "positive_prompt": _safe_positive_prompt(data[slot], template.positive_prompt),
+                })
+                for slot, template in zip(LOCAL_STORYBOARD_SLOTS, fallback.tasks)
+            ],
+        })
     root = _plan_root(data)
     if root and isinstance(root.get("tasks"), list):
         tasks = root["tasks"]
         expected_types = ["main", *(["scene"] * 4), *(["detail"] * 3), *(["video"] * 2)]
         actual_types = [
-            str(item.get("task_type") or item.get("type") or "")
+            str(item.get("task_type") or item.get("taskType") or item.get("type") or "")
             for item in tasks
             if isinstance(item, dict)
         ]
@@ -342,7 +408,7 @@ def _coerce_visual_plan(raw: str, fallback: SkuVisualPlan) -> SkuVisualPlan:
                     task_type=task_type,
                     title=title,
                     positive_prompt=_safe_positive_prompt(
-                        item.get("positive_prompt"),
+                        item.get("positive_prompt") or item.get("prompt"),
                         template.positive_prompt,
                     ),
                     camera_movement=(
@@ -367,19 +433,17 @@ def _coerce_visual_plan(raw: str, fallback: SkuVisualPlan) -> SkuVisualPlan:
             )
         step1 = root.get("step1_competitor_teardown")
         brand = root.get("step2_brand_injection")
-        return SkuVisualPlan(
-            competitor_layout_analysis=str(
-                (step1 or {}).get("description")
-                if isinstance(step1, dict)
-                else fallback.competitor_layout_analysis
+        return fallback.model_copy(update={
+            "competitor_layout_analysis": str(
+                (step1.get("description") if isinstance(step1, dict) else root.get("competitor_layout_analysis"))
+                or fallback.competitor_layout_analysis
             )[:2000],
-            product_material_features=str(
-                (brand or {}).get("description")
-                if isinstance(brand, dict)
-                else fallback.product_material_features
+            "product_material_features": str(
+                (brand.get("description") if isinstance(brand, dict) else root.get("product_material_features"))
+                or fallback.product_material_features
             )[:2000],
-            tasks=normalized,
-        )
+            "tasks": normalized,
+        })
     if isinstance(data.get("SkuVisualPlan"), dict):
         data = data["SkuVisualPlan"]
     groups = [
@@ -429,13 +493,13 @@ async def generate_sku_visual_plan(
     )
     if marketplace_profile == OZON_PROFILE:
         sys_prompt = f"{sys_prompt}\n\n{OZON_PLANNER_RULES}"
-    user_prompt = (
+    product_context = (
         f"产品名称：{product_name}\n"
         f"核心卖点：{', '.join(selling_points)}\n"
         f"货源图数量：{len(source_images)}，竞品图数量：{len(competitor_images)}。\n"
         f"商品图规范：{marketplace_profile}。"
-        "图像按货源在前、竞品在后附上。"
     )
+    user_prompt = product_context + "图像按货源在前、竞品在后附上。"
     images = [*source_images, *competitor_images]
     if _use_local():
         fallback = build_offline_visual_plan(
@@ -450,6 +514,32 @@ async def generate_sku_visual_plan(
                 base_url=settings.local_vlm_base_url,
                 api_key=settings.local_vlm_api_key or "local",
                 model=settings.local_vlm_model,
+                system=(
+                    "Write short English prompts for a product storyboard. Each slot has a different composition. "
+                    "Use only the stated product and claims. Do not describe unseen product details, lettering or logos. "
+                    "Attached source photos define product appearance. Competitor images only inform composition. "
+                    "For video slots suggest a camera move. Return the requested JSON object with ten string values."
+                ),
+                text=(user_prompt if supports_images else product_context)
+                + "\n品牌风格：" + json.dumps(brand_preset, ensure_ascii=False),
+                image_urls=images if supports_images else [], supports_images=supports_images,
+                response_schema=LOCAL_STORYBOARD_SCHEMA, timeout_seconds=90.0 if supports_images else 45.0,
+            )
+            plan = _coerce_visual_plan(raw, fallback)
+            if plan != fallback:
+                return await _finalize_marketplace_plan(
+                    plan, marketplace_profile=marketplace_profile, product_name=product_name,
+                    selling_points=selling_points, source_images=source_images,
+                    competitor_images=competitor_images,
+                )
+        except Exception:
+            # Some compatible local servers implement chat without structured output.
+            pass
+        try:
+            raw = await _compatible_json(
+                base_url=settings.local_vlm_base_url,
+                api_key=settings.local_vlm_api_key or "local",
+                model=settings.local_vlm_model,
                 system=sys_prompt,
                 text=(
                     user_prompt
@@ -457,6 +547,12 @@ async def generate_sku_visual_plan(
                     else user_prompt
                     + "\n当前本地 Planner 为纯文本模型，请依据商品和卖点生成分镜，"
                     "不要声称已读取具体像素。"
+                ) + (
+                    '\n只输出一个 JSON 对象 {"tasks":[...]}。每条使用 task_type、title、'
+                    'positive_prompt 和 safe_area 字段，英文提示词保留产品身份。'
+                    '按以下顺序恰好输出十条，不增减、不合并：'
+                    'main, scene, scene, scene, scene, detail, detail, detail, video, video。'
+                    'safe_area 只能为 left、right、top、bottom、none。'
                 ),
                 image_urls=images if supports_images else [],
                 supports_images=supports_images,
@@ -555,86 +651,77 @@ async def evaluate_render_qa(
     safe_area: str,
     marketplace_profile: MarketplaceProfile = "general",
     aspect_ratio: str = "",
-) -> QACheckResult:
-    """把货源原图和生成图一起送入轻量模型，按 4+3+3 打分。"""
-    prompt = f"请对比附带的货源原图与生成图。要求留白方位：{safe_area}。"
-    if marketplace_profile == OZON_PROFILE:
-        prompt += (
-            "\n当前为 Ozon 商品图规范：货源图是唯一产品身份依据；画面必须只有一个"
-            "完整产品主体，产品约占 65%–80%，比例为 3:4，不得添加竞品造型或不存在"
-            "的功能、配件和结构。底图不评价文案渲染，文案由安全区图层负责。"
+    task_type: str = "",
+) -> ImageQAResult:
+    """Evaluate the exact image pair used by the semantic provider and the pixel checks."""
+    source = await _read_qa_image(source_image_url)
+    output = await _read_qa_image(generated_image_url)
+    if output is None:
+        raise VisualQAUnavailable("生成图无法读取，无法完成视觉质检")
+
+    width, height = output.image.size
+    evidence = {
+        "output_sha256": output.sha256,
+        "source_sha256": source.sha256 if source else None,
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "width": width,
+        "height": height,
+        "expected_aspect_ratio": aspect_ratio or None,
+    }
+    pixel = _score_pixels(source.image if source else None, output.image, safe_area, aspect_ratio)
+    using_vision = _use_local_qa() or _use_openai() or _use_gemini()
+    if not using_vision and settings.app_env.strip().lower() != "production":
+        return ImageQAResult(**pixel.model_dump(), image_check={
+            **evidence, "status": "PREVIEW", "method": "pixel",
+        })
+    if source is None:
+        raise VisualQAUnavailable("货源原图无法读取，无法确认商品身份")
+    if not using_vision:
+        raise VisualQAUnavailable("未配置可用的视觉质检模型")
+
+    comparison = _comparison_image(source.image, output.image)
+    instruction = (
+        f"Check the output image type {task_type or 'product photo'}, with the required clean "
+        f"area on {safe_area}. Ignore the white padding around the panels."
+    )
+    if task_type == "detail":
+        instruction += " A deliberate close-up is allowed. Check the visible parts against the reference."
+    if marketplace_profile == OZON_PROFILE and task_type in {"main", "scene"}:
+        instruction += (
+            " For Ozon the complete product must fit in the frame. Treat a visibly clipped key part "
+            "or invented part as a change and identify that part."
         )
-    if aspect_ratio:
-        prompt += f"\n要求输出比例：{aspect_ratio}。"
-    images = [url for url in (source_image_url, generated_image_url) if url]
-    if _use_local_qa():
-        try:
-            return await _local_visual_qa(
-                source_image_url,
-                generated_image_url,
-                safe_area,
-                aspect_ratio,
-            )
-        except Exception:
-            pass
-    if _use_local():
-        if not settings.local_vlm_qa_enabled:
-            return await _local_pixel_qa(
-                source_image_url,
-                generated_image_url,
-                safe_area,
-                aspect_ratio,
-            )
-        try:
-            raw = await _compatible_json(
-                base_url=settings.local_vlm_base_url,
-                api_key=settings.local_vlm_api_key or "local",
-                model=settings.local_vlm_qa_model,
-                system=QA_SYSTEM_PROMPT,
-                text=prompt,
-                image_urls=images,
-                supports_images=True,
-                json_mode=False,
-                timeout_seconds=90.0,
-            )
-            return QACheckResult.model_validate_json(raw)
-        except Exception:
-            return await _local_pixel_qa(
-                source_image_url,
-                generated_image_url,
-                safe_area,
-                aspect_ratio,
-            )
-    if _use_openai():
-        raw = await _compatible_json(
-            base_url=settings.openai_base_url,
-            api_key=settings.openai_api_key,
-            model=settings.openai_qa_model,
-            system=QA_SYSTEM_PROMPT,
-            text=prompt,
-            image_urls=images,
-            supports_images=True,
-        )
-        return QACheckResult.model_validate_json(raw)
-    if _use_deepseek():
-        return await _local_pixel_qa(
-            source_image_url,
-            generated_image_url,
-            safe_area,
-            aspect_ratio,
-        )
-    if _use_gemini():
-        raw = await _gemini_json(settings.vlm_qa_model, QA_SYSTEM_PROMPT, prompt, images, QACheckResult)
-        return QACheckResult.model_validate_json(raw)
-    return await _local_pixel_qa(
-        source_image_url,
-        generated_image_url,
-        safe_area,
-        aspect_ratio,
+    visual, provider, model = await _semantic_qa(comparison, instruction)
+    ratio_matches = _image_ratio_matches(output.image, aspect_ratio)
+    if not ratio_matches or visual.product_identity == "changed":
+        status = "REJECTED"
+    elif visual.product_identity == "uncertain":
+        status = "HOLD"
+    else:
+        status = "ASSESSED"
+
+    labels = {"same": "匹配", "changed": "不符", "uncertain": "待核实"}
+    feedback = f"商品身份{labels[visual.product_identity]} · {visual.qa_feedback}"
+    if not ratio_matches:
+        feedback += f"；实际尺寸 {width}×{height} 不符合要求比例 {aspect_ratio}"
+    return ImageQAResult(
+        geometry_fidelity=visual.geometry_fidelity,
+        lighting_blend=round(pixel.lighting_blend * 0.3 + visual.lighting_blend * 0.7, 2),
+        safe_area_cleanliness=round(
+            pixel.safe_area_cleanliness if safe_area == "none"
+            else pixel.safe_area_cleanliness * 0.3 + visual.safe_area_cleanliness * 0.7,
+            2,
+        ),
+        qa_feedback=f"{feedback}；{pixel.qa_feedback}"[:1400],
+        image_check={
+            **evidence, "status": status, "method": "vision", "provider": provider, "model": model,
+            "identity": visual.product_identity, "ratio_matches": ratio_matches,
+            "comparison_sha256": hashlib.sha256(comparison).hexdigest(),
+        },
     )
 
 
-async def _load_qa_image(url: str | None) -> Image.Image | None:
+async def _read_qa_image(url: str | None) -> QAImage | None:
     if not url:
         return None
     from app.services.storage import load_binary_ref
@@ -643,57 +730,36 @@ async def _load_qa_image(url: str | None) -> Image.Image | None:
     if not loaded or not loaded[1].startswith("image/"):
         return None
     try:
-        image = Image.open(BytesIO(loaded[0]))
-        if image.mode in {"RGBA", "LA"}:
-            rgba = image.convert("RGBA")
+        with Image.open(BytesIO(loaded[0])) as raw:
+            rgba = ImageOps.exif_transpose(raw).convert("RGBA")
             background = Image.new("RGBA", rgba.size, "white")
-            return Image.alpha_composite(background, rgba).convert("RGB")
-        return image.convert("RGB")
-    except Exception:
+            image = Image.alpha_composite(background, rgba).convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError):
         return None
+    return QAImage(image, hashlib.sha256(loaded[0]).hexdigest())
 
 
-def _parse_local_qa_response(raw: str) -> QACheckResult:
+async def _load_qa_image(url: str | None) -> Image.Image | None:
+    loaded = await _read_qa_image(url)
+    return loaded.image if loaded else None
+
+
+def _parse_local_qa_response(raw: str) -> VisualQAReport:
     text = str(raw or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
         text = re.sub(r"\s*```$", "", text)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("视觉模型没有返回 JSON")
-    data = json.loads(text[start : end + 1])
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("视觉模型没有返回质检对象")
     normalized = {str(key).strip().lower(): value for key, value in data.items()}
-    return QACheckResult(
-        geometry_fidelity=float(normalized.get("geometry_fidelity", 0)),
-        lighting_blend=float(normalized.get("lighting_blend", 0)),
-        safe_area_cleanliness=float(
-            normalized.get(
-                "safe_area_cleanliness",
-                normalized.get("safe_area_clean", normalized.get("cleanliness", 0)),
-            )
-        ),
-        qa_feedback=str(
-            normalized.get("qa_feedback")
-            or normalized.get("feedback")
-            or "本地视觉模型已评分"
-        )[:1000],
-    )
+    return VisualQAReport.model_validate(normalized)
 
 
-async def _local_visual_qa(
-    source_image_url: str | None,
-    generated_image_url: str,
-    safe_area: str,
-    aspect_ratio: str = "",
-) -> QACheckResult:
-    source = await _load_qa_image(source_image_url)
-    output = await _load_qa_image(generated_image_url)
-    if output is None:
-        raise ValueError("生成图片无法读取")
+def _comparison_image(source: Image.Image, output: Image.Image) -> bytes:
     panel_size = 384
     comparison = Image.new("RGB", (panel_size * 2, panel_size), "white")
-    for index, image in enumerate((source or output, output)):
+    for index, image in enumerate((source, output)):
         copy = image.copy()
         copy.thumbnail((panel_size - 12, panel_size - 12), Image.Resampling.LANCZOS)
         x = index * panel_size + (panel_size - copy.width) // 2
@@ -701,59 +767,40 @@ async def _local_visual_qa(
         comparison.paste(copy, (x, y))
     buffer = BytesIO()
     comparison.save(buffer, format="JPEG", quality=86)
-    image_url = (
-        "data:image/jpeg;base64,"
-        + base64.b64encode(buffer.getvalue()).decode("ascii")
-    )
-    instruction = (
-        "This image is a side-by-side comparison. LEFT is the source product; "
-        "RIGHT is the generated result. Compare the product identity and composition. "
-        f"The required clean safe area is {safe_area}."
-    )
-    if aspect_ratio:
-        instruction += f" Expected aspect ratio: {aspect_ratio}."
-    instruction += (
-        " Return strict JSON only using exactly these keys: "
-        '{"geometry_fidelity":0-4,"lighting_blend":0-3,'
-        '"safe_area_cleanliness":0-3,"qa_feedback":"short Chinese feedback"}.'
-    )
-    raw = await _compatible_json(
-        base_url=settings.local_vlm_base_url,
-        api_key=settings.local_vlm_api_key or "local",
-        model=settings.local_vlm_qa_model,
-        system="You are a strict ecommerce product-image QA inspector.",
-        text=instruction,
-        image_urls=[image_url],
-        supports_images=True,
-        json_mode=False,
-        timeout_seconds=30.0,
-    )
-    visual = _parse_local_qa_response(raw)
-    pixel = await _local_pixel_qa(
-        source_image_url,
-        generated_image_url,
-        safe_area,
-        aspect_ratio,
-    )
-    return QACheckResult(
-        geometry_fidelity=round(
-            pixel.geometry_fidelity * 0.65 + visual.geometry_fidelity * 0.35,
-            2,
-        ),
-        lighting_blend=round(
-            pixel.lighting_blend * 0.65 + visual.lighting_blend * 0.35,
-            2,
-        ),
-        safe_area_cleanliness=round(
-            pixel.safe_area_cleanliness * 0.65
-            + visual.safe_area_cleanliness * 0.35,
-            2,
-        ),
-        qa_feedback=(
-            f"本地视觉模型：{visual.qa_feedback}；"
-            f"像素校准：{pixel.qa_feedback}"
-        )[:1400],
-    )
+    return buffer.getvalue()
+
+
+async def _semantic_qa(comparison: bytes, instruction: str) -> tuple[VisualQAReport, str, str]:
+    images = ["data:image/jpeg;base64," + base64.b64encode(comparison).decode("ascii")]
+    if _use_local_qa():
+        model = settings.local_vlm_qa_model
+        try:
+            response = await _compatible_json(
+                base_url=settings.local_vlm_base_url, api_key=settings.local_vlm_api_key or "local",
+                model=model, system=QA_SYSTEM_PROMPT, text=instruction, image_urls=images,
+                supports_images=True, response_schema=VISUAL_QA_SCHEMA, timeout_seconds=45.0,
+                temperature=0.0, max_tokens=256,
+            )
+            return _parse_local_qa_response(response), "local", model
+        except (ValueError, httpx.HTTPError, TimeoutError, KeyError, IndexError):
+            if not (_use_openai() or _use_gemini()):
+                raise VisualQAUnavailable("本地视觉模型未返回可核对的商品身份和评分") from None
+    try:
+        if _use_openai():
+            model = settings.openai_qa_model
+            response = await _compatible_json(
+                base_url=settings.openai_base_url, api_key=settings.openai_api_key, model=model,
+                system=QA_SYSTEM_PROMPT, text=instruction, image_urls=images, supports_images=True,
+                response_schema=VISUAL_QA_SCHEMA, temperature=0.0, max_tokens=256,
+            )
+            return _parse_local_qa_response(response), "openai", model
+        if _use_gemini():
+            model = settings.vlm_qa_model
+            response = await _gemini_json(model, QA_SYSTEM_PROMPT, instruction, images, VisualQAReport)
+            return _parse_local_qa_response(response), "gemini", model
+    except Exception as exc:
+        raise VisualQAUnavailable("视觉质检服务未返回可核对的商品身份和评分") from exc
+    raise VisualQAUnavailable("未配置可用的视觉质检模型")
 
 
 def _edge_map(image: Image.Image) -> Image.Image:
@@ -787,6 +834,17 @@ async def _local_pixel_qa(
             qa_feedback="生成图片无法读取，本地像素质检失败。",
         )
 
+    return _score_pixels(source, output, safe_area, aspect_ratio)
+
+
+def _image_ratio_matches(image: Image.Image, aspect_ratio: str) -> bool:
+    expected = {"1:1": 1.0, "4:3": 4 / 3, "3:4": 3 / 4, "16:9": 16 / 9, "9:16": 9 / 16}.get(aspect_ratio)
+    return expected is None or abs((image.width / image.height) / expected - 1) <= 0.02
+
+
+def _score_pixels(
+    source: Image.Image | None, output: Image.Image, safe_area: str, aspect_ratio: str,
+) -> QACheckResult:
     if source is not None:
         source_mask = _edge_mask(source)
         output_mask = _edge_mask(output)
@@ -820,16 +878,8 @@ async def _local_pixel_qa(
 
     width, height = output.size
     ratio_note = ""
-    expected_ratio = {
-        "1:1": 1.0,
-        "4:3": 4 / 3,
-        "3:4": 3 / 4,
-        "16:9": 16 / 9,
-        "9:16": 9 / 16,
-    }.get(aspect_ratio)
-    if expected_ratio is not None:
-        actual_ratio = width / max(1, height)
-        if abs(actual_ratio - expected_ratio) / expected_ratio > 0.02:
+    if aspect_ratio:
+        if not _image_ratio_matches(output, aspect_ratio):
             geometry = min(geometry, 2.5)
         ratio_note = f"；实际比例 {width}×{height}"
     if safe_area == "left":

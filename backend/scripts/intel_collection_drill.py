@@ -10,6 +10,7 @@ Two different states need two different answers:
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import uuid
@@ -76,6 +77,11 @@ async def main() -> int:
     if "DATABASE_URL" not in os.environ:
         print("DATABASE_URL is required (point it at a throwaway database)")
         return 2
+    os.environ["COMMERCE_DATA_GATEWAY_URL"] = "https://collection-drill.example.test/snapshots"
+    os.environ["COMMERCE_DATA_GATEWAY_TOKEN"] = "isolated-collection-drill-token"
+    os.environ["COMMERCE_DATA_GATEWAY_SCOPES"] = json.dumps([
+        {"workspace_id": WORKSPACE, "platform": "ozon", "store_ref": "shop-1"},
+    ])
     from sqlalchemy import select
 
     from app.database import AsyncSessionLocal
@@ -127,13 +133,17 @@ async def main() -> int:
         await session.refresh(original)
         check("original job is untouched", original.status == "FAILED", original.status)
 
-        # Second click on the same advice must reuse the same retry job.
-        again = await collect.apply_suggestion(
-            session, retry["id"], workspace_id=WORKSPACE, window_hours=24,
-            arq=arq, actor_id="drill", actor_role="editor",
-        )
-        check("second click reuses the retry job", again["result"]["job_id"] == retry_job_id,
-              again["result"]["job_id"])
+        try:
+            await collect.apply_suggestion(
+                session, retry["id"], workspace_id=WORKSPACE, window_hours=24,
+                arq=arq, actor_id="drill", actor_role="editor",
+            )
+        except actions.ActionError as exc:
+            check("already applied advice is stale", exc.status == 409 and len(arq.calls) == 1)
+        else:
+            check("already applied advice is stale", False)
+        effect = await collect.effect_report(session, workspace_id=WORKSPACE)
+        check("pending retry is counted once", effect["totals"]["applies"] == 1 and effect["totals"]["in_flight"] == 1)
         rows = (await session.execute(
             select(CollectionJob).where(CollectionJob.workspace_id == WORKSPACE)
         )).scalars().all()

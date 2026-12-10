@@ -6,13 +6,15 @@ import hashlib
 import json
 import re
 import uuid
+from datetime import datetime, timezone
 from io import BytesIO
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from PIL import Image
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
@@ -20,21 +22,27 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.config import get_settings
 from app.models import (
     Asset,
+    AuditEvent,
     BrandPreset,
+    ComfyRenderDispatch,
     LayoutTemplate,
     RenderTask,
     SkuProject,
+    WorkspaceDocument,
     WorkspaceMember,
     utc_now,
 )
 from app.services.image_geometry import outpaint_plan
+from app.services.media_review import effective_media_review, reference_sha256, video_media_submitter
 from app.services.ocr_service import recognize_text
+from app.services.render_history import retired_render_artifact
 from app.services.storage import (
     WORKSPACE_OBJECT_PREFIX,
     decode_data_url,
     join_public_url,
     load_binary_ref,
     managed_object_key,
+    safe_filename,
     sign_media_refs,
     store_bytes,
     workspace_object_prefix,
@@ -42,9 +50,25 @@ from app.services.storage import (
 from app.schemas import ProductClaimEvidence
 from app.services.task_control import (
     ACTIVE_RENDER_STATUSES,
+    RUNNING_RENDER_STATUSES,
+    invalidate_video_frame,
     render_job_id,
+    sync_sku_render_status,
 )
 from app.services.translator import translate_overlay
+from app.services.comfy_client import (
+    ComfyUIClient,
+    RenderReceiptError,
+    ServerlessComfyAdapter,
+    configured_serverless_renderers,
+    get_render_executor,
+)
+from app.services.comfy_dispatch import (
+    UNRESOLVED_COMFY_DISPATCH, UNRESOLVED_RENDER_DETAIL, has_unresolved_dispatch, origin_digest,
+)
+from app.services.preview import LocalPreviewExecutor
+from app.services.video_evidence import FRAME_SOURCE_CHANGED, VideoEvidenceError, freeze_video_frame, inspect_video_bytes
+from app.services.video_spec import VIDEO_RATIOS, VIDEO_SECONDS, external_video_format_errors, video_settings
 from app.workbench.dialog import (
     canvas_agent_turn,
     chat_with_node,
@@ -67,9 +91,11 @@ from app.workbench.research_search import (
     infer_asset_role,
 )
 from app.workbench.workflow import validate_workflow
+from app.workbench.workflow_inputs import capture_workflow, task_definition
 from app.workbench.workspaces import (
     current_user_id,
     current_workspace_id,
+    current_workspace_role,
     list_workspace_access,
 )
 from app.workbench.shape import (
@@ -117,6 +143,33 @@ def _log(document: dict, action: str, target_type: str, label: str, user: dict |
     document["activityLog"] = document["activityLog"][:80]
 
 
+async def read_workspace_queue(session: AsyncSession, workspace_id: str) -> dict[str, int | str]:
+    running = RenderTask.status.in_(RUNNING_RENDER_STATUSES)
+    queued = and_(RenderTask.status == "PENDING", RenderTask.queue_generation > 0)
+    capacity = (
+        select(WorkspaceDocument.payload["engineConfig"]["max_concurrent_jobs"].as_string())
+        .where(WorkspaceDocument.workspace_id == workspace_id)
+        .scalar_subquery()
+    )
+    active_jobs, queued_jobs, max_jobs, observed_at = (await session.execute(
+        select(func.count().filter(running), func.count().filter(queued), capacity, func.statement_timestamp())
+        .select_from(RenderTask)
+        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+        .where(SkuProject.workspace_id == workspace_id, or_(running, queued))
+    )).one()
+    try:
+        max_jobs = int(max_jobs) if max_jobs is not None else settings.arq_max_jobs
+    except (TypeError, ValueError):
+        max_jobs = settings.arq_max_jobs
+    return {
+        "activeJobs": active_jobs,
+        "queuedJobs": queued_jobs,
+        "maxJobs": max_jobs or 2,
+        # PostgreSQL supplies the time for both counts, even across API replicas.
+        "asOf": observed_at.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+    }
+
+
 async def build_state(
     session: AsyncSession,
     *,
@@ -124,6 +177,8 @@ async def build_state(
     sku_limit: int | None = None,
     task_limit: int | None = None,
     sku_ids: set[str] | None = None,
+    sku_before: tuple[datetime, str] | None = None,
+    sku_through: tuple[datetime, str] | None = None,
     minimal: bool = False,
 ) -> dict:
     document = load()
@@ -131,7 +186,7 @@ async def build_state(
     sku_stmt = select(SkuProject).where(SkuProject.workspace_id == workspace_id)
     if sku_ids:
         sku_stmt = sku_stmt.where(SkuProject.id.in_(sku_ids))
-    sku_stmt = sku_stmt.order_by(SkuProject.created_at.desc())
+    sku_stmt = sku_stmt.order_by(SkuProject.created_at.desc(), SkuProject.id.desc())
     if task_limit is None:
         sku_stmt = sku_stmt.options(selectinload(SkuProject.render_tasks))
     total_skus = int(
@@ -141,8 +196,18 @@ async def build_state(
         or 0
     )
     if sku_limit is not None:
-        sku_stmt = sku_stmt.offset(max(0, sku_offset)).limit(sku_limit)
+        order_key = tuple_(SkuProject.created_at, SkuProject.id)
+        if sku_through is not None:
+            sku_stmt = sku_stmt.where(order_key >= sku_through)
+        if sku_before is not None:
+            sku_stmt = sku_stmt.where(order_key < sku_before)
+        else:
+            sku_stmt = sku_stmt.offset(max(0, sku_offset))
+        sku_stmt = sku_stmt.limit(sku_limit + 1)
     skus = list((await session.execute(sku_stmt)).scalars())
+    has_more = sku_limit is not None and len(skus) > sku_limit
+    if has_more:
+        skus.pop()
     if task_limit is None:
         task_rows = [
             task
@@ -166,6 +231,13 @@ async def build_state(
             ).scalars()
         )
     tasks = [task_to_studio(task) for task in task_rows]
+    tasks_by_sku: dict[str, list[dict]] = {}
+    for task in tasks:
+        tasks_by_sku.setdefault(task["sku_id"], []).append(task)
+    studio_skus = [
+        sku_to_studio(sku, document["sku_meta"].get(sku.id, {}), tasks_by_sku.get(sku.id))
+        for sku in skus
+    ]
     brands = []
     layouts = []
     assets = []
@@ -201,12 +273,10 @@ async def build_state(
         {
             "offset": max(0, sku_offset),
             "limit": sku_limit,
+            "count": len(skus),
             "total": total_skus,
-            "has_more": (
-                max(0, sku_offset) + len(skus) < total_skus
-                if sku_limit is not None
-                else False
-            ),
+            "has_more": has_more,
+            "cursor": f"{skus[-1].created_at.isoformat()}|{skus[-1].id}" if skus and sku_limit else None,
         }
         if sku_limit is not None or sku_ids is not None
         else None
@@ -253,44 +323,11 @@ async def build_state(
                         "created_at": _stamp(sku.created_at),
                     }
                 )
-    active = sum(1 for task in tasks if task["status"] in {"RENDERING", "QA_CHECK"})
-    queued = sum(1 for task in tasks if task["status"] == "PENDING")
-    if sku_limit is not None or sku_ids is not None:
-        active = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(RenderTask)
-                .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-                .where(
-                    SkuProject.workspace_id == workspace_id,
-                    RenderTask.status.in_(["RENDERING", "QA_CHECK"]),
-                )
-            )
-            or 0
-        )
-        queued = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(RenderTask)
-                .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-                .where(
-                    SkuProject.workspace_id == workspace_id,
-                    RenderTask.status == "PENDING",
-                )
-            )
-            or 0
-        )
+    queue = await read_workspace_queue(session, workspace_id)
     minimal_state = {
-        "skus": [
-            sku_to_studio(sku, document["sku_meta"].get(sku.id, {}))
-            for sku in skus
-        ],
+        "skus": studio_skus,
         "tasks": tasks,
-        "queue": {
-            "activeJobs": active,
-            "queuedJobs": queued,
-            "maxJobs": int(document["engineConfig"].get("max_concurrent_jobs") or 2),
-        },
+        "queue": queue,
         "currentWorkspaceId": workspace_id,
         "pagination": pagination,
     }
@@ -319,15 +356,11 @@ async def build_state(
     )
     state = {
         "brands": [brand_to_studio(brand, document["brand_meta"].get(brand.id, {})) for brand in brands],
-        "skus": [sku_to_studio(sku, document["sku_meta"].get(sku.id, {})) for sku in skus],
+        "skus": studio_skus,
         "tasks": tasks,
         "templates": templates,
         "assets": studio_assets,
-        "queue": {
-            "activeJobs": active,
-            "queuedJobs": queued,
-            "maxJobs": int(engine.get("max_concurrent_jobs") or 2),
-        },
+        "queue": queue,
         "engineConfig": engine,
         "agentConfig": document["agentConfig"],
         "connectors": document["connectors"],
@@ -610,15 +643,14 @@ async def create_skus(session: AsyncSession, items: list[dict]) -> dict:
     return {"created": created}
 
 
-async def _require_sku(session: AsyncSession, sku_id: str) -> SkuProject:
-    sku = (
-        await session.execute(
-            select(SkuProject).where(
-                SkuProject.id == sku_id,
-                SkuProject.workspace_id == current_workspace_id(),
-            )
-        )
-    ).scalar_one_or_none()
+async def _require_sku(session: AsyncSession, sku_id: str, *, for_update: bool = False) -> SkuProject:
+    stmt = select(SkuProject).where(
+        SkuProject.id == sku_id,
+        SkuProject.workspace_id == current_workspace_id(),
+    )
+    if for_update:
+        stmt = stmt.with_for_update(of=SkuProject)
+    sku = (await session.execute(stmt)).scalar_one_or_none()
     if not sku:
         raise WorkbenchError(404, "SKU 不存在")
     return sku
@@ -639,11 +671,16 @@ async def update_profile(session: AsyncSession, sku_id: str, body: dict) -> dict
     if "marketplace_profile" in body:
         meta["marketplace_profile"] = profile_to_meta(body["marketplace_profile"])
     if isinstance(body.get("claim_evidence"), list):
-        claims = [
-            ProductClaimEvidence.model_validate(item).model_dump()
-            for item in body["claim_evidence"]
-            if isinstance(item, dict)
-        ]
+        from pydantic import ValidationError
+
+        try:
+            claims = [
+                ProductClaimEvidence.model_validate(item).model_dump()
+                for item in body["claim_evidence"]
+                if isinstance(item, dict)
+            ]
+        except ValidationError as exc:
+            raise WorkbenchError(400, f"卖点证据格式不合法：{exc.errors()[0].get('msg', 'invalid')}") from exc
         meta["claim_evidence"] = claims
         if profile_to_meta(meta.get("marketplace_profile")) == "ozon_product_image":
             approved = approved_localized_claims(
@@ -719,21 +756,42 @@ async def add_folder_media(session: AsyncSession, sku_id: str, body: dict) -> di
 
 
 async def remove_folder_media(session: AsyncSession, sku_id: str, body: dict) -> dict:
-    sku = await _require_sku(session, sku_id)
     folder = str(body.get("folderType") or "")
+    sku = await _require_sku(session, sku_id, for_update=folder == "source")
     url = str(body.get("url") or "")
+    object_key = managed_object_key(url)
+
+    def remaining(urls: list[str]) -> list[str]:
+        return [item for item in urls if item != url and (object_key is None or managed_object_key(item) != object_key)]
+
     document = load()
     meta = document["sku_meta"].setdefault(sku.id, {})
     if folder == "source":
-        sku.source_images = [item for item in (sku.source_images or []) if item != url]
+        prior_sources = sku.source_images or []
+        sku.source_images = remaining(prior_sources)
         flag_modified(sku, "source_images")
+        if prior_sources and (sku.source_images or [""])[0] != prior_sources[0]:
+            tasks = await _lock_tasks_for_canvas_edit(session, sku.id)
+            source_bound_videos = [
+                task for task in tasks if (task.video_approval or {}).get("product_source_sha256")
+            ]
+            if source_bound_videos:
+                latest_sha = await reference_sha256((sku.source_images or [""])[0], sku.workspace_id)
+                paused = False
+                for video in source_bound_videos:
+                    if video.video_approval.get("product_source_sha256") != latest_sha:
+                        if invalidate_video_frame(video, FRAME_SOURCE_CHANGED):
+                            paused = True
+                if paused:
+                    await session.flush()
+                    await sync_sku_render_status(session, sku)
     elif folder == "competitor":
-        sku.competitor_images = [item for item in (sku.competitor_images or []) if item != url]
+        sku.competitor_images = remaining(sku.competitor_images or [])
         flag_modified(sku, "competitor_images")
     elif folder == "logo":
-        meta["logo_urls"] = [item for item in (meta.get("logo_urls") or []) if item != url]
+        meta["logo_urls"] = remaining(meta.get("logo_urls") or [])
     elif folder == "video":
-        meta["extra_videos"] = [item for item in (meta.get("extra_videos") or []) if item != url]
+        meta["extra_videos"] = remaining(meta.get("extra_videos") or [])
     else:
         raise WorkbenchError(400, "无效的子目录类型")
     await session.commit()
@@ -838,7 +896,7 @@ async def save_canvas(
     body: dict,
     expected_revision: int | None = None,
 ) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     current_revision = int(sku.canvas_revision or 0)
     if expected_revision is not None and expected_revision != current_revision:
         raise WorkbenchError(
@@ -850,6 +908,26 @@ async def save_canvas(
     flag_modified(sku, "canvas_json")
     await session.commit()
     return {"ok": True, "canvas_revision": sku.canvas_revision}
+
+
+async def _lock_tasks_for_canvas_edit(
+    session: AsyncSession, sku_id: str, task_id: str | None = None,
+) -> list[RenderTask]:
+    statement = select(RenderTask).where(RenderTask.sku_id == sku_id).order_by(RenderTask.id)
+    if task_id is not None:
+        statement = statement.where(RenderTask.id == task_id)
+    try:
+        return list(await session.scalars(statement.with_for_update(of=RenderTask, nowait=True)))
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        raise WorkbenchError(409, "有任务正在保存进度或审校，请稍后重试") from exc
+
+
+def _is_render_in_progress(task: RenderTask) -> bool:
+    return task.status in {"RENDERING", "QA_CHECK"} or (
+        task.status == "PENDING" and bool(task.queue_generation)
+    )
 
 
 async def validate_sku_workflow(session: AsyncSession, sku_id: str) -> dict:
@@ -882,12 +960,14 @@ async def validate_sku_workflow(session: AsyncSession, sku_id: str) -> dict:
 
 
 async def publish_sku_workflow(session: AsyncSession, sku_id: str) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     validation = await validate_sku_workflow(session, sku_id)
     if not validation["valid"]:
         return validation
     document = load()
-    sku.published_canvas_json = json.loads(json.dumps(sku.canvas_json or {}))
+    context = await load_node_context(session, sku_id)
+    sku.published_workflow_json = capture_workflow(context)
+    sku.published_canvas_json = sku.published_workflow_json["canvas"]
     sku.canvas_version = int(sku.canvas_version or 0) + 1
     sku.canvas_published_at = utc_now()
     flag_modified(sku, "published_canvas_json")
@@ -903,11 +983,33 @@ async def publish_sku_workflow(session: AsyncSession, sku_id: str) -> dict:
 
 
 async def discard_sku_workflow_draft(session: AsyncSession, sku_id: str) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     if not sku.published_canvas_json:
         raise WorkbenchError(409, "当前工作流还没有已发布版本")
     document = load()
+    if sku.published_workflow_json:
+        rows = await _lock_tasks_for_canvas_edit(session, sku.id)
+        by_id = {task.id: task for task in rows}
+        for definition in sku.published_workflow_json["tasks"]:
+            task = by_id.get(definition["id"])
+            if task is None or task.task_type != definition["task_type"]:
+                raise WorkbenchError(409, "发布时的生成节点已删除或更改类型，请重新发布当前画布")
+            if task_definition(task_to_studio(task)) == definition:
+                continue
+            if _is_render_in_progress(task):
+                raise WorkbenchError(409, "已排队或运行的生成节点暂不能恢复参数")
+            task.slot_index = definition["slot_index"]
+            task.workflow_key = definition["workflow_key"]
+            task.prompt_payload = definition["prompt_payload"]
+            task.timeout_seconds = definition["timeout_seconds"]
+            if task.image_check:
+                task.image_check = {**task.image_check, "status": "HOLD"}
+            if task.video_check and not task.queued_inputs_json:
+                task.video_check = {**task.video_check, "status": "STALE"}
+            if task.output_url:
+                task.qa_feedback = "已恢复发布参数，请重跑以更新成品"
     sku.canvas_json = json.loads(json.dumps(sku.published_canvas_json))
+    sku.canvas_revision = int(sku.canvas_revision or 0) + 1
     flag_modified(sku, "canvas_json")
     _log(document, "放弃工作流草稿", "sku", sku.sku_code)
     await session.commit()
@@ -916,9 +1018,16 @@ async def discard_sku_workflow_draft(session: AsyncSession, sku_id: str) -> dict
 
 
 async def _replace_tasks(session: AsyncSession, sku: SkuProject, specs: list[dict]) -> list[RenderTask]:
-    await session.execute(delete(RenderTask).where(RenderTask.sku_id == sku.id))
+    existing = await _lock_tasks_for_canvas_edit(session, sku.id)
+    if any(_is_render_in_progress(task) for task in existing):
+        raise WorkbenchError(409, "请先完成或取消已排队的生成任务，再重新策划")
+    for task in existing:
+        if artifact := retired_render_artifact(task, sku, "plan_replaced"):
+            session.add(artifact)
+        await session.delete(task)
     await session.flush()
     created: list[RenderTask] = []
+    engine = load().get("engineConfig", {})
     for index, spec in enumerate(specs):
         task_type = spec.get("task_type") or "scene"
         if task_type not in WORKFLOW_KEY:
@@ -939,6 +1048,7 @@ async def _replace_tasks(session: AsyncSession, sku: SkuProject, specs: list[dic
                 "overlay_copy_sub": spec.get("overlay_copy_sub") or "",
                 "seed": 42100 + index,
                 "aspect_ratio": spec.get("aspect_ratio"),
+                **(video_settings(spec, engine) if task_type == "video" else {}),
                 "marketplace_profile": profile_to_meta(
                     spec.get("marketplace_profile")
                 ),
@@ -962,13 +1072,53 @@ async def _replace_tasks(session: AsyncSession, sku: SkuProject, specs: list[dic
 def _prepare_task_enqueue(task: RenderTask, *, reset: bool) -> None:
     task.status = "PENDING"
     task.queue_generation = int(task.queue_generation or 0) + 1
+    task.intel_retry_attempt = None
     task.cancel_requested_at = None
     task.started_at = None
     task.heartbeat_at = None
     task.finished_at = None
+    task.image_check = None
+    task.queued_inputs_json = None
+    if task.task_type == "video":
+        task.video_check = None
+        task.output_url = None
     if reset:
         task.retry_count = 0
         task.qa_score = None
+
+
+def video_task_settings(task: RenderTask, engine: dict) -> dict:
+    inputs = task.queued_inputs_json or {}
+    return video_settings(inputs["prompt_payload"], {}) if inputs else video_settings(task.prompt_payload, engine)
+
+
+def validate_video_plan(task: RenderTask, expected: dict[str, str | None] | None) -> None:
+    actual = (task.queued_inputs_json or {}).get("run_id")
+    if expected is not None and (task.id not in expected or expected[task.id] != actual):
+        raise WorkbenchError(409, "视频审批版本已更新，请刷新后重新核对")
+
+
+async def validate_video_plan_source(task: RenderTask, sku: SkuProject) -> None:
+    snapshot = task.queued_inputs_json or {}
+    if "product_source_sha256" in snapshot:
+        current = await reference_sha256((sku.source_images or [""])[0], sku.workspace_id, raise_on_unavailable=True)
+        if current != snapshot["product_source_sha256"]:
+            raise WorkbenchError(409, "商品原图已变更，请按新原图试运行草稿或发布新版本后再审批")
+
+
+def prepare_approved_video(task: RenderTask, approval: dict, engine: dict) -> None:
+    snapshot = task.queued_inputs_json
+    source_sha = (snapshot or {}).get("product_source_sha256")
+    if source_sha and not approval.get("preview_only") and approval.get("product_source_sha256") != source_sha:
+        raise WorkbenchError(409, "首帧的质检或审校证据未绑定到本次工作流的货源原图")
+    task.source_frame_task_id = approval.get("scene_task_id")
+    task.video_approval = approval
+    if not snapshot:
+        task.prompt_payload = {**task.prompt_payload, **video_settings(task.prompt_payload, engine)}
+    task.qa_feedback = None
+    task.media_review = None
+    _prepare_task_enqueue(task, reset=True)
+    task.queued_inputs_json = snapshot
 
 
 async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> dict:
@@ -993,16 +1143,29 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
                 "camera_lens": brand.camera_lens,
                 "negative_prompts": brand.negative_prompts,
             }
-    sku.status = "PLANNING"
-    await session.commit()
+    revision = sku.canvas_revision
+    plan_inputs = {
+        "product_name": sku.product_name,
+        "selling_points": list(sku.selling_points or []),
+        "source_images": list(sku.source_images or []),
+        "competitor_images": list(sku.competitor_images or []),
+    }
+    brand_id = sku.brand_id
+    # Keep the current canvas and status while the model is working.
+    await session.rollback()
     plan = await generate_sku_visual_plan(
-        product_name=sku.product_name,
-        selling_points=list(sku.selling_points or []),
+        **plan_inputs,
         brand_preset=brand_dict,
-        source_images=list(sku.source_images or []),
-        competitor_images=list(sku.competitor_images or []),
         marketplace_profile=profile_to_meta(meta.get("marketplace_profile")),  # type: ignore[arg-type]
     )
+    sku = await _require_sku(session, sku_id, for_update=True)
+    if (
+        sku.canvas_revision != revision or sku.brand_id != brand_id
+        or any((getattr(sku, field) or []) != value for field, value in plan_inputs.items())
+    ):
+        raise WorkbenchError(409, "策划期间画布或商品资料已更新，请刷新后重试")
+    document = load()
+    meta = document["sku_meta"].setdefault(sku.id, {})
     mode = body.get("enqueueMode") or ("image_and_video" if body.get("autoEnqueueImages") else "none")
     specs = [item.model_dump() for item in plan.tasks]
     if mode == "video_only":
@@ -1011,13 +1174,10 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
         specs = [item for item in specs if item["task_type"] != "video"]
     enqueue = mode not in {None, "none", ""}
     tasks = await _replace_tasks(session, sku, specs)
-    if mode == "video_only":
-        for task in tasks:
-            if task.task_type == "video":
-                task.status = "PENDING"
+    # 遵循架构红线：视频任务始终保持 PAUSED_FOR_APPROVAL，严禁自动入队绕过人工首帧审批。
     if enqueue:
         for task in tasks:
-            if task.status == "PENDING":
+            if task.status == "PENDING" and task.task_type != "video":
                 _prepare_task_enqueue(task, reset=True)
     sku.competitor_analysis = plan.competitor_layout_analysis
     meta["product_material_features"] = plan.product_material_features
@@ -1027,6 +1187,7 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
     ]
     meta["delivery_checks"] = list(plan.delivery_checks)
     sku.canvas_json = studio_canvas(sku.id, [task_to_studio(task) for task in tasks])
+    sku.canvas_revision = int(sku.canvas_revision or 0) + 1
     flag_modified(sku, "canvas_json")
     sku.status = "RUNNING"
     _log(document, "完成分镜策划", "sku", sku.sku_code)
@@ -1040,11 +1201,11 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
                     task.id,
                     _job_id=render_job_id(task),
                 )
-    return {"ok": True, "task_count": len(tasks)}
+    return {"ok": True, "sku_id": sku.id, "task_count": len(tasks)}
 
 
 async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: str, auto_enqueue: bool, arq: Any) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     document = load()
     if mode != "append":
         tasks = await _replace_tasks(session, sku, list(spec.get("tasks") or []))
@@ -1072,6 +1233,7 @@ async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: 
                     "overlay_copy_sub": item.get("overlay_copy_sub") or "",
                     "text_layers": item.get("text_layers") or [],
                     "image_transform": item.get("image_transform"),
+                    **(video_settings(item, document.get("engineConfig", {})) if task_type == "video" else {}),
                     "seed": 43000 + start + offset,
                 },
                 status="PAUSED_FOR_APPROVAL" if task_type == "video" else "PENDING",
@@ -1093,6 +1255,7 @@ async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: 
         translate=bool(spec.get("include_translate")),
         export=bool(spec.get("include_export")),
     )
+    sku.canvas_revision = int(sku.canvas_revision or 0) + 1
     flag_modified(sku, "canvas_json")
     sku.status = "RUNNING" if tasks else sku.status
     if auto_enqueue:
@@ -1112,6 +1275,7 @@ async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: 
                 )
     canvas = sku.canvas_json or {}
     return {
+        "sku_id": sku.id,
         "workflow_name": spec.get("workflow_name") or "工作流",
         "summary": spec.get("summary") or "",
         "createdCount": len(spec.get("tasks") or []),
@@ -1121,15 +1285,18 @@ async def commit_workflow(session: AsyncSession, sku_id: str, spec: dict, mode: 
 
 
 async def create_task_node(session: AsyncSession, sku_id: str, body: dict) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     task_type = body.get("task_type") or "scene"
     if task_type not in WORKFLOW_KEY:
         task_type = "scene"
-    count = await session.scalar(select(func.count()).select_from(RenderTask).where(RenderTask.sku_id == sku.id))
+    max_slot = await session.scalar(
+        select(func.max(RenderTask.slot_index)).where(RenderTask.sku_id == sku.id)
+    )
+    next_slot = 0 if max_slot is None else int(max_slot) + 1
     task = RenderTask(
         sku_id=sku.id,
         node_id=f"node_{uuid.uuid4().hex[:10]}",
-        slot_index=int(count or 0),
+        slot_index=next_slot,
         task_type=task_type,
         workflow_key=WORKFLOW_KEY[task_type],
         prompt_payload={
@@ -1139,10 +1306,14 @@ async def create_task_node(session: AsyncSession, sku_id: str, body: dict) -> di
             "safe_area": body.get("safe_area") or "left",
             "overlay_copy_title": body.get("overlay_copy_title") or sku.product_name,
             "overlay_copy_sub": body.get("overlay_copy_sub") or "",
-            "aspect_ratio": body.get("aspect_ratio") or "1:1",
+            **(
+                video_settings(body, load().get("engineConfig", {}))
+                if task_type == "video"
+                else {"aspect_ratio": body.get("aspect_ratio") or "1:1"}
+            ),
             "text_layers": body.get("text_layers") or [],
             "image_transform": body.get("image_transform"),
-            "seed": 44000 + int(count or 0),
+            "seed": 44000 + next_slot,
         },
         status="PAUSED_FOR_APPROVAL" if task_type == "video" else "PENDING",
         timeout_seconds=(
@@ -1154,7 +1325,7 @@ async def create_task_node(session: AsyncSession, sku_id: str, body: dict) -> di
     session.add(task)
     await session.flush()
     canvas = upgrade_canvas(sku.canvas_json or {}, sku.id)
-    position = body.get("position") or {"x": 980, "y": 40 + int(count or 0) * 180}
+    position = body.get("position") or {"x": 980, "y": 40 + next_slot * 180}
     canvas["nodes"].append(
         {
             "id": task.node_id,
@@ -1176,60 +1347,261 @@ async def create_task_node(session: AsyncSession, sku_id: str, body: dict) -> di
             }
         )
     sku.canvas_json = canvas
+    sku.canvas_revision = int(sku.canvas_revision or 0) + 1
     flag_modified(sku, "canvas_json")
     await session.commit()
     studio = task_to_studio(task)
     return {"task": studio, "node": {"id": task.node_id}}
 
 
-async def _require_task(session: AsyncSession, task_id: str) -> RenderTask:
-    task = (
-        await session.execute(
-            select(RenderTask)
-            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-            .where(
-                RenderTask.id == task_id,
-                SkuProject.workspace_id == current_workspace_id(),
-            )
+async def _require_task(session: AsyncSession, task_id: str, *, for_update: bool = False) -> RenderTask:
+    stmt = (
+        select(RenderTask)
+        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+        .where(
+            RenderTask.id == task_id,
+            SkuProject.workspace_id == current_workspace_id(),
         )
-    ).scalar_one_or_none()
+    )
+    if for_update:
+        stmt = stmt.with_for_update(of=RenderTask)
+    task = (await session.execute(stmt)).scalar_one_or_none()
     if not task:
         raise WorkbenchError(404, "任务不存在")
     return task
 
 
-async def delete_task_node(session: AsyncSession, sku_id: str, task_id: str) -> dict:
-    task = (
-        await session.execute(
-            select(RenderTask)
-            .join(SkuProject, SkuProject.id == RenderTask.sku_id)
-            .where(
-                RenderTask.id == task_id,
-                RenderTask.sku_id == sku_id,
-                SkuProject.workspace_id == current_workspace_id(),
-            )
+_RECEIPT_REVIEW_STATUSES = ("CANCELLED", "FAILED", "TIMED_OUT", "PAUSED_FOR_APPROVAL")
+
+
+async def list_render_receipts(session: AsyncSession) -> list[dict[str, str | bool | None]]:
+    serverless_origins = {origin_digest(origin) for origin in configured_serverless_renderers()}
+    reviewable_origins = serverless_origins | {origin_digest(ComfyUIClient().base_url)}
+    rows = await session.execute(
+        select(ComfyRenderDispatch)
+        .join(RenderTask, RenderTask.id == ComfyRenderDispatch.task_id)
+        .join(SkuProject, SkuProject.id == RenderTask.sku_id)
+        .where(
+            SkuProject.workspace_id == current_workspace_id(),
+            RenderTask.status.in_(_RECEIPT_REVIEW_STATUSES),
+            RenderTask.queue_generation == ComfyRenderDispatch.queue_generation,
+            or_(
+                ComfyRenderDispatch.restore_held_at.is_not(None),
+                and_(
+                    ComfyRenderDispatch.prompt_id.is_(None),
+                    ComfyRenderDispatch.origin_sha256.in_(serverless_origins),
+                ),
+            ),
         )
-    ).scalar_one_or_none()
-    if not task:
+    )
+    return [{
+        "task_id": dispatch.task_id,
+        "request_id": dispatch.client_id,
+        "run_id": dispatch.prompt_id if dispatch.restore_held_at else None,
+        "restored": dispatch.restore_held_at is not None,
+        "can_query": dispatch.origin_sha256 in reviewable_origins,
+    } for dispatch in rows.scalars()]
+
+
+async def verify_render_receipt(
+    session: AsyncSession, task_id: str, request_id: str, run_id: str, *, audit_target: str,
+) -> dict[str, str]:
+    task = await _require_task(session, task_id)
+    dispatch = await session.get(ComfyRenderDispatch, task_id)
+    if (
+        task.status not in _RECEIPT_REVIEW_STATUSES or dispatch is None
+        or dispatch.client_id != request_id
+        or (dispatch.prompt_id is not None and dispatch.restore_held_at is None)
+        or dispatch.prompt_id not in (None, run_id)
+        or dispatch.queue_generation != task.queue_generation
+    ):
+        raise WorkbenchError(409, "待核对回执已变化，请重新打开任务队列")
+    origin, generation = dispatch.origin_sha256, dispatch.queue_generation
+    restored_at = dispatch.restore_held_at
+    renderer: ComfyUIClient | ServerlessComfyAdapter | None = next((
+        client for key, client in configured_serverless_renderers().items() if origin_digest(key) == origin
+    ), None)
+    if renderer is None and restored_at is not None:
+        local = ComfyUIClient()
+        if origin_digest(local.base_url) == origin:
+            renderer = local
+    if renderer is None:
+        raise WorkbenchError(409, "请恢复提交任务时所用的渲染网关和凭据")
+
+    # The network round trip runs without retaining a database connection or row locks.
+    await session.rollback()
+    try:
+        remote_status = await renderer.verify_terminal_receipt(run_id, request_id)
+    except RenderReceiptError as exc:
+        raise WorkbenchError(409, str(exc)) from exc
+    except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+        raise WorkbenchError(502, "读取渲染网关回执失败，请核对任务号后再试") from exc
+
+    task = await _require_task(session, task_id, for_update=True)
+    dispatch = await session.get(ComfyRenderDispatch, task_id, with_for_update=True)
+    if (
+        task.status not in _RECEIPT_REVIEW_STATUSES or task.queue_generation != generation
+        or dispatch is None or dispatch.client_id != request_id or dispatch.origin_sha256 != origin
+        or dispatch.restore_held_at != restored_at or dispatch.queue_generation != generation
+        or dispatch.prompt_id not in (None, run_id)
+    ):
+        raise WorkbenchError(409, "待核对回执已变化，请重新打开任务队列")
+
+    sku_id = task.sku_id
+    await session.delete(dispatch)
+    session.add(AuditEvent(
+        workspace_id=current_workspace_id(), actor_id=current_user_id(),
+        actor_role=current_workspace_role() or "viewer", action="RENDER_RECEIPT",
+        target=audit_target, status_code=200,
+        metadata_json={
+            "request_id": request_id, "run_id": run_id, "queue_generation": generation, "remote_status": remote_status,
+            "restored": restored_at is not None,
+        },
+    ))
+    await session.commit()
+    return {"task_id": task_id, "sku_id": sku_id, "request_id": request_id, "run_id": run_id}
+
+
+def _check_external_video_target(task: RenderTask, expected_updated_at: str) -> None:
+    if task.task_type != "video":
+        raise WorkbenchError(422, "请选择视频任务")
+    if _stamp(task.updated_at) != expected_updated_at:
+        raise WorkbenchError(409, "任务已更新，请刷新后再导入成片")
+    if task.status in {"PAUSED_FOR_APPROVAL", "FAILED", "CANCELLED", "TIMED_OUT"}:
+        return
+    if task.status == "PENDING" and not task.queue_generation:
+        return
+    if task.status == "COMPLETED" and (task.video_check or {}).get("origin") == "external_upload":
+        review = effective_media_review(task.media_review, video_media_submitter(task.video_check))
+        if not review or review.get("status") != "APPROVED":
+            return
+        raise WorkbenchError(409, "该成片已通过审校，请先退回再替换")
+    raise WorkbenchError(409, "请在待处理或已停止的视频任务上导入成片")
+
+
+async def attach_external_video(
+    session: AsyncSession, task_id: str, *, content: bytes, filename: str,
+    provider: Literal["lovart", "other"], expected_updated_at: str,
+) -> dict:
+    task = await _require_task(session, task_id)
+    _check_external_video_target(task, expected_updated_at)
+    sku_id = task.sku_id
+    # Decode before locking the task so upload checks don't hold up unrelated actions.
+    await session.rollback()
+    try:
+        decoded = await inspect_video_bytes(content)
+    except VideoEvidenceError as exc:
+        raise WorkbenchError(422, str(exc)) from exc
+    sku = await _require_sku(session, sku_id, for_update=True)
+    tasks = await _lock_tasks_for_canvas_edit(session, sku.id, task_id)
+    if not tasks:
         raise WorkbenchError(404, "任务不存在")
-    sku = await _require_sku(session, sku_id)
+    task = tasks[0]
+    _check_external_video_target(task, expected_updated_at)
+    await validate_video_plan_source(task, sku)
+    expected = video_task_settings(task, load().get("engineConfig", {}))
+    errors = external_video_format_errors(expected, decoded)
+    if errors:
+        raise WorkbenchError(422, "；".join(errors))
+
+    extension = "mp4" if decoded["mime"] == "video/mp4" else "webm"
+    output_url = await store_bytes(
+        f"external_video_{uuid.uuid4().hex}.{extension}", content, decoded["mime"], workspace_id=sku.workspace_id,
+    )
+    if artifact := retired_render_artifact(task, sku, "video_replaced"):
+        session.add(artifact)
+    now = utc_now()
+    task.output_url = output_url
+    task.status = "COMPLETED"
+    task.intel_retry_attempt = None
+    task.video_check = {
+        **decoded, "origin": "external_upload", "provider": provider,
+        "filename": safe_filename(filename)[:200], "task_spec": expected,
+        "uploaded_at": now.isoformat(), "uploaded_by": current_user_id(),
+    }
+    if not task.queued_inputs_json:
+        task.prompt_payload = {**task.prompt_payload, **expected}
+    task.qa_feedback = None
+    task.qa_score = None
+    task.image_check = None
+    task.media_review = None
+    task.video_approval = None
+    task.source_frame_task_id = None
+    task.cancel_requested_at = None
+    task.started_at = None
+    task.heartbeat_at = None
+    task.finished_at = now
+    task.retry_count = 0
+    await sync_sku_render_status(session, sku)
+    await session.commit()
+    return task_to_studio(task)
+
+
+async def delete_task_node(session: AsyncSession, sku_id: str, task_id: str) -> dict:
+    sku = await _require_sku(session, sku_id, for_update=True)
+    tasks = await _lock_tasks_for_canvas_edit(session, sku.id, task_id)
+    if not tasks:
+        raise WorkbenchError(404, "任务不存在")
+    task = tasks[0]
+    if _is_render_in_progress(task):
+        raise WorkbenchError(409, "请先完成或取消该生成任务，再移除节点")
     canvas = upgrade_canvas(sku.canvas_json or {}, sku.id)
     canvas["nodes"] = [node for node in canvas["nodes"] if node.get("id") != task.node_id]
     canvas["edges"] = [
         edge for edge in canvas["edges"] if edge.get("source") != task.node_id and edge.get("target") != task.node_id
     ]
     sku.canvas_json = canvas
+    sku.canvas_revision = int(sku.canvas_revision or 0) + 1
     flag_modified(sku, "canvas_json")
+    if artifact := retired_render_artifact(task, sku, "node_removed"):
+        session.add(artifact)
     await session.delete(task)
     await session.commit()
-    return {"ok": True}
+    return {"ok": True, "sku_id": sku.id}
 
 
 async def update_task(session: AsyncSession, task_id: str, body: dict) -> dict:
-    task = await _require_task(session, task_id)
+    task = await _require_task(session, task_id, for_update=True)
     if not task:
         raise WorkbenchError(404, "任务不存在")
+    if "expected_updated_at" in body:
+        expected = body["expected_updated_at"]
+        if not isinstance(expected, str) or not expected:
+            raise WorkbenchError(422, "缺少有效的任务版本")
+        if _stamp(task.updated_at) != expected:
+            raise WorkbenchError(409, "任务已更新，请核对最新精修版本")
     payload = dict(task.prompt_payload or {})
+    image_settings_changed = any(
+        key in body and body[key] != payload.get(key) for key in ("aspect_ratio", "safe_area")
+    )
+    type_changed = body.get("task_type") in WORKFLOW_KEY and body["task_type"] != task.task_type
+    if type_changed and task.queued_inputs_json and task.status in ACTIVE_RENDER_STATUSES:
+        raise WorkbenchError(409, "请先取消或完成本次工作流生成，再修改任务类型")
+    target_type = body.get("task_type") if type_changed else task.task_type
+    if target_type == "video":
+        if "aspect_ratio" in body and str(body["aspect_ratio"]) not in VIDEO_RATIOS:
+            raise WorkbenchError(422, "视频比例请选择 16:9 或 9:16")
+        if "video_duration" in body and str(body["video_duration"]) not in VIDEO_SECONDS:
+            raise WorkbenchError(422, "视频时长请选择 5 秒、8 秒或 10 秒")
+
+    video_format_changed = (task.task_type == "video" or target_type == "video") and (
+        type_changed or any(
+            key in body and body[key] != payload.get(key) for key in ("aspect_ratio", "video_duration")
+        )
+    )
+    if video_format_changed and task.status in {"RENDERING", "QA_CHECK"}:
+        raise WorkbenchError(409, "视频正在处理，请取消任务或等处理完成后再修改参数")
+    if video_format_changed and task.status == "PENDING" and task.queue_generation:
+        raise WorkbenchError(409, "请取消已排队任务后再修改视频参数")
+    if video_format_changed and task.video_check and (type_changed or not task.queued_inputs_json):
+        external = task.video_check.get("origin") == "external_upload"
+        task.video_check = {**task.video_check, "status": "STALE"}
+        task.media_review = None
+        task.qa_feedback = "视频参数已变更，请重新导入成片" if external else "视频参数已变更，请重新生成"
+    if task.image_check and (image_settings_changed or type_changed):
+        task.image_check = {**task.image_check, "status": "HOLD"}
+        task.qa_score = None
+        task.qa_feedback = "质检条件已变更，请重新生成并质检"
     for key in (
         "title",
         "positive_prompt",
@@ -1256,26 +1628,30 @@ async def update_task(session: AsyncSession, task_id: str, body: dict) -> dict:
             item for item in body["text_layers"] if isinstance(item, dict)
         ]
         payload["text_layers"] = text_layers
-        payload["overlay_copy_title"] = next(
-            (
-                str(item.get("text") or "")
-                for item in text_layers
-                if item.get("role") == "title"
-            ),
-            payload.get("overlay_copy_title") or "",
-        )
-        payload["overlay_copy_sub"] = next(
-            (
-                str(item.get("text") or "")
-                for item in text_layers
-                if item.get("role") == "subtitle"
-            ),
-            payload.get("overlay_copy_sub") or "",
-        )
+        payload["text_layers_edited"] = True
+        for role, field in (("title", "overlay_copy_title"), ("subtitle", "overlay_copy_sub")):
+            payload[field] = next(
+                (str(layer.get("text") or "") for layer in text_layers if layer.get("role") == role),
+                "",
+            )
     if body.get("task_type") in WORKFLOW_KEY:
-        task.task_type = body["task_type"]
-        task.workflow_key = WORKFLOW_KEY[body["task_type"]]
-        payload["title"] = payload.get("title") or body["task_type"]
+        new_type = body["task_type"]
+        if type_changed:
+            task.intel_retry_attempt = None
+        if new_type == "video" and task.task_type != "video":
+            task.status = "PAUSED_FOR_APPROVAL"
+            task.source_frame_task_id = None
+            task.timeout_seconds = settings.render_video_timeout_seconds
+            task.video_approval = None
+            task.video_check = None
+            task.image_check = None
+            task.media_review = None
+            task.output_url = None
+        task.task_type = new_type
+        task.workflow_key = WORKFLOW_KEY[new_type]
+        payload["title"] = payload.get("title") or new_type
+    if target_type == "video" and video_format_changed:
+        payload.update(video_settings(payload, load().get("engineConfig", {})))
     task.prompt_payload = payload
     flag_modified(task, "prompt_payload")
     await session.commit()
@@ -1287,42 +1663,19 @@ async def cancel_task(
     task_id: str,
     actor: dict | None,
 ) -> dict:
-    task = await _require_task(session, task_id)
+    task = await _require_task(session, task_id, for_update=True)
     if task.status in {"CANCELLED", "TIMED_OUT"}:
         return {**task_to_studio(task), "cancel_reused": True}
     if task.status not in ACTIVE_RENDER_STATUSES:
         raise WorkbenchError(409, "已完成或失败的任务不能再取消，请直接重跑")
     now = utc_now()
+    if task.status == "RENDERING":
+        task.qa_feedback = "工作台已取消任务，渲染引擎的停止结果以服务回执为准"
     task.cancel_requested_at = now
     task.status = "CANCELLED"
     task.finished_at = now
     sku = await session.get(SkuProject, task.sku_id)
-    if sku:
-        other_active = await session.scalar(
-            select(func.count())
-            .select_from(RenderTask)
-            .where(
-                RenderTask.sku_id == sku.id,
-                RenderTask.id != task.id,
-                RenderTask.status.in_(ACTIVE_RENDER_STATUSES),
-            )
-        )
-        paused = await session.scalar(
-            select(func.count())
-            .select_from(RenderTask)
-            .where(
-                RenderTask.sku_id == sku.id,
-                RenderTask.id != task.id,
-                RenderTask.status == "PAUSED_FOR_APPROVAL",
-            )
-        )
-        sku.status = (
-            "RUNNING"
-            if other_active
-            else "AWAITING_VIDEO"
-            if paused
-            else "COMPLETED"
-        )
+    await sync_sku_render_status(session, sku)
     document = load()
     _log(
         document,
@@ -1336,11 +1689,27 @@ async def cancel_task(
     return {**task_to_studio(task), "cancel_reused": False}
 
 
-async def enqueue_task(session: AsyncSession, task_id: str, arq: Any, reset: bool = True) -> dict:
-    task = await _require_task(session, task_id)
+def prepare_individual_enqueue(task: RenderTask, *, reset: bool) -> None:
+    if task.task_type == "video" and (task.video_check or {}).get("origin") == "external_upload":
+        raise WorkbenchError(409, "该任务已有外部成片，请新建视频任务并审批首帧后生成")
+    if task.queued_inputs_json and task.status in ACTIVE_RENDER_STATUSES:
+        raise WorkbenchError(409, "请先取消或完成本次工作流生成，再单独重跑任务")
     if task.task_type == "video" and task.status == "PAUSED_FOR_APPROVAL":
         raise WorkbenchError(409, "视频任务要先人工放行")
+    snapshot = task.queued_inputs_json if task.task_type == "video" else None
+    if snapshot and (
+        not (task.video_approval or {}).get("source_sha256") or (task.video_approval or {}).get("frame_invalidated_reason")
+    ):
+        raise WorkbenchError(409, "工作流视频需要重新选择首帧")
     _prepare_task_enqueue(task, reset=reset)
+    task.queued_inputs_json = snapshot
+
+
+async def enqueue_task(session: AsyncSession, task_id: str, arq: Any, reset: bool = True) -> dict:
+    task = await _require_task(session, task_id, for_update=True)
+    if await has_unresolved_dispatch(session, task_id):
+        raise WorkbenchError(409, UNRESOLVED_RENDER_DETAIL)
+    prepare_individual_enqueue(task, reset=reset)
     await session.commit()
     if arq is not None:
         await arq.enqueue_job(
@@ -1358,13 +1727,19 @@ async def retry_failed(session: AsyncSession, sku_id: str | None, arq: Any) -> d
         .where(
             RenderTask.status.in_(["FAILED", "TIMED_OUT"]),
             SkuProject.workspace_id == current_workspace_id(),
+            ~UNRESOLVED_COMFY_DISPATCH,
         )
+        .with_for_update(of=RenderTask)
     )
     if sku_id:
         stmt = stmt.where(RenderTask.sku_id == sku_id)
-    tasks = list((await session.execute(stmt)).scalars())
-    for task in tasks:
-        _prepare_task_enqueue(task, reset=True)
+    tasks = []
+    for task in (await session.scalars(stmt)).all():
+        try:
+            prepare_individual_enqueue(task, reset=True)
+        except WorkbenchError:
+            continue
+        tasks.append(task)
     await session.commit()
     if arq is not None:
         for task in tasks:
@@ -1376,7 +1751,14 @@ async def retry_failed(session: AsyncSession, sku_id: str | None, arq: Any) -> d
     return {"retried": len(tasks)}
 
 
-async def trigger_videos(session: AsyncSession, sku_id: str | None, arq: Any) -> dict:
+async def trigger_videos(
+    session: AsyncSession, sku_id: str | None, arq: Any, expected_plans: dict[str, str | None] | None = None,
+) -> dict:
+    try:
+        preview_only = isinstance(get_render_executor("video"), LocalPreviewExecutor)
+    except RuntimeError as exc:
+        raise WorkbenchError(503, str(exc)) from exc
+
     stmt = (
         select(RenderTask)
         .join(SkuProject, SkuProject.id == RenderTask.sku_id)
@@ -1384,25 +1766,50 @@ async def trigger_videos(session: AsyncSession, sku_id: str | None, arq: Any) ->
             RenderTask.task_type == "video",
             RenderTask.status == "PAUSED_FOR_APPROVAL",
             SkuProject.workspace_id == current_workspace_id(),
+            ~UNRESOLVED_COMFY_DISPATCH,
         )
+        .order_by(RenderTask.sku_id, RenderTask.slot_index)
+        .with_for_update(of=RenderTask)
     )
     if sku_id:
         stmt = stmt.where(RenderTask.sku_id == sku_id)
     videos = list((await session.execute(stmt)).scalars())
     triggered = []
+    affected_sku_ids: set[str] = set()
+    approvals: dict[str, dict | None] = {}
+    approved_at = utc_now().isoformat()
+    engine = load().get("engineConfig", {})
     for video in videos:
-        scene_stmt = select(RenderTask).where(
-            RenderTask.sku_id == video.sku_id,
-            RenderTask.task_type == "scene",
-            RenderTask.status == "COMPLETED",
-        )
-        scene = (await session.execute(scene_stmt)).scalars().first()
-        if scene:
-            video.source_frame_task_id = scene.id
-        _prepare_task_enqueue(video, reset=True)
+        validate_video_plan(video, expected_plans)
+        if video.sku_id not in approvals:
+            scene_stmt = (
+                select(RenderTask)
+                .where(
+                    RenderTask.sku_id == video.sku_id,
+                    RenderTask.task_type == "scene",
+                    RenderTask.status == "COMPLETED",
+                )
+                .order_by(RenderTask.qa_score.desc().nullslast(), RenderTask.slot_index)
+            )
+            approvals[video.sku_id] = None
+            for scene in (await session.scalars(scene_stmt)).all():
+                try:
+                    approvals[video.sku_id] = await freeze_video_frame(
+                        scene, sku_id=video.sku_id, workspace_id=current_workspace_id(),
+                        approved_by=current_user_id(), approved_at=approved_at, preview_only=preview_only,
+                    )
+                    break
+                except VideoEvidenceError:
+                    continue
+        approval = approvals[video.sku_id]
+        if approval is None:
+            continue
+        await validate_video_plan_source(video, await _require_sku(session, video.sku_id))
+        prepare_approved_video(video, approval, engine)
         triggered.append(video)
-    if triggered:
-        sku = await _require_sku(session, triggered[0].sku_id)
+        affected_sku_ids.add(video.sku_id)
+    for target_sku_id in affected_sku_ids:
+        sku = await _require_sku(session, target_sku_id)
         if sku:
             sku.status = "RUNNING"
     await session.commit()
@@ -1425,6 +1832,8 @@ async def submit_inpaint(session: AsyncSession, task_id: str, body: dict, arq: A
     if decoded is None:
         raise WorkbenchError(400, "蒙版必须是图片数据")
     content, mime = decoded
+    if len(content) > 15 * 1024 * 1024:
+        raise WorkbenchError(413, "蒙版图片不能超过 15MB")
     mask_url = await store_bytes("inpaint-mask.png", content, mime if mime.startswith("image/") else "image/png")
     payload = dict(task.prompt_payload or {})
     payload["mask_path"] = mask_url

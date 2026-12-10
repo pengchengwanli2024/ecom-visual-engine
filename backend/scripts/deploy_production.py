@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 from dotenv import dotenv_values
@@ -69,6 +71,76 @@ def wait_for_public_url(base_url: str, timeout_seconds: int = 180) -> None:
     raise RuntimeError(f"production URL did not become ready: {last_error}")
 
 
+def wait_for_remote_metrics(
+    env_file: Path, environment: dict[str, str], endpoint: str, timeout_seconds: int,
+) -> None:
+    remote = f'{{remote_name="ecomflow-long-term",url={json.dumps(endpoint)}}}'
+    probe_started = int(time.time())
+    # Prometheus 2.55 advances the queue timestamp even after a permanent write rejection.
+    query = (
+        f'prometheus_remote_storage_queue_highest_sent_timestamp_seconds{remote} > time() - 120 '
+        f'and prometheus_remote_storage_queue_highest_sent_timestamp_seconds{remote} > {probe_started} '
+        f'and increase(prometheus_remote_storage_samples_total{remote}[60s]) > 0 '
+        f'and increase(prometheus_remote_storage_samples_failed_total{remote}[60s]) == 0 '
+        f'and increase(prometheus_remote_storage_samples_retried_total{remote}[60s]) == 0 '
+        'and on() (up{job="ecomflow-api"} == 1)'
+    )
+    probe_url = "http://127.0.0.1:9090/api/v1/query?" + urlencode({"query": query})
+    command = compose_command(env_file, "exec", "-T", "prometheus", "wget", "-qO-", probe_url)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            response = subprocess.run(
+                command, cwd=ROOT, env=environment, check=True,
+                capture_output=True, text=True, timeout=10,
+            )
+            payload = json.loads(response.stdout)
+            if payload.get("status") == "success" and payload["data"]["result"]:
+                return
+        except (subprocess.SubprocessError, ValueError, AttributeError, KeyError, TypeError):
+            pass
+        time.sleep(3)
+    raise RuntimeError("Prometheus did not confirm a recent remote write and an active API scrape")
+
+
+def check_worker_render_readiness(env_file: Path, environment: dict[str, str], timeout_seconds: int) -> None:
+    command = compose_command(
+        env_file, "exec", "-T", "arq_worker", "python", "-m", "scripts.check_worker_render_readiness",
+    )
+    try:
+        response = subprocess.run(
+            command, cwd=ROOT, env=environment, capture_output=True, text=True, timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Worker render readiness probe timed out") from exc
+    try:
+        report = json.loads(response.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"Worker render readiness probe returned no report (exit {response.returncode})") from exc
+    if not isinstance(report, dict):
+        raise RuntimeError("Worker render readiness probe returned an invalid report")
+    if response.returncode != 0 or report.get("ready") is not True or report.get("ffprobe") is not True:
+        print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
+        raise RuntimeError("Worker render dependencies did not pass preflight")
+    for warning in report.get("warnings", []):
+        print(f"Worker render warning: {warning}", file=sys.stderr)
+    print("Worker render dependencies passed preflight")
+
+
+def check_oauth_credentials(env_file: Path, environment: dict[str, str], timeout_seconds: int) -> None:
+    command = compose_command(env_file, "exec", "-T", "api", "python", "-m", "scripts.rotate_oauth_credentials")
+    try:
+        response = subprocess.run(
+            command, cwd=ROOT, env=environment, capture_output=True, text=True, timeout=timeout_seconds,
+        )
+        report = json.loads(response.stdout)
+    except (subprocess.TimeoutExpired, ValueError) as exc:
+        raise RuntimeError("OAuth credential check returned no result") from exc
+    if response.returncode != 0 or not isinstance(report, dict) or report.get("ready") is not True:
+        raise RuntimeError("OAuth credential check failed; check the configured keyring in the API container")
+    print("Stored OAuth credentials are readable")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -80,6 +152,8 @@ def main() -> int:
     parser.add_argument("--skip-network", action="store_true")
     parser.add_argument("--timeout", type=int, default=180)
     args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("--timeout must be a positive number of seconds")
 
     env_file = args.env_file.resolve()
     if not env_file.is_file():
@@ -119,7 +193,12 @@ def main() -> int:
             compose_command(env_file, "up", "--build", "--wait", "--wait-timeout", str(args.timeout)),
             env=environment,
         )
+        check_worker_render_readiness(env_file, environment, args.timeout)
+        check_oauth_credentials(env_file, environment, args.timeout)
         wait_for_public_url(public_url, args.timeout)
+        wait_for_remote_metrics(
+            env_file, environment, str(values["PROMETHEUS_REMOTE_WRITE_URL"]).strip(), args.timeout,
+        )
     except (subprocess.CalledProcessError, RuntimeError) as exc:
         print(f"production stack failed verification: {exc}", file=sys.stderr)
         return 1

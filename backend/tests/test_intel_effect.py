@@ -2,7 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 
-from app.intel.effect import classify, summarize_effect
+from app.intel.effect import classify, rule_stats, summarize_effect
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -10,12 +10,23 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 def test_classify_outcomes():
     assert classify({"status": "COMPLETED", "qa_score": 8.0}, 7.5) == "recovered"
     assert classify({"status": "COMPLETED", "qa_score": 6.0}, 7.5) == "failed"
-    assert classify({"status": "COMPLETED", "qa_score": None}, 7.5) == "failed"
+    assert classify({"status": "COMPLETED", "qa_score": None}, 7.5) == "unknown"
+    assert classify({"status": "COMPLETED", "qa_score": 8.0, "qa_threshold": 7.5}, 8.5) == "recovered"
     assert classify({"status": "FAILED", "qa_score": 6.0}, 7.5) == "failed"
     assert classify({"status": "TIMED_OUT", "qa_score": None}, 7.5) == "failed"
     assert classify({"status": "RENDERING", "qa_score": None}, 7.5) == "in_flight"
     assert classify({"status": "PENDING", "qa_score": None}, 7.5) == "in_flight"
     assert classify(None, 7.5) == "unknown"
+
+
+def test_collection_retries_require_a_saved_snapshot_to_count_as_recovered():
+    assert classify({"collection_status": "SUCCEEDED", "snapshot_id": "snapshot-1"}, 7.5) == "recovered"
+    assert classify({"collection_status": "SUCCEEDED"}, 7.5) == "unknown"
+    assert classify({"collection_status": "FAILED"}, 7.5) == "failed"
+    assert classify({"collection_status": "QUEUED"}, 7.5) == "in_flight"
+    assert classify({"collection_status": "RUNNING"}, 7.5) == "in_flight"
+    assert classify({"collection_status": "UNKNOWN"}, 7.5) == "unknown"
+    assert classify({"collection_status": "CANCELLED"}, 7.5) == "unknown"
 
 
 def test_summary_counts_and_rate():
@@ -45,6 +56,20 @@ def test_missing_tasks_are_unknown_not_failed():
     assert report["totals"]["unknown"] == 1
     assert report["totals"]["failed"] == 0
     assert report["totals"]["recovery_rate"] is None
+
+
+def test_only_executions_with_a_result_count_toward_rule_demotion():
+    applies = [
+        {"id": "old", "rule": "near_miss", "task_ids": ["legacy"]},
+        {"id": "active", "rule": "near_miss", "task_ids": ["running"]},
+        {"id": "settled", "rule": "near_miss", "task_ids": ["failed"]},
+    ]
+    report = summarize_effect(
+        applies, {"running": {"status": "PENDING"}, "failed": {"status": "FAILED"}},
+        threshold=7.5, days=7, now=NOW,
+    )
+    assert report["by_rule"]["near_miss"]["applies"] == 3
+    assert rule_stats(report)["near_miss"]["applies"] == 1
 
 
 def test_by_rule_groups_applies():

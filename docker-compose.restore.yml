@@ -1,0 +1,21 @@
+# Apply after docker-compose.local.yml for an isolated backup rehearsal.
+services:
+  api:
+    environment:
+      WORKFLOW_HTTP_WRITES_ENABLED: "false"
+      LISTING_WRITES_ENABLED: "false"
+      INTEL_DIGEST_DELIVERY_ENABLED: "false"
+  arq_worker:
+    environment:
+      WORKFLOW_HTTP_WRITES_ENABLED: "false"
+      LISTING_WRITES_ENABLED: "false"
+      INTEL_DIGEST_DELIVERY_ENABLED: "false"
+  frontend:
+    networks:
+      - default
+      - restore_preview
+
+networks:
+  default:
+    internal: true
+  restore_preview: {}

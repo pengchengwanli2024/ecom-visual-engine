@@ -103,8 +103,8 @@ def _workflows() -> list[dict]:
             "steps": 8,
             "cfg": 1.0,
             "sampler_name": "res_multistep",
-            "width": 768,
-            "height": 768,
+            "width": 1024,
+            "height": 576,
             "custom_json": None,
             "updated_at": stamp,
         },
@@ -374,12 +374,11 @@ def _write_storage_to_session(storage: dict, session) -> None:
             row.status = str(raw_user.get("status") or row.status)
             row.title = raw_user.get("title") or None
             row.avatar_color = raw_user.get("avatar_color") or row.avatar_color
-            row.password_hash = hashes.get(user_id)
+            if user_id in hashes:
+                row.password_hash = hashes.get(user_id)
             row.updated_at = utc_now()
 
-    for row in session.execute(select(AppUser)).scalars():
-        if row.id not in incoming_ids:
-            session.delete(row)
+    # 不在此处按快照差集删除 AppUser，避免并发的 load()->save() 把刚创建的新账号误删。
 
     for workspace_id, payload in (storage.get("workspace_documents") or {}).items():
         row = session.get(WorkspaceDocument, workspace_id)

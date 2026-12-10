@@ -1,0 +1,20 @@
+x-windows-video: &windows-video
+  COMFYUI_MODE: local
+  COMFYUI_VIDEO_MODE: local
+  COMFYUI_BASE_URL: ${ECOMFLOW_WINDOWS_COMFYUI_URL:-http://host.docker.internal:8188}
+  LOCAL_VLM_QA_ENABLED: "true"
+  LOCAL_VLM_BASE_URL: ${ECOMFLOW_WINDOWS_VISION_URL:-http://host.docker.internal:1234/v1}
+  LOCAL_VLM_QA_MODEL: ${ECOMFLOW_WINDOWS_VISION_MODEL:-qwen2.5-vl-3b-instruct}
+  LOCAL_VLM_API_KEY: ${ECOMFLOW_WINDOWS_VISION_API_KEY:-local}
+  ARQ_MAX_JOBS: "1"
+
+services:
+  api:
+    environment: *windows-video
+  arq_worker:
+    environment: *windows-video
+    healthcheck:
+      test: ["CMD", "arq", "app.worker.WorkerSettings", "--check"]
+      interval: 10s
+      timeout: 8s
+      retries: 5

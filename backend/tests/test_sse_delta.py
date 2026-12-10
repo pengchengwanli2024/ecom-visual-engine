@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+from app.workbench import sse
 from app.workbench.sse import SseHub
 
 
@@ -67,5 +68,25 @@ def test_redis_backed_invalidation_is_distributed() -> None:
         assert payload["event_type"] == "STATE_INVALIDATE"
         assert payload["workspace_id"] == "workspace-1"
         assert payload["sku_ids"] == ["sku-1", "sku-2"]
+
+    asyncio.run(scenario())
+
+
+def test_closing_an_old_event_stream_keeps_its_replacement_subscribed(monkeypatch) -> None:
+    async def scenario() -> None:
+        hub = SseHub()
+        monkeypatch.setattr(sse, "hub", hub)
+        old = sse.event_stream("browser", "workspace")
+        replacement = sse.event_stream("browser", "workspace")
+        try:
+            await anext(old)
+            await anext(replacement)
+            await old.aclose()
+            await hub.publish_invalidate_local("workspace", reason="new-task", sku_ids={"sku-1"})
+            event = await asyncio.wait_for(anext(replacement), timeout=0.2)
+            assert "event: state_invalidate" in event
+        finally:
+            await old.aclose()
+            await replacement.aclose()
 
     asyncio.run(scenario())

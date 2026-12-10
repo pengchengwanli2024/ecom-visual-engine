@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -10,8 +11,11 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.services.translator import offline_translate, translate_overlay
+from app.workbench.http_dispatch import HTTP_WRITE_TIMEOUT, finish_http_write, reserve_http_write
 from app.workbench.sandbox import CodeRejected, run_return_expression
 from app.workbench.shape import assert_public_http_url, now_iso
 
@@ -411,30 +415,53 @@ def prepare_http(body: dict, context: dict | None, started: float) -> dict | Pub
     return PublicFetch(method, safe, preview)
 
 
+_HTTP_NODE_SAFE_ENV_PREFIXES = ("ECOMFLOW_NODE_SECRET_", "CUSTOM_WEBHOOK_")
+_HTTP_NODE_DEFAULT_ENV_VARS = frozenset({"CUSTOM_WEBHOOK_TOKEN"})
+
+
+def is_allowed_http_auth_env(name: str) -> bool:
+    """只允许显式白名单或专用前缀的环境变量被 HTTP 节点读取，防止外泄系统密钥。"""
+    if not _ENV_NAME.match(name):
+        return False
+    if name in _HTTP_NODE_DEFAULT_ENV_VARS or name.startswith(_HTTP_NODE_SAFE_ENV_PREFIXES):
+        return True
+    from app.config import get_settings
+
+    raw = str(getattr(get_settings(), "http_node_allowed_env_vars", "") or "")
+    extra = {item.strip() for item in raw.split(",") if item.strip()}
+    return name in extra
+
+
 def _auth_headers(body: dict) -> dict[str, str]:
     headers = {
         "Accept": "application/json, text/plain;q=0.9",
         "User-Agent": "JaazStudio-Workflow/1.0",
     }
     name = str(_data(body).get("authEnvVar") or "").strip()
-    if _ENV_NAME.match(name):
+    if name:
+        if not is_allowed_http_auth_env(name):
+            raise ValueError(
+                f"环境变量 {name} 不在 HTTP 节点允许列表内（需以 ECOMFLOW_NODE_SECRET_ / CUSTOM_WEBHOOK_ 开头或配置 HTTP_NODE_ALLOWED_ENV_VARS）"
+            )
         token = os.environ.get(name)
         if token:
             headers["Authorization"] = f"Bearer {token}"
     return headers
 
 
-async def _fetch_public(body: dict, prepared: PublicFetch, started: float) -> dict:
-    headers = _auth_headers(body)
+async def _fetch_public(prepared: PublicFetch, headers: dict[str, str], started: float) -> dict:
+    write_timeout = HTTP_WRITE_TIMEOUT if prepared.method != "GET" else None
     try:
-        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+        async with asyncio.timeout(write_timeout), httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
             if prepared.method == "GET":
                 response = await client.get(prepared.url, headers=headers)
             else:
-                headers["Content-Type"] = "application/json"
                 response = await client.request(prepared.method, prepared.url, headers=headers, json=prepared.payload)
-    except httpx.HTTPError as exc:
-        return _error("httpNode", f"公网请求失败：{exc.__class__.__name__}", started)
+    except (httpx.HTTPError, TimeoutError) as exc:
+        result = _error("httpNode", f"公网请求失败：{exc.__class__.__name__}", started)
+        if prepared.method != "GET":
+            result["outcome_uncertain"] = True
+        return result
     text = response.content[:2000].decode("utf-8", errors="replace")
     parsed: Any = text
     if response.headers.get("content-type", "").startswith("application/json"):
@@ -447,7 +474,7 @@ async def _fetch_public(body: dict, prepared: PublicFetch, started: float) -> di
     summary = f"HTTP {response.status_code}"
     if response.is_redirect:
         summary = f"HTTP {response.status_code}，已停止在重定向前"
-    return _finish(
+    result = _finish(
         "httpNode",
         "ok" if response.is_success else "error",
         summary,
@@ -455,6 +482,43 @@ async def _fetch_public(body: dict, prepared: PublicFetch, started: float) -> di
         started,
         error=None if response.is_success else f"HTTP {response.status_code}",
     )
+    if prepared.method != "GET" and not response.is_success:
+        result["outcome_uncertain"] = True
+    return result
+
+
+async def _run_http_node(
+    body: dict, prepared: PublicFetch, started: float, session: AsyncSession | None, workflow_run_id: str | None,
+    retry_http_request_id: str | None,
+) -> dict:
+    try:
+        headers = _auth_headers(body)
+    except ValueError as exc:
+        return _error("httpNode", str(exc), started)
+    if prepared.method == "GET":
+        return await _fetch_public(prepared, headers, started)
+    if not get_settings().workflow_http_writes_enabled:
+        return _error("httpNode", "恢复环境已暂停 HTTP 写入，请先核对接收端记录", started)
+    if session is None or not body.get("skuId"):
+        return _error("httpNode", "HTTP 写入必须绑定商品和发送记录", started)
+
+    receipt, reserved = await reserve_http_write(
+        sku_id=str(body["skuId"]), node_id=str(body.get("nodeId") or ""), run_id=workflow_run_id,
+        method=prepared.method, url=prepared.url, retry_id=retry_http_request_id,
+    )
+    if receipt is None:
+        return _error("httpNode", "原核对记录已被使用或与本次请求不匹配", started)
+    if not reserved:
+        result = _error("httpNode", f"HTTP 写入结果待核对，原请求编号 {receipt.id}", started)
+    else:
+        headers.update({"Content-Type": "application/json", "Idempotency-Key": receipt.id})
+        result = await _fetch_public(prepared, headers, started)
+        await finish_http_write(session, receipt.id, confirmed=result["status"] == "ok")
+    result["http_request_id"] = receipt.id
+    if result["status"] == "error":
+        result["outcome_uncertain"] = True
+        result["summary"] = f"HTTP 写入结果待核对，原请求编号 {receipt.id}"
+    return result
 
 
 def execute_node(body: dict, context: dict | None = None) -> dict:
@@ -698,14 +762,17 @@ def execute_node(body: dict, context: dict | None = None) -> dict:
     return _error(node_type or "customNode", "这个节点没有可在本机试运行的动作", started)
 
 
-async def run_canvas_node(body: dict, context: dict | None = None) -> dict:
+async def run_canvas_node(
+    body: dict, context: dict | None = None, *, session: AsyncSession | None = None, workflow_run_id: str | None = None,
+    retry_http_request_id: str | None = None,
+) -> dict:
     started = time.perf_counter()
     node_type = str(body.get("nodeType") or "")
     if node_type == "httpNode":
         prepared = prepare_http(body, context, started)
         if isinstance(prepared, dict):
             return prepared
-        return await _fetch_public(body, prepared, started)
+        return await _run_http_node(body, prepared, started, session, workflow_run_id, retry_http_request_id)
     if node_type == "translateNode":
         _, _, resolved, binding_errors = _resolved_scope(body)
         if binding_errors:

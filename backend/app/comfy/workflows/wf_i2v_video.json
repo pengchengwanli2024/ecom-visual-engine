@@ -2,7 +2,10 @@
   "_meta_bindings": {
     "image_path": ["5", "image"],
     "prompt": ["11", "prompt"],
-    "seed": ["10", "noise_seed"]
+    "seed": ["10", "noise_seed"],
+    "width": ["11", "width"],
+    "height": ["11", "height"],
+    "video_frames": ["11", "length"]
   },
   "1": {
     "class_type": "UNETLoader",
@@ -32,13 +35,13 @@
     "inputs": {"image": "approved_scene.png"}
   },
   "6": {
-    "class_type": "ImageScale",
+    "class_type": "ResizeAndPadImage",
     "inputs": {
       "image": ["5", 0],
-      "upscale_method": "lanczos",
-      "width": 768,
-      "height": 768,
-      "crop": "center"
+      "interpolation": "lanczos",
+      "target_width": 1024,
+      "target_height": 576,
+      "padding_color": "black"
     }
   },
   "7": {
@@ -72,8 +75,8 @@
       "clip": ["2", 0],
       "vae": ["3", 0],
       "prompt": "cinematic product showcase, exact product identity, slow subtle camera motion, premium studio lighting",
-      "width": 768,
-      "height": 768,
+      "width": 1024,
+      "height": 576,
       "length": 124,
       "first_frame": ["6", 0]
     }

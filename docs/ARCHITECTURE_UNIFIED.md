@@ -165,8 +165,7 @@ DRAFT ──freeze──> FROZEN ──approve──> APPROVED ──submit─�
 - 工作台“经营概览”提供采集、队列、取消、重试、销售额和库存覆盖
 - **验收**：PostgreSQL 实测销售与库存双采集，净销售额 `5680.10` 与订单/库存一致；
   真实 API + ARQ 在未配置网关时进入 `FAILED/not_configured`，不生成模拟数据
-- G1：临时 SKU 从建档、10 格策划、工作流发布、真实主图、质检、精修归档到 ZIP
-  导出实测 `24.82s`，低于 15 分钟目标；视频仍按设计等待外部 Serverless
+- G1：历史临时 SKU 从建档到主图和 ZIP 的运行记录为 `24.82s`。当前版本支持同一 SKU 分别导出 Amazon 商品图、Ozon 商品图和 TikTok 竖版视频。整体耗时以包含 Windows MiniMax H3 实机成片的本轮验收为准。
 
 ---
 
