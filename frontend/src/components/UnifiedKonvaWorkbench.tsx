@@ -271,18 +271,18 @@ export function UnifiedKonvaWorkbench({
         </div>
       </div>
 
-      <div className="studio-artboard-bg flex min-h-0 flex-1 items-start justify-center overflow-auto p-6">
-        <div className="w-full max-w-[820px] rounded-2xl border border-white/[0.09] bg-[#11141B] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
-          <div className="mb-3 flex items-start justify-between gap-4">
-            <div>
+      <div className="studio-artboard-bg flex min-h-0 flex-1 items-start justify-center overflow-auto p-3 sm:p-5">
+        <div className="w-full max-w-[1160px] rounded-2xl border border-white/[0.09] bg-[#11141B] p-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+            <div className="flex flex-wrap items-baseline gap-2.5">
               <h2 className="text-sm font-semibold text-[#F3F4F6]">
                 一体化 Konva 精修台
               </h2>
-              <p className="mt-1 text-xs text-[#7C8496]">
-                底层成片、涂抹蒙版与安全区文字合并在同一 Stage 中，导出时自动隐藏蒙版。
+              <p className="text-[11px] text-[#7C8496]">
+                左侧实时画布 · 右侧图文/调色/局部重绘属性面板，导出时自动隐藏蒙版
               </p>
             </div>
-            <span className="rounded-md border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-2 py-1 text-[10px] text-[#86EFAC]">
+            <span className="rounded-md border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-2 py-0.5 text-[10px] font-medium text-[#86EFAC]">
               无损图层
             </span>
           </div>
@@ -308,96 +308,92 @@ export function UnifiedKonvaWorkbench({
           ) : null}
 
           {imageLoading ? (
-            <div className="flex aspect-square w-full items-center justify-center rounded-xl border border-white/[0.06] bg-[#090A0D] text-xs text-[#8B92A1]">
+            <div className="flex h-[520px] w-full items-center justify-center rounded-xl border border-white/[0.06] bg-[#090A0D] text-xs text-[#8B92A1]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#E5A93C]" />
               正在加载高清成片...
             </div>
           ) : imageElement ? (
-            <div className="mx-auto max-w-full overflow-x-auto rounded-xl border border-white/[0.08] bg-[#090A0D]">
-              <div className="mx-auto w-full max-w-[640px]">
-                <KonvaTextWorkbench
-                  key={`${task.id}:${editorResets[task.id] ?? 0}`}
-                  imageElement={imageElement}
-                  aspectRatio={
-                    task.prompt_payload.aspect_ratio ??
-                    (task.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
-                  }
-                  safeArea={task.prompt_payload.safe_area}
-                  initialTitle={task.prompt_payload.overlay_copy_title}
-                  initialSub={task.prompt_payload.overlay_copy_sub}
-                  initialTextLayers={
-                    task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length
-                      ? task.prompt_payload.text_layers : undefined
-                  }
-                  initialImageTransform={task.prompt_payload.image_transform}
-                  primaryColor={brand?.color_palette.text || '#F8FAFC'}
-                  accentColor={brand?.color_palette.accent || '#E5A93C'}
-                  layoutSchema={layoutSchema}
-                  onDraftChange={() => startEditing(task)}
-                  exportBlocked={Boolean(draft)}
-                  onSubmitInpaintMask={(mask, instruction) => {
-                    void inpaintTask(
-                      task.id,
-                      task.output_url || '',
-                      mask,
-                      instruction ||
-                        '精修涂抹区域，保持产品几何与材质一致'
-                    );
-                  }}
-                  onTranslate={async (lang: Locale, title, sub) => {
-                    const result = await translateCopy(title, sub, lang);
-                    return result
-                      ? { title: result.title, sub: result.sub }
-                      : { title, sub };
-                  }}
-                  onCopyCommit={(title, sub) => {
-                    void saveLayout(task, {
-                      overlay_copy_title: title,
-                      overlay_copy_sub: sub,
-                    });
-                  }}
-                  onTextLayersCommit={(textLayers) => {
-                    void saveLayout(task, {
-                      text_layers: textLayers,
-                    });
-                  }}
-                  onImageTransformCommit={(imageTransform) => {
-                    void saveLayout(task, {
-                      image_transform: imageTransform,
-                    });
-                  }}
-                  onOutpaint={(aspectRatio) => {
-                    void outpaintTask(
-                      task.id,
-                      task.output_url || '',
-                      aspectRatio
-                    );
-                  }}
-                  onDetectText={() =>
-                    ocrTask(task.id, task.output_url || '', 'auto')
-                  }
-                  onPersistPng={async (dataUrl, fileName) => {
-                    const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
-                      taskId: task.id,
-                      taskType: task.task_type,
-                      safeArea: task.prompt_payload.safe_area,
-                      pixelRatio: 2,
-                    }, task.updated_at);
-                    return Boolean(stored);
-                  }}
-                  onExportZip={() => {
-                    void downloadSkuZip(
-                      task.sku_id,
-                      `${sku?.sku_code || task.sku_id}.zip`
-                    ).catch((error: Error) =>
-                      setNotice({ type: 'error', text: error.message })
-                    );
-                  }}
-                />
-              </div>
-            </div>
+            <KonvaTextWorkbench
+              key={`${task.id}:${editorResets[task.id] ?? 0}`}
+              imageElement={imageElement}
+              aspectRatio={
+                task.prompt_payload.aspect_ratio ??
+                (task.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
+              }
+              safeArea={task.prompt_payload.safe_area}
+              initialTitle={task.prompt_payload.overlay_copy_title}
+              initialSub={task.prompt_payload.overlay_copy_sub}
+              initialTextLayers={
+                task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length
+                  ? task.prompt_payload.text_layers : undefined
+              }
+              initialImageTransform={task.prompt_payload.image_transform}
+              primaryColor={brand?.color_palette.text || '#F8FAFC'}
+              accentColor={brand?.color_palette.accent || '#E5A93C'}
+              layoutSchema={layoutSchema}
+              onDraftChange={() => startEditing(task)}
+              exportBlocked={Boolean(draft)}
+              onSubmitInpaintMask={(mask, instruction) => {
+                void inpaintTask(
+                  task.id,
+                  task.output_url || '',
+                  mask,
+                  instruction ||
+                    '精修涂抹区域，保持产品几何与材质一致'
+                );
+              }}
+              onTranslate={async (lang: Locale, title, sub) => {
+                const result = await translateCopy(title, sub, lang);
+                return result
+                  ? { title: result.title, sub: result.sub }
+                  : { title, sub };
+              }}
+              onCopyCommit={(title, sub) => {
+                void saveLayout(task, {
+                  overlay_copy_title: title,
+                  overlay_copy_sub: sub,
+                });
+              }}
+              onTextLayersCommit={(textLayers) => {
+                void saveLayout(task, {
+                  text_layers: textLayers,
+                });
+              }}
+              onImageTransformCommit={(imageTransform) => {
+                void saveLayout(task, {
+                  image_transform: imageTransform,
+                });
+              }}
+              onOutpaint={(aspectRatio) => {
+                void outpaintTask(
+                  task.id,
+                  task.output_url || '',
+                  aspectRatio
+                );
+              }}
+              onDetectText={() =>
+                ocrTask(task.id, task.output_url || '', 'auto')
+              }
+              onPersistPng={async (dataUrl, fileName) => {
+                const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
+                  taskId: task.id,
+                  taskType: task.task_type,
+                  safeArea: task.prompt_payload.safe_area,
+                  pixelRatio: 2,
+                }, task.updated_at);
+                return Boolean(stored);
+              }}
+              onExportZip={() => {
+                void downloadSkuZip(
+                  task.sku_id,
+                  `${sku?.sku_code || task.sku_id}.zip`
+                ).catch((error: Error) =>
+                  setNotice({ type: 'error', text: error.message })
+                );
+              }}
+            />
           ) : (
-            <div className="flex aspect-square w-full flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] text-xs text-[#8B92A1]">
+            <div className="flex h-[420px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] text-xs text-[#8B92A1]">
               <ImageOff className="mb-2 h-5 w-5" />
               成片加载失败，请检查媒体地址或重新生成。
             </div>

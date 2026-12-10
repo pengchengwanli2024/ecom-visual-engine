@@ -410,6 +410,18 @@ export function NewSkuModal() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
+              <label htmlFor="new-sku-product" className="mb-1 block text-xs text-[#9CA3AF]">商品名称</label>
+              <input
+                id="new-sku-product"
+                type="text"
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                placeholder="例如：Aurora Pro 便携浓缩咖啡壶"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+              />
+            </div>
+
+            <div>
               <label htmlFor="new-sku-code" className="mb-1 block text-xs text-[#9CA3AF]">SKU 编号前缀</label>
               <input
                 id="new-sku-code"
@@ -420,7 +432,9 @@ export function NewSkuModal() {
                 className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 font-mono-tabular text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
               />
             </div>
+          </div>
 
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="new-sku-brand" className="mb-1 block text-xs text-[#9CA3AF]">绑定品牌基因包</label>
               <select
@@ -436,242 +450,226 @@ export function NewSkuModal() {
                 ))}
               </select>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="new-sku-product" className="mb-1 block text-xs text-[#9CA3AF]">商品名称</label>
-              <input
-                id="new-sku-product"
-                type="text"
-                value={productName}
-                onChange={(e) => setProductName(e.target.value)}
-                placeholder="例如：Aurora Pro 便携浓缩咖啡壶"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-              />
-            </div>
 
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">
-                产品型号（自动写入产品文件夹档案）
+              <label htmlFor="new-sku-selling-points" className="mb-1 block text-xs text-[#9CA3AF]">
+                核心卖点列表（逗号分隔）
               </label>
               <input
+                id="new-sku-selling-points"
                 type="text"
-                value={modelNumber}
-                onChange={(e) => setModelNumber(e.target.value)}
-                placeholder="例如：AUR-G42-PRO"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 font-mono-tabular text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                value={sellingPointsText}
+                onChange={(e) => setSellingPointsText(e.target.value)}
+                placeholder="例如：便携机身，可调研磨"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">
-                主规格参数（选填）
-              </label>
-              <input
-                type="text"
-                value={variantSpec}
-                onChange={(e) => setVariantSpec(e.target.value)}
-                placeholder="例如：38mm 七芯磨盘 / 35g 豆仓"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-              />
-            </div>
+          <details className="rounded-xl border border-white/[0.08] bg-[#0B0D11] px-3.5 py-2.5">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-[#D1D5DB]">
+              <span>高级规格、语种与渲染模型设置（已按配方预填）</span>
+              <span className="font-mono-tabular text-[10px] font-normal text-[#7C8496]">
+                {activeLocale.nameZh} · {marketplaceProfile === 'ozon_product_image' ? 'Ozon 3:4' : '通用图'} ·{' '}
+                {productionMode === 'image_only' ? '仅静图' : productionMode === 'video_only' ? '仅视频' : '图+视频'}
+              </span>
+            </summary>
 
-            <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">
-                主配色与色卡（选填）
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={variantColorHex}
-                  onChange={(e) => setVariantColorHex(e.target.value)}
-                  className="h-8 w-9 shrink-0 cursor-pointer rounded border border-white/[0.12] bg-[#0B0D11] p-0.5"
-                />
-                <input
-                  type="text"
-                  value={variantColorName}
-                  onChange={(e) => setVariantColorName(e.target.value)}
-                  placeholder="例如：曜石黑"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-                />
+            <div className="mt-3 space-y-3 border-t border-white/[0.06] pt-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">
+                    产品型号（自动写入产品文件夹档案）
+                  </label>
+                  <input
+                    type="text"
+                    value={modelNumber}
+                    onChange={(e) => setModelNumber(e.target.value)}
+                    placeholder="例如：AUR-G42-PRO"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 font-mono-tabular text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">
+                    主规格参数（选填）
+                  </label>
+                  <input
+                    type="text"
+                    value={variantSpec}
+                    onChange={(e) => setVariantSpec(e.target.value)}
+                    placeholder="例如：38mm 七芯磨盘 / 35g 豆仓"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
-          </div>
 
-          <div>
-            <label htmlFor="new-sku-selling-points" className="mb-1 block text-xs text-[#9CA3AF]">
-              核心卖点列表（逗号分隔，提炼后按目标语种精准转译）
-            </label>
-            <input
-              id="new-sku-selling-points"
-              type="text"
-              value={sellingPointsText}
-              onChange={(e) => setSellingPointsText(e.target.value)}
-              placeholder="例如：便携机身，可调研磨"
-              className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs text-[#9CA3AF]">
-                  目标国家与语种（自动匹配国家排版习惯）
+                  主配色与色卡（选填）
                 </label>
-                <select
-                  value={targetLang}
-                  onChange={(e) => {
-                    const code = e.target.value as SupportedLanguageCode;
-                    setTargetLang(code);
-                    if (code !== 'ru' && marketplaceProfile === 'ozon_product_image') {
-                      setMarketplaceProfile('general');
-                    }
-                    const preset = getLanguageConfig(code, localePresets);
-                    setCopyStyle(preset.recommendedStyle);
-                  }}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-                >
-                  {localePresets.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.nameZh} · {lang.nativeName} ({lang.region}
-                      {lang.direction === 'rtl' ? ' · RTL' : ''})
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={variantColorHex}
+                    onChange={(e) => setVariantColorHex(e.target.value)}
+                    className="h-8 w-9 shrink-0 cursor-pointer rounded border border-white/[0.12] bg-[#13161D] p-0.5"
+                  />
+                  <input
+                    type="text"
+                    value={variantColorName}
+                    onChange={(e) => setVariantColorName(e.target.value)}
+                    placeholder="例如：曜石黑"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">
+                    目标国家与语种（自动匹配排版习惯）
+                  </label>
+                  <select
+                    value={targetLang}
+                    onChange={(e) => {
+                      const code = e.target.value as SupportedLanguageCode;
+                      setTargetLang(code);
+                      if (code !== 'ru' && marketplaceProfile === 'ozon_product_image') {
+                        setMarketplaceProfile('general');
+                      }
+                      const preset = getLanguageConfig(code, localePresets);
+                      setCopyStyle(preset.recommendedStyle);
+                    }}
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  >
+                    {localePresets.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.nameZh} · {lang.nativeName} ({lang.region}
+                        {lang.direction === 'rtl' ? ' · RTL' : ''})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">文案风格喜好</label>
+                  <select
+                    value={copyStyle}
+                    onChange={(e) => setCopyStyle(e.target.value as CopyStyleKey)}
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  >
+                    {COPY_STYLE_PRESETS.map((style) => (
+                      <option key={style.key} value={style.key}>
+                        {style.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-[#9CA3AF]">文案风格喜好</label>
+                <label className="mb-1 block text-xs text-[#9CA3AF]">商品图规范</label>
                 <select
-                  value={copyStyle}
-                  onChange={(e) => setCopyStyle(e.target.value as CopyStyleKey)}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  value={marketplaceProfile}
+                  onChange={(e) => {
+                    const profile = e.target.value as MarketplaceProfile;
+                    setMarketplaceProfile(profile);
+                    if (profile === 'ozon_product_image') {
+                      setTargetLang('ru');
+                      setCopyStyle('direct_conversion');
+                    }
+                  }}
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
                 >
-                  {COPY_STYLE_PRESETS.map((style) => (
-                    <option key={style.key} value={style.key}>
-                      {style.label}
-                    </option>
-                  ))}
+                  <option value="general">通用商品图</option>
+                  <option value="ozon_product_image">Ozon 商品图 · 俄语合规规范</option>
                 </select>
+                {marketplaceProfile === 'ozon_product_image' && (
+                  <p className="mt-1 text-[10px] leading-relaxed text-[#E5A93C]">
+                    3:4 构图、单一主体、产品占 65%–80%；底图不写字，俄文在底部安全区后贴。卖点需人工核对货源依据。
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-white/[0.07] bg-[#13161D] px-3 py-2 text-[11px] text-[#9CA3AF]">
+                <span className="font-medium text-[#E5A93C]">{activeLocale.layoutHabitTitle}</span>
+                <span className="mx-1.5 text-[#4B5563]">·</span>
+                <span>
+                  留白 {activeLocale.preferredSafeArea.toUpperCase()} / {activeLocale.direction.toUpperCase()} · {activeLocale.layoutHabitSummary}
+                </span>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#9CA3AF]">生成内容类型与渲染模型</span>
+                  <span className="font-mono-tabular text-[11px] text-[#E5A93C]">
+                    {engineConfig.execution_engine === 'comfyui_api' ? 'ComfyUI API' : '云端引擎'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {PRODUCTION_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setProductionMode(opt.value)}
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        productionMode === opt.value
+                          ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#F3F4F6]'
+                          : 'border-white/[0.08] bg-[#13161D] text-[#9CA3AF] hover:border-white/20'
+                      }`}
+                    >
+                      <div className="text-xs font-medium">{opt.shortLabel}</div>
+                      <div className="mt-0.5 truncate text-[10px] text-[#7C8496]">
+                        {opt.value === 'image_only'
+                          ? '8 格静态图'
+                          : opt.value === 'video_only'
+                          ? '2 格短视频'
+                          : '8 图 + 2 视频'}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {productionMode !== 'video_only' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#9CA3AF]">生图模型</label>
+                      <select
+                        value={imageModel}
+                        onChange={(e) => setImageModel(e.target.value)}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                      >
+                        {availableImageModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {productionMode !== 'image_only' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#9CA3AF]">生视频模型</label>
+                      <select
+                        value={videoModel}
+                        onChange={(e) => setVideoModel(e.target.value)}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                      >
+                        {availableVideoModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">
-                商品图规范
-              </label>
-              <select
-                value={marketplaceProfile}
-                onChange={(e) => {
-                  const profile = e.target.value as MarketplaceProfile;
-                  setMarketplaceProfile(profile);
-                  if (profile === 'ozon_product_image') {
-                    setTargetLang('ru');
-                    setCopyStyle('direct_conversion');
-                  }
-                }}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-              >
-                <option value="general">通用商品图</option>
-                <option value="ozon_product_image">Ozon 商品图 · 俄语合规规范</option>
-              </select>
-              {marketplaceProfile === 'ozon_product_image' && (
-                <p className="mt-1 text-[10px] leading-relaxed text-[#E5A93C]">
-                  3:4 构图、单一主体、产品占 65%–80%；底图不写字，俄文在底部安全区后贴。
-                  卖点需人工核对货源依据。
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-white/[0.07] bg-[#0B0D11] px-3 py-2 text-[11px] text-[#9CA3AF]">
-              <span className="font-medium text-[#E5A93C]">
-                {activeLocale.layoutHabitTitle}
-              </span>
-              <span className="mx-1.5 text-[#4B5563]">·</span>
-              <span>
-                留白 {activeLocale.preferredSafeArea.toUpperCase()} /{' '}
-                {activeLocale.direction.toUpperCase()} · {activeLocale.layoutHabitSummary}
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0B0D11] p-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#9CA3AF]">生成内容类型与渲染模型</span>
-              <span className="font-mono-tabular text-[11px] text-[#E5A93C]">
-                {engineConfig.execution_engine === 'comfyui_api'
-                  ? 'ComfyUI API'
-                  : '云端引擎'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {PRODUCTION_MODE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setProductionMode(opt.value)}
-                  className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                    productionMode === opt.value
-                      ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#F3F4F6]'
-                      : 'border-white/[0.08] bg-[#13161D] text-[#9CA3AF] hover:border-white/20'
-                  }`}
-                >
-                  <div className="text-xs font-medium">{opt.shortLabel}</div>
-                  <div className="mt-0.5 truncate text-[10px] text-[#7C8496]">
-                    {opt.value === 'image_only'
-                      ? '8 格静态图'
-                      : opt.value === 'video_only'
-                      ? '2 格短视频'
-                      : '8 图 + 2 视频'}
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {productionMode !== 'video_only' && (
-                <div>
-                  <label className="mb-1 block text-[11px] text-[#9CA3AF]">
-                    生图模型
-                  </label>
-                  <select
-                    value={imageModel}
-                    onChange={(e) => setImageModel(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-                  >
-                    {availableImageModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {productionMode !== 'image_only' && (
-                <div>
-                  <label className="mb-1 block text-[11px] text-[#9CA3AF]">
-                    生视频模型
-                  </label>
-                  <select
-                    value={videoModel}
-                    onChange={(e) => setVideoModel(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
-                  >
-                    {availableVideoModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          </div>
+          </details>
 
           <label className="flex items-center gap-2 text-xs text-[#D1D5DB]">
             <input

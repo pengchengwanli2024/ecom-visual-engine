@@ -410,6 +410,9 @@ export function CommerceOverviewPanel({
                     ? '快照已过期，请重新采集。'
                     : selectedStore ? '等待销售与库存快照。' : '取得店铺授权后可采集经营数据。'}
               </p>
+              <p className="mt-2 max-w-md text-[11px] leading-5 text-[#7C8496]">
+                尚未接入店铺数据时，可先切换到上方「单位经济」录成本算毛利、「补货测算」手填测算，或在「上架审批」本地演练冻结与双人审批。
+              </p>
             </div>
           ) : (
             <>

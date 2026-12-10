@@ -38,6 +38,11 @@ import {
 } from '../constants/models';
 import { NODE_MODULE_CATEGORIES } from '../constants/nodeModules';
 import {
+  fetchEngineRuntimeStatus,
+  testVlmConnection,
+  type EngineRuntimeStatus,
+} from '../api/engine';
+import {
   useWorkbenchStore,
   type EngineDrawerTab,
 } from '../store/useWorkbenchStore';
@@ -321,6 +326,20 @@ export function SettingsAdminView() {
   const [agentPrompt, setAgentPrompt] = useState(agentConfig.system_prompt);
   const [savingEngine, setSavingEngine] = useState(false);
   const [testingComfy, setTestingComfy] = useState(false);
+  const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
+  const [testingVlm, setTestingVlm] = useState(false);
+  const [vlmProbe, setVlmProbe] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const loadRuntimeStatus = useCallback(async () => {
+    const status = await fetchEngineRuntimeStatus();
+    if (status) setRuntimeStatus(status);
+  }, []);
+
+  useEffect(() => {
+    if (engineDrawerTab === 'engine') {
+      void loadRuntimeStatus();
+    }
+  }, [engineDrawerTab, loadRuntimeStatus]);
 
   // 切换工作区或后端配置刷新时，同步引擎与智能体表单草稿，避免拿旧工作区参数覆盖新工作区。
   useEffect(() => {
@@ -1627,7 +1646,7 @@ export function SettingsAdminView() {
                     ) : (
                       <Moon className="h-3.5 w-3.5" />
                     )}
-                    做梦整理 (Dream)
+                    AI 记忆沉淀
                   </button>
                   <button
                     type="button"
@@ -1647,7 +1666,7 @@ export function SettingsAdminView() {
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
-                    Hermes 自我进化
+                    技能复盘优化
                   </button>
                 </div>
               </div>
@@ -1894,6 +1913,139 @@ export function SettingsAdminView() {
                   保存配置
                 </button>
               </div>
+
+              {/* Live Backend Runtime Status & Connectivity Diagnostics */}
+              {runtimeStatus && (
+                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          !runtimeStatus.preview_only && runtimeStatus.vlm.configured
+                            ? 'bg-[#22C55E]'
+                            : 'bg-[#F59E0B]'
+                        }`}
+                      />
+                      <span className="font-semibold text-[#F3F4F6]">
+                        服务端实际运行状态
+                      </span>
+                      <span className="rounded-md bg-white/[0.05] px-2 py-0.5 font-mono-tabular text-[10px] text-[#9CA3AF]">
+                        {runtimeStatus.app_env}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={testingVlm}
+                        onClick={async () => {
+                          setTestingVlm(true);
+                          try {
+                            const result = await testVlmConnection();
+                            setVlmProbe({ ok: result.ok, message: result.message });
+                            setNotice({
+                              type: result.ok ? 'info' : 'error',
+                              text: result.message,
+                            });
+                          } finally {
+                            setTestingVlm(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#191C26] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white disabled:opacity-50"
+                      >
+                        {testingVlm && <Loader2 className="h-3 w-3 animate-spin" />}
+                        测试大模型连通
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadRuntimeStatus()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] px-2.5 py-1.5 text-[11px] text-[#9CA3AF] hover:text-white"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        刷新状态
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
+                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
+                        <span>大模型策划 / 转译</span>
+                        <span
+                          className={`font-medium ${
+                            runtimeStatus.vlm.configured ? 'text-[#22C55E]' : 'text-[#F59E0B]'
+                          }`}
+                        >
+                          {runtimeStatus.vlm.configured ? '已接入' : '离线规则'}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-medium text-[#F3F4F6]">
+                        {runtimeStatus.vlm.label}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
+                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
+                        <span>图像渲染引擎</span>
+                        <span
+                          className={`font-medium ${
+                            runtimeStatus.image_renderer.configured
+                              ? 'text-[#22C55E]'
+                              : 'text-[#F59E0B]'
+                          }`}
+                        >
+                          {runtimeStatus.image_renderer.configured ? '真实出图' : '占位预览'}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-medium text-[#F3F4F6]">
+                        {runtimeStatus.image_renderer.label}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
+                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
+                        <span>视频引擎 / 存储</span>
+                        <span className="font-medium text-[#38BDF8]">
+                          {runtimeStatus.storage.mode === 's3' ? 'S3 / MinIO' : '本地磁盘'}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-medium text-[#F3F4F6]">
+                        {runtimeStatus.video_renderer.label}
+                      </div>
+                    </div>
+                  </div>
+
+                  {vlmProbe && (
+                    <div
+                      role="status"
+                      className={`rounded-lg border px-3 py-2 text-[11px] ${
+                        vlmProbe.ok
+                          ? 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#86EFAC]'
+                          : 'border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#FCD34D]'
+                      }`}
+                    >
+                      {vlmProbe.message}
+                    </div>
+                  )}
+
+                  {runtimeStatus.guidance.length > 0 && (
+                    <details className="rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06] px-3 py-2">
+                      <summary className="cursor-pointer text-[11px] font-medium text-[#FCD34D]">
+                        如何从离线预览切换为真实 AI 策划与 ComfyUI 出图（点击展开 .env 配置指引）
+                      </summary>
+                      <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-[#D1D5DB]">
+                        {runtimeStatus.guidance.map((tip, idx) => (
+                          <li key={idx}>{tip}</li>
+                        ))}
+                      </ul>
+                      <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#090A0D] p-2.5 font-mono-tabular text-[10px] leading-relaxed text-[#D1D5DB]">
+{`# 在仓库根目录创建 .env 后重新运行 scripts/quickstart.sh 或 scripts/quickstart.ps1
+VLM_PROVIDER=deepseek          # 或 openai / gemini / local
+DEEPSEEK_API_KEY=你的密钥
+COMFYUI_MODE=local             # 宿主机 ComfyUI 运行在 8188 时启用
+COMFYUI_BASE_URL=http://host.docker.internal:8188`}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">

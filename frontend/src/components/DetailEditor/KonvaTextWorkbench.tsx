@@ -521,228 +521,386 @@ export function KonvaTextWorkbench({
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setMode('typography')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              mode === 'typography'
-                ? 'bg-amber-400 text-slate-950'
-                : 'bg-slate-800 text-slate-200'
-            }`}
-          >
-            <Type className="h-3.5 w-3.5" />
-            文字图层
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('image')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              mode === 'image'
-                ? 'bg-sky-400 text-slate-950'
-                : 'bg-slate-800 text-slate-200'
-            }`}
-          >
-            <Move className="h-3.5 w-3.5" />
-            图像调整
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('replace-text')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              mode === 'replace-text'
-                ? 'bg-fuchsia-500 text-white'
-                : 'bg-slate-800 text-slate-200'
-            }`}
-          >
-            <WandSparkles className="h-3.5 w-3.5" />
-            底图改字
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('inpaint')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              mode === 'inpaint'
-                ? 'bg-rose-500 text-white'
-                : 'bg-slate-800 text-slate-200'
-            }`}
-          >
-            <Eraser className="h-3.5 w-3.5" />
-            局部重绘
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Languages className="h-3.5 w-3.5 text-slate-400" />
-          {LOCALES.map((item) => (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_348px] lg:items-start">
+      {/* Left / Primary Column: Mode Switch + Immediately Visible Artboard + Export Bar */}
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
             <button
-              key={item.lang}
               type="button"
-              disabled={translating}
-              className="rounded-md bg-slate-800 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-40"
-              onClick={() => void translateTextLayers(item.lang)}
+              onClick={() => setMode('typography')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                mode === 'typography'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
             >
-              {item.label}
+              <Type className="h-3.5 w-3.5" />
+              文字图层
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setMode('image')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                mode === 'image'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              <Move className="h-3.5 w-3.5" />
+              图像调整
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('replace-text')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                mode === 'replace-text'
+                  ? 'bg-fuchsia-500 text-white'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              <WandSparkles className="h-3.5 w-3.5" />
+              底图改字
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('inpaint')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                mode === 'inpaint'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              <Eraser className="h-3.5 w-3.5" />
+              局部重绘
+            </button>
+          </div>
+          <span className="font-mono-tabular text-[11px] text-slate-400">
+            画布 {artboardWidth}×{artboardHeight} · 文字独立图层
+          </span>
+        </div>
+
+        <div className="flex justify-center overflow-auto rounded-xl border border-white/10 bg-slate-950 p-2">
+          <Stage
+            ref={stageRef}
+            width={artboardWidth}
+            height={artboardHeight}
+            onMouseDown={handlePointerDown}
+            onMouseMove={handlePointerMove}
+            onMouseUp={() => setIsDrawing(false)}
+            onTouchStart={handlePointerDown}
+            onTouchMove={handlePointerMove}
+            onTouchEnd={() => setIsDrawing(false)}
+          >
+            <Layer>
+              <KonvaImage
+                ref={imageRef}
+                image={imageElement}
+                width={imageWidth}
+                height={imageHeight}
+                x={artboardWidth / 2 + imageTransform.offset_x}
+                y={artboardHeight / 2 + imageTransform.offset_y}
+                offsetX={imageWidth / 2}
+                offsetY={imageHeight / 2}
+                scaleX={imageTransform.zoom * (imageTransform.flip_x ? -1 : 1)}
+                scaleY={imageTransform.zoom * (imageTransform.flip_y ? -1 : 1)}
+                rotation={imageTransform.rotation}
+                draggable={mode === 'image'}
+                brightness={imageTransform.brightness}
+                contrast={imageTransform.contrast}
+                saturation={imageTransform.saturation}
+                filters={[
+                  Konva.Filters.Brighten,
+                  Konva.Filters.Contrast,
+                  Konva.Filters.HSL,
+                ]}
+                onDragStart={onDraftChange}
+                onDragEnd={(event) =>
+                  patchImageTransform(
+                    {
+                      offset_x: event.target.x() - artboardWidth / 2,
+                      offset_y: event.target.y() - artboardHeight / 2,
+                    },
+                    true
+                  )
+                }
+              />
+            </Layer>
+            <Layer ref={maskLayerRef} visible={mode !== 'typography'}>
+              {strokes.map((stroke, index) => (
+                <Line
+                  key={`${index}-${stroke.points.length}`}
+                  points={stroke.points}
+                  stroke={
+                    mode === 'replace-text'
+                      ? 'rgba(217, 70, 239, 0.58)'
+                      : 'rgba(244, 63, 94, 0.58)'
+                  }
+                  strokeWidth={stroke.strokeWidth}
+                  lineCap="round"
+                  lineJoin="round"
+                />
+              ))}
+            </Layer>
+            <Layer ref={typeLayerRef} visible={mode === 'typography'}>
+              <Rect
+                ref={safeAreaGuideRef}
+                x={box.x}
+                y={box.y}
+                width={box.width}
+                height={4}
+                fill={accentColor}
+                cornerRadius={3}
+              />
+              {layers.map((layer) => (
+                <Text
+                  key={layer.id}
+                  ref={(node) => {
+                    if (node) textNodes.current[layer.id] = node;
+                    else delete textNodes.current[layer.id];
+                  }}
+                  x={layer.x}
+                  y={layer.y}
+                  width={layer.width}
+                  text={layer.text}
+                  fontSize={layer.font_size}
+                  fontStyle={layer.font_weight >= 600 ? 'bold' : 'normal'}
+                  align={layer.align}
+                  fill={layer.fill}
+                  rotation={layer.rotation}
+                  draggable={!layer.locked}
+                  onClick={() => setSelectedId(layer.id)}
+                  onTap={() => setSelectedId(layer.id)}
+                  onDragStart={onDraftChange}
+                  onTransformStart={onDraftChange}
+                  onDragEnd={(event) => {
+                    const next = layers.map((item) =>
+                      item.id === layer.id
+                        ? { ...item, x: event.target.x(), y: event.target.y() }
+                        : item
+                    );
+                    commitLayers(next);
+                  }}
+                  onTransformEnd={(event) => {
+                    const node = event.target as Konva.Text;
+                    const next = layers.map((item) =>
+                      item.id === layer.id
+                        ? {
+                            ...item,
+                            x: node.x(),
+                            y: node.y(),
+                            rotation: node.rotation(),
+                            font_size: Math.max(
+                              8,
+                              Math.round(item.font_size * node.scaleX())
+                            ),
+                            width: Math.max(80, item.width * node.scaleX()),
+                          }
+                        : item
+                    );
+                    node.scaleX(1);
+                    node.scaleY(1);
+                    commitLayers(next);
+                  }}
+                />
+              ))}
+              <Transformer
+                ref={transformerRef}
+                rotateEnabled
+                borderStroke="#E5A93C"
+                anchorStroke="#E5A93C"
+                anchorFill="#111827"
+                boundBoxFunc={(_oldBox, newBox) => newBox}
+              />
+            </Layer>
+          </Stage>
         </div>
       </div>
 
-      <div className="grid gap-2 rounded-xl border border-white/10 bg-slate-950/70 p-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="flex min-w-0 flex-wrap gap-1.5">
-          {layers.map((layer) => {
-            const AlignIcon = alignIcon[layer.align];
-            return (
-              <button
-                key={layer.id}
-                type="button"
-                onClick={() => setSelectedId(layer.id)}
-                className={`flex max-w-[220px] items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
-                  selectedId === layer.id
-                    ? 'border-amber-400 bg-amber-400/10 text-amber-100'
-                    : 'border-white/10 bg-slate-900 text-slate-300'
-                }`}
-              >
-                <AlignIcon className="h-3 w-3 shrink-0" />
-                <span className="truncate">{layer.text || '空文字层'}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-1">
-          {onDetectText && (
-            <button
-              type="button"
-              onClick={() => void detectLayers()}
-              disabled={ocrBusy}
-              className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-1.5 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
-              title="识别底图文字并生成可编辑图层"
-            >
-              <ScanText className="h-3.5 w-3.5" />
-              {ocrBusy ? '识别中' : '识别文字'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={addLayer}
-            className="rounded-md bg-slate-800 p-1.5 text-slate-200"
-            title="新增文字图层"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={duplicateLayer}
-            disabled={!selectedLayer}
-            className="rounded-md bg-slate-800 p-1.5 text-slate-200 disabled:opacity-40"
-            title="复制文字图层"
-          >
-            <Copy className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={deleteLayer}
-            disabled={!selectedLayer || selectedLayer.locked}
-            className="rounded-md bg-slate-800 p-1.5 text-rose-300 disabled:opacity-40"
-            title="删除文字图层"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-      {ocrWarning && (
-        <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-2.5 py-1.5 text-[10px] text-amber-100">
-          {ocrWarning}
-        </div>
-      )}
+      {/* Right Column: Contextual Property Inspector + Export Actions */}
+      <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-slate-950/70 p-3">
+        {mode === 'typography' && (
+          <>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-200">
+                  文字图层 ({layers.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  {onDetectText && (
+                    <button
+                      type="button"
+                      onClick={() => void detectLayers()}
+                      disabled={ocrBusy}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
+                      title="识别底图文字并生成可编辑图层"
+                    >
+                      <ScanText className="h-3.5 w-3.5" />
+                      {ocrBusy ? '识别中' : '识别文字'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={addLayer}
+                    className="rounded-md bg-slate-800 p-1.5 text-slate-200"
+                    title="新增文字图层"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={duplicateLayer}
+                    disabled={!selectedLayer}
+                    className="rounded-md bg-slate-800 p-1.5 text-slate-200 disabled:opacity-40"
+                    title="复制文字图层"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deleteLayer}
+                    disabled={!selectedLayer || selectedLayer.locked}
+                    className="rounded-md bg-slate-800 p-1.5 text-rose-300 disabled:opacity-40"
+                    title="删除文字图层"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {layers.map((layer) => {
+                  const AlignIcon = alignIcon[layer.align];
+                  return (
+                    <button
+                      key={layer.id}
+                      type="button"
+                      onClick={() => setSelectedId(layer.id)}
+                      className={`flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                        selectedId === layer.id
+                          ? 'border-amber-400 bg-amber-400/10 text-amber-100'
+                          : 'border-white/10 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      <AlignIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{layer.text || '空文字层'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {ocrWarning && (
+                <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-2.5 py-1.5 text-[10px] text-amber-100">
+                  {ocrWarning}
+                </div>
+              )}
+            </div>
 
-      {selectedLayer && mode === 'typography' && (
-        <div className="grid items-end gap-2 rounded-xl border border-white/10 bg-slate-950/70 p-2 sm:grid-cols-[minmax(150px,1fr)_110px_90px_auto]">
-          <label className="text-[10px] text-slate-400">
-            选中文字
-            <input
-              value={selectedLayer.text}
-              onChange={(event) =>
-                patchLayer(selectedLayer.id, { text: event.target.value })
-              }
-              onBlur={commitTextInput}
-              className="mt-1 w-full rounded-md border border-white/10 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
-            />
-          </label>
-          <label className="text-[10px] text-slate-400">
-            字号 {Math.round(selectedLayer.font_size)}
-            <input
-              type="range"
-              min={8}
-              max={96}
-              value={selectedLayer.font_size}
-              onChange={(event) =>
-                patchLayer(selectedLayer.id, {
-                  font_size: Number(event.target.value),
-                })
-              }
-              onPointerUp={commitTextInput}
-              onKeyUp={commitTextInput}
-              onBlur={commitTextInput}
-              className="mt-2 w-full accent-amber-400"
-            />
-          </label>
-          <label className="text-[10px] text-slate-400">
-            颜色
-            <input
-              type="color"
-              value={selectedLayer.fill}
-              onChange={(event) =>
-                patchLayer(selectedLayer.id, { fill: event.target.value })
-              }
-              onBlur={commitTextInput}
-              className="mt-1 h-8 w-full rounded border border-white/10 bg-slate-900"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => patchLayer(selectedLayer.id, { locked: !selectedLayer.locked }, true)}
-            className="rounded-md bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200"
-          >
-            {selectedLayer.locked ? '解锁位置' : '锁定位置'}
-          </button>
-        </div>
-      )}
+            {selectedLayer && (
+              <div className="space-y-2.5 border-t border-white/10 pt-3">
+                <label className="block text-[11px] text-slate-400">
+                  选中文字
+                  <input
+                    value={selectedLayer.text}
+                    onChange={(event) =>
+                      patchLayer(selectedLayer.id, { text: event.target.value })
+                    }
+                    onBlur={commitTextInput}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block text-[11px] text-slate-400">
+                    字号 {Math.round(selectedLayer.font_size)}
+                    <input
+                      type="range"
+                      min={8}
+                      max={96}
+                      value={selectedLayer.font_size}
+                      onChange={(event) =>
+                        patchLayer(selectedLayer.id, {
+                          font_size: Number(event.target.value),
+                        })
+                      }
+                      onPointerUp={commitTextInput}
+                      onKeyUp={commitTextInput}
+                      onBlur={commitTextInput}
+                      className="mt-2 w-full accent-amber-400"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-slate-400">
+                    颜色
+                    <input
+                      type="color"
+                      value={selectedLayer.fill}
+                      onChange={(event) =>
+                        patchLayer(selectedLayer.id, { fill: event.target.value })
+                      }
+                      onBlur={commitTextInput}
+                      className="mt-1 h-8 w-full rounded border border-white/10 bg-slate-900"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => patchLayer(selectedLayer.id, { locked: !selectedLayer.locked }, true)}
+                  className="w-full rounded-md bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200"
+                >
+                  {selectedLayer.locked ? '解锁位置' : '锁定位置'}
+                </button>
 
-      {selectedLayer && mode === 'typography' && (
-        <form
-          className="flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!quickCommand.trim()) return;
-            const next = layers.map((layer) =>
-              layer.id === selectedLayer.id
-                ? applyQuickTextCommand(layer, quickCommand)
-                : layer
-            );
-            commitLayers(next);
-            setQuickCommand('');
-          }}
-        >
-          <input
-            value={quickCommand}
-            onChange={(event) => setQuickCommand(event.target.value)}
-            placeholder="快捷文字指令：放大、加粗、居中、金色、右对齐…"
-            className="flex-1 rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950"
-          >
-            应用
-          </button>
-        </form>
-      )}
+                <form
+                  className="flex gap-1.5 pt-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!quickCommand.trim()) return;
+                    const next = layers.map((layer) =>
+                      layer.id === selectedLayer.id
+                        ? applyQuickTextCommand(layer, quickCommand)
+                        : layer
+                    );
+                    commitLayers(next);
+                    setQuickCommand('');
+                  }}
+                >
+                  <input
+                    value={quickCommand}
+                    onChange={(event) => setQuickCommand(event.target.value)}
+                    placeholder="快捷指令：放大、加粗、居中、金色…"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                  >
+                    应用
+                  </button>
+                </form>
+              </div>
+            )}
 
-      {mode !== 'typography' && (
-        mode === 'image' ? (
-          <div className="space-y-2 rounded-xl border border-sky-400/20 bg-slate-950/70 p-2">
+            <div className="space-y-1.5 border-t border-white/10 pt-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                <Languages className="h-3.5 w-3.5 text-slate-400" />
+                一键多语转译
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {LOCALES.map((item) => (
+                  <button
+                    key={item.lang}
+                    type="button"
+                    disabled={translating}
+                    className="rounded-md bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 disabled:opacity-40"
+                    onClick={() => void translateTextLayers(item.lang)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {mode === 'image' && (
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -790,55 +948,25 @@ export function KonvaTextWorkbench({
                 <RotateCcw className="h-3 w-3" />
                 重置
               </button>
-              <span className="text-[10px] text-slate-500">
-                可直接拖动底图；调整仅作用于精修图层，可随时还原
-              </span>
             </div>
-            <div className="grid gap-2 sm:grid-cols-4">
+            <p className="text-[10px] text-slate-400">
+              在左侧画布可直接拖动底图；调整仅作用于精修图层，随时可重置。
+            </p>
+            <div className="space-y-2.5">
               {[
-                {
-                  label: '缩放',
-                  key: 'zoom' as const,
-                  min: 1,
-                  max: 2.5,
-                  step: 0.01,
-                },
-                {
-                  label: '旋转',
-                  key: 'rotation' as const,
-                  min: -180,
-                  max: 180,
-                  step: 1,
-                },
-                {
-                  label: '亮度',
-                  key: 'brightness' as const,
-                  min: -0.5,
-                  max: 0.5,
-                  step: 0.01,
-                },
-                {
-                  label: '对比度',
-                  key: 'contrast' as const,
-                  min: -50,
-                  max: 50,
-                  step: 1,
-                },
-                {
-                  label: '饱和度',
-                  key: 'saturation' as const,
-                  min: -1,
-                  max: 1,
-                  step: 0.01,
-                },
+                { label: '缩放', key: 'zoom' as const, min: 1, max: 2.5, step: 0.01 },
+                { label: '旋转', key: 'rotation' as const, min: -180, max: 180, step: 1 },
+                { label: '亮度', key: 'brightness' as const, min: -0.5, max: 0.5, step: 0.01 },
+                { label: '对比度', key: 'contrast' as const, min: -50, max: 50, step: 1 },
+                { label: '饱和度', key: 'saturation' as const, min: -1, max: 1, step: 0.01 },
               ].map((control) => (
                 <label
                   key={control.key}
-                  className="text-[10px] text-slate-400"
+                  className="block text-[11px] text-slate-400"
                 >
                   <span className="flex justify-between">
                     <span>{control.label}</span>
-                    <span>{imageTransform[control.key].toFixed(2)}</span>
+                    <span className="font-mono-tabular">{imageTransform[control.key].toFixed(2)}</span>
                   </span>
                   <input
                     type="range"
@@ -860,255 +988,130 @@ export function KonvaTextWorkbench({
               ))}
             </div>
             {onOutpaint && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-2">
-                <span className="text-[10px] text-slate-400">
+              <div className="space-y-1.5 border-t border-white/10 pt-3">
+                <div className="text-[11px] font-medium text-slate-300">
                   扩图改比例
-                </span>
-                {(['1:1', '4:3', '3:4', '9:16', '16:9'] as const).map(
-                  (ratio) => (
-                    <button
-                      key={ratio}
-                      type="button"
-                      onClick={() => onOutpaint(ratio)}
-                      className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:border-sky-400/50"
-                    >
-                      {ratio}
-                    </button>
-                  )
-                )}
-                <span className="text-[10px] text-slate-500">
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['1:1', '4:3', '3:4', '9:16', '16:9'] as const).map(
+                    (ratio) => (
+                      <button
+                        key={ratio}
+                        type="button"
+                        onClick={() => onOutpaint(ratio)}
+                        className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:border-sky-400/50"
+                      >
+                        {ratio}
+                      </button>
+                    )
+                  )}
+                </div>
+                <p className="text-[10px] text-slate-400">
                   保留完整商品，生成式补齐两侧或上下场景
-                </span>
+                </p>
               </div>
             )}
           </div>
-        ) : (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 p-2">
-          <span className="text-[11px] text-slate-300">
-            {mode === 'replace-text'
-              ? '涂抹旧文字区域，清理后使用上方文字图层输入新字'
-              : '涂抹需要重绘的局部区域'}
-          </span>
-          <label className="flex items-center gap-1 text-[11px] text-slate-300">
-            笔宽
-            <input
-              type="range"
-              min={8}
-              max={64}
-              value={brushSize}
-              onChange={(event) => setBrushSize(Number(event.target.value))}
-              className="accent-rose-500"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setStrokes((prev) => prev.slice(0, -1))}
-            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-[11px] text-slate-200"
-          >
-            <RotateCcw className="h-3 w-3" />
-            撤销
-          </button>
-          <button
-            type="button"
-            disabled={strokes.length === 0}
-            className={`rounded-md px-3 py-1.5 text-xs text-white disabled:opacity-40 ${
-              mode === 'replace-text' ? 'bg-fuchsia-500' : 'bg-rose-500'
-            }`}
-            onClick={() =>
-              onSubmitInpaintMask(
-                maskDataUrlFromStrokes(strokes, artboardWidth, artboardHeight),
-                mode === 'replace-text'
-                  ? 'reconstruct the masked area, remove old lettering, preserve background material, perspective and lighting, do not add new lettering'
-                  : 'refine only the masked area, preserve product geometry, material and lighting'
-              )
-            }
-          >
-            {mode === 'replace-text' ? '清理旧文字并保留新图层' : '提交局部重绘'}
-          </button>
-        </div>
-        )
-      )}
+        )}
 
-      <div className="overflow-auto rounded-xl border border-white/10 bg-slate-950">
-        <Stage
-          ref={stageRef}
-          width={artboardWidth}
-          height={artboardHeight}
-          onMouseDown={handlePointerDown}
-          onMouseMove={handlePointerMove}
-          onMouseUp={() => setIsDrawing(false)}
-          onTouchStart={handlePointerDown}
-          onTouchMove={handlePointerMove}
-          onTouchEnd={() => setIsDrawing(false)}
-        >
-          <Layer>
-            <KonvaImage
-              ref={imageRef}
-              image={imageElement}
-              width={imageWidth}
-              height={imageHeight}
-              x={artboardWidth / 2 + imageTransform.offset_x}
-              y={artboardHeight / 2 + imageTransform.offset_y}
-              offsetX={imageWidth / 2}
-              offsetY={imageHeight / 2}
-              scaleX={imageTransform.zoom * (imageTransform.flip_x ? -1 : 1)}
-              scaleY={imageTransform.zoom * (imageTransform.flip_y ? -1 : 1)}
-              rotation={imageTransform.rotation}
-              draggable={mode === 'image'}
-              brightness={imageTransform.brightness}
-              contrast={imageTransform.contrast}
-              saturation={imageTransform.saturation}
-              filters={[
-                Konva.Filters.Brighten,
-                Konva.Filters.Contrast,
-                Konva.Filters.HSL,
-              ]}
-              onDragStart={onDraftChange}
-              onDragEnd={(event) =>
-                patchImageTransform(
-                  {
-                    offset_x: event.target.x() - artboardWidth / 2,
-                    offset_y: event.target.y() - artboardHeight / 2,
-                  },
-                  true
-                )
-              }
-            />
-          </Layer>
-          <Layer ref={maskLayerRef} visible={mode !== 'typography'}>
-            {strokes.map((stroke, index) => (
-              <Line
-                key={`${index}-${stroke.points.length}`}
-                points={stroke.points}
-                stroke={
-                  mode === 'replace-text'
-                    ? 'rgba(217, 70, 239, 0.58)'
-                    : 'rgba(244, 63, 94, 0.58)'
-                }
-                strokeWidth={stroke.strokeWidth}
-                lineCap="round"
-                lineJoin="round"
+        {(mode === 'replace-text' || mode === 'inpaint') && (
+          <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-slate-300">
+              {mode === 'replace-text'
+                ? '在左侧画布涂抹旧文字区域，清理后切回「文字图层」输入新文案。'
+                : '在左侧画布涂抹需要局部重绘的区域，其余产品细节将保持锁定。'}
+            </p>
+            <label className="block text-[11px] text-slate-300">
+              <span className="flex justify-between">
+                <span>笔刷宽度</span>
+                <span className="font-mono-tabular">{brushSize}px</span>
+              </span>
+              <input
+                type="range"
+                min={8}
+                max={64}
+                value={brushSize}
+                onChange={(event) => setBrushSize(Number(event.target.value))}
+                className="mt-1.5 w-full accent-rose-500"
               />
-            ))}
-          </Layer>
-          <Layer ref={typeLayerRef} visible={mode === 'typography'}>
-            <Rect
-              ref={safeAreaGuideRef}
-              x={box.x}
-              y={box.y}
-              width={box.width}
-              height={4}
-              fill={accentColor}
-              cornerRadius={3}
-            />
-            {layers.map((layer) => (
-              <Text
-                key={layer.id}
-                ref={(node) => {
-                  if (node) textNodes.current[layer.id] = node;
-                  else delete textNodes.current[layer.id];
-                }}
-                x={layer.x}
-                y={layer.y}
-                width={layer.width}
-                text={layer.text}
-                fontSize={layer.font_size}
-                fontStyle={layer.font_weight >= 600 ? 'bold' : 'normal'}
-                align={layer.align}
-                fill={layer.fill}
-                rotation={layer.rotation}
-                draggable={!layer.locked}
-                onClick={() => setSelectedId(layer.id)}
-                onTap={() => setSelectedId(layer.id)}
-                onDragStart={onDraftChange}
-                onTransformStart={onDraftChange}
-                onDragEnd={(event) => {
-                  const next = layers.map((item) =>
-                    item.id === layer.id
-                      ? { ...item, x: event.target.x(), y: event.target.y() }
-                      : item
-                  );
-                  commitLayers(next);
-                }}
-                onTransformEnd={(event) => {
-                  const node = event.target as Konva.Text;
-                  const next = layers.map((item) =>
-                    item.id === layer.id
-                      ? {
-                          ...item,
-                          x: node.x(),
-                          y: node.y(),
-                          rotation: node.rotation(),
-                          font_size: Math.max(
-                            8,
-                            Math.round(item.font_size * node.scaleX())
-                          ),
-                          width: Math.max(80, item.width * node.scaleX()),
-                        }
-                      : item
-                  );
-                  node.scaleX(1);
-                  node.scaleY(1);
-                  commitLayers(next);
-                }}
-              />
-            ))}
-            <Transformer
-              ref={transformerRef}
-              rotateEnabled
-              borderStroke="#E5A93C"
-              anchorStroke="#E5A93C"
-              anchorFill="#111827"
-              boundBoxFunc={(_oldBox, newBox) => newBox}
-            />
-          </Layer>
-        </Stage>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['left', 'center', 'right'] as const).map((align) => {
-            const Icon = alignIcon[align];
-            return (
+            </label>
+            <div className="flex gap-2">
               <button
-                key={align}
                 type="button"
-                disabled={!selectedLayer}
-                onClick={() =>
-                  selectedLayer &&
-                  patchLayer(selectedLayer.id, { align }, true)
-                }
-                className={`rounded-md border border-white/10 p-1.5 ${
-                  selectedLayer?.align === align
-                    ? 'bg-amber-400/15 text-amber-200'
-                    : 'bg-slate-900 text-slate-300'
-                } disabled:opacity-40`}
-                title={`${align} 对齐`}
+                onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
               >
-                <Icon className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3.5 w-3.5" />
+                撤销笔触
               </button>
-            );
-          })}
-          <span className="ml-1 text-[10px] text-slate-500">
-            画布 {artboardWidth}×{artboardHeight} · 文字独立图层
-          </span>
-        </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={onExportZip}
-            className="rounded-md bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
-          >
-            下载审校包
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportPng()}
-            disabled={exportBlocked || exporting}
-            className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-40"
-          >
-            {exporting ? '正在归档…' : '导出 2x PNG'}
-          </button>
+              <button
+                type="button"
+                disabled={strokes.length === 0}
+                className={`flex-1 rounded-md px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
+                  mode === 'replace-text' ? 'bg-fuchsia-500' : 'bg-rose-500'
+                }`}
+                onClick={() =>
+                  onSubmitInpaintMask(
+                    maskDataUrlFromStrokes(strokes, artboardWidth, artboardHeight),
+                    mode === 'replace-text'
+                      ? 'reconstruct the masked area, remove old lettering, preserve background material, perspective and lighting, do not add new lettering'
+                      : 'refine only the masked area, preserve product geometry, material and lighting'
+                  )
+                }
+              >
+                {mode === 'replace-text' ? '清理旧文字并保留新图层' : '提交局部重绘'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-2.5 border-t border-white/10 pt-3">
+          {mode === 'typography' && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-400">文字对齐</span>
+              <div className="flex items-center gap-1.5">
+                {(['left', 'center', 'right'] as const).map((align) => {
+                  const Icon = alignIcon[align];
+                  return (
+                    <button
+                      key={align}
+                      type="button"
+                      disabled={!selectedLayer}
+                      onClick={() =>
+                        selectedLayer &&
+                        patchLayer(selectedLayer.id, { align }, true)
+                      }
+                      className={`rounded-md border border-white/10 p-1.5 ${
+                        selectedLayer?.align === align
+                          ? 'bg-amber-400/15 text-amber-200'
+                          : 'bg-slate-900 text-slate-300'
+                      } disabled:opacity-40`}
+                      title={`${align} 对齐`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onExportZip}
+              className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200"
+            >
+              下载审校包
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportPng()}
+              disabled={exportBlocked || exporting}
+              className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40"
+            >
+              {exporting ? '正在归档…' : '导出 2x PNG'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

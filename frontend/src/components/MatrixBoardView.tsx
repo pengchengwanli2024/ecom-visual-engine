@@ -36,6 +36,7 @@ import {
   getLanguageConfig,
 } from '../constants/localization';
 import { PRODUCTION_MODE_OPTIONS } from '../constants/models';
+import { fetchEngineRuntimeStatus, type EngineRuntimeStatus } from '../api/engine';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import {
   canApproveScene,
@@ -187,8 +188,26 @@ export function MatrixBoardView() {
     refreshSkus,
     triggerVideos,
     setNewSkuModalOpen,
+    setEngineDrawerOpen,
     setNotice,
   } = useWorkbenchStore();
+
+  const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
+  const [previewBannerDismissed, setPreviewBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setRuntimeStatus(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchEngineRuntimeStatus(controller.signal).then((status) => {
+      if (!controller.signal.aborted && status) {
+        setRuntimeStatus(status);
+      }
+    });
+    return () => controller.abort();
+  }, [currentUser?.id]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
@@ -1081,6 +1100,32 @@ export function MatrixBoardView() {
         </div>
       </div>
 
+      {/* Clear, non-alarming runtime mode banner when backend is running in offline preview mode */}
+      {runtimeStatus?.preview_only && !previewBannerDismissed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F59E0B]/20 bg-[#F59E0B]/[0.07] px-4 py-1.5 text-[11px] text-[#B45309] dark:text-[#FCD34D] sm:px-6">
+          <span className="min-w-0 flex-1">
+            当前为本地离线预览模式（生成占位图用于体验精修排版与审批流程），尚未连接真实生图引擎。
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEngineDrawerOpen(true, 'engine')}
+              className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 font-medium hover:bg-[#F59E0B]/25"
+            >
+              前往配置引擎
+            </button>
+            <button
+              type="button"
+              aria-label="忽略离线预览提示"
+              onClick={() => setPreviewBannerDismissed(true)}
+              className="rounded p-0.5 opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Airy Workspace Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3.5 pb-1 sm:px-6">
         <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
@@ -1250,23 +1295,55 @@ export function MatrixBoardView() {
         className="flex-1 overflow-auto px-4 py-3 sm:px-6"
       >
         {rows.length === 0 ? (
-          <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-center shadow-[var(--ef-shadow-card)]">
-            <p className="text-sm font-medium text-[var(--ef-ink)]">
-              当前筛选条件下暂无 SKU 批次
+          <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-6 py-8 text-center shadow-[var(--ef-shadow-card)]">
+            <p className="text-sm font-semibold text-[var(--ef-ink)]">
+              {skus.length === 0 ? '从第一件商品开始视觉生产' : '当前筛选条件下暂无 SKU 批次'}
             </p>
             <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
-              拖拽货源图批量建档，或切换状态筛选条件查看全部队列。
+              {skus.length === 0
+                ? '支持上传单张货源图或拖入整个 SKU 文件夹，按目标市场配方自动规划 10 格分镜。'
+                : '可切换上方状态筛选或清空搜索关键词查看全部批次。'}
             </p>
+            {skus.length === 0 && (
+              <div className="mt-5 grid w-full max-w-xl grid-cols-1 gap-2.5 text-left sm:grid-cols-3">
+                {[
+                  ['01 建品录图', '上传货源实拍图并选 Ozon / Amazon / TikTok 配方'],
+                  ['02 出图精修', 'AI 生成分镜后在精修台调色、改字、多语转译'],
+                  ['03 审校出海', '双人对照原图审校，一键导出合规套图或提交上架'],
+                ].map(([stepTitle, stepDesc]) => (
+                  <div
+                    key={stepTitle}
+                    className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3"
+                  >
+                    <div className="text-xs font-semibold text-[var(--ef-ink)]">{stepTitle}</div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-[var(--ef-ink-muted)]">
+                      {stepDesc}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {(!currentUser || currentUser.role === 'admin' || currentUser.role === 'editor') && (
-              <button
-                type="button"
-                disabled={!currentUser}
-                title={!currentUser ? '请先登录后再新建批次' : undefined}
-                onClick={() => setNewSkuModalOpen(true)}
-                className="mt-4 rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                新建首个 SKU 批次
-              </button>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={!currentUser}
+                  title={!currentUser ? '请先登录后再新建批次' : undefined}
+                  onClick={() => setNewSkuModalOpen(true)}
+                  className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  新建首个 SKU 批次
+                </button>
+                {currentUser && (
+                  <button
+                    type="button"
+                    onClick={() => folderInputRef.current?.click()}
+                    className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                  >
+                    批量导入 SKU 文件夹
+                  </button>
+                )}
+              </div>
             )}
           </div>
         ) : (
@@ -1367,7 +1444,7 @@ export function MatrixBoardView() {
           <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3.5">
             <div>
               <h2 id="matrix-queue-title" className="text-xs font-semibold text-[#F3F4F6]">
-                ARQ 异步任务状态机监控
+                渲染任务队列
               </h2>
               <p className="mt-0.5 font-mono-tabular text-[11px] text-[#7C8496]">
                 并发 {queue.activeJobs}/{queue.maxJobs} · 排队 {queue.queuedJobs}

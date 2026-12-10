@@ -177,8 +177,8 @@ export function CommandPaletteModal({
       {
         id: 'act_dream',
         group: '快捷指令',
-        label: '触发 Claude 做梦记忆整理 (Dream)',
-        subtitle: '沉淀长期语义/流程记忆并生成能力改进提案',
+        label: '整理团队 AI 记忆',
+        subtitle: '沉淀近期质检反馈与品牌偏好为长期规则',
         keywords: 'dream 记忆 做梦 consolidate memory',
         icon: Moon,
         run: () => {
@@ -190,7 +190,7 @@ export function CommandPaletteModal({
       {
         id: 'act_hermes',
         group: '快捷指令',
-        label: '触发 Hermes 自我进化复盘',
+        label: '技能复盘与优化',
         subtitle: '基于质检与批注信号升级现有技能或生成新技能',
         keywords: 'hermes evolution 进化 技能 复盘',
         icon: Sparkles,
