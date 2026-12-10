@@ -72,7 +72,9 @@ services:
   migrate:
     build: ./backend
     command: alembic upgrade head
-    env_file: ${ENV_FILE:-.env}
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,7 +83,9 @@ services:
   api:
     build: ./backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers
-    env_file: ${ENV_FILE:-.env}
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
     ports:
       - "8000:8000"
     volumes:
@@ -123,7 +127,9 @@ services:
   arq_worker:
     build: ./backend
     command: arq app.worker.WorkerSettings
-    env_file: ${ENV_FILE:-.env}
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
     volumes:
       - media_data:/app/data:nocopy
     depends_on:

@@ -1,13 +1,30 @@
 x-local-runtime: &local-runtime
-  APP_ENV: development
-  DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/ecom_visual
-  REDIS_URL: redis://redis:6379/0
-  S3_ENDPOINT_URL: http://minio:9000
-  S3_PUBLIC_BASE_URL: http://minio:9000/ecom-assets
-  VLM_PROVIDER: offline
-  LOCAL_VLM_QA_ENABLED: "false"
-  COMFYUI_MODE: offline
-  COMFYUI_VIDEO_MODE: offline
+  APP_ENV: ${APP_ENV:-development}
+  DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/ecom_visual}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+  S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://minio:9000/ecom-assets}
+  VLM_PROVIDER: ${VLM_PROVIDER:-offline}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+  OPENAI_PLANNER_MODEL: ${OPENAI_PLANNER_MODEL:-gpt-4o}
+  OPENAI_QA_MODEL: ${OPENAI_QA_MODEL:-gpt-4o-mini}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+  DEEPSEEK_PLANNER_MODEL: ${DEEPSEEK_PLANNER_MODEL:-deepseek-chat}
+  DEEPSEEK_QA_MODEL: ${DEEPSEEK_QA_MODEL:-deepseek-chat}
+  LOCAL_VLM_BASE_URL: ${LOCAL_VLM_BASE_URL:-http://host.docker.internal:1234/v1}
+  LOCAL_VLM_MODEL: ${LOCAL_VLM_MODEL:-qwen3-1.7b}
+  LOCAL_VLM_QA_ENABLED: ${LOCAL_VLM_QA_ENABLED:-false}
+  LOCAL_VLM_QA_MODEL: ${LOCAL_VLM_QA_MODEL:-qwen2.5-vl-3b-instruct}
+  COMFYUI_MODE: ${COMFYUI_MODE:-offline}
+  COMFYUI_BASE_URL: ${COMFYUI_BASE_URL:-http://host.docker.internal:8188}
+  COMFYUI_VIDEO_MODE: ${COMFYUI_VIDEO_MODE:-offline}
+  COMFYUI_SERVERLESS_URL: ${COMFYUI_SERVERLESS_URL:-}
+  COMFYUI_API_KEY: ${COMFYUI_API_KEY:-}
+  COMFYUI_VIDEO_SERVERLESS_URL: ${COMFYUI_VIDEO_SERVERLESS_URL:-}
+  COMFYUI_VIDEO_API_KEY: ${COMFYUI_VIDEO_API_KEY:-}
 
 services:
   postgres:
@@ -20,18 +37,23 @@ services:
     ports: !reset []
 
   migrate:
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.seed_defaults --if-empty"]
     env_file: !reset []
     environment: *local-runtime
 
   api:
     env_file: !reset []
     environment: *local-runtime
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports: !reset []
 
   arq_worker:
     env_file: !reset []
     environment: *local-runtime
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   frontend:
     ports: !override
-      - "127.0.0.1:${ECOMFLOW_LOCAL_PORT:-5173}:80"
+      - "${ECOMFLOW_BIND_HOST:-127.0.0.1}:${ECOMFLOW_LOCAL_PORT:-5173}:80"

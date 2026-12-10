@@ -348,7 +348,10 @@ async def test_comfy(body: dict, session: AsyncSession = Depends(get_db_session)
         message = "ComfyUI 可连接" if ok else f"ComfyUI 返回 {response.status_code}"
     except Exception as exc:
         ok = False
-        message = f"无法连接 ComfyUI：{exc}"
+        hint = ""
+        if host in {"127.0.0.1", "localhost"}:
+            hint = "（若本服务运行在 Docker 容器中且 ComfyUI 运行在宿主机，请改填 http://host.docker.internal:8188）"
+        message = f"无法连接 ComfyUI：{exc}{hint}"
     document["engineConfig"]["last_ping_ok"] = ok
     document["engineConfig"]["last_ping_message"] = message
     document["engineConfig"]["last_ping_at"] = now_iso()
@@ -360,6 +363,187 @@ async def test_comfy(body: dict, session: AsyncSession = Depends(get_db_session)
         reason="engine_probe",
     )
     return JSONResponse({"ok": ok, "message": message})
+
+
+def _build_engine_runtime_status() -> dict:
+    from app.config import get_settings, usable_secret
+
+    cfg = get_settings()
+    vlm_provider = (cfg.vlm_provider or "offline").strip().lower()
+    if vlm_provider == "gemini":
+        vlm_ok = usable_secret(cfg.gemini_api_key)
+        vlm_planner = cfg.vlm_planner_model
+        vlm_qa = cfg.vlm_qa_model
+        vlm_url = "https://generativelanguage.googleapis.com"
+        vlm_label = "Gemini 云端多模态" if vlm_ok else "Gemini 未配置 GEMINI_API_KEY（自动回退离线规则）"
+    elif vlm_provider == "openai":
+        vlm_ok = usable_secret(cfg.openai_api_key)
+        vlm_planner = cfg.openai_planner_model
+        vlm_qa = cfg.openai_qa_model
+        vlm_url = cfg.openai_base_url
+        vlm_label = "OpenAI 兼容云端模型" if vlm_ok else "OpenAI 未配置 OPENAI_API_KEY（自动回退离线规则）"
+    elif vlm_provider == "deepseek":
+        vlm_ok = usable_secret(cfg.deepseek_api_key)
+        vlm_planner = cfg.deepseek_planner_model
+        vlm_qa = cfg.deepseek_qa_model
+        vlm_url = cfg.deepseek_base_url
+        vlm_label = "DeepSeek 云端模型" if vlm_ok else "DeepSeek 未配置 DEEPSEEK_API_KEY（自动回退离线规则）"
+    elif vlm_provider == "local":
+        vlm_ok = bool(cfg.local_vlm_base_url.strip() and cfg.local_vlm_model.strip())
+        vlm_planner = cfg.local_vlm_model
+        vlm_qa = cfg.local_vlm_qa_model if cfg.local_vlm_qa_enabled else "disabled"
+        vlm_url = cfg.local_vlm_base_url
+        vlm_label = f"本地 OpenAI 兼容服务（{cfg.local_vlm_model}）" if vlm_ok else "本地 VLM 未配置地址或模型"
+    else:
+        vlm_ok = False
+        vlm_planner = "offline"
+        vlm_qa = cfg.local_vlm_qa_model if cfg.local_vlm_qa_enabled else "offline"
+        vlm_url = ""
+        vlm_label = "离线规则策划（未接入大模型 Key）"
+
+    img_mode = (cfg.comfyui_mode or "offline").strip().lower()
+    if img_mode == "local":
+        img_endpoint = cfg.comfyui_base_url.strip()
+        img_ok = bool(img_endpoint)
+        img_label = f"本地 ComfyUI（{img_endpoint}）" if img_ok else "ComfyUI 地址为空"
+    elif img_mode == "serverless":
+        img_endpoint = cfg.comfyui_serverless_url.strip()
+        img_ok = bool(img_endpoint)
+        img_label = "云端 Serverless 渲染" if img_ok else "Serverless 渲染地址未配置"
+    else:
+        img_endpoint = cfg.comfyui_base_url.strip()
+        img_ok = False
+        img_label = "离线模拟预览（生成灰块占位图用于体验排版与审批）"
+
+    vid_mode = (cfg.comfyui_video_mode or "offline").strip().lower()
+    if vid_mode == "local":
+        vid_endpoint = cfg.comfyui_base_url.strip()
+        vid_ok = bool(vid_endpoint)
+        vid_label = "本地 ComfyUI MiniMax H3" if vid_ok else "本地视频渲染地址未配置"
+    elif vid_mode == "serverless":
+        vid_endpoint = (cfg.comfyui_video_serverless_url or cfg.comfyui_serverless_url).strip()
+        vid_ok = bool(vid_endpoint)
+        vid_label = "云端视频渲染" if vid_ok else "云端视频渲染地址未配置"
+    else:
+        vid_endpoint = ""
+        vid_ok = False
+        vid_label = "支持直接导入 Lovart / 外部 MP4 成片，或接入视频渲染端"
+
+    s3_ok = bool(cfg.s3_endpoint_url.strip())
+    ozon_ok = usable_secret(cfg.listing_ozon_client_id) and usable_secret(cfg.listing_ozon_api_key)
+    preview_only = not img_ok
+
+    steps: list[str] = []
+    if not vlm_ok:
+        steps.append("在根目录 .env 设置 VLM_PROVIDER（deepseek / openai / gemini / local）及对应 API Key 后重启服务即可启用真实 AI 策划与文案转译。")
+    if not img_ok:
+        steps.append("在 .env 设置 COMFYUI_MODE=local 与 COMFYUI_BASE_URL=http://host.docker.internal:8188（宿主机 ComfyUI）或 COMFYUI_MODE=serverless 即可真实出图。")
+
+    return {
+        "app_env": cfg.app_env,
+        "preview_only": preview_only,
+        "vlm": {
+            "provider": vlm_provider,
+            "configured": vlm_ok,
+            "planner_model": vlm_planner,
+            "qa_model": vlm_qa,
+            "local_qa_enabled": bool(cfg.local_vlm_qa_enabled),
+            "base_url": vlm_url,
+            "label": vlm_label,
+        },
+        "image_renderer": {
+            "mode": img_mode,
+            "configured": img_ok,
+            "endpoint": img_endpoint,
+            "label": img_label,
+        },
+        "video_renderer": {
+            "mode": vid_mode,
+            "configured": vid_ok,
+            "endpoint": vid_endpoint,
+            "label": vid_label,
+        },
+        "storage": {
+            "mode": "s3" if s3_ok else "local",
+            "configured": True,
+        },
+        "ozon_configured": ozon_ok,
+        "guidance": steps,
+    }
+
+
+@router.get("/api/engine/runtime-status")
+async def get_engine_runtime_status() -> JSONResponse:
+    return JSONResponse(_build_engine_runtime_status(), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/engine/vlm/test")
+async def test_vlm_connection() -> JSONResponse:
+    from app.config import get_settings, usable_secret
+
+    cfg = get_settings()
+    provider = (cfg.vlm_provider or "offline").strip().lower()
+    if provider == "offline":
+        return JSONResponse(
+            {
+                "ok": False,
+                "provider": "offline",
+                "message": "当前后端运行在 VLM_PROVIDER=offline（离线规则模式）。请在根目录 .env 配置 VLM_PROVIDER（deepseek / openai / gemini / local）与对应 Key 后重启容器。",
+            }
+        )
+    try:
+        if provider == "local":
+            base = cfg.local_vlm_base_url.strip().rstrip("/")
+            if not base:
+                return JSONResponse({"ok": False, "provider": provider, "message": "未配置 LOCAL_VLM_BASE_URL"})
+            async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+                resp = await client.get(f"{base}/models")
+            ok = resp.status_code < 400
+            return JSONResponse(
+                {
+                    "ok": ok,
+                    "provider": provider,
+                    "message": f"本地 VLM 服务已连通（{base}）" if ok else f"本地 VLM 返回 HTTP {resp.status_code}",
+                }
+            )
+        if provider in {"openai", "deepseek"}:
+            api_key = cfg.openai_api_key if provider == "openai" else cfg.deepseek_api_key
+            base = (cfg.openai_base_url if provider == "openai" else cfg.deepseek_base_url).strip().rstrip("/")
+            if not usable_secret(api_key):
+                env_name = "OPENAI_API_KEY" if provider == "openai" else "DEEPSEEK_API_KEY"
+                return JSONResponse({"ok": False, "provider": provider, "message": f"未配置有效 {env_name}"})
+            async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
+                resp = await client.get(
+                    f"{base}/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+            ok = resp.status_code < 400
+            return JSONResponse(
+                {
+                    "ok": ok,
+                    "provider": provider,
+                    "message": f"{provider.upper()} API 已连通" if ok else f"{provider.upper()} 返回 HTTP {resp.status_code}，请检查 API Key 或额度",
+                }
+            )
+        if provider == "gemini":
+            if not usable_secret(cfg.gemini_api_key):
+                return JSONResponse({"ok": False, "provider": provider, "message": "未配置有效 GEMINI_API_KEY"})
+            async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
+                resp = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": cfg.gemini_api_key},
+                )
+            ok = resp.status_code < 400
+            return JSONResponse(
+                {
+                    "ok": ok,
+                    "provider": provider,
+                    "message": "Gemini API 已连通" if ok else f"Gemini 返回 HTTP {resp.status_code}，请检查 Key 或网络代理",
+                }
+            )
+        return JSONResponse({"ok": False, "provider": provider, "message": f"未知 VLM_PROVIDER: {provider}"})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "provider": provider, "message": f"无法连接 {provider.upper()}：{exc}"})
 
 
 @router.patch("/api/engine/workflows/{key}")

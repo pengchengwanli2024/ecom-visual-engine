@@ -144,54 +144,61 @@ def report_from_rows(keyword: str, market: str, platform: str, rows: list[dict],
     }
 
 
+def _clean_search_query(keyword: str, market: str, platform: str) -> str:
+    """从下拉选项中提炼简洁的检索词，避免把斜杠/加号说明整段塞进搜索引擎。"""
+    kw = re.sub(r"\s+", " ", (keyword or "").strip())
+    extras: list[str] = []
+    combined = f"{market} {platform}"
+    for brand_token in ("Ozon", "Amazon", "TikTok", "Wildberries", "Shopify", "Temu", "AliExpress", "1688"):
+        if brand_token.lower() in combined.lower() and brand_token.lower() not in kw.lower():
+            extras.append(brand_token)
+            if len(extras) >= 1:
+                break
+    return " ".join([kw, *extras]).strip()[:160]
+
+
 async def search_public(keyword: str, market: str, platform: str) -> dict:
-    query = " ".join(part for part in (keyword, market, platform) if part).strip()
+    query = _clean_search_query(keyword, market, platform)
     user_agent = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 Chrome/143.0 Safari/537.36"
     )
+    last_error = ""
+    # 优先使用国内外均通常可达的 Bing 公开搜索页，再回退 DuckDuckGo，避免国内服务器长时间卡死。
+    for bing_url in ("https://cn.bing.com/search", "https://www.bing.com/search"):
+        try:
+            assert_public_http_url(bing_url)
+            async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
+                response = await client.get(
+                    bing_url,
+                    params={"q": query},
+                    headers={"User-Agent": user_agent, "Accept": "text/html"},
+                )
+            if response.status_code < 400:
+                rows = parse_bing_html(response.text)
+                if rows:
+                    return report_from_rows(keyword, market, platform, rows)
+            last_error = f"HTTP {response.status_code}"
+        except Exception as exc:
+            last_error = str(exc)
     try:
         assert_public_http_url("https://html.duckduckgo.com/html/")
-        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
             response = await client.post(
                 "https://html.duckduckgo.com/html/",
-                data={"q": query[:180]},
+                data={"q": query},
                 headers={"User-Agent": user_agent, "Accept": "text/html"},
             )
         rows = parse_search_html(response.text) if response.status_code < 400 else []
         if rows:
             return report_from_rows(keyword, market, platform, rows)
-    except Exception:
-        pass
-    try:
-        assert_public_http_url("https://www.bing.com/search")
-        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
-            response = await client.get(
-                "https://www.bing.com/search",
-                params={"q": query[:180]},
-                headers={"User-Agent": user_agent, "Accept": "text/html"},
-            )
-        if response.status_code < 400:
-            rows = parse_bing_html(response.text)
-            tokens = {
-                token.lower()
-                for token in re.findall(r"[A-Za-z0-9]{3,}", query)
-            }
-            rows = [
-                row
-                for row in rows
-                if not tokens
-                or any(
-                    token
-                    in f"{row['title']} {row['snippet']}".lower()
-                    for token in tokens
-                )
-            ]
-            if rows:
-                return report_from_rows(keyword, market, platform, rows)
-        note = f"公开搜索源返回 {response.status_code}，链接留空。"
     except Exception as exc:
-        note = f"公开检索没有完成：{exc}"
+        if not last_error:
+            last_error = str(exc)
+    note = (
+        f"当前服务器网络未能从公开搜索源抓取到「{keyword}」的结果（{last_error or '无匹配结果'}）。"
+        "你可以直接切换到「链接提图/视频」粘贴 1688 / Amazon / Ozon 商品页链接，或在「产品文件夹」直接上传本地图。"
+    )
     return report_from_rows(keyword, market, platform, [], note)
 
 

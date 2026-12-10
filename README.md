@@ -3,6 +3,20 @@
 > 产品需求、实现状态和剩余优先级见
 > [`PRODUCT_REQUIREMENTS_AUDIT.md`](./PRODUCT_REQUIREMENTS_AUDIT.md)。
 
+## 一键快速启动（Linux 服务器 / macOS / Windows）
+
+- **Linux 服务器 / macOS（Docker Compose）**：
+  ```bash
+  bash scripts/quickstart.sh
+  # 自定义端口：ECOMFLOW_LOCAL_PORT=8080 bash scripts/quickstart.sh
+  ```
+- **Windows（PowerShell + Docker Desktop Linux 模式）**：
+  ```powershell
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\quickstart.ps1
+  # 需局域网/手机访问时加 -Lan：.\scripts\quickstart.ps1 -Lan
+  ```
+- 启动后会自动完成数据库迁移与默认品牌/排版模板初始化。首次打开页面设置管理员密码后，可在 **设置与管理 → 引擎与模型** 查看服务端实时运行状态、测试大模型与 ComfyUI 连通性，并按页面内置 `.env` 指引切换真实 AI 策划与出图。
+
 本工程的后端与工作流执行逻辑是面向跨境电商视觉生产的重写实现，前端基于指定的 `jaaz-studio` 原型改造。运行时采用 MIT / Apache-2.0 前端依赖、FastAPI、PostgreSQL、Redis 与 ARQ，并通过 React Flow 和自定义 Python 节点执行器实现工作流；不将 Langflow、n8n、Dify 等参考产品表述为运行内核。可直接用 Docker Compose 启动完整栈，或配合根目录 `.cursorrules` 与 `CURSOR_WINDSURF_PLAYBOOK.md` 继续扩展。
 
 ## 四大架构修正落地清单

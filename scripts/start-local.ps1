@@ -10,6 +10,13 @@ $RedisCli = Join-Path $RedisDir "redis-cli.exe"
 $Backend = Join-Path $Root "backend"
 $Frontend = Join-Path $Root "frontend"
 $Python = Join-Path $Backend ".venv\Scripts\python.exe"
+if (-not (Test-Path $Python)) {
+    throw "未找到 $Python。全新 Windows 环境请直接运行 .\scripts\quickstart.ps1（Docker 一键启动），或先在 backend 目录创建虚拟环境：python -m venv .venv && .\.venv\Scripts\pip install -r requirements.lock"
+}
+if (-not (Test-Path (Join-Path $Frontend "node_modules"))) {
+    Write-Host "Installing frontend dependencies..."
+    & npm.cmd ci --prefix $Frontend
+}
 $ComfyRoot = Join-Path $Root ".local\ComfyUI"
 $ComfyPython = Join-Path $ComfyRoot ".venv\Scripts\python.exe"
 $LmStudioCli = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
@@ -116,13 +123,15 @@ if (Test-Redis) {
     Write-Host "Redis already running"
 } elseif (Test-Port 6379) {
     throw "Port 6379 is occupied, but Redis PING failed. Stop the stale process and retry."
-} else {
+} elseif (Test-Path (Join-Path $RedisDir "redis-server.exe")) {
     Start-Process -FilePath (Join-Path $RedisDir "redis-server.exe") -ArgumentList "redis.windows.conf" -WorkingDirectory $RedisDir -WindowStyle Hidden
     if (Wait-Check { Test-Redis }) {
         Write-Host "Redis started"
     } else {
         throw "Redis did not answer PING on port 6379."
     }
+} else {
+    throw "未检测到运行中的 Redis（6379 端口）且未找到 .local\redis\redis-server.exe。请先启动本机 Redis，或直接改用 Docker 一键脚本：.\scripts\quickstart.ps1"
 }
 
 if (Test-Comfy) {
