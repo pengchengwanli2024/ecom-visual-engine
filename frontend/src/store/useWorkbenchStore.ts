@@ -16,7 +16,9 @@ import type {
   ConnectorItem,
   ConnectorType,
   CopyStyleKey,
+  CopilotStudioAction,
   CountryLocalePreset,
+  DesignElement,
   EvolutionCycleRecord,
   EvolutionProposal,
   ExtractedMediaItem,
@@ -183,10 +185,15 @@ interface WorkbenchStore {
   selectedSkuId: string | null;
   selectedTaskId: string | null;
   isNewSkuModalOpen: boolean;
+  editingSkuId: string | null;
   isEngineDrawerOpen: boolean;
   isCollabDrawerOpen: boolean;
   collabTargetNodeId: string | null;
   isAuthModalOpen: boolean;
+  isCopilotOpen: boolean;
+  copilotSeedPrompt: string | null;
+  copilotContextNodeId: string | null;
+  pendingStudioAction: CopilotStudioAction | null;
 
   loading: boolean;
   sseConnected: boolean;
@@ -208,10 +215,16 @@ interface WorkbenchStore {
   openStudioForTask: (taskId: string) => void;
   openProductFolder: (skuId: string) => void;
   setNewSkuModalOpen: (open: boolean) => void;
+  setEditingSkuId: (skuId: string | null) => void;
   setEngineDrawerOpen: (open: boolean, tab?: EngineDrawerTab) => void;
   setEngineDrawerTab: (tab: EngineDrawerTab) => void;
   setCollabDrawerOpen: (open: boolean, nodeId?: string | null) => void;
   setAuthModalOpen: (open: boolean) => void;
+  setCopilotOpen: (open: boolean) => void;
+  openCopilot: (options?: { prompt?: string; nodeId?: string | null }) => void;
+  clearCopilotSeedPrompt: () => void;
+  dispatchStudioAction: (action: CopilotStudioAction) => void;
+  clearPendingStudioAction: () => void;
   setCurrentWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (name: string) => Promise<boolean>;
   setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
@@ -478,6 +491,7 @@ interface WorkbenchStore {
       video_duration?: RenderTask['prompt_payload']['video_duration'];
       seed?: number;
       text_layers?: EditableTextLayer[];
+      design_elements?: DesignElement[];
       image_transform?: ImageTransform | null;
     }
   ) => Promise<boolean>;
@@ -546,6 +560,13 @@ interface WorkbenchStore {
     patch: {
       sku_code?: string;
       product_name?: string;
+      brand_id?: string;
+      target_lang?: SupportedLanguageCode;
+      copy_style?: CopyStyleKey;
+      production_mode?: ProductionMode;
+      image_model?: string;
+      video_model?: string;
+      source_image_url?: string;
       model_number?: string;
       category?: string;
       supplier_url?: string;
@@ -557,6 +578,8 @@ interface WorkbenchStore {
       claim_evidence?: ProductClaimEvidence[];
     }
   ) => Promise<SkuProject | null>;
+  deleteSku: (skuId: string) => Promise<boolean>;
+  batchDeleteSkus: (skuIds: string[]) => Promise<boolean>;
   uploadSkuFolderMedia: (
     skuId: string,
     folderType: 'source' | 'competitor' | 'logo' | 'video',
@@ -871,10 +894,15 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   selectedSkuId: null,
   selectedTaskId: null,
   isNewSkuModalOpen: false,
+  editingSkuId: null,
   isEngineDrawerOpen: false,
   isCollabDrawerOpen: false,
   collabTargetNodeId: null,
   isAuthModalOpen: false,
+  isCopilotOpen: false,
+  copilotSeedPrompt: null,
+  copilotContextNodeId: null,
+  pendingStudioAction: null,
 
   loading: true,
   sseConnected: false,
@@ -927,6 +955,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     void get().reportPresence('assets', skuId);
   },
   setNewSkuModalOpen: (open) => set({ isNewSkuModalOpen: open }),
+  setEditingSkuId: (skuId) => set({ editingSkuId: skuId }),
   setEngineDrawerOpen: (open, tab) =>
     set((state) => ({
       isEngineDrawerOpen: open,
@@ -940,6 +969,20 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       collabTargetNodeId: open ? nodeId ?? null : null,
     }),
   setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
+  setCopilotOpen: (open) =>
+    set((state) => ({
+      isCopilotOpen: open,
+      copilotContextNodeId: open ? state.copilotContextNodeId : null,
+    })),
+  openCopilot: (options) =>
+    set({
+      isCopilotOpen: true,
+      copilotSeedPrompt: options?.prompt ?? null,
+      copilotContextNodeId: options?.nodeId ?? null,
+    }),
+  clearCopilotSeedPrompt: () => set({ copilotSeedPrompt: null }),
+  dispatchStudioAction: (action) => set({ pendingStudioAction: action }),
+  clearPendingStudioAction: () => set({ pendingStudioAction: null }),
   setCurrentWorkspace: async (workspaceId) => {
     if (!workspaceId || workspaceId === get().currentWorkspaceId) return;
     writeWorkspaceCookie(workspaceId);
@@ -2535,6 +2578,76 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         },
       });
       return null;
+    }
+  },
+
+  deleteSku: async (skuId) => {
+    try {
+      const res = await fetch(`/api/skus/${skuId}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.detail || '删除 SKU 批次失败');
+      set((state) => ({
+        selectedSkuId: state.selectedSkuId === skuId ? null : state.selectedSkuId,
+        editingSkuId: state.editingSkuId === skuId ? null : state.editingSkuId,
+      }));
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已删除 SKU 批次「${data.sku_code || skuId}」及其关联渲染任务`,
+        },
+      });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '删除 SKU 批次失败',
+        },
+      });
+      return false;
+    }
+  },
+
+  batchDeleteSkus: async (skuIds) => {
+    if (skuIds.length === 0) return false;
+    try {
+      const res = await fetch('/api/skus/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku_ids: skuIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.detail || '批量删除 SKU 失败');
+      const deletedSet = new Set<string>(data.deleted_ids || skuIds);
+      set((state) => ({
+        selectedSkuId:
+          state.selectedSkuId && deletedSet.has(state.selectedSkuId)
+            ? null
+            : state.selectedSkuId,
+        editingSkuId:
+          state.editingSkuId && deletedSet.has(state.editingSkuId)
+            ? null
+            : state.editingSkuId,
+      }));
+      await get().fetchState();
+      set({
+        notice: {
+          type: 'info',
+          text: `已批量删除 ${data.count ?? skuIds.length} 个 SKU 批次`,
+        },
+      });
+      return true;
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '批量删除 SKU 失败',
+        },
+      });
+      return false;
     }
   },
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ArrowLeft, Columns3, Download, ImageOff, Loader2 } from 'lucide-react';
+import { ArrowLeft, Download, ImageOff, Loader2, Sparkles } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
@@ -7,13 +7,9 @@ import type { RenderTask } from '../types/workbench';
 import { normalizedSafeAreaBox } from '../utils/artboard';
 import { KonvaTextWorkbench } from './DetailEditor/KonvaTextWorkbench';
 
-interface UnifiedKonvaWorkbenchProps {
-  onOpenAdvanced: () => void;
-}
-
 type LayoutPatch = Partial<Pick<
   RenderTask['prompt_payload'],
-  'text_layers' | 'image_transform' | 'overlay_copy_title' | 'overlay_copy_sub'
+  'text_layers' | 'design_elements' | 'image_transform' | 'overlay_copy_title' | 'overlay_copy_sub'
 >>;
 
 interface LayoutDraft {
@@ -28,9 +24,7 @@ interface LayoutDraft {
   error?: string;
 }
 
-export function UnifiedKonvaWorkbench({
-  onOpenAdvanced,
-}: UnifiedKonvaWorkbenchProps) {
+export function UnifiedKonvaWorkbench() {
   const {
     skus,
     tasks,
@@ -44,6 +38,10 @@ export function UnifiedKonvaWorkbench({
     outpaintTask,
     ocrTask,
     translateCopy,
+    uploadMediaFile,
+    openCopilot,
+    pendingStudioAction,
+    clearPendingStudioAction,
     currentWorkspaceId,
     currentUser,
     updateTaskChecked,
@@ -219,12 +217,12 @@ export function UnifiedKonvaWorkbench({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setActiveView('matrix')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-xs font-medium text-[#D1D5DB] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             批量矩阵
@@ -233,7 +231,7 @@ export function UnifiedKonvaWorkbench({
             aria-label="切换当前 Konva 精修任务"
             value={task.id}
             onChange={(event) => openStudioForTask(event.target.value)}
-            className="max-w-xs rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-1.5 text-xs font-medium text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+            className="max-w-xs rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
           >
             {availableTasks.map((item) => (
               <option key={item.id} value={item.id}>
@@ -241,12 +239,18 @@ export function UnifiedKonvaWorkbench({
               </option>
             ))}
           </select>
-          <span className="hidden text-xs text-[#7C8496] md:inline">
-            {sku?.sku_code} · {task.prompt_payload.safe_area.toUpperCase()} 留白 · 单画布三图层
+          <span className="hidden text-xs font-semibold text-[var(--ef-ink)] md:inline">
+            一体化 Konva 精修台
+          </span>
+          <span className="hidden text-xs text-[var(--ef-ink-muted)] xl:inline">
+            {sku?.sku_code} · {task.prompt_payload.safe_area.toUpperCase()} 留白 · 图文/角标/装饰无损编辑
           </span>
         </div>
 
         <div className="flex items-center gap-2">
+          <span className="hidden rounded-md border border-[#22C55E]/25 bg-[#22C55E]/10 px-2 py-1 text-[10px] font-medium text-[#15803D] dark:text-[#86EFAC] sm:inline-block">
+            无损图层
+          </span>
           <button
             type="button"
             onClick={() =>
@@ -255,60 +259,50 @@ export function UnifiedKonvaWorkbench({
                 `${sku?.sku_code || task.sku_id}.zip`
               ).catch((error: Error) => setNotice({ type: 'error', text: error.message }))
             }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
           >
             <Download className="h-3.5 w-3.5" />
             下载审校包
           </button>
           <button
             type="button"
-            onClick={onOpenAdvanced}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-[#E5A93C]/20"
+            onClick={() =>
+              openCopilot({
+                prompt: `帮我分析当前「${sku?.product_name || task.title}」的精修画面，给出一套高转化电商角标与卖点排版建议`,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] hover:bg-[#E5A93C]/20"
           >
-            <Columns3 className="h-3.5 w-3.5" />
-            高级双画板
+            <Sparkles className="h-3.5 w-3.5" />
+            AI 排版副驾驶
           </button>
         </div>
       </div>
 
-      <div className="studio-artboard-bg flex min-h-0 flex-1 items-start justify-center overflow-auto p-3 sm:p-5">
-        <div className="w-full max-w-[1160px] rounded-2xl border border-white/[0.09] bg-[#11141B] p-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 className="text-sm font-semibold text-[#F3F4F6]">
-                一体化 Konva 精修台
-              </h2>
-              <p className="text-[11px] text-[#7C8496]">
-                左侧实时画布 · 右侧图文/调色/局部重绘属性面板，导出时自动隐藏蒙版
-              </p>
-            </div>
-            <span className="rounded-md border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-2 py-0.5 text-[10px] font-medium text-[#86EFAC]">
-              无损图层
-            </span>
-          </div>
-
+      <div className="studio-artboard-bg flex min-h-0 flex-1 flex-col overflow-auto p-3 sm:p-4">
+        <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
           {draft?.error ? (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.08] p-3">
-              <p role="alert" className="text-xs leading-5 text-amber-100">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-400/12 p-3">
+              <p role="alert" className="text-xs leading-5 text-amber-800 dark:text-amber-100">
                 {draft.error}。未保存的编辑保留在本页，载入后会替换为服务端版本。
               </p>
               <button
                 type="button"
                 disabled={draft.reading}
                 onClick={() => void readLatestLayout(draft)}
-                className="rounded-md border border-amber-400/35 px-2.5 py-1.5 text-xs text-amber-100 disabled:opacity-60"
+                className="rounded-md border border-amber-500/40 px-2.5 py-1.5 text-xs font-medium text-amber-800 disabled:opacity-60 dark:text-amber-100"
               >
                 {draft.reading ? '正在载入…' : '载入最新版本'}
               </button>
             </div>
           ) : draft ? (
-            <p role="status" className="mb-3 text-xs text-[#AEB5C2]">
+            <p role="status" className="mb-2 text-xs text-[var(--ef-ink-muted)]">
               {draft.saving ? '正在保存精修…' : '有未保存的编辑'}
             </p>
           ) : null}
 
           {imageLoading ? (
-            <div className="flex h-[520px] w-full items-center justify-center rounded-xl border border-white/[0.06] bg-[#090A0D] text-xs text-[#8B92A1]">
+            <div className="flex h-[520px] w-full items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#E5A93C]" />
               正在加载高清成片...
             </div>
@@ -327,9 +321,11 @@ export function UnifiedKonvaWorkbench({
                 task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length
                   ? task.prompt_payload.text_layers : undefined
               }
+              initialDesignElements={task.prompt_payload.design_elements}
               initialImageTransform={task.prompt_payload.image_transform}
               primaryColor={brand?.color_palette.text || '#F8FAFC'}
               accentColor={brand?.color_palette.accent || '#E5A93C'}
+              brandLogoUrl={brand?.logo_url || sku?.logo_urls?.[0]}
               layoutSchema={layoutSchema}
               onDraftChange={() => startEditing(task)}
               exportBlocked={Boolean(draft)}
@@ -359,11 +355,17 @@ export function UnifiedKonvaWorkbench({
                   text_layers: textLayers,
                 });
               }}
+              onDesignElementsCommit={(designElements) => {
+                void saveLayout(task, {
+                  design_elements: designElements,
+                });
+              }}
               onImageTransformCommit={(imageTransform) => {
                 void saveLayout(task, {
                   image_transform: imageTransform,
                 });
               }}
+              onUploadSticker={(dataUrl) => uploadMediaFile(dataUrl, 'sticker')}
               onOutpaint={(aspectRatio) => {
                 void outpaintTask(
                   task.id,
@@ -391,9 +393,14 @@ export function UnifiedKonvaWorkbench({
                   setNotice({ type: 'error', text: error.message })
                 );
               }}
+              onAskCopilot={(seedPrompt) =>
+                openCopilot({ prompt: seedPrompt })
+              }
+              externalAction={pendingStudioAction}
+              onExternalActionHandled={clearPendingStudioAction}
             />
           ) : (
-            <div className="flex h-[420px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] text-xs text-[#8B92A1]">
+            <div className="flex h-[420px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
               <ImageOff className="mb-2 h-5 w-5" />
               成片加载失败，请检查媒体地址或重新生成。
             </div>

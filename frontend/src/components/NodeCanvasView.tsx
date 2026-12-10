@@ -191,6 +191,7 @@ function NodeCanvasInner() {
     applyWorkflowBlueprint,
     triggerVideos,
     openStudioForTask,
+    openCopilot,
     setNotice,
   } = useWorkbenchStore();
 
@@ -232,9 +233,10 @@ function NodeCanvasInner() {
   const [canvasViewMode, setCanvasViewMode] = useState<'canvas' | 'storyboard'>('canvas');
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
 
-  // Unified Lovart / TapNow selection state: any node OR any edge
+  // Unified Lovart / TapNow selection state: inline node quick-edit by default, right inspector strictly on demand
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorInitialTab, setInspectorInitialTab] = useState<
     'params' | 'chat' | 'comfy'
   >('params');
@@ -338,9 +340,31 @@ function NodeCanvasInner() {
       setIsAgentPanelOpen(false);
       setSelectedEdgeId(null);
       setSelectedNodeId(nodeId);
+      setInspectorOpen(false);
       setInspectorInitialTab(tab);
     },
     []
+  );
+
+  const openInspectorHandler = useCallback(
+    (nodeId: string, tab: 'params' | 'chat' | 'comfy' = 'params') => {
+      setIsAgentPanelOpen(false);
+      setSelectedEdgeId(null);
+      setSelectedNodeId(nodeId);
+      setInspectorInitialTab(tab);
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const askCopilotFromNode = useCallback(
+    (nodeId: string, label: string) => {
+      openCopilot({
+        nodeId,
+        prompt: `帮我分析并优化当前工作流中的「${label}」节点，告诉我为什么这样配置以及还能怎么提升出图/转化效果`,
+      });
+    },
+    [openCopilot]
   );
 
   const selectTaskHandler = useCallback(
@@ -358,6 +382,7 @@ function NodeCanvasInner() {
       );
       if (targetNode) {
         setSelectedNodeId(targetNode.id);
+        setInspectorOpen(false);
         setInspectorInitialTab('params');
       }
     },
@@ -416,6 +441,7 @@ function NodeCanvasInner() {
   useEffect(() => {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    setInspectorOpen(false);
     setPast([]);
     setFuture([]);
     dragStartRef.current = null;
@@ -1153,9 +1179,14 @@ function NodeCanvasInner() {
       ...node,
       data: {
         ...node.data,
+        nodeType: node.type,
+        inspectorOpen,
         isSelected: node.id === selectedNodeId,
         commentCount: commentCountByNode[node.id] || 0,
         onSelectNode: selectNodeHandler,
+        onOpenInspector: openInspectorHandler,
+        onAskCopilot: askCopilotFromNode,
+        onPersistCanvas: () => void persistCurrentCanvas(true),
         onSelectTask: selectTaskHandler,
         onUpdateNodeData: updateNodeDataHandler,
         onDuplicateNode: (nid) => void handleDuplicateNode(nid),
@@ -1167,9 +1198,13 @@ function NodeCanvasInner() {
       },
     }),
     [
+      inspectorOpen,
       selectedNodeId,
       commentCountByNode,
       selectNodeHandler,
+      openInspectorHandler,
+      askCopilotFromNode,
+      persistCurrentCanvas,
       selectTaskHandler,
       updateNodeDataHandler,
       handleDuplicateNode,
@@ -2035,17 +2070,20 @@ function NodeCanvasInner() {
             onNodeClick={(_, node) => {
               setSelectedEdgeId(null);
               setSelectedNodeId(node.id);
+              setInspectorOpen(false);
               setInspectorInitialTab('params');
               setIsAgentPanelOpen(false);
             }}
             onEdgeClick={(_, edge) => {
               setSelectedNodeId(null);
               setSelectedEdgeId(edge.id);
+              setInspectorOpen(true);
               setIsAgentPanelOpen(false);
             }}
             onPaneClick={() => {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
+              setInspectorOpen(false);
             }}
             onConnect={onConnect}
             onReconnect={onReconnect}
@@ -3269,8 +3307,8 @@ function NodeCanvasInner() {
         </div>
       </div>
 
-      {/* Right Floating TapNow / Lovart Node Inspector & Interactive Edge Editor */}
-      {(selectedNode || selectedEdge) && (
+      {/* Right Floating Advanced Node Inspector (opened on demand via "高级" or Edge click) */}
+      {(selectedEdge || (selectedNode && inspectorOpen)) && (
         <CanvasInspectorPanel
           sku={activeSku}
           selectedNode={selectedNode}
@@ -3280,7 +3318,7 @@ function NodeCanvasInner() {
           inspectorTask={inspectorTask}
           initialTab={inspectorInitialTab}
           onClose={() => {
-            setSelectedNodeId(null);
+            setInspectorOpen(false);
             setSelectedEdgeId(null);
           }}
           onUpdateNodeData={updateNodeDataHandler}
@@ -3298,7 +3336,7 @@ function NodeCanvasInner() {
       )}
 
       {/* Right Floating Lovart / Jaaz ChatCanvas Design Agent & Checkup Panel */}
-      {isAgentPanelOpen && !selectedNode && !selectedEdge && (
+      {isAgentPanelOpen && !selectedEdge && !inspectorOpen && (
         <CanvasAgentPanel
           sku={activeSku}
           onSelectTask={selectTaskHandler}

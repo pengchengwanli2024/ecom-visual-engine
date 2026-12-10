@@ -1,4 +1,4 @@
-import { Moon, Plus, Search, Settings, Sun, Users, Wifi, WifiOff } from 'lucide-react';
+import { Moon, Plus, Search, Settings, Sparkles, Sun, Users, Wifi, WifiOff } from 'lucide-react';
 import { ListingReleaseButton } from './ListingReleaseModal';
 import {
   useWorkbenchStore,
@@ -36,6 +36,8 @@ export function TopBar({
   const setNewSkuModalOpen = useWorkbenchStore((s) => s.setNewSkuModalOpen);
   const setCollabDrawerOpen = useWorkbenchStore((s) => s.setCollabDrawerOpen);
   const setAuthModalOpen = useWorkbenchStore((s) => s.setAuthModalOpen);
+  const isCopilotOpen = useWorkbenchStore((s) => s.isCopilotOpen);
+  const setCopilotOpen = useWorkbenchStore((s) => s.setCopilotOpen);
   const currentUser = useWorkbenchStore((s) => s.currentUser);
   const currentWorkspaceId = useWorkbenchStore((s) => s.currentWorkspaceId);
   const workspaces = useWorkbenchStore((s) => s.workspaces);
@@ -196,6 +198,25 @@ export function TopBar({
             <span className="font-mono-tabular text-[10px]">⌘K</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setCopilotOpen(!isCopilotOpen)}
+          title="唤出全局 AI 副驾驶 (⌘J / Ctrl+J)"
+          aria-label="打开 AI 副驾驶"
+          aria-pressed={isCopilotOpen}
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition-colors ${
+            isCopilotOpen
+              ? 'border-[#E5A93C] bg-[#E5A93C]/18 text-[var(--ef-accent)]'
+              : 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] hover:bg-[#E5A93C]/20'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">AI 助手</span>
+          <span className="hidden font-mono-tabular text-[10px] opacity-75 xl:inline">
+            ⌘J
+          </span>
+        </button>
 
         {onToggleTheme && (
           <button

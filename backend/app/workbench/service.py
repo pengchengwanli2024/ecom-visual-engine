@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from PIL import Image
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, delete, func, or_, select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -21,13 +21,17 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import get_settings
 from app.models import (
+    AIPatchEvent,
     Asset,
     AuditEvent,
     BrandPreset,
     ComfyRenderDispatch,
     LayoutTemplate,
     RenderTask,
+    SkuArtifact,
     SkuProject,
+    WorkflowHttpDispatch,
+    WorkflowRun,
     WorkspaceDocument,
     WorkspaceMember,
     utc_now,
@@ -657,15 +661,67 @@ async def _require_sku(session: AsyncSession, sku_id: str, *, for_update: bool =
 
 
 async def update_profile(session: AsyncSession, sku_id: str, body: dict) -> dict:
-    sku = await _require_sku(session, sku_id)
+    sku = await _require_sku(session, sku_id, for_update=True)
     document = load()
     meta = document["sku_meta"].setdefault(sku.id, {})
-    if body.get("product_name"):
-        sku.product_name = str(body["product_name"])[:200]
+    if "sku_code" in body:
+        next_code = str(body.get("sku_code") or "").strip()[:64]
+        if not next_code:
+            raise WorkbenchError(400, "SKU 编号不能为空")
+        if next_code != sku.sku_code:
+            duplicate = (
+                await session.execute(
+                    select(SkuProject.id).where(
+                        SkuProject.workspace_id == current_workspace_id(),
+                        SkuProject.sku_code == next_code,
+                        SkuProject.id != sku.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if duplicate:
+                raise WorkbenchError(409, f"SKU 编号 {next_code} 已存在，请换一个编号")
+            sku.sku_code = next_code
+    if body.get("product_name") is not None:
+        next_name = str(body["product_name"]).strip()[:200]
+        if next_name:
+            sku.product_name = next_name
+    if "brand_id" in body:
+        brand_id = body.get("brand_id") or None
+        if brand_id:
+            brand = (
+                await session.execute(
+                    select(BrandPreset.id).where(
+                        BrandPreset.id == brand_id,
+                        BrandPreset.workspace_id == current_workspace_id(),
+                    )
+                )
+            ).scalar_one_or_none()
+            if not brand:
+                raise WorkbenchError(404, "品牌不存在或不属于当前工作区")
+        sku.brand_id = brand_id
     if "selling_points" in body and isinstance(body["selling_points"], list):
-        sku.selling_points = [str(item) for item in body["selling_points"]]
+        sku.selling_points = [str(item).strip() for item in body["selling_points"] if str(item).strip()]
         flag_modified(sku, "selling_points")
-    for key in ("model_number", "category", "supplier_url", "notes", "folder_path", "product_material_features"):
+    if body.get("source_image_url"):
+        materialized = await materialize_url(str(body["source_image_url"]), "source")
+        if materialized:
+            existing_sources = [url for url in (sku.source_images or []) if url != materialized]
+            sku.source_images = [materialized, *existing_sources]
+            sku.cutout_image_url = materialized
+            flag_modified(sku, "source_images")
+    for key in (
+        "model_number",
+        "category",
+        "supplier_url",
+        "notes",
+        "folder_path",
+        "product_material_features",
+        "target_lang",
+        "copy_style",
+        "production_mode",
+        "image_model",
+        "video_model",
+    ):
         if key in body:
             meta[key] = body[key] or ""
     if "marketplace_profile" in body:
@@ -716,9 +772,95 @@ async def update_profile(session: AsyncSession, sku_id: str, body: dict) -> dict
                 flag_modified(task, "prompt_payload")
     if "variants" in body:
         meta["variants"] = body["variants"] or []
+    _log(document, "编辑 SKU", "sku", sku.sku_code)
     await session.commit()
     save(document)
     return sku_to_studio(sku, meta)
+
+
+async def _delete_single_sku_locked(
+    session: AsyncSession, sku: SkuProject, document: dict[str, Any]
+) -> str:
+    tasks = list(
+        (
+            await session.execute(
+                select(RenderTask)
+                .where(RenderTask.sku_id == sku.id)
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    if any(_is_render_in_progress(task) for task in tasks):
+        raise WorkbenchError(
+            409,
+            f"批次 {sku.sku_code} 仍有任务正在渲染或排队中，请先取消后再删除",
+        )
+    task_ids = [task.id for task in tasks]
+    if task_ids:
+        await session.execute(
+            delete(ComfyRenderDispatch).where(ComfyRenderDispatch.task_id.in_(task_ids))
+        )
+    await session.execute(delete(RenderTask).where(RenderTask.sku_id == sku.id))
+    await session.execute(delete(SkuArtifact).where(SkuArtifact.sku_id == sku.id))
+    await session.execute(delete(AIPatchEvent).where(AIPatchEvent.sku_id == sku.id))
+    await session.execute(
+        delete(WorkflowHttpDispatch).where(
+            WorkflowHttpDispatch.workspace_id == sku.workspace_id,
+            WorkflowHttpDispatch.sku_id == sku.id,
+        )
+    )
+    await session.execute(delete(WorkflowRun).where(WorkflowRun.sku_id == sku.id))
+    document.get("sku_meta", {}).pop(sku.id, None)
+    code = sku.sku_code
+    await session.delete(sku)
+    return code
+
+
+async def delete_sku(session: AsyncSession, sku_id: str) -> dict:
+    sku = await _require_sku(session, sku_id, for_update=True)
+    document = load()
+    code = await _delete_single_sku_locked(session, sku, document)
+    _log(document, "删除 SKU", "sku", code)
+    await session.commit()
+    save(document)
+    return {"ok": True, "deleted_id": sku_id, "sku_code": code}
+
+
+async def delete_skus_batch(session: AsyncSession, sku_ids: list[str]) -> dict:
+    cleaned_ids = [str(item).strip() for item in sku_ids if str(item).strip()]
+    if not cleaned_ids:
+        raise WorkbenchError(400, "请选择至少一个要删除的 SKU 批次")
+    unique_ids = list(dict.fromkeys(cleaned_ids))[:100]
+    skus = list(
+        (
+            await session.execute(
+                select(SkuProject)
+                .where(
+                    SkuProject.workspace_id == current_workspace_id(),
+                    SkuProject.id.in_(unique_ids),
+                )
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    if not skus:
+        raise WorkbenchError(404, "未找到可删除的 SKU 批次")
+    document = load()
+    deleted_ids: list[str] = []
+    deleted_codes: list[str] = []
+    for sku in skus:
+        code = await _delete_single_sku_locked(session, sku, document)
+        deleted_ids.append(sku.id)
+        deleted_codes.append(code)
+    _log(document, "批量删除 SKU", "sku", f"{len(deleted_ids)} 个批次")
+    await session.commit()
+    save(document)
+    return {
+        "ok": True,
+        "deleted_ids": deleted_ids,
+        "deleted_codes": deleted_codes,
+        "count": len(deleted_ids),
+    }
 
 
 async def add_folder_media(session: AsyncSession, sku_id: str, body: dict) -> dict:
@@ -1619,10 +1761,15 @@ async def update_task(session: AsyncSession, task_id: str, body: dict) -> dict:
         "video_duration",
         "model_id",
         "text_layers",
+        "design_elements",
         "image_transform",
     ):
         if key in body:
             payload[key] = body[key]
+    if isinstance(body.get("design_elements"), list):
+        payload["design_elements"] = [
+            item for item in body["design_elements"] if isinstance(item, dict)
+        ][:100]
     if isinstance(body.get("text_layers"), list):
         text_layers = [
             item for item in body["text_layers"] if isinstance(item, dict)

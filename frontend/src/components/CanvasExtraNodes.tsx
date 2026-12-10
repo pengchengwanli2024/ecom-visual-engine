@@ -1,16 +1,17 @@
 import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   AlertCircle,
   Bot,
   Braces,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   GitBranch,
   GitMerge,
   Globe,
   Loader2,
-  MessageSquare,
   MessageSquareText,
   Paintbrush,
   Play,
@@ -19,6 +20,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { NodeInlineQuickEditor } from './NodeInlineQuickEditor';
 import type {
   CopyStyleKey,
   OAuthProviderId,
@@ -87,10 +89,15 @@ export type CustomNodeData = {
   customFields?: Record<string, string>;
   variableBindings?: NodeVariableBinding[];
   // Transient runtime execution & UI callbacks (stripped during canvas persistence)
+  nodeType?: string;
+  inspectorOpen?: boolean;
   runState?: NodeRunState;
   commentCount?: number;
   isSelected?: boolean;
   onSelectNode?: (nodeId: string, tab?: 'params' | 'chat') => void;
+  onOpenInspector?: (nodeId: string, tab?: 'params' | 'chat' | 'comfy') => void;
+  onAskCopilot?: (nodeId: string, label: string) => void;
+  onPersistCanvas?: () => void;
   onSelectTask?: (taskId: string) => void;
   onUpdateNodeData?: (nodeId: string, patch: Partial<CustomNodeData>) => void;
   onDuplicateNode?: (nodeId: string) => void;
@@ -148,125 +155,159 @@ export function LovartNodeToolbar({
   selected: boolean;
   data: CustomNodeData;
 }) {
+  const [inlineExpanded, setInlineExpanded] = useState(true);
+  const isVisible = Boolean(selected || data.isSelected);
   const isRunning = data.runState?.status === 'running';
   const showRenderRun = Boolean(data.taskId && data.canRun);
   const showStepRun = !data.taskId && Boolean(data.onExecuteNode);
+  const showInlineEditor = isVisible && inlineExpanded && !data.inspectorOpen;
 
   return (
-    <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
-      <div className="nodrag flex items-center gap-0.5 rounded-xl border border-white/[0.12] bg-[#13151C]/96 p-1 text-[11px] text-[#D1D5DB] shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onSelectNode?.(nodeId, 'params');
-          }}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/[0.08] hover:text-white"
-          title="节点参数设置"
-        >
-          <SlidersHorizontal className="h-3 w-3 text-[#E5A93C]" />
-          设置
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onSelectNode?.(nodeId, 'chat');
-          }}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#FDE68A] hover:bg-[#E5A93C]/15"
-          title="TapNow 节点对话调优"
-        >
-          <MessageSquare className="h-3 w-3 text-[#E5A93C]" />
-          对话
-        </button>
-        {showRenderRun && (
+    <>
+      <NodeToolbar isVisible={isVisible} position={Position.Top} offset={10}>
+        <div className="nodrag flex items-center gap-0.5 rounded-xl border border-white/[0.12] bg-[#13151C]/96 p-1 text-[11px] text-[#D1D5DB] shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              data.onEnqueueTask?.(data.taskId!);
+              if (data.inspectorOpen) {
+                data.onSelectNode?.(nodeId, 'params');
+                setInlineExpanded(true);
+              } else {
+                setInlineExpanded((open) => !open);
+              }
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15"
-            title="运行/重跑该视觉任务节点"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
+              showInlineEditor
+                ? 'bg-[#E5A93C]/20 text-[#FDE68A]'
+                : 'hover:bg-white/[0.08] hover:text-white'
+            }`}
+            title="在节点旁直接展开/收起快捷编辑"
           >
-            <Play className="h-3 w-3" />
-            运行
-          </button>
-        )}
-        {showStepRun && (
-          <button
-            type="button"
-            disabled={isRunning}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onExecuteNode?.(nodeId);
-            }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15 disabled:opacity-50"
-            title="测试运行当前节点并查看输出"
-          >
-            {isRunning ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+            {showInlineEditor ? (
+              <ChevronUp className="h-3 w-3 text-[#E5A93C]" />
             ) : (
-              <Play className="h-3 w-3" />
+              <ChevronDown className="h-3 w-3 text-[#E5A93C]" />
             )}
-            运行
+            直编
           </button>
-        )}
-        {data.taskId && data.hasOutput && (
+          {showRenderRun && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onEnqueueTask?.(data.taskId!);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15"
+              title="运行/重跑该视觉任务节点"
+            >
+              <Play className="h-3 w-3" />
+              运行
+            </button>
+          )}
+          {showStepRun && (
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onExecuteNode?.(nodeId);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15 disabled:opacity-50"
+              title="测试运行当前节点并查看输出"
+            >
+              {isRunning ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Play className="h-3 w-3" />
+              )}
+              运行
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              data.onOpenStudio?.(data.taskId!);
+              data.onAskCopilot?.(nodeId, data.label || nodeId);
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/[0.08] hover:text-white"
-            title="进入精修排版台"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#FDE68A] hover:bg-[#E5A93C]/15"
+            title="唤出 AI 副驾驶讨论并优化此节点"
           >
-            <Paintbrush className="h-3 w-3 text-[#38BDF8]" />
-            精修
+            <Sparkles className="h-3 w-3 text-[#E5A93C]" />
+            问 AI
           </button>
-        )}
-        <span className="mx-0.5 h-3.5 w-[1px] bg-white/[0.1]" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onDuplicateNode?.(nodeId);
-          }}
-          className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
-          title="复制节点 (Ctrl/Cmd + D)"
-        >
-          <Copy className="h-3 w-3" />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onCommentNode?.(nodeId);
-          }}
-          className="relative rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
-          title="添加或查看协作批注"
-        >
-          <MessageSquareText className="h-3 w-3" />
-          {Boolean(data.commentCount && data.commentCount > 0) && (
-            <span className="ml-0.5 font-mono-tabular text-[10px] text-[#E5A93C]">
-              {data.commentCount}
-            </span>
+          {data.taskId && data.hasOutput && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onOpenStudio?.(data.taskId!);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/[0.08] hover:text-white"
+              title="进入精修排版台"
+            >
+              <Paintbrush className="h-3 w-3 text-[#38BDF8]" />
+              精修
+            </button>
           )}
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onDeleteNode?.(nodeId);
-          }}
-          className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-[#EF4444]/15 hover:text-[#FCA5A5]"
-          title="删除节点 (Delete)"
-        >
-          <Trash2 className="h-3 w-3" />
-        </button>
-      </div>
-    </NodeToolbar>
+          <span className="mx-0.5 h-3.5 w-[1px] bg-white/[0.1]" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onOpenInspector?.(nodeId, 'params');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            title="打开右侧高级属性（ComfyUI JSON、变量引用与历史补丁）"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            高级
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onDuplicateNode?.(nodeId);
+            }}
+            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            title="复制节点 (Ctrl/Cmd + D)"
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onCommentNode?.(nodeId);
+            }}
+            className="relative rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            title="添加或查看协作批注"
+          >
+            <MessageSquareText className="h-3 w-3" />
+            {Boolean(data.commentCount && data.commentCount > 0) && (
+              <span className="ml-0.5 font-mono-tabular text-[10px] text-[#E5A93C]">
+                {data.commentCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onDeleteNode?.(nodeId);
+            }}
+            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-[#EF4444]/15 hover:text-[#FCA5A5]"
+            title="删除节点 (Delete)"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </NodeToolbar>
+
+      <NodeToolbar isVisible={showInlineEditor} position={Position.Bottom} offset={10}>
+        <NodeInlineQuickEditor nodeId={nodeId} data={data} />
+      </NodeToolbar>
+    </>
   );
 }
 

@@ -21,6 +21,7 @@ PUBLIC_WRITE_PATHS = {
 
 VIEWER_WRITE_PATHS = {
     "/api/translate",
+    "/api/copilot/chat",
     "/api/auth/change-password",
     "/api/commerce/unit-economics",
     "/api/commerce/restock-plan",

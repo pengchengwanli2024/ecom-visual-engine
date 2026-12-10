@@ -751,6 +751,8 @@ describe('workbench runtime', () => {
       codeNode?.click();
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
+    await waitForText('就地编辑节点');
+    await clickButton('高级');
     await waitForText('变量引用');
     expect(container.textContent).toContain('planned_title');
     const variablePathInput = container.querySelector(
@@ -816,6 +818,8 @@ describe('workbench runtime', () => {
       renderNode?.click();
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
+    await waitForText('直编 · 高点击主图');
+    await clickButton('高级');
     await waitForText('Planner 字段映射');
     expect(container.textContent).toContain('提示词 positive_prompt');
 

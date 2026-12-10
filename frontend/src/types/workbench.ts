@@ -69,6 +69,75 @@ export interface EditableTextLayer {
   align: 'left' | 'center' | 'right';
   rotation: number;
   locked: boolean;
+  font_family?: string;
+  italic?: boolean;
+  stroke?: string;
+  stroke_width?: number;
+  shadow_color?: string;
+  shadow_blur?: number;
+  background_fill?: string;
+  background_radius?: number;
+  background_padding?: number;
+  letter_spacing?: number;
+  line_height?: number;
+  opacity?: number;
+  visible?: boolean;
+  z_index?: number;
+}
+
+export type DesignElementKind =
+  | 'badge'
+  | 'price_tag'
+  | 'shape'
+  | 'callout'
+  | 'sticker';
+
+export type DesignShapeVariant =
+  | 'rect'
+  | 'pill'
+  | 'circle'
+  | 'starburst'
+  | 'line'
+  | 'gradient_bar';
+
+export interface DesignElement {
+  id: string;
+  kind: DesignElementKind;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  opacity: number;
+  locked: boolean;
+  visible: boolean;
+  z_index?: number;
+  // Colors & borders
+  fill?: string;
+  fill_secondary?: string;
+  stroke?: string;
+  stroke_width?: number;
+  corner_radius?: number;
+  // Text inside badge / price_tag / callout
+  text?: string;
+  sub_text?: string;
+  original_price?: string;
+  currency?: string;
+  text_color?: string;
+  font_size?: number;
+  font_weight?: number;
+  font_family?: string;
+  // Shape / callout / sticker specifics
+  shape_variant?: DesignShapeVariant;
+  callout_direction?: 'left' | 'right';
+  image_url?: string;
+}
+
+export interface CopilotStudioAction {
+  id: string;
+  type: 'add_element' | 'add_text' | 'update_title' | 'apply_preset';
+  payload: Record<string, unknown>;
 }
 
 export interface ImageTransform {
@@ -425,6 +494,7 @@ export interface TaskPromptPayload {
   product_brief?: ProductImageBrief | null;
   text_layers?: EditableTextLayer[];
   text_layers_edited?: boolean;
+  design_elements?: DesignElement[];
   image_transform?: ImageTransform | null;
   seed: number;
   comfy_workflow_json?: Record<string, unknown>;

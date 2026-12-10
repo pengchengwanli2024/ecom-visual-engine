@@ -1,0 +1,299 @@
+"""Tests for batch SKU edit/delete, Konva design_elements persistence, and Global AI Copilot."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.models import RenderTask, SkuProject
+from app.workbench.authz import required_write_role
+from app.workbench.copilot import _build_local_advisor_response, run_copilot_chat
+from app.workbench.extras import default_document
+from app.workbench.service import (
+    WorkbenchError,
+    delete_sku,
+    delete_skus_batch,
+    update_profile,
+    update_task,
+)
+from app.workbench.workspaces import (
+    DEFAULT_WORKSPACE_ID,
+    reset_workspace_context,
+    set_workspace_context,
+)
+
+
+class _ScalarList:
+    def __init__(self, items: list[Any]):
+        self._items = items
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def all(self) -> list[Any]:
+        return list(self._items)
+
+
+class _FakeResult:
+    def __init__(self, items: list[Any]):
+        self._items = items
+
+    def scalar_one_or_none(self) -> Any:
+        return self._items[0] if self._items else None
+
+    def scalars(self) -> _ScalarList:
+        return _ScalarList(self._items)
+
+
+class _FakeAsyncSession:
+    def __init__(self, results: list[list[Any]]):
+        self._results = list(results)
+        self.deleted: list[Any] = []
+        self.committed = False
+        self.executed_statements: list[Any] = []
+
+    async def execute(self, stmt: Any) -> _FakeResult:
+        self.executed_statements.append(stmt)
+        items = self._results.pop(0) if self._results else []
+        return _FakeResult(items)
+
+    async def delete(self, obj: Any) -> None:
+        self.deleted.append(obj)
+
+    async def commit(self) -> None:
+        self.committed = True
+
+    async def flush(self) -> None:
+        return None
+
+
+def _make_sku(sku_id: str, code: str, name: str) -> SkuProject:
+    now = datetime.now(timezone.utc)
+    return SkuProject(
+        id=sku_id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        sku_code=code,
+        product_name=name,
+        selling_points=["便携", "不锈钢磨芯"],
+        source_images=["/media/demo.jpg"],
+        competitor_images=[],
+        cutout_image_url="/media/demo.jpg",
+        canvas_json={"nodes": [], "edges": []},
+        canvas_revision=1,
+        status="DRAFT",
+        created_at=now,
+    )
+
+
+def _make_task(sku_id: str, task_id: str, status: str = "COMPLETED") -> RenderTask:
+    now = datetime.now(timezone.utc)
+    return RenderTask(
+        id=task_id,
+        sku_id=sku_id,
+        node_id=f"node_{task_id}",
+        task_type="main",
+        slot_index=0,
+        workflow_key="wf_relight_main",
+        status=status,
+        retry_count=0,
+        queue_generation=0,
+        output_url="/media/demo.png",
+        prompt_payload={"title": "主图", "safe_area": "bottom"},
+        updated_at=now,
+    )
+
+
+def test_new_routes_rbac_policy() -> None:
+    assert required_write_role("DELETE", "/api/skus/sku-1") == "editor"
+    assert required_write_role("POST", "/api/skus/batch-delete") == "editor"
+    assert required_write_role("POST", "/api/copilot/chat") == "viewer"
+
+
+def test_new_routes_registered_in_openapi() -> None:
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "delete" in paths["/api/skus/{sku_id}"]
+    assert "post" in paths["/api/skus/batch-delete"]
+    assert "post" in paths["/api/copilot/chat"]
+
+
+def test_update_profile_edits_sku_code_and_rejects_duplicate(monkeypatch) -> None:
+    async def scenario() -> None:
+        doc = default_document()
+        monkeypatch.setattr("app.workbench.service.load", lambda: doc)
+        monkeypatch.setattr("app.workbench.service.save", lambda updated: None)
+
+        sku = _make_sku("sku-1", "SKU-OLD", "旧商品名")
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "admin")
+        try:
+            # Successful edit (no duplicate found -> [])
+            session = _FakeAsyncSession([[sku], []])
+            updated = await update_profile(
+                session,
+                "sku-1",
+                {
+                    "sku_code": "SKU-NEW",
+                    "product_name": "旗舰磨豆机 Pro",
+                    "selling_points": ["航空铝机身", "36档精调"],
+                    "target_lang": "ru",
+                    "notes": "Ozon 主推款",
+                },
+            )
+            assert session.committed is True
+            assert updated["sku_code"] == "SKU-NEW"
+            assert updated["product_name"] == "旗舰磨豆机 Pro"
+            assert updated["selling_points"] == ["航空铝机身", "36档精调"]
+            assert updated["target_lang"] == "ru"
+            assert updated["notes"] == "Ozon 主推款"
+
+            # Duplicate sku_code -> 409
+            dup_session = _FakeAsyncSession([[sku], ["other-sku-id"]])
+            with pytest.raises(WorkbenchError) as exc:
+                await update_profile(dup_session, "sku-1", {"sku_code": "SKU-TAKEN"})
+            assert exc.value.status == 409
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+def test_delete_sku_blocks_rendering_and_deletes_idle(monkeypatch) -> None:
+    async def scenario() -> None:
+        doc = default_document()
+        doc["sku_meta"]["sku-1"] = {"notes": "temp"}
+        monkeypatch.setattr("app.workbench.service.load", lambda: doc)
+        monkeypatch.setattr("app.workbench.service.save", lambda updated: None)
+
+        sku = _make_sku("sku-1", "SKU-DEL-01", "待删商品")
+        running_task = _make_task("sku-1", "t-run", status="RENDERING")
+        done_task = _make_task("sku-1", "t-done", status="COMPLETED")
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "admin")
+        try:
+            busy_session = _FakeAsyncSession([[sku], [running_task]])
+            with pytest.raises(WorkbenchError) as exc:
+                await delete_sku(busy_session, "sku-1")
+            assert exc.value.status == 409
+
+            idle_session = _FakeAsyncSession([[sku], [done_task], [], [], [], [], [], [], []])
+            res = await delete_sku(idle_session, "sku-1")
+            assert res == {"ok": True, "deleted_id": "sku-1", "sku_code": "SKU-DEL-01"}
+            assert sku in idle_session.deleted
+            assert "sku-1" not in doc["sku_meta"]
+            assert idle_session.committed is True
+
+            sku2 = _make_sku("sku-2", "SKU-DEL-02", "批量删除商品")
+            batch_session = _FakeAsyncSession([[sku2], [], [], [], [], [], []])
+            batch_res = await delete_skus_batch(batch_session, ["sku-2"])
+            assert batch_res["count"] == 1
+            assert batch_res["deleted_ids"] == ["sku-2"]
+            assert sku2 in batch_session.deleted
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+def test_update_task_persists_design_elements(monkeypatch) -> None:
+    async def scenario() -> None:
+        doc = default_document()
+        monkeypatch.setattr("app.workbench.service.load", lambda: doc)
+        task = _make_task("sku-1", "t-1", status="COMPLETED")
+        session = _FakeAsyncSession([[task]])
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "admin")
+        try:
+            res = await update_task(
+                session,
+                "t-1",
+                {
+                    "design_elements": [
+                        {
+                            "id": "el_1",
+                            "kind": "badge",
+                            "name": "爆款角标",
+                            "text": "ХИТ ПРОДАЖ",
+                            "x": 24,
+                            "y": 24,
+                            "width": 140,
+                            "height": 36,
+                            "rotation": 0,
+                            "opacity": 1,
+                            "locked": False,
+                            "visible": True,
+                        }
+                    ]
+                },
+            )
+            assert session.committed is True
+            elements = res["prompt_payload"]["design_elements"]
+            assert len(elements) == 1
+            assert elements[0]["text"] == "ХИТ ПРОДАЖ"
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+def test_copilot_returns_structured_rationale_and_studio_actions(monkeypatch) -> None:
+    async def scenario() -> None:
+        doc = default_document()
+        doc["sku_meta"]["sku-1"] = {"target_lang": "ru", "marketplace_profile": "ozon_product_image"}
+        monkeypatch.setattr("app.workbench.copilot.load", lambda: doc)
+        monkeypatch.setattr("app.workbench.copilot.provider_ready", lambda: False)
+
+        sku = _make_sku("sku-1", "OZON-001", "便携磨豆机")
+        task = _make_task("sku-1", "t-1", status="COMPLETED")
+        session = _FakeAsyncSession([[sku], [task]])
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "viewer")
+        try:
+            reply = await run_copilot_chat(
+                session,
+                {
+                    "message": "帮我加一个俄语促销角标和价签",
+                    "history": [],
+                    "context": {
+                        "active_view": "studio",
+                        "sku_id": "sku-1",
+                        "task_id": "t-1",
+                    },
+                },
+            )
+            assert reply["mode"] == "local-advisor"
+            assert "OZON-001" in reply["context_label"]
+            assert len(reply["rationale"]) >= 2
+            assert any(a["kind"] == "studio_add_element" for a in reply["actions"])
+            assert len(reply["follow_ups"]) >= 2
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+def test_copilot_engine_troubleshooting_action() -> None:
+    ctx = {
+        "active_view": "settings",
+        "view_label": "系统设置",
+        "sku_count": 0,
+        "runtime": {
+            "vlm_provider": "offline",
+            "vlm_ready": False,
+            "comfyui_mode": "offline",
+            "image_ready": False,
+            "video_ready": False,
+            "preview_only": True,
+        },
+        "sku": None,
+        "brand": None,
+        "task": None,
+        "selected_node": None,
+    }
+    res = _build_local_advisor_response("为什么一直是离线预览？怎么配置模型？", ctx)
+    assert any(a["kind"] == "open_engine_settings" for a in res["actions"])
+    assert any(r["tone"] == "warn" for r in res["rationale"])

@@ -65,6 +65,11 @@ const CommandPaletteModal = lazy(() =>
     default: module.CommandPaletteModal,
   }))
 );
+const GlobalCopilotDrawer = lazy(() =>
+  import('./components/GlobalCopilotDrawer').then((module) => ({
+    default: module.GlobalCopilotDrawer,
+  }))
+);
 
 function ViewLoading() {
   return (
@@ -88,10 +93,12 @@ export default function App() {
     isNewSkuModalOpen,
     isCollabDrawerOpen,
     isAuthModalOpen,
+    isCopilotOpen,
     setActiveView,
     setNewSkuModalOpen,
     setCollabDrawerOpen,
     setAuthModalOpen,
+    setCopilotOpen,
     fetchAuthMe,
     authToken,
     currentUser,
@@ -133,11 +140,14 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setCopilotOpen(!useWorkbenchStore.getState().isCopilotOpen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [setCopilotOpen]);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] transition-colors duration-200">
@@ -205,12 +215,13 @@ export default function App() {
       </main>
 
       <ViewErrorBoundary
-        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}`}
+        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}-${isCopilotOpen}`}
         onReturnHome={() => {
           setCommandPaletteOpen(false);
           setNewSkuModalOpen(false);
           setCollabDrawerOpen(false);
           setAuthModalOpen(false);
+          setCopilotOpen(false);
           setActiveView('matrix');
         }}
       >
@@ -218,6 +229,7 @@ export default function App() {
           {isNewSkuModalOpen && <NewSkuModal />}
           {isCollabDrawerOpen && <CollaborationDrawer />}
           {isAuthModalOpen && <AuthAccountModal />}
+          {isCopilotOpen && <GlobalCopilotDrawer />}
           {commandPaletteOpen && (
             <CommandPaletteModal
               open={commandPaletteOpen}

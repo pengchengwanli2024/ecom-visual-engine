@@ -26,6 +26,7 @@ from app.services.asset_lifecycle import (
     find_orphan_objects,
     preview_data_retention,
 )
+from app.workbench.copilot import run_copilot_chat
 from app.workbench.dialog import (
     architect_dialog,
     dream_copy,
@@ -77,6 +78,8 @@ from app.workbench.service import (
     create_skus,
     create_task_node,
     delete_brand,
+    delete_sku,
+    delete_skus_batch,
     delete_task_node,
     detect_task_text,
     discard_sku_workflow_draft,
@@ -695,6 +698,19 @@ async def post_skus(
 @router.patch("/api/skus/{sku_id}/profile")
 async def patch_profile(sku_id: str, body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
     return await _mutate_and_publish(session, update_profile(session, sku_id, body))
+
+
+@router.delete("/api/skus/{sku_id}")
+async def remove_sku(sku_id: str, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    return await _mutate_and_publish(session, delete_sku(session, sku_id))
+
+
+@router.post("/api/skus/batch-delete")
+async def remove_skus_batch(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    sku_ids = body.get("sku_ids") if isinstance(body, dict) else None
+    if not isinstance(sku_ids, list):
+        return _fail(400, "请提供 sku_ids 列表")
+    return await _mutate_and_publish(session, delete_skus_batch(session, sku_ids))
 
 
 @router.post("/api/skus/{sku_id}/folder-media")
@@ -2399,3 +2415,12 @@ async def dismiss_proposal(proposal_id: str, session: AsyncSession = Depends(get
     proposal["status"] = "dismissed"
     save(document)
     return await _publish(session, {"ok": True})
+
+
+@router.post("/api/copilot/chat")
+async def post_copilot_chat(
+    body: dict = Body(default_factory=dict),
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    result = await run_copilot_chat(session, body)
+    return JSONResponse(result)

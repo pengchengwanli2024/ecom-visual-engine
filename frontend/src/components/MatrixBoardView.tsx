@@ -22,11 +22,13 @@ import {
   GitBranch,
   Languages,
   Loader2,
+  Pencil,
   Play,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -57,6 +59,7 @@ import { ExternalVideoDialog } from './ExternalVideoDialog';
 import { EXTERNAL_MEDIA_PROVIDER_LABEL, fetchRenderReceipts, type MediaReviewTarget, type RenderReceipt } from '../api/client';
 import { RenderReceiptReview } from './RenderReceiptReview';
 import { BatchFolderImportModal } from './BatchFolderImportModal';
+import { EditSkuModal } from './EditSkuModal';
 import { taskStatusLabel } from '../utils/statusLabel';
 import { calculateVirtualWindow } from '../utils/virtualWindow';
 
@@ -188,6 +191,10 @@ export function MatrixBoardView() {
     refreshSkus,
     triggerVideos,
     setNewSkuModalOpen,
+    editingSkuId,
+    setEditingSkuId,
+    deleteSku,
+    batchDeleteSkus,
     setEngineDrawerOpen,
     setNotice,
   } = useWorkbenchStore();
@@ -228,6 +235,12 @@ export function MatrixBoardView() {
   const [expandedConfigSkuIds, setExpandedConfigSkuIds] = useState<string[]>([]);
   const [batchBrandId, setBatchBrandId] = useState('');
   const [applyingBatchBrand, setApplyingBatchBrand] = useState(false);
+  const [deletingTarget, setDeletingTarget] = useState<
+    | { mode: 'single'; sku: SkuProject }
+    | { mode: 'batch'; skus: SkuProject[] }
+    | null
+  >(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [batchImportFiles, setBatchImportFiles] = useState<File[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -541,6 +554,28 @@ export function MatrixBoardView() {
                     {langCfg.nameZh}
                     {langCfg.direction === 'rtl' ? ' RTL' : ''}
                   </span>
+                  {canUploadMedia && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingSkuId(sku.id)}
+                        title={`编辑批次 ${sku.sku_code}`}
+                        aria-label={`编辑 ${sku.sku_code}`}
+                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                      >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingTarget({ mode: 'single', sku })}
+                        title={`删除批次 ${sku.sku_code}`}
+                        aria-label={`删除 ${sku.sku_code}`}
+                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[#EF4444]/15 hover:text-[#DC2626] dark:hover:text-[#FCA5A5]"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div
                   title={sku.localized_copy?.[langCfg.code]?.product_name || sku.product_name}
@@ -1212,6 +1247,23 @@ export function MatrixBoardView() {
               )}
               批量应用
             </button>
+            {canUploadMedia && selectedSkuIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targets = skus.filter((item) =>
+                    selectedSkuIds.includes(item.id)
+                  );
+                  if (targets.length > 0) {
+                    setDeletingTarget({ mode: 'batch', skus: targets });
+                  }
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-2.5 text-[11px] font-semibold text-[#DC2626] hover:bg-[#EF4444]/15 dark:text-[#FCA5A5]"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                批量删除 ({selectedSkuIds.length})
+              </button>
+            )}
           </div>
         </div>
 
@@ -1597,6 +1649,106 @@ export function MatrixBoardView() {
           setBatchImportFiles([]);
         }}
       />
+      {editingSkuId &&
+        (() => {
+          const targetSku = skus.find((item) => item.id === editingSkuId);
+          if (!targetSku) return null;
+          return (
+            <EditSkuModal
+              sku={targetSku}
+              onClose={() => setEditingSkuId(null)}
+              onRequestDelete={
+                canUploadMedia
+                  ? (sku) => {
+                      setEditingSkuId(null);
+                      setDeletingTarget({ mode: 'single', sku });
+                    }
+                  : undefined
+              }
+            />
+          );
+        })()}
+      {deletingTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认删除 SKU 批次"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deletingBusy) {
+              setDeletingTarget(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-5 text-[var(--ef-ink)] shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EF4444]/12 text-[#DC2626] dark:text-[#FCA5A5]">
+                <Trash2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-[var(--ef-ink)]">
+                  {deletingTarget.mode === 'single'
+                    ? `删除批次「${deletingTarget.sku.sku_code}」？`
+                    : `批量删除 ${deletingTarget.skus.length} 个 SKU 批次？`}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--ef-ink-muted)]">
+                  {deletingTarget.mode === 'single'
+                    ? `将同时移除「${deletingTarget.sku.product_name}」关联的 10 格分镜任务、画布草稿与精修记录，操作不可恢复。`
+                    : `将同时移除以下批次及其关联分镜与精修记录，操作不可恢复：`}
+                </p>
+                {deletingTarget.mode === 'batch' && (
+                  <div className="mt-2 max-h-28 overflow-y-auto rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                    {deletingTarget.skus
+                      .map((item) => `${item.sku_code} · ${item.product_name}`)
+                      .join('\n')}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingTarget(null)}
+                className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={async () => {
+                  setDeletingBusy(true);
+                  try {
+                    const ok =
+                      deletingTarget.mode === 'single'
+                        ? await deleteSku(deletingTarget.sku.id)
+                        : await batchDeleteSkus(
+                            deletingTarget.skus.map((item) => item.id)
+                          );
+                    if (ok) {
+                      if (deletingTarget.mode === 'batch') {
+                        setSelectedSkuIds([]);
+                      } else {
+                        setSelectedSkuIds((prev) =>
+                          prev.filter((id) => id !== deletingTarget.sku.id)
+                        );
+                      }
+                      setDeletingTarget(null);
+                    }
+                  } finally {
+                    setDeletingBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#EF4444] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+              >
+                {deletingBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {videoImport && videoImport.workspaceId === currentWorkspaceId && (
         <ExternalVideoDialog
           task={videoImport.task}
