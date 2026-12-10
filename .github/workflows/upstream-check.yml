@@ -22,5 +22,6 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$code" = "2" ]; then
             echo "::warning::上游有更新，按 docs/UPSTREAM_SYNC.md 跟进"
+            exit 0
           fi
           exit $code
