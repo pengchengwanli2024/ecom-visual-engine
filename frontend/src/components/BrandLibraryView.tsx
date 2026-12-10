@@ -655,14 +655,14 @@ export function BrandLibraryView() {
                         type="button"
                         disabled={uploadingSlot === 'logo_light'}
                         onClick={() => logoLightInputRef.current?.click()}
-                        className="mt-2 inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.1] bg-[#161923] py-1.5 text-[11px] text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white"
+                        className="mt-2 inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.1] bg-[#161923] px-2 py-1.5 text-[10px] text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white sm:text-[11px]"
                       >
                         {uploadingSlot === 'logo_light' ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                         ) : (
-                          <Upload className="h-3 w-3" />
+                          <Upload className="h-3 w-3 shrink-0" />
                         )}
-                        上传透明 PNG Logo
+                        <span className="truncate">上传透明 PNG</span>
                       </button>
                     </div>
 

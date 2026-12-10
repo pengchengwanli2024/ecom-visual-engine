@@ -680,10 +680,10 @@ export function SettingsAdminView() {
   );
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#090A0D] text-[#F3F4F6]">
-      {/* Left Admin Navigation Rail */}
-      <aside className="flex w-[224px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0D0F14] p-3">
-        <div className="mb-3 flex items-center justify-between px-2 pt-1">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[#090A0D] text-[#F3F4F6] md:flex-row">
+      {/* Admin Navigation (Horizontal Tabs on Mobile, Left Rail on Desktop) */}
+      <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.07] bg-[#0D0F14] px-3 py-2 md:w-[224px] md:border-b-0 md:border-r md:p-3">
+        <div className="mb-1.5 flex items-center justify-between px-1 md:mb-3 md:px-2 md:pt-1">
           <span className="text-xs font-semibold text-[#F3F4F6]">设置与管理</span>
           <InfoTip
             title="统一管理后台"
@@ -691,7 +691,7 @@ export function SettingsAdminView() {
           />
         </div>
 
-        <nav className="space-y-1">
+        <nav className="flex gap-1 overflow-x-auto pb-0.5 md:block md:space-y-1 md:overflow-visible md:pb-0">
           {SIDEBAR_TABS.map((item) => {
             const Icon = item.icon;
             const active = engineDrawerTab === item.id;
@@ -715,7 +715,7 @@ export function SettingsAdminView() {
                 key={item.id}
                 type="button"
                 onClick={() => setEngineDrawerTab(item.id)}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors md:w-full ${
                   active
                     ? 'bg-[#191C26] text-[#F3F4F6]'
                     : 'text-[#7C8496] hover:bg-white/[0.04] hover:text-[#D1D5DB]'
@@ -745,7 +745,7 @@ export function SettingsAdminView() {
           })}
         </nav>
 
-        <div className="mt-auto border-t border-white/[0.06] pt-3">
+        <div className="mt-auto hidden border-t border-white/[0.06] pt-3 md:block">
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
@@ -772,7 +772,7 @@ export function SettingsAdminView() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto max-w-5xl space-y-6">
           {/* 1. Members & Multi-User RBAC */}
           {engineDrawerTab === 'members' && (
@@ -822,7 +822,7 @@ export function SettingsAdminView() {
                         。新工作区拥有独立的 SKU、品牌、资产和运行记录。
                       </div>
                     </div>
-                    <div className="flex min-w-[280px] flex-1 justify-end gap-2">
+                    <div className="flex w-full min-w-0 flex-1 flex-wrap justify-end gap-2 sm:w-auto sm:min-w-[280px]">
                       <input
                         type="text"
                         value={newWorkspaceName}
@@ -847,7 +847,7 @@ export function SettingsAdminView() {
 
               {isAdmin && (
                 <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-medium text-[#D1D5DB]">
                         不可变审计记录
@@ -859,7 +859,7 @@ export function SettingsAdminView() {
                     <button
                       type="button"
                       onClick={() => void loadAuditEvents()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB]"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB]"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       刷新

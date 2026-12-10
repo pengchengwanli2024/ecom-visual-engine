@@ -2061,9 +2061,14 @@ function NodeCanvasInner() {
               gap={24}
               size={1.25}
             />
-            <Controls position="bottom-right" style={{ marginBottom: 96 }} />
+            <Controls
+              position="bottom-right"
+              className="hidden sm:flex"
+              style={{ marginBottom: 96 }}
+            />
             <MiniMap
               position="bottom-right"
+              className="hidden md:block"
               style={{ marginBottom: 96 }}
               nodeColor={(n) => {
                 if (n.type === 'plannerNode' || n.type === 'llmNode') return '#E5A93C';
@@ -2134,12 +2139,12 @@ function NodeCanvasInner() {
       )}
 
       {/* Top-Left Floating Context Strip + Canvas/Storyboard Switch */}
-      <div className="pointer-events-none absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] px-2.5 py-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center gap-2 overflow-x-auto pb-1 sm:inset-x-auto sm:left-4 sm:right-40 sm:top-4 sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] px-2.5 py-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           <button
             type="button"
             onClick={() => setActiveView('matrix')}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             矩阵
@@ -2151,7 +2156,7 @@ function NodeCanvasInner() {
             aria-label="切换画布 SKU 工程"
             value={activeSku.id}
             onChange={(e) => setSelectedSkuId(e.target.value)}
-            className="bg-transparent text-xs font-medium text-[#F3F4F6] focus:outline-none"
+            className="max-w-[148px] truncate bg-transparent text-xs font-medium text-[#F3F4F6] focus:outline-none sm:max-w-[260px]"
           >
             {skus.map((s) => (
               <option key={s.id} value={s.id} className="bg-[#13151C]">
@@ -2161,7 +2166,7 @@ function NodeCanvasInner() {
           </select>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           <span
             className={`inline-flex items-center gap-1 px-2 py-1 font-mono-tabular text-[10px] ${
               !activeSku.workflow_version
@@ -2229,7 +2234,7 @@ function NodeCanvasInner() {
         <div
           role="group"
           aria-label="画布与分镜表视图切换"
-          className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
+          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
         >
           <button
             type="button"
@@ -2256,11 +2261,26 @@ function NodeCanvasInner() {
             分镜剧本表
           </button>
         </div>
+
+        {!selectedNode && !selectedEdge && !isAgentPanelOpen && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setIsAgentPanelOpen(true);
+            }}
+            className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5A93C]/45 bg-[#13151C]/94 px-3 py-1.5 text-xs font-semibold text-[#FDE68A] shadow-[var(--ef-shadow-float)] backdrop-blur-md transition-colors hover:bg-[#E5A93C]/20 sm:hidden"
+          >
+            <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
+            Design Agent
+          </button>
+        )}
       </div>
 
-      {/* Top-Right Design Agent Trigger */}
+      {/* Top-Right Design Agent Trigger (Desktop) */}
       {!selectedNode && !selectedEdge && !isAgentPanelOpen && (
-        <div className="pointer-events-none absolute right-4 top-4 z-20 flex items-center gap-2">
+        <div className="pointer-events-none absolute right-4 top-4 z-20 hidden items-center gap-2 sm:flex">
           <button
             type="button"
             onClick={() => {
@@ -2278,8 +2298,8 @@ function NodeCanvasInner() {
 
       {/* Left Floating Rail + Modular Node Library Drawer */}
       {canvasViewMode === 'canvas' && (
-      <div className="pointer-events-none absolute left-4 top-[4.5rem] z-20 flex items-start gap-2.5">
-        <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+      <div className="pointer-events-none absolute inset-x-2 top-14 z-30 flex items-start gap-2.5 md:inset-x-auto md:left-4 md:top-[4.5rem] md:z-20">
+        <div className="pointer-events-auto hidden flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md md:flex">
           {(
             [
               { id: 'nodes', icon: Blocks, label: '节点模块库' },
@@ -2682,7 +2702,7 @@ function NodeCanvasInner() {
       )}
 
       {/* TapNow Bottom Floating Socratic Multi-Turn Workflow Architect + Mini Toolbar & Command Dock */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex flex-col items-center gap-2 px-4">
+      <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex flex-col items-center gap-2 px-2 sm:bottom-4 sm:px-4">
         {/* Socratic Multi-Turn Workflow Architect Panel */}
         {isNlBuilderOpen && (
           <WorkflowArchitectModal
@@ -3046,7 +3066,7 @@ function NodeCanvasInner() {
         <div
           role="toolbar"
           aria-label="画布快捷操作栏"
-          className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-2xl border border-white/[0.1] bg-[#13151C]/94 p-1.5 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.6)]"
+          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.1] bg-[#13151C]/94 p-1.5 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.6)] sm:flex-wrap sm:overflow-visible"
         >
           <button
             type="button"

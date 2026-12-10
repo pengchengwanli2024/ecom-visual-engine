@@ -38,7 +38,7 @@ export function StoryboardTableView({
   const sorted = [...tasks].sort((a, b) => a.slot_index - b.slot_index);
 
   return (
-    <div className="h-full w-full overflow-auto bg-[#090A0D] px-6 pb-28 pt-18">
+    <div className="h-full w-full overflow-auto bg-[#090A0D] px-3 pb-24 pt-16 sm:px-6 sm:pb-28 sm:pt-20">
       <div className="mx-auto max-w-[1380px] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#11131A] px-5 py-3.5">
           <div>

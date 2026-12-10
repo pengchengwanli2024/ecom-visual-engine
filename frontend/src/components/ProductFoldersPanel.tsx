@@ -1079,10 +1079,13 @@ export function ProductFoldersPanel() {
                           alt={item.label}
                           videoControls={item.isVideo}
                         />
-                        <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#E5E7EB]">
+                        <div
+                          data-photo-scrim="true"
+                          className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#F3F4F6]"
+                        >
                           {item.isVideo ? (
                             <span className="inline-flex items-center gap-1">
-                              <Film className="h-2.5 w-2.5 text-[#818CF8]" />
+                              <Film className="h-2.5 w-2.5 text-[#A5B4FC]" />
                               {item.folderLabel}
                             </span>
                           ) : (
@@ -1090,7 +1093,10 @@ export function ProductFoldersPanel() {
                           )}
                         </div>
 
-                        <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        <div
+                          data-photo-scrim="true"
+                          className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
+                        >
                           <a
                             href={item.url}
                             download={`${activeSku.sku_code}_${item.folder}`}

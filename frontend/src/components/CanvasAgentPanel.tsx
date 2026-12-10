@@ -161,7 +161,7 @@ export function CanvasAgentPanel({
   };
 
   return (
-    <aside className="absolute bottom-4 right-4 top-4 z-30 flex w-[364px] flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)]">
+    <aside className="absolute inset-x-2 bottom-16 top-14 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)] sm:left-auto sm:bottom-4 sm:right-4 sm:top-4 sm:w-[364px]">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
         <div className="min-w-0">

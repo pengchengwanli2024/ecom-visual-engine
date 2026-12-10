@@ -331,6 +331,7 @@
     &.text-\[\#D1D5DB\],
     &.text-\[\#CBD5E1\],
     &.text-\[\#B8BFCB\],
+    &.text-\[\#B8BEC9\],
     &.text-\[\#AEB5C2\] {
       color: var(--ef-ink-secondary) !important;
     }

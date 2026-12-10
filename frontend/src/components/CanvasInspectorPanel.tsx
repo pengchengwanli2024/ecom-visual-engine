@@ -339,7 +339,7 @@ export function CanvasInspectorPanel({
     const edgeType = selectedEdge.type || 'smoothstep';
 
     return (
-      <aside className="absolute bottom-24 right-4 top-4 z-30 flex w-[328px] flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)]">
+      <aside className="absolute inset-x-2 bottom-16 top-14 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-4 sm:w-[328px]">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div>
             <div className="text-xs font-semibold text-[#F3F4F6]">编辑连线</div>
@@ -349,6 +349,7 @@ export function CanvasInspectorPanel({
           </div>
           <button
             type="button"
+            aria-label="关闭连线检查器"
             onClick={onClose}
             className="rounded-lg p-1 text-[#7C8496] hover:bg-white/10 hover:text-white"
           >
@@ -864,7 +865,7 @@ export function CanvasInspectorPanel({
   };
 
   return (
-    <aside className="absolute bottom-24 right-4 top-4 z-30 flex w-[356px] flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)]">
+    <aside className="absolute inset-x-2 bottom-16 top-14 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-4 sm:w-[356px]">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
         <div className="min-w-0">
@@ -901,6 +902,7 @@ export function CanvasInspectorPanel({
           </button>
           <button
             type="button"
+            aria-label="关闭节点检查器"
             onClick={onClose}
             className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/10 hover:text-white"
           >
