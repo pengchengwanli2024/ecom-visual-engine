@@ -54,11 +54,22 @@ import {
   type SkuCostItem,
   type SkuCostProfile,
 } from '../api/commerce';
+import { useWorkbenchStore, type CommerceReleaseKind } from '../store/useWorkbenchStore';
 
 const WINDOW_HOURS = 24;
 const REPORT_PAGE_SIZE = 20;
 const EFFECT_DAYS = 7;
 const EFFECT_LIMIT = 100;
+const RELEASE_LABELS = { listing: '上架', ozon_price: '改价', ozon_fbs: 'FBS 备货' };
+
+function releaseTarget(evidence: unknown): { kind: CommerceReleaseKind; id: string; label: string; context: string } | undefined {
+  if (!evidence || typeof evidence !== 'object') return undefined;
+  const { operation_kind: kind, release_id: id, store_ref: store } = evidence as Record<string, unknown>;
+  if (kind !== 'listing' && kind !== 'ozon_price' && kind !== 'ozon_fbs') return undefined;
+  if (typeof id !== 'string' || !id) return undefined;
+  const label = RELEASE_LABELS[kind];
+  return { kind, id, label, context: [typeof store === 'string' ? store : '', id.slice(0, 8)].filter(Boolean).join(' · ') };
+}
 
 type SeverityMeta = {
   label: string;
@@ -137,11 +148,15 @@ function describeActionResult(result: unknown): string {
       const parts: string[] = [];
       if (retried !== undefined) parts.push(`已重试 ${retried} 个任务`);
       if (skipped) parts.push(`跳过 ${skipped} 个`);
+      if (typeof record.pending_dispatch === 'number' && record.pending_dispatch > 0) {
+        parts.push(`${record.pending_dispatch} 个等待队列恢复`);
+      }
       return parts.join('，');
     }
     // 采集重试：{job_id, enqueued}
     if (typeof record.job_id === 'string' && typeof record.enqueued === 'boolean') {
-      return record.enqueued ? '已重新入队采集任务' : '采集任务已提交（未入队）';
+      if (record.reused === true) return '已记录同一次采集重试';
+      return record.enqueued ? '已重新入队采集任务' : '采集重试已记录，等待队列处理';
     }
   }
   return asText(result);
@@ -173,6 +188,7 @@ const ACTION_LABELS: Record<string, string> = {
 const RULE_LABELS: Record<string, string> = {
   near_miss: '近失重试',
   retry_failed: '失败重试',
+  collection_retry: '采集重试',
 };
 
 function ruleLabel(rule: string): string {
@@ -237,7 +253,7 @@ function MetricCard({
   label,
   value,
   hint,
-  tone = 'text-[#F3F4F6]',
+  tone = 'text-[var(--ef-ink)]',
   trendWindowHours,
   trends,
 }: {
@@ -250,24 +266,24 @@ function MetricCard({
   trends?: TrendSegment[];
 }) {
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3.5">
-      <p className="text-[10px] text-[#6B7280]">{label}</p>
+    <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
+      <p className="text-[11px] font-medium text-[var(--ef-ink-muted)]">{label}</p>
       <p
         data-testid={testId}
-        className={`mt-1 font-mono-tabular text-2xl font-semibold ${tone}`}
+        className={`mt-1.5 font-mono-tabular text-2xl font-semibold tracking-tight ${tone}`}
       >
         {value}
       </p>
-      <p className="mt-1 text-[10px] leading-4 text-[#596273]">{hint}</p>
+      <p className="mt-1 text-[11px] leading-4 text-[var(--ef-ink-muted)]">{hint}</p>
       {trends && trends.length > 0 && (
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-4">
-          <span className="text-[#596273]">
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-4">
+          <span className="text-[var(--ef-ink-muted)]">
             较前 {trendWindowHours ?? WINDOW_HOURS} 小时
           </span>
           {trends.map((segment) => (
             <span key={segment.key} className="inline-flex items-center gap-1">
               {segment.label && (
-                <span className="text-[#596273]">{segment.label}</span>
+                <span className="text-[var(--ef-ink-muted)]">{segment.label}</span>
               )}
               <span
                 data-testid={`intel-trend-${segment.key}`}
@@ -285,10 +301,24 @@ function MetricCard({
 }
 
 function RiskChip({ label, value }: { label: string; value: string }) {
+  const numeric = Number(value);
+  const flagged = Number.isFinite(numeric) && numeric > 0;
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.035] px-2 py-1 text-[10px] text-[#7C8496]">
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition-colors ${
+        flagged
+          ? 'border border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#B45309] dark:text-[#FCD34D]'
+          : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)] opacity-75'
+      }`}
+    >
       {label}
-      <strong className="font-mono-tabular font-semibold text-[#D1D5DB]">{value}</strong>
+      <strong
+        className={`font-mono-tabular font-semibold ${
+          flagged ? 'text-[#B45309] dark:text-[#FDE68A]' : 'text-[var(--ef-ink-secondary)]'
+        }`}
+      >
+        {value}
+      </strong>
     </span>
   );
 }
@@ -298,15 +328,18 @@ function SuggestionRow({
   busy,
   disabled,
   onApply,
+  onOpenRelease,
 }: {
   suggestion: Suggestion;
   busy: boolean;
   disabled: boolean;
   onApply: (suggestion: Suggestion) => void;
+  onOpenRelease: (kind: CommerceReleaseKind, id: string) => void;
 }) {
   const meta = severityMeta(suggestion.severity);
   const canApply = Boolean(suggestion.action);
   const impact = asText(suggestion.impact);
+  const target = releaseTarget(suggestion.evidence);
   return (
     <article
       data-severity={suggestion.severity}
@@ -327,6 +360,7 @@ function SuggestionRow({
             </span>
           </div>
           <h3 className="mt-1.5 text-xs font-semibold text-[#F3F4F6]">{suggestion.title}</h3>
+          {target && <p className="mt-1 break-words text-[11px] text-[#A1AAB8]">{target.context}</p>}
           {suggestion.detail && (
             <p className="mt-1 text-[11px] leading-5 text-[#9CA3AF]">{suggestion.detail}</p>
           )}
@@ -347,6 +381,12 @@ function SuggestionRow({
               <Zap className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             {busy ? '执行中…' : '执行'}
+          </button>
+        ) : target ? (
+          <button type="button" onClick={() => onOpenRelease(target.kind, target.id)}
+            aria-label={`查看申请 ${target.label} ${target.context}`}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-white/15 px-3 text-xs text-[#E5E7EB] hover:bg-white/5 focus-visible:outline focus-visible:outline-[#E5A93C]">
+            查看申请 <ChevronRight className="h-3 w-3" aria-hidden="true" />
           </button>
         ) : (
           <span
@@ -400,13 +440,13 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
           <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
             <MetricCard
               testId="intel-effect-tasks"
-              label="重试任务数"
+              label="任务重试次数"
               value={formatCount(totals?.tasks)}
               hint={`近 ${effect.window_days ?? EFFECT_DAYS} 天共 ${applies} 次执行`}
             />
             <MetricCard
               testId="intel-effect-recovered"
-              label="回收（重新达标）"
+              label="恢复成功"
               value={formatCount(totals?.recovered)}
               hint={`失败 ${formatCount(totals?.failed)} · 进行中 ${formatCount(
                 totals?.in_flight
@@ -417,7 +457,7 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
               testId="intel-effect-rate"
               label="回收率"
               value={formatPercent(totals?.recovery_rate)}
-              hint={`任务已不存在 ${formatCount(totals?.unknown)}`}
+              hint={`结果未确认 ${formatCount(totals?.unknown)}`}
               tone="text-[#FCD34D]"
             />
           </div>
@@ -435,11 +475,14 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
                 <span className="font-mono-tabular text-[10px] text-[#B8BFCB]">
                   回收率 {formatPercent(bucket?.recovery_rate)}
                 </span>
+                <p className="w-full leading-5 text-[#9CA3AF]">
+                  恢复 {formatCount(bucket?.recovered)} · 失败 {formatCount(bucket?.failed)} · 未确认 {formatCount(bucket?.unknown)} · 进行中 {formatCount(bucket?.in_flight)}
+                </p>
               </div>
             ))}
           </div>
-          <p className="mt-3 text-[9px] leading-4 text-[#596273]">
-            只有重新达标（recovered）算成功；仍在跑的任务不进分母；任务已不存在记为 unknown。
+          <p className="mt-3 text-[11px] leading-4 text-[#9CA3AF]">
+            渲染重新达标或采集快照落库才算恢复。进行中和结果未确认的重试不计入回收率。
           </p>
         </>
       )}
@@ -627,6 +670,16 @@ function AgentToolPlaneBar({
 const SNAPSHOT_LABELS: Record<string, string> = {
   sales_snapshot: '销售快照',
   inventory_snapshot: '库存快照',
+  sales_snapshot_source_ref: '销售快照的来源编号',
+  inventory_snapshot_source_ref: '库存快照的来源编号',
+  sales_snapshot_gateway_scope: '销售快照的店铺核验记录',
+  inventory_snapshot_gateway_scope: '库存快照的店铺核验记录',
+  commerce_snapshot_observed_at_invalid: '有效的快照采集时间和时区',
+  commerce_snapshot_observed_at_future: '早于接收时间的快照采集记录',
+  sales_snapshot_period_invalid: '有效的销售观察期',
+  sales_snapshot_period_after_observation: '在采集时已结束的销售观察期',
+  snapshot_store_mismatch: '同一店铺的销售和库存快照',
+  snapshot_sku_namespace_mismatch: '使用同一商品标识的销售和库存快照',
 };
 
 function formatCommerceNumber(value: string | number | null | undefined): string {
@@ -668,6 +721,11 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
         <div className="flex items-center gap-2">
           <BarChart3 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-[#F3F4F6]">经营</h2>
+          {commerce.store && (
+            <span className="min-w-0 break-all text-[11px] text-[#9CA3AF]">
+              {commerce.store.platform} · {commerce.store.store_ref}
+            </span>
+          )}
         </div>
         <span
           className={`rounded-md border px-1.5 py-0.5 text-[9px] ${
@@ -757,6 +815,20 @@ const COST_FIELD_LABELS: Record<string, string> = {
   return_rate: '退货损耗率',
   ad_rate: '广告费率',
 };
+
+const COST_CSV_MESSAGES: Record<string, string> = {
+  csv_currency_change_requires_amounts: '更改币种时，请一并填写档案已有的全部金额项',
+  csv_duplicate_columns: 'CSV 表头有重复列，请保留一列后重试',
+  csv_duplicate_sku: 'CSV 中同一 SKU 填写了多行，请合并后重试',
+  csv_missing_sku_code: '请填写 SKU 编号',
+  sku_not_found: '当前工作区找不到该 SKU',
+  sku_code_ambiguous: '当前工作区有多个同编号 SKU，请分别打开对应的成本档案编辑',
+};
+
+function costCsvMessage(error: string): string {
+  const field = error.startsWith('invalid_') ? COST_FIELD_LABELS[error.slice(8)] : undefined;
+  return COST_CSV_MESSAGES[error] ?? (field ? `${field}格式或数值不符合要求` : error);
+}
 
 const COST_CURRENCIES = ['EUR', 'USD', 'CNY', 'RUB'];
 const COST_MONEY_FIELDS = [
@@ -975,13 +1047,15 @@ function SkuCostSection({
       setImportResult(result);
       onReload();
     } catch (reason) {
-      setFileError(reason instanceof Error ? reason.message : '导入失败');
+      const message = reason instanceof Error ? reason.message : '导入失败';
+      setFileError(costCsvMessage(message));
     } finally {
       setImporting(false);
     }
   };
 
   const fileBusy = exporting || importing;
+  const importFailures = (importResult?.rows ?? []).filter((row) => !row.ok);
 
   return (
     <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
@@ -989,8 +1063,8 @@ function SkuCostSection({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CircleDollarSign className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-[#F3F4F6]">成本档案</h2>
-          <span className="text-[9px] text-[#596273]">
-            留空表示不填；缺参数会算 HOLD，不会当成 0
+          <span className="text-[11px] text-[#9CA3AF]">
+            CSV 导入只更新非空单元格，成本缺项时暂停计算毛利。
           </span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1049,18 +1123,18 @@ function SkuCostSection({
         >
           <p className="font-semibold">
             已应用 {importResult.applied} / 共 {importResult.total} 行
+            {!!importResult.skipped && `，${importResult.skipped} 行无变更`}
           </p>
-          {(importResult.rows ?? [])
-            .filter((row) => !row.ok)
-            .slice(0, 3)
-            .map((row) => (
-              <p
-                key={`${row.line}-${row.sku_code}`}
-                className="mt-1 text-[10px] text-[#FCA5A5]"
-              >
-                第 {row.line} 行 {row.sku_code}: {row.error ?? '未知错误'}
-              </p>
-            ))}
+          {importFailures.length > 0 && (
+            <ul aria-label="导入失败的行" tabIndex={importFailures.length > 3 ? 0 : undefined}
+              className="mt-1 max-h-36 space-y-1 overflow-y-auto break-words text-[11px] text-[#FCA5A5]">
+              {importFailures.map((row) => (
+                <li key={`${row.line}-${row.sku_code}`}>
+                  第 {row.line} 行 {row.sku_code} · {costCsvMessage(row.error ?? '未知错误')}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -1175,7 +1249,7 @@ function SkuCostSection({
                                   </span>
                                   <input
                                     type="number"
-                                    step="0.01"
+                                    step="any"
                                     min="0"
                                     max={
                                       (COST_RATE_FIELDS as readonly string[]).includes(key)
@@ -1246,8 +1320,28 @@ function SkuCostSection({
 type PushFeedback = {
   tone: 'success' | 'muted' | 'error';
   text: string;
-  /** 只有「已推送过」才允许强制重发，避免误触重复推送。 */
-  canForceResend?: boolean;
+  awaitingRefresh?: boolean;
+};
+
+const RESTORED_REPORT_NOTICE = '恢复的日报已停发，请重新生成日报';
+
+const DELIVERY_REASONS: Record<string, string> = {
+  intel_digest_webhook_not_configured: '未配置推送渠道',
+  intel_digest_webhook_invalid: '推送渠道地址无效',
+  intel_digest_webhook_https_required: '推送渠道须配置有效的 HTTPS 地址',
+  intel_digest_authorization_missing: '缺少渠道或发送授权记录',
+  intel_digest_workspace_not_authorized: '此工作区未获发送授权',
+  intel_digest_store_not_authorized: '日报中的店铺已不在当前授权范围，请重新生成日报',
+  intel_digest_store_unverified: '无法核对历史日报中的店铺来源，请重新生成日报',
+  intel_digest_delivery_paused: '日报推送已暂停',
+  intel_digest_restored_report_held: RESTORED_REPORT_NOTICE,
+  delivery_has_no_verified_receipt: '日报尚无已送达回执',
+  receipt_missing_or_mismatched: '接收端未返回与本次推送匹配的回执',
+  delivery_uncertain: '连接中断或超时',
+  delivery_interrupted: '投递中断且未保存回执',
+  delivery_not_confirmed: '接收端未确认送达',
+  legacy_receipt_unverified: '历史记录缺少可核对的回执',
+  recipient_rejected: '接收端明确拒绝',
 };
 
 /** 把后端 delivery 判定折叠成一行中文提示；失败时带 reason / http_status。 */
@@ -1258,11 +1352,18 @@ function describeDelivery(
   if (delivery?.status === 'sent') {
     return { tone: 'success', text: options.successText };
   }
+  const reason = delivery?.reason && (DELIVERY_REASONS[delivery.reason] ?? delivery.reason);
   if (delivery?.status === 'skipped') {
-    return { tone: 'muted', text: '未配置推送渠道' };
+    return { tone: 'muted', text: reason || '已跳过推送' };
+  }
+  if (delivery?.status === 'sending') {
+    return { tone: 'muted', text: '已发起推送，等待接收回执。' };
+  }
+  if (delivery?.status === 'unknown') {
+    return { tone: 'error', text: ['送达待核实', reason].filter(Boolean).join(' · ') };
   }
   const parts: string[] = [];
-  if (delivery?.reason) parts.push(delivery.reason);
+  if (reason) parts.push(reason);
   if (delivery?.http_status != null) parts.push(`HTTP ${delivery.http_status}`);
   if (!parts.length && delivery?.detail) parts.push(delivery.detail);
   return {
@@ -1294,18 +1395,22 @@ function ReportRow({
   onPush: (report: ReportSummary) => void;
   onForcePush: (report: ReportSummary) => void;
 }) {
+  const restoreHeld = Boolean(report.restore_held_at);
+  const holdStatusId = `intel-report-hold-${report.id}`;
+  const result = feedback ?? (report.delivery && describeDelivery(report.delivery, {
+    successText: '已送达',
+    failurePrefix: '推送失败',
+  }));
   const feedbackTone =
-    feedback?.tone === 'success'
+    result?.tone === 'success'
       ? 'text-[#86EFAC]'
-      : feedback?.tone === 'error'
+      : result?.tone === 'error'
       ? 'text-[#FCA5A5]'
       : 'text-[#9CA3AF]';
-  // 列表项已标记「已投递过」时，刷新页面后也能直接强制重发；
-  // 本页刚操作过则以本页反馈为准，避免失败后一直挂着按钮。
-  const canForceResend = feedback
-    ? Boolean(feedback.canForceResend)
-    : report.already_sent === true;
-  const feedbackText = feedback?.text ?? (canForceResend ? '已推送过' : '');
+  const canForceResend = !restoreHeld && report.already_sent === true
+    && Boolean(report.delivery?.delivery_id) && !result?.awaitingRefresh;
+  const dispatchUncertain = report.delivery?.status === 'sending'
+    || report.delivery?.status === 'unknown' || result?.awaitingRefresh;
   return (
     <div className="rounded-lg border border-white/[0.07] bg-[#0D1016]">
       <div className="flex items-center gap-1 pr-2">
@@ -1337,8 +1442,9 @@ function ReportRow({
         <button
           type="button"
           onClick={() => onPush(report)}
-          disabled={pushing}
+          disabled={pushing || forceBusy || dispatchUncertain || restoreHeld}
           aria-label={`推送日报 ${report.id}`}
+          aria-describedby={restoreHeld ? holdStatusId : undefined}
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[10px] text-[#9CA3AF] transition-colors hover:border-white/20 hover:text-white disabled:cursor-wait disabled:opacity-50"
         >
           {pushing ? (
@@ -1349,21 +1455,27 @@ function ReportRow({
           {pushing ? '推送中…' : '推送'}
         </button>
       </div>
-      {(feedback || canForceResend) && (
+      {(result || restoreHeld) && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-[10px]">
-          {feedbackText && (
-            <span
-              data-testid={`intel-push-feedback-${report.id}`}
-              className={feedback ? feedbackTone : 'text-[#9CA3AF]'}
-            >
-              {feedbackText}
+          {result && (
+            <span role="status" data-testid={`intel-push-feedback-${report.id}`} className={feedbackTone}>
+              {result.text}
+            </span>
+          )}
+          {restoreHeld && (
+            <span id={holdStatusId} className="text-[#AEB5C2]">{RESTORED_REPORT_NOTICE}</span>
+          )}
+          {report.delivery?.receipt_id && (
+            <span className="break-all text-[#AEB5C2]">
+              回执 {report.delivery.receipt_id}
+              {report.delivery.channel_ref && ` · ${report.delivery.channel_ref}`}
             </span>
           )}
           {canForceResend && (
             <button
               type="button"
               onClick={() => onForcePush(report)}
-              disabled={forceBusy}
+              disabled={forceBusy || pushing}
               data-testid={`intel-force-resend-${report.id}`}
               className="inline-flex h-6 items-center gap-1 rounded border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 text-[9px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
             >
@@ -1390,6 +1502,7 @@ function ReportRow({
 }
 
 export function OpsIntelPanel() {
+  const openCommerceRelease = useWorkbenchStore((state) => state.openCommerceRelease);
   const [brief, setBrief] = useState<Brief | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [reports, setReports] = useState<ReportSummary[] | null>(null);
@@ -1470,6 +1583,7 @@ export function OpsIntelPanel() {
       setBrief(nextBrief);
       setSuggestions(Array.isArray(suggestionList?.items) ? suggestionList.items : null);
       setReports(Array.isArray(reportList?.items) ? reportList.items : null);
+      setPushFeedback({});
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '运营简报加载失败');
     } finally {
@@ -1501,7 +1615,7 @@ export function OpsIntelPanel() {
     setBusyId(suggestion.id);
     setNotice(null);
     try {
-      const applied = await applySuggestion(suggestion.id);
+      const applied = await applySuggestion(suggestion.id, WINDOW_HOURS);
       const resultText = describeActionResult(applied.result);
       setNotice({
         type: 'success',
@@ -1541,56 +1655,33 @@ export function OpsIntelPanel() {
     }
   };
 
-  const pushReportDigest = async (report: ReportSummary) => {
-    setPushingReportId(report.id);
+  const sendReport = async (report: ReportSummary, force = false) => {
+    if (force && !window.confirm('强制重发这份日报？已配置的渠道可能收到重复消息。')) return;
+    const setPending = force ? setForcingReportId : setPushingReportId;
+    setPending(report.id);
     try {
-      const result = await pushReport(report.id);
-      const feedback = result.already_sent
-        ? { tone: 'muted' as const, text: '已推送过', canForceResend: true }
-        : describeDelivery(result.delivery, {
-            successText: '已推送',
-            failurePrefix: '推送失败',
-          });
+      const result = await pushReport(report.id, force, report.delivery?.delivery_id);
+      if (result.delivery.delivery_id || !report.delivery?.delivery_id) {
+        setReports((current) => current?.map((item) => item.id === report.id ? {
+          ...item, delivery: result.delivery, already_sent: result.delivery.status === 'sent',
+        } : item) ?? null);
+      }
+      const feedback = describeDelivery(result.delivery, {
+        successText: force && !result.already_sent ? '已重新送达' : '已送达',
+        failurePrefix: force ? '重发失败' : '推送失败',
+      });
       setPushFeedback((current) => ({ ...current, [report.id]: feedback }));
     } catch (reason) {
       setPushFeedback((current) => ({
         ...current,
         [report.id]: {
           tone: 'error',
-          text: `推送失败：${reason instanceof Error ? reason.message : '未知错误'}`,
+          text: `暂时无法确认送达，请刷新日报 · ${reason instanceof Error ? reason.message : '连接异常'}`,
+          awaitingRefresh: true,
         },
       }));
     } finally {
-      setPushingReportId('');
-    }
-  };
-
-  const forceResendReport = async (report: ReportSummary) => {
-    const confirmed =
-      typeof window !== 'undefined' && typeof window.confirm === 'function'
-        ? window.confirm('强制重发这份日报？确认后会再次推送到已配置的渠道，可能产生重复消息。')
-        : true;
-    if (!confirmed) return;
-    setForcingReportId(report.id);
-    try {
-      const result = await pushReport(report.id, true);
-      const feedback = result.already_sent
-        ? { tone: 'muted' as const, text: '已推送过', canForceResend: true }
-        : describeDelivery(result.delivery, {
-            successText: '已重发',
-            failurePrefix: '重发失败',
-          });
-      setPushFeedback((current) => ({ ...current, [report.id]: feedback }));
-    } catch (reason) {
-      setPushFeedback((current) => ({
-        ...current,
-        [report.id]: {
-          tone: 'error',
-          text: `重发失败：${reason instanceof Error ? reason.message : '未知错误'}`,
-        },
-      }));
-    } finally {
-      setForcingReportId('');
+      setPending('');
     }
   };
 
@@ -1629,26 +1720,26 @@ export function OpsIntelPanel() {
   const trendWindowHours = brief?.trend?.window_hours ?? WINDOW_HOURS;
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-auto bg-[#090A0D]">
-      <div className="border-b border-white/[0.07] bg-[#0B0D11] px-4 py-4 sm:px-6">
-        <div className="mx-auto flex max-w-[1480px] flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E5A93C]">
-              Operations Intelligence
-            </p>
-            <h1 className="mt-1 text-lg font-semibold tracking-tight text-[#F3F4F6]">
+    <div className="flex h-full min-h-0 flex-col overflow-auto bg-[var(--ef-bg)]">
+      <div className="border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-base font-semibold tracking-tight text-[var(--ef-ink)]">
               运营智能
             </h1>
-            <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-              最近 {WINDOW_HOURS} 小时的产能、质检、队列与上架风险；只执行白名单动作，其余交给人判断。
-            </p>
+            <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+              最近 {WINDOW_HOURS} 小时
+            </span>
+            <span className="hidden text-xs text-[var(--ef-ink-muted)] lg:inline">
+              产能、质检、队列与上架风险，仅白名单动作可自动执行
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] px-3 text-xs text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -1660,7 +1751,7 @@ export function OpsIntelPanel() {
               type="button"
               onClick={() => void generateReport()}
               disabled={creatingReport}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-3.5 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
             >
               {creatingReport ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1673,7 +1764,7 @@ export function OpsIntelPanel() {
         </div>
       </div>
 
-      <div className="mx-auto w-full max-w-[1480px] flex-1 space-y-4 p-4 sm:p-6">
+      <div className="mx-auto w-full max-w-[1480px] flex-1 space-y-5 p-4 sm:p-6">
         {error && (
           <div
             role="alert"
@@ -1768,7 +1859,7 @@ export function OpsIntelPanel() {
 
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#0D1016] px-3 py-2">
               <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
-              <RiskChip label="上架结果未知" value={formatCount(brief.release?.unknown)} />
+              <RiskChip label="平台结果待核对" value={formatCount(brief.release?.unknown)} />
               <RiskChip label="长期冻结" value={formatCount(brief.release?.stale_frozen)} />
               <RiskChip label="批准已过期" value={formatCount(brief.release?.expired_approved)} />
               <RiskChip label="采集中断" value={formatCount(brief.collection?.stalled)} />
@@ -1840,6 +1931,7 @@ export function OpsIntelPanel() {
                       busy={busyId === suggestion.id}
                       disabled={Boolean(busyId)}
                       onApply={(item) => void runSuggestion(item)}
+                      onOpenRelease={openCommerceRelease}
                     />
                   ))
                 )}
@@ -1847,7 +1939,7 @@ export function OpsIntelPanel() {
 
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-[9px] leading-4 text-[#6B7280]">
                 <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-                执行只走后端白名单动作（当前仅“重试任务”），不会写入平台数据；其余建议需要人工处理。
+                执行只走后端白名单动作（当前仅「重试任务 / 重试采集」），不会写入平台数据；其余建议需要人工处理。
               </div>
             </section>
 
@@ -1858,14 +1950,18 @@ export function OpsIntelPanel() {
             <SkuCostSection
               items={costItems}
               error={costError}
-              onItemChange={(updated) =>
+              onItemChange={(updated) => {
                 setCostItems((current) =>
                   current
                     ? current.map((row) => (row.sku_id === updated.sku_id ? updated : row))
                     : current
-                )
-              }
-              onReload={() => void loadSkuCosts()}
+                );
+                void refreshAfterAction();
+              }}
+              onReload={() => {
+                void loadSkuCosts();
+                void refreshAfterAction();
+              }}
             />
 
             <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
@@ -1899,8 +1995,8 @@ export function OpsIntelPanel() {
                       feedback={pushFeedback[report.id]}
                       markdown={reportMarkdown[report.id]}
                       onToggle={(item) => void toggleReport(item)}
-                      onPush={(item) => void pushReportDigest(item)}
-                      onForcePush={(item) => void forceResendReport(item)}
+                      onPush={(item) => void sendReport(item)}
+                      onForcePush={(item) => void sendReport(item, true)}
                     />
                   ))
                 )}

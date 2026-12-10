@@ -8,6 +8,8 @@ import type {
   WorkflowKey,
 } from '../types/workbench';
 
+export const RENDER_HISTORY_ARTIFACT = 'render_history';
+
 export interface ModelOption {
   id: string;
   label: string;
@@ -98,19 +100,11 @@ export const VIDEO_MODEL_OPTIONS: ModelOption[] = [
     shortDesc: '低算力快速生成 16:9 视频关键帧确认构图',
   },
   {
-    id: 'wan2.1_i2v_720p_14B_fp8.safetensors',
-    label: 'Wan 2.1 I2V 14B (ComfyUI)',
+    id: 'minimax-h3-i2v',
+    label: 'MiniMax H3 图生视频',
     engine: 'comfyui_api',
     category: 'video',
-    shortDesc: '开源高质量 720p 电商产品环绕运镜视频',
-    supportsVideoDuration: true,
-  },
-  {
-    id: 'cogvideox_5b_i2v.safetensors',
-    label: 'CogVideoX 5B I2V (ComfyUI)',
-    engine: 'comfyui_api',
-    category: 'video',
-    shortDesc: '轻量级局部GPU图生视频节点模型',
+    shortDesc: '从人工批准的场景图生成横屏或竖屏短片',
     supportsVideoDuration: true,
   },
 ];
@@ -193,14 +187,14 @@ export function createDefaultComfyWorkflows(): ComfyWorkflowTemplate[] {
       workflow_key: 'wf_i2v_video',
       name: '高算力图生视频流水线',
       mode: 'video',
-      pipeline: 'Wan 2.1 I2V / Gemini Omni Flash',
-      description: '读取已验证高分静态图或货源图作为首帧，按运镜指令生成展示短视频。',
-      default_model: 'wan2.1_i2v_720p_14B_fp8.safetensors',
-      steps: 30,
-      cfg: 5.0,
-      sampler_name: 'uni_pc',
-      width: 1280,
-      height: 720,
+      pipeline: 'MiniMax H3 图生视频',
+      description: '读取人工批准的场景图作为首帧，按任务比例、时长和运镜生成短视频。',
+      default_model: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
+      steps: 8,
+      cfg: 1.0,
+      sampler_name: 'res_multistep',
+      width: 1024,
+      height: 576,
       custom_json: null,
       updated_at: now,
     },

@@ -33,7 +33,7 @@ export function SafeImage({
       <div
         role="img"
         aria-label={alt}
-        className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161A23] to-[#0F1218] text-[#6B7280]"
+        className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]"
       >
         <ImageIcon className="h-4 w-4 opacity-70" aria-hidden="true" />
         {fallbackLabel && (

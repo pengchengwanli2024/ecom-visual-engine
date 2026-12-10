@@ -1,3 +1,5 @@
+import type { ImageCheck, MediaReview } from "./workbench";
+
 export type TaskType = "main" | "scene" | "detail" | "video";
 export type SafeAreaSide = "left" | "right" | "top" | "bottom" | "none";
 export type TaskStatus =
@@ -36,6 +38,8 @@ export interface RenderTask {
   retry_count: number;
   qa_score: number | null;
   qa_feedback: string | null;
+  image_check?: ImageCheck | null;
+  media_review?: MediaReview | null;
   output_url: string | null;
 }
 

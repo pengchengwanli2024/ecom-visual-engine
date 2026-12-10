@@ -63,7 +63,7 @@ function TaskCell({ taskId, selectable }: { taskId?: string; selectable?: boolea
 
   const tone = qaTone(task.qa_score);
   const busy = task.status === "RENDERING" || task.status === "QA_CHECK";
-  const eligible = Boolean(selectable && canApproveScene(task.status, task.qa_score));
+  const eligible = Boolean(selectable && canApproveScene(task.status, task.image_check, task.qa_feedback, task.media_review));
 
   return (
     <div className="relative h-16 w-16">

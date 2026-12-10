@@ -271,11 +271,11 @@ export function AssetLibraryView() {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#090A0D]">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
       {/* Sub-navigation Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0D0F14] px-6 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 sm:px-6">
         <div className="flex items-center gap-2">
-          <h1 className="text-base font-semibold text-[#F3F4F6]">资产目录与选品调研</h1>
+          <h1 className="text-base font-semibold text-[var(--ef-ink)]">资产目录与选品调研</h1>
           <InfoTip
             align="left"
             content="按产品自动归档型号/规格/颜色/原图与产成品目录，支持 AI 关键词竞品调研与批量链接提图/提视频。"
@@ -285,7 +285,7 @@ export function AssetLibraryView() {
         <div
           role="tablist"
           aria-label="产品目录与调研素材功能切换"
-          className="flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.08] bg-[#13151C] p-1"
+          className="flex flex-wrap items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5"
         >
           {(
             [

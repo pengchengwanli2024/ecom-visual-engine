@@ -1,12 +1,31 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ArrowLeft, Columns3, Download, ImageOff, Loader2 } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
+import type { RenderTask } from '../types/workbench';
+import { normalizedSafeAreaBox } from '../utils/artboard';
 import { KonvaTextWorkbench } from './DetailEditor/KonvaTextWorkbench';
 
 interface UnifiedKonvaWorkbenchProps {
   onOpenAdvanced: () => void;
+}
+
+type LayoutPatch = Partial<Pick<
+  RenderTask['prompt_payload'],
+  'text_layers' | 'image_transform' | 'overlay_copy_title' | 'overlay_copy_sub'
+>>;
+
+interface LayoutDraft {
+  task: RenderTask;
+  workspaceId: string | null;
+  actorId?: string;
+  version: string;
+  pending?: LayoutPatch;
+  editing: boolean;
+  saving: boolean;
+  reading: boolean;
+  error?: string;
 }
 
 export function UnifiedKonvaWorkbench({
@@ -25,22 +44,36 @@ export function UnifiedKonvaWorkbench({
     outpaintTask,
     ocrTask,
     translateCopy,
-    updateTask,
+    currentWorkspaceId,
+    currentUser,
+    updateTaskChecked,
+    refreshSkus,
     saveRefinedArtifact,
     setNotice,
   } = useWorkbenchStore();
+  const drafts = useRef(new Map<string, LayoutDraft>());
+  const [, refreshDraftView] = useReducer((version: number) => version + 1, 0);
+  const [editorResets, setEditorResets] = useState<Record<string, number>>({});
 
   const availableTasks = useMemo(
     () =>
       tasks.filter(
         (task) =>
+          task.task_type !== 'video' &&
           Boolean(task.output_url) &&
           (!selectedSkuId || task.sku_id === selectedSkuId)
       ),
     [tasks, selectedSkuId]
   );
-  const task =
-    tasks.find((item) => item.id === selectedTaskId) || availableTasks[0] || null;
+  const selectedImageTask = tasks.find(
+    (item) =>
+      item.id === selectedTaskId &&
+      item.task_type !== 'video' &&
+      Boolean(item.output_url)
+  );
+  const liveTask = selectedImageTask || availableTasks[0] || null;
+  const draft = liveTask ? drafts.current.get(liveTask.id) : undefined;
+  const task = draft?.task ?? liveTask;
   const sku =
     skus.find((item) => item.id === task?.sku_id) ||
     skus.find((item) => item.id === selectedSkuId) ||
@@ -81,15 +114,16 @@ export function UnifiedKonvaWorkbench({
 
   const layoutSchema = useMemo<KonvaSchema | null>(() => {
     if (!template || !task) return null;
+    const { x, y, w, h } = normalizedSafeAreaBox(template.safe_area_box);
     return {
       canvas: { width: 640, height: 640 },
       safe_area: {
         side: template.safe_area,
-        ratio: template.safe_area_box.w / 640,
-        x: template.safe_area_box.x,
-        y: template.safe_area_box.y,
-        width: template.safe_area_box.w,
-        height: template.safe_area_box.h,
+        ratio: w,
+        x: x * 640,
+        y: y * 640,
+        width: w * 640,
+        height: h * 640,
       },
       title: {
         fontSize: template.konva_schema.titleFontSize,
@@ -103,6 +137,67 @@ export function UnifiedKonvaWorkbench({
       },
     };
   }, [template, task]);
+
+  const ensureDraft = (base: RenderTask) => {
+    const existing = drafts.current.get(base.id);
+    if (existing) return existing;
+    const next: LayoutDraft = {
+      task: base, workspaceId: currentWorkspaceId, actorId: currentUser?.id, version: base.updated_at,
+      editing: false, saving: false, reading: false,
+    };
+    drafts.current.set(base.id, next);
+    return next;
+  };
+
+  const startEditing = (base: RenderTask) => {
+    const current = ensureDraft(base);
+    if (!current.editing) {
+      current.editing = true;
+      refreshDraftView();
+    }
+  };
+
+  const saveLayout = async (base: RenderTask, patch: LayoutPatch) => {
+    const current = ensureDraft(base);
+    current.editing = false;
+    if (current.error) return;
+    current.pending = { ...current.pending, ...patch };
+    if (current.saving) return;
+
+    current.saving = true;
+    refreshDraftView();
+    try {
+      while (current.pending) {
+        const workspace = useWorkbenchStore.getState();
+        if (workspace.currentWorkspaceId !== current.workspaceId || workspace.currentUser?.id !== current.actorId) {
+          throw new Error('工作区或登录账号已切换，精修保存已暂停');
+        }
+        const next = current.pending;
+        current.pending = undefined;
+        const saved = await updateTaskChecked(base.id, next, current.version, current.workspaceId);
+        current.version = saved.updated_at;
+      }
+      if (!current.editing) drafts.current.delete(base.id);
+    } catch (error) {
+      current.pending = undefined;
+      current.error = error instanceof Error ? error.message : '精修保存失败';
+    } finally {
+      current.saving = false;
+      refreshDraftView();
+    }
+  };
+
+  const readLatestLayout = async (current: LayoutDraft) => {
+    current.reading = true;
+    refreshDraftView();
+    if (await refreshSkus([current.task.sku_id])) {
+      drafts.current.delete(current.task.id);
+      const taskId = current.task.id;
+      setEditorResets((versions) => ({ ...versions, [taskId]: (versions[taskId] ?? 0) + 1 }));
+    }
+    current.reading = false;
+    refreshDraftView();
+  };
 
   if (!task) {
     return (
@@ -123,8 +218,8 @@ export function UnifiedKonvaWorkbench({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#090A0D]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#11131A] px-6 py-2.5">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -163,7 +258,7 @@ export function UnifiedKonvaWorkbench({
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
           >
             <Download className="h-3.5 w-3.5" />
-            导出整套 ZIP
+            下载审校包
           </button>
           <button
             type="button"
@@ -192,6 +287,26 @@ export function UnifiedKonvaWorkbench({
             </span>
           </div>
 
+          {draft?.error ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.08] p-3">
+              <p role="alert" className="text-xs leading-5 text-amber-100">
+                {draft.error}。未保存的编辑保留在本页，载入后会替换为服务端版本。
+              </p>
+              <button
+                type="button"
+                disabled={draft.reading}
+                onClick={() => void readLatestLayout(draft)}
+                className="rounded-md border border-amber-400/35 px-2.5 py-1.5 text-xs text-amber-100 disabled:opacity-60"
+              >
+                {draft.reading ? '正在载入…' : '载入最新版本'}
+              </button>
+            </div>
+          ) : draft ? (
+            <p role="status" className="mb-3 text-xs text-[#AEB5C2]">
+              {draft.saving ? '正在保存精修…' : '有未保存的编辑'}
+            </p>
+          ) : null}
+
           {imageLoading ? (
             <div className="flex aspect-square w-full items-center justify-center rounded-xl border border-white/[0.06] bg-[#090A0D] text-xs text-[#8B92A1]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#E5A93C]" />
@@ -199,17 +314,27 @@ export function UnifiedKonvaWorkbench({
             </div>
           ) : imageElement ? (
             <div className="mx-auto max-w-full overflow-x-auto rounded-xl border border-white/[0.08] bg-[#090A0D]">
-              <div className="mx-auto w-[640px]">
+              <div className="mx-auto w-full max-w-[640px]">
                 <KonvaTextWorkbench
+                  key={`${task.id}:${editorResets[task.id] ?? 0}`}
                   imageElement={imageElement}
+                  aspectRatio={
+                    task.prompt_payload.aspect_ratio ??
+                    (task.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
+                  }
                   safeArea={task.prompt_payload.safe_area}
                   initialTitle={task.prompt_payload.overlay_copy_title}
                   initialSub={task.prompt_payload.overlay_copy_sub}
-                  initialTextLayers={task.prompt_payload.text_layers}
+                  initialTextLayers={
+                    task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length
+                      ? task.prompt_payload.text_layers : undefined
+                  }
                   initialImageTransform={task.prompt_payload.image_transform}
                   primaryColor={brand?.color_palette.text || '#F8FAFC'}
                   accentColor={brand?.color_palette.accent || '#E5A93C'}
                   layoutSchema={layoutSchema}
+                  onDraftChange={() => startEditing(task)}
+                  exportBlocked={Boolean(draft)}
                   onSubmitInpaintMask={(mask, instruction) => {
                     void inpaintTask(
                       task.id,
@@ -226,18 +351,18 @@ export function UnifiedKonvaWorkbench({
                       : { title, sub };
                   }}
                   onCopyCommit={(title, sub) => {
-                    void updateTask(task.id, {
+                    void saveLayout(task, {
                       overlay_copy_title: title,
                       overlay_copy_sub: sub,
                     });
                   }}
                   onTextLayersCommit={(textLayers) => {
-                    void updateTask(task.id, {
+                    void saveLayout(task, {
                       text_layers: textLayers,
                     });
                   }}
                   onImageTransformCommit={(imageTransform) => {
-                    void updateTask(task.id, {
+                    void saveLayout(task, {
                       image_transform: imageTransform,
                     });
                   }}
@@ -252,12 +377,13 @@ export function UnifiedKonvaWorkbench({
                     ocrTask(task.id, task.output_url || '', 'auto')
                   }
                   onPersistPng={async (dataUrl, fileName) => {
-                    await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
+                    const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
                       taskId: task.id,
                       taskType: task.task_type,
                       safeArea: task.prompt_payload.safe_area,
                       pixelRatio: 2,
-                    });
+                    }, task.updated_at);
+                    return Boolean(stored);
                   }}
                   onExportZip={() => {
                     void downloadSkuZip(

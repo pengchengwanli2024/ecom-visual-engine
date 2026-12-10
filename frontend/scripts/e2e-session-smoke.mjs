@@ -3,12 +3,10 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
+import { assertBrowserSession, chromePath } from "./e2e-session.mjs";
 
 const baseUrl = process.env.E2E_BASE_URL ?? "http://127.0.0.1:5173";
 const token = process.env.E2E_TOKEN;
-const chromePath =
-  process.env.CHROME_PATH ??
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const outputDir =
   process.env.E2E_OUTPUT_DIR ??
   path.resolve(process.cwd(), "..", ".local", "e2e-current");
@@ -35,29 +33,13 @@ const context = await browser.newContext({
   viewport: { width: 1680, height: 1050 },
   deviceScaleFactor: 1,
 });
-await context.addInitScript(
-  ({ authToken }) => {
-    localStorage.setItem(
-      "jaaz-studio-workbench-v1",
-      JSON.stringify({
-        state: {
-          authToken,
-          currentWorkspaceId: "workspace_default",
-          activeView: "matrix",
-        },
-        version: 1,
-      }),
-    );
-  },
-  { authToken: token },
-);
 await context.addCookies([
   {
     name: "ecom_session",
     value: token,
-    domain: "127.0.0.1",
-    path: "/",
+    url: new URL("/", baseUrl).href,
     httpOnly: true,
+    secure: new URL(baseUrl).protocol === "https:",
     sameSite: "Lax",
   },
 ]);
@@ -67,12 +49,14 @@ const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(error.message));
 
 try {
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.addStyleTag({
     content:
       "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }",
   });
   await page.getByRole("button", { name: "节点画布" }).waitFor();
+  await assertBrowserSession(page, baseUrl);
+  await page.getByText("主图", { exact: true }).first().waitFor();
   if (expectVirtualization) {
     const counts = await page.evaluate(() => ({
       total: Number(
@@ -97,8 +81,6 @@ try {
   });
   await canvasNavigation.focus();
   await canvasNavigation.press("Enter");
-  await page.getByText("货源与竞品输入", { exact: true }).waitFor();
-  await page.waitForTimeout(1000);
   const sourceNode = page.locator(".react-flow__node-sourceNode").first();
   await sourceNode.waitFor();
   const sourceNodeBody = sourceNode.locator('[role="group"]').first();
@@ -147,17 +129,41 @@ try {
   await commerceNavigation.focus();
   await commerceNavigation.press("Enter");
   await page.getByText("贡献毛利测算", { exact: true }).waitFor();
+  const overviewResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/commerce/overview" && response.ok()
+  );
   await page.getByRole("tab", { name: "经营概览" }).click();
-  await page.getByText("暂不生成经营结论", { exact: true }).waitFor();
-  await page
-    .getByText("只读经营数据网关尚未配置", { exact: false })
-    .waitFor();
+  const overview = await (await overviewResponse).json();
+  if (overview.status === "HOLD") {
+    await page.getByText("暂不生成经营结论", { exact: true }).waitFor();
+    if (overview.missing.some((field) => field.endsWith("_snapshot_source_ref"))) {
+      await page.getByRole("status").filter({ hasText: "来源编号" }).waitFor();
+    }
+  } else if (overview.status === "READY") {
+    await page.getByText("净销售额", { exact: true }).waitFor();
+  } else {
+    throw new Error(`Unexpected operating overview status: ${overview.status}`);
+  }
+  await page.screenshot({ path: path.join(outputDir, "overview-current.png") });
   await page.getByRole("tab", { name: "补货测算" }).click();
   await page.getByText("库存覆盖与补货测算", { exact: true }).waitFor();
+  const listingResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/commerce/listing" && response.ok()
+  );
   await page.getByRole("tab", { name: "上架审批" }).click();
   await page.getByText("创建上架申请", { exact: true }).waitFor();
   await page.getByText("最近申请", { exact: true }).waitFor();
-  await page.getByText(/当前为本地模拟|生产提交网关未配置/).waitFor();
+  const { publisher_mode: publisherMode } = await (await listingResponse).json();
+  const publisherLabels = {
+    simulated: /当前为本地模拟/,
+    unavailable: /生产提交网关未配置/,
+    ozon: /已配置 Ozon/,
+    external: /已配置上架网关/,
+  };
+  if (!Object.hasOwn(publisherLabels, publisherMode)) {
+    throw new Error(`Unexpected listing publisher mode: ${publisherMode}`);
+  }
+  await page.getByText(publisherLabels[publisherMode]).waitFor();
   await page.getByLabel("上架售价").waitFor();
   await page.screenshot({
     path: path.join(outputDir, "commerce-current.png"),

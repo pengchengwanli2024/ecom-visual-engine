@@ -30,12 +30,26 @@ describe("qaTone", () => {
 });
 
 describe("canApproveScene", () => {
-  it("lets an unscored preview through and blocks a low score", () => {
-    expect(canApproveScene("COMPLETED", null)).toBe(true);
-    expect(canApproveScene("COMPLETED", 7.5)).toBe(true);
-    expect(canApproveScene("COMPLETED", 7.4)).toBe(false);
+  it("requires semantic evidence for a rendered scene and preserves the local preview path", () => {
+    expect(canApproveScene("COMPLETED", null)).toBe(false);
+    expect(canApproveScene("COMPLETED", null, "本地预览：当前未连接 ComfyUI")).toBe(true);
+    expect(canApproveScene("COMPLETED", { status: "PASSED", method: "vision" })).toBe(true);
+    expect(canApproveScene("COMPLETED", { status: "PREVIEW", method: "pixel" })).toBe(false);
     expect(canApproveScene("PAUSED_FOR_APPROVAL", null)).toBe(false);
-    expect(canApproveScene("FAILED", 9)).toBe(false);
+    expect(canApproveScene("FAILED", { status: "PASSED", method: "vision" })).toBe(false);
+  });
+
+  it("rejects the current reviewed bytes, while an older rejected file cannot block a replacement", () => {
+    const review = {
+      id: "review-1", status: "REJECTED", source_sha256: "source", output_sha256: "rejected",
+      reviewed_by: "reviewer", reviewed_at: "2026-12-09", note: "商品细节发生变化",
+    } as const;
+    expect(canApproveScene("COMPLETED", {
+      status: "PASSED", method: "vision", output_sha256: "rejected",
+    }, undefined, review)).toBe(false);
+    expect(canApproveScene("COMPLETED", {
+      status: "PASSED", method: "vision", output_sha256: "new",
+    }, undefined, review)).toBe(true);
   });
 });
 
@@ -48,6 +62,7 @@ describe("groupApprovedScenesBySku", () => {
         task_type: "scene",
         status: "COMPLETED",
         qa_score: 8.5,
+        image_check: { status: "PASSED", method: "vision" } as const,
         output_url: "/media/s1.png",
       },
       {
@@ -72,6 +87,7 @@ describe("groupApprovedScenesBySku", () => {
         task_type: "scene",
         status: "COMPLETED",
         qa_score: null,
+        qa_feedback: "本地预览：当前未连接 ComfyUI",
         output_url: "/media/s3.png",
       },
     ];
@@ -204,11 +220,15 @@ describe("workbench state delta merges", () => {
     expect(refreshed.assets.map((a) => a.url)).toEqual(["/media/lib.png", "/media/new.png"]);
   });
 
-  it("applies lightweight SSE task patches and recalculates queue watermarks", () => {
+  it("updates a loaded task without replacing workspace counts with page totals", () => {
     const state = {
       skus: [baseSku("s1", "SKU-1", [])],
-      tasks: [baseTask("t1", "s1", "PENDING"), baseTask("t2", "s1", "PENDING")],
-      queue: baseQueue,
+      tasks: [
+        { ...baseTask("t1", "s1", "PENDING"), queue_generation: 1 },
+        { ...baseTask("t2", "s1", "PENDING"), queue_generation: 1 },
+        { ...baseTask("draft", "s1", "PENDING"), queue_generation: 0 },
+      ],
+      queue: { activeJobs: 3, queuedJobs: 7, maxJobs: 5 },
     };
     const next = applyTaskPatchDelta(
       state,
@@ -218,10 +238,24 @@ describe("workbench state delta merges", () => {
     );
     expect(next).not.toBeNull();
     expect(next!.tasks[0].status).toBe("RENDERING");
-    expect(next!.queue).toEqual({ activeJobs: 1, queuedJobs: 1, maxJobs: 2 });
+    expect({ ...state, ...next }.queue).toEqual(state.queue);
     expect(next!.skus[0].status).toBe("RUNNING");
     expect(
       applyTaskPatchDelta(state, { id: "missing", sku_id: "s1", status: "COMPLETED" }),
     ).toBeNull();
+  });
+
+  it("loads older pages without overwriting a newer workspace queue snapshot", () => {
+    const queue = { activeJobs: 4, queuedJobs: 1, maxJobs: 5, asOf: "2026-12-03T01:00:01.123456+00:00" };
+    const result = mergePaginatedStateDelta(
+      { skus: [], tasks: [], assets: [], queue, statePagination: null },
+      {
+        skus: [baseSku("s2", "SKU-2", [])],
+        tasks: [],
+        queue: { activeJobs: 2, queuedJobs: 5, maxJobs: 5, asOf: "2026-12-03T01:00:01.123455+00:00" },
+      },
+    );
+    expect(result.skus.map((sku) => sku.id)).toEqual(["s2"]);
+    expect(result.queue).toEqual(queue);
   });
 });

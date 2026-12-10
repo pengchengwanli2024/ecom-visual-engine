@@ -21,6 +21,27 @@ export function fitArtboardSize(
   };
 }
 
+export function requestedArtboardSize(
+  aspectRatio: string | undefined,
+  maxEdge: number,
+): { width: number; height: number } | null {
+  const match = aspectRatio?.match(/^([1-9]\d?):([1-9]\d?)$/);
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  const unit = Math.max(1, Math.floor(maxEdge / Math.max(width, height)));
+  return { width: width * unit, height: height * unit };
+}
+
+export function normalizedSafeAreaBox(
+  box: LayoutTemplate['safe_area_box'],
+): LayoutTemplate['safe_area_box'] {
+  const { x, y, w, h } = box;
+  // Earlier templates stored pixel coordinates on a 640 by 640 canvas.
+  if (Math.max(x, y, w, h) <= 1) return box;
+  return { x: x / 640, y: y / 640, w: w / 640, h: h / 640 };
+}
+
 export interface KonvaLocaleDefaultSpec {
   safeAreaBox: { x: number; y: number; w: number; h: number };
   scrim: 'none' | 'dark_left' | 'dark_right' | 'dark_bottom' | 'light_soft';
@@ -180,7 +201,7 @@ export function resolveKonvaLayoutForLocale(
       ? getBoxForSafeArea(effectiveSafeArea, locale.code)
       : useLocaleOverrides && template.locale_code !== locale.code
       ? getBoxForSafeArea(effectiveSafeArea, locale.code)
-      : template.safe_area_box;
+      : normalizedSafeAreaBox(template.safe_area_box);
 
   const align: 'left' | 'right' | 'center' = isRtl
     ? 'right'

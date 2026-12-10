@@ -207,7 +207,7 @@ beforeEach(() => {
       ok: true,
       report_id: 'report-1',
       already_sent: false,
-      delivery: { status: 'sent', http_status: 200 },
+      delivery: { status: 'sent', http_status: 200, delivery_id: 'attempt-1', receipt_id: 'receipt-1' },
     });
   createReportResponder = () =>
     jsonResponse(
@@ -416,7 +416,7 @@ describe('OpsIntelPanel', () => {
     expect(applyCall).toBeTruthy();
     expect(applyCall?.url).toContain('/api/intel/suggestions/');
     expect(applyCall?.init?.method).toBe('POST');
-    expect(applyCall?.init?.body).toBe('{}');
+    expect(JSON.parse(String(applyCall?.init?.body))).toEqual({ window_hours: 24 });
     expect(briefCalls).toBe(2);
     expect(container.textContent).toContain('重试任务执行成功');
     expect(container.textContent).toContain('audit-1');
@@ -515,13 +515,13 @@ describe('OpsIntelPanel', () => {
         window_days: 7,
         threshold: 8,
         totals: {
-          applies: 3,
-          tasks: 10,
-          recovered: 6,
-          failed: 2,
+          applies: 6,
+          tasks: 13,
+          recovered: 7,
+          failed: 3,
           in_flight: 2,
-          unknown: 0,
-          recovery_rate: 0.75,
+          unknown: 1,
+          recovery_rate: 0.7,
         },
         by_rule: {
           near_miss: {
@@ -542,6 +542,15 @@ describe('OpsIntelPanel', () => {
             unknown: 0,
             recovery_rate: 0.6667,
           },
+          collection_retry: {
+            applies: 3,
+            tasks: 3,
+            recovered: 1,
+            failed: 1,
+            in_flight: 0,
+            unknown: 1,
+            recovery_rate: 0.5,
+          },
         },
         applies: [],
       });
@@ -549,9 +558,9 @@ describe('OpsIntelPanel', () => {
     await waitForText('执行效果（近 7 天）');
     await waitForText('近失重试');
 
-    expect(metric('intel-effect-tasks')).toBe('10');
-    expect(metric('intel-effect-recovered')).toBe('6');
-    expect(metric('intel-effect-rate')).toBe('75.0%');
+    expect(metric('intel-effect-tasks')).toBe('13');
+    expect(metric('intel-effect-recovered')).toBe('7');
+    expect(metric('intel-effect-rate')).toBe('70.0%');
     const nearMiss = container.querySelector('[data-testid="intel-effect-rule-near_miss"]');
     expect(nearMiss?.textContent).toContain('近失重试');
     expect(nearMiss?.textContent).toContain('执行 2 次');
@@ -561,6 +570,9 @@ describe('OpsIntelPanel', () => {
     );
     expect(retryFailed?.textContent).toContain('失败重试');
     expect(retryFailed?.textContent).toContain('回收率 66.7%');
+    const collection = container.querySelector('[data-testid="intel-effect-rule-collection_retry"]');
+    expect(collection?.textContent).toContain('采集重试');
+    expect(collection?.textContent).toContain('恢复 1 · 失败 1 · 未确认 1 · 进行中 0');
   });
 
   it('shows — for a missing recovery_rate instead of 0', async () => {
@@ -625,7 +637,7 @@ describe('OpsIntelPanel', () => {
     await waitForText('第一份日报');
 
     await clickButton('推送');
-    await waitForText('已推送');
+    await waitForText('已送达');
 
     const pushCall = requests.find((item) => item.url.includes('/push'));
     expect(pushCall).toBeTruthy();
@@ -633,14 +645,19 @@ describe('OpsIntelPanel', () => {
     expect(pushCall?.init?.method).toBe('POST');
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
-    ).toContain('已推送');
+    ).toContain('已送达');
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-2"]')
     ).toBeNull();
     expect(briefCalls).toBe(1);
   });
 
-  it('explains an unconfigured push channel instead of pretending success', async () => {
+  it.each([
+    ['intel_digest_webhook_not_configured', '未配置推送渠道'],
+    ['intel_digest_store_not_authorized', '日报中的店铺已不在当前授权范围，请重新生成日报'],
+    ['intel_digest_store_unverified', '无法核对历史日报中的店铺来源，请重新生成日报'],
+    ['intel_digest_delivery_paused', '日报推送已暂停'],
+  ])('explains why the digest was skipped (%s)', async (reason, expectedMessage) => {
     reportsResponder = () =>
       jsonResponse({
         items: [
@@ -658,17 +675,37 @@ describe('OpsIntelPanel', () => {
         ok: false,
         report_id: 'report-1',
         already_sent: false,
-        delivery: { status: 'skipped', reason: 'intel_digest_webhook_not_configured' },
+        delivery: { status: 'skipped', reason },
       });
     await render();
     await waitForText('第一份日报');
 
     await clickButton('推送');
-    await waitForText('未配置推送渠道');
+    await waitForText(expectedMessage);
 
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
-    ).toContain('未配置推送渠道');
+    ).toContain(expectedMessage);
+  });
+
+  it('keeps the restored report receipt visible while disabling delivery', async () => {
+    reportsResponder = () => jsonResponse({
+      items: [{
+        id: 'report-1',
+        generated_at: baseBrief.generated_at,
+        window_hours: 24,
+        created_by: '运营主管',
+        summary: '恢复的日报',
+        restore_held_at: '2026-12-09T02:00:00Z',
+        already_sent: true,
+        delivery: { status: 'sent', delivery_id: 'old', receipt_id: 'history-101' },
+      }],
+    });
+    await render();
+    await waitForText('恢复的日报已停发，请重新生成日报');
+    expect(container.textContent).toContain('回执 history-101');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="推送日报 report-1"]')?.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="intel-force-resend-report-1"]')).toBeNull();
   });
 
   it('shows the delivery failure reason and http status', async () => {
@@ -725,7 +762,7 @@ describe('OpsIntelPanel', () => {
     await waitForText('第一份日报');
 
     await clickButton('推送');
-    await waitForText('推送失败：推送服务不可用');
+    await waitForText('暂时无法确认送达，请刷新日报 · 推送服务不可用');
 
     expect(metric('intel-metric-completed')).toBe('42');
     expect(container.textContent).toContain('待处理建议');
@@ -849,21 +886,21 @@ describe('OpsIntelPanel', () => {
           ok: true,
           report_id: 'report-1',
           already_sent: true,
-          delivery: { status: 'sent', http_status: 200 },
+          delivery: { status: 'sent', http_status: 200, delivery_id: 'attempt-1', receipt_id: 'receipt-1' },
         });
       }
       return jsonResponse({
         ok: true,
         report_id: 'report-1',
         already_sent: false,
-        delivery: { status: 'sent', http_status: 200 },
+        delivery: { status: 'sent', http_status: 200, delivery_id: 'attempt-1', receipt_id: 'receipt-1' },
       });
     };
     await render();
     await waitForText('第一份日报');
 
     await clickButton('推送');
-    await waitForText('已推送过');
+    await waitForText('已送达');
 
     const forceButton = container.querySelector(
       '[data-testid="intel-force-resend-report-1"]'
@@ -873,15 +910,16 @@ describe('OpsIntelPanel', () => {
       forceButton?.click();
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
-    await waitForText('已重发');
+    await waitForText('已重新送达');
 
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     const pushCalls = requests.filter((item) => item.url.includes('/push'));
     expect(pushCalls).toHaveLength(2);
     expect(pushCalls[1]?.url).toContain('force=true');
+    expect(JSON.parse(String(pushCalls[1]?.init?.body))).toEqual({ expected_delivery_id: 'attempt-1' });
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-1"]')?.textContent
-    ).toContain('已重发');
+    ).toContain('已重新送达');
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-2"]')
     ).toBeNull();
@@ -899,7 +937,7 @@ describe('OpsIntelPanel', () => {
             window_hours: 24,
             created_by: '运营主管',
             summary: '历史日报',
-            delivery: { status: 'sent', http_status: 200 },
+            delivery: { status: 'sent', http_status: 200, delivery_id: 'attempt-1', receipt_id: 'receipt-1' },
             already_sent: true,
           },
         ],
@@ -913,13 +951,13 @@ describe('OpsIntelPanel', () => {
     expect(forceButton).toBeTruthy();
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-sent"]')?.textContent
-    ).toBe('已推送过');
+    ).toBe('已送达');
 
     await act(async () => {
       forceButton?.click();
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
-    await waitForText('已重发');
+    await waitForText('已重新送达');
 
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     const pushCall = requests.find((item) => item.url.includes('/push'));
@@ -927,7 +965,24 @@ describe('OpsIntelPanel', () => {
     expect(pushCall?.url).toContain('force=true');
     expect(
       container.querySelector('[data-testid="intel-push-feedback-report-sent"]')?.textContent
-    ).toContain('已重发');
+    ).toContain('已重新送达');
+  });
+
+  it('blocks resending a stored delivery with an uncertain result', async () => {
+    reportsResponder = () => jsonResponse({
+      items: [{
+        id: 'report-unknown',
+        generated_at: baseBrief.generated_at,
+        window_hours: 24,
+        created_by: '运营主管',
+        summary: '待核日报',
+        delivery: { status: 'unknown', reason: 'delivery_interrupted', delivery_id: 'attempt-1' },
+      }],
+    });
+    await render();
+    await waitForText('送达待核实 · 投递中断且未保存回执');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="推送日报 report-unknown"]')?.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="intel-force-resend-report-unknown"]')).toBeNull();
   });
 
   it('renders a readable sentence for a collection retry result', async () => {
@@ -1304,16 +1359,20 @@ describe('OpsIntelPanel', () => {
     clickSpy.mockRestore();
   });
 
-  it('imports a CSV and shows applied/total with the first failures', async () => {
+  it('imports a CSV and shows applied, unchanged and all failed rows', async () => {
     skuCostsResponder = () => jsonResponse({ items: [makeSkuCostItem()] });
     importSkuCostsResponder = () =>
       jsonResponse({
         applied: 1,
-        total: 3,
+        skipped: 1,
+        total: 6,
         rows: [
           { line: 2, sku_code: 'SKU-001', ok: true, error: null },
           { line: 3, sku_code: 'SKU-002', ok: false, error: 'sku_not_found' },
           { line: 4, sku_code: 'SKU-003', ok: false, error: 'invalid_price' },
+          { line: 5, sku_code: 'SKU-004', ok: true, error: null },
+          { line: 6, sku_code: 'SKU-005', ok: false, error: 'csv_duplicate_sku' },
+          { line: 7, sku_code: 'SKU-006', ok: false, error: 'sku_code_ambiguous' },
         ],
       });
     await render();
@@ -1330,9 +1389,10 @@ describe('OpsIntelPanel', () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
 
-    await waitForText('已应用 1 / 共 3 行');
-    expect(container.textContent).toContain('第 3 行 SKU-002: sku_not_found');
-    expect(container.textContent).toContain('第 4 行 SKU-003: invalid_price');
+    await waitForText('已应用 1 / 共 6 行，1 行无变更');
+    expect(container.textContent).toContain('第 3 行 SKU-002 · 当前工作区找不到该 SKU');
+    expect(container.textContent).toContain('第 4 行 SKU-003 · 售价格式或数值不符合要求');
+    expect(container.textContent).toContain('第 7 行 SKU-006 · 当前工作区有多个同编号 SKU');
     expect(container.textContent).not.toContain('第 5 行');
 
     const importCall = requests.find((item) =>

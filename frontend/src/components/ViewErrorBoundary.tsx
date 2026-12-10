@@ -42,7 +42,10 @@ export class ViewErrorBoundary extends Component<
           <div className="mt-5 flex items-center justify-center gap-2">
             <button
               type="button"
-              onClick={this.props.onReturnHome}
+              onClick={() => {
+                this.setState({ error: null });
+                this.props.onReturnHome();
+              }}
               className="rounded-lg border border-white/[0.1] bg-[#191C26] px-3.5 py-2 text-xs text-[#D1D5DB] hover:text-white"
             >
               返回批量矩阵

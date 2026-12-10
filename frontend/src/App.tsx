@@ -3,6 +3,7 @@ import { Loader2, RefreshCw, X } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 import { useWorkbenchStore } from './store/useWorkbenchStore';
+import { applyTheme, getInitialTheme, type StudioTheme } from './utils/theme';
 
 const MatrixBoardView = lazy(() =>
   import('./components/MatrixBoardView').then((module) => ({
@@ -67,9 +68,9 @@ const CommandPaletteModal = lazy(() =>
 
 function ViewLoading() {
   return (
-    <div className="flex h-full items-center justify-center bg-[#090A0D]">
-      <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#11141B] px-4 py-2.5 text-xs text-[#9CA3AF]">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+    <div className="flex h-full items-center justify-center bg-[var(--ef-bg)]">
+      <div className="flex items-center gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 text-xs text-[var(--ef-ink-muted)] shadow-[var(--ef-shadow-card)]">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-accent)]" />
         正在加载生产模块...
       </div>
     </div>
@@ -93,23 +94,33 @@ export default function App() {
     setAuthModalOpen,
     fetchAuthMe,
     authToken,
+    currentUser,
     currentWorkspaceId,
+    skus,
   } = useWorkbenchStore();
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [theme, setTheme] = useState<StudioTheme>(() => getInitialTheme());
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
 
   useEffect(() => {
     void fetchAuthMe();
     void fetchState();
+  }, [authToken, currentWorkspaceId, fetchAuthMe, fetchState]);
+
+  const hasSessionOrData = Boolean(currentUser || authToken || skus.length > 0);
+  useEffect(() => {
+    if (!hasSessionOrData) return;
     const disconnect = connectEvents();
     return () => disconnect();
-  }, [
-    authToken,
-    connectEvents,
-    currentWorkspaceId,
-    fetchAuthMe,
-    fetchState,
-  ]);
+  }, [connectEvents, currentWorkspaceId, hasSessionOrData]);
 
   useEffect(() => {
     if (!notice || notice.type === 'error') return;
@@ -129,16 +140,20 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0D11] text-[#F1F3F5]">
-      <TopBar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] transition-colors duration-200">
+      <TopBar
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+      />
 
       {notice && (
         <div
           role="status"
           className={`flex items-center justify-between border-b px-6 py-2 text-xs ${
             notice.type === 'error'
-              ? 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
-              : 'border-[#E5A93C]/30 bg-[#E5A93C]/10 text-[#FCD34D]'
+              ? 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]'
+              : 'border-[#E5A93C]/25 bg-[#E5A93C]/10 text-[#FCD34D]'
           }`}
         >
           <span>{notice.text}</span>
@@ -167,7 +182,7 @@ export default function App() {
 
       <main className="relative flex-1 overflow-hidden">
         {loading ? (
-          <div className="flex h-full items-center justify-center text-xs text-[#7C8496]">
+          <div className="flex h-full items-center justify-center text-xs text-[var(--ef-ink-muted)]">
             正在加载工作台...
           </div>
         ) : (
@@ -181,8 +196,8 @@ export default function App() {
               {activeView === 'studio' && <StudioComposerView />}
               {activeView === 'brands' && <BrandLibraryView />}
               {activeView === 'assets' && <AssetLibraryView />}
-              {activeView === 'commerce' && <CommerceOperationsView />}
-              {activeView === 'intel' && <OpsIntelPanel />}
+              {activeView === 'commerce' && <CommerceOperationsView key={currentWorkspaceId ?? undefined} />}
+              {activeView === 'intel' && <OpsIntelPanel key={currentWorkspaceId ?? undefined} />}
               {activeView === 'settings' && <SettingsAdminView />}
             </Suspense>
           </ViewErrorBoundary>

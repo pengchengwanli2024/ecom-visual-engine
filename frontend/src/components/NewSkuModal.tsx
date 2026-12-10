@@ -1,5 +1,5 @@
-import { useEffect, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
-import { Loader2, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { Check, Loader2, Upload, X } from 'lucide-react';
 import {
   COPY_STYLE_PRESETS,
   getLanguageConfig,
@@ -66,7 +66,7 @@ const PRODUCTION_RECIPES: Array<{
   },
 ];
 
-function readFileAsDataUrl(file: File): Promise<string> {
+function readFileAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -74,6 +74,8 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+const SOURCE_REQUIRED = '请上传货源图，或选择示例磨豆机图。';
 
 export function NewSkuModal() {
   const {
@@ -89,12 +91,10 @@ export function NewSkuModal() {
   const [productName, setProductName] = useState('');
   const [modelNumber, setModelNumber] = useState('');
   const [variantSpec, setVariantSpec] = useState('');
-  const [variantColorName, setVariantColorName] = useState('曜石黑');
+  const [variantColorName, setVariantColorName] = useState('');
   const [variantColorHex, setVariantColorHex] = useState('#1E2026');
   const [brandId, setBrandId] = useState(brands[0]?.id ?? '');
-  const [sellingPointsText, setSellingPointsText] = useState(
-    '航空级铝合金机身, 极简哑光质感, 精准人体工学设计'
-  );
+  const [sellingPointsText, setSellingPointsText] = useState('');
   const [targetLang, setTargetLang] = useState<SupportedLanguageCode>('en');
   const [marketplaceProfile, setMarketplaceProfile] =
     useState<MarketplaceProfile>('general');
@@ -104,6 +104,10 @@ export function NewSkuModal() {
   const [imageModel, setImageModel] = useState(engineConfig.default_image_model);
   const [videoModel, setVideoModel] = useState(engineConfig.default_video_model);
   const [uploadedFiles, setUploadedFiles] = useState<Array<{ name: string; dataUrl: string }>>([]);
+  const [useExamplePhoto, setUseExamplePhoto] = useState(false);
+  const [filesReading, setFilesReading] = useState(0);
+  const sourceGroupRef = useRef<HTMLDivElement>(null);
+  const sourceInputRef = useRef<HTMLInputElement>(null);
   const [autoPlan, setAutoPlan] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -131,18 +135,26 @@ export function NewSkuModal() {
   );
 
   const handleFiles = async (files: FileList | null) => {
-    if (!files) return;
-    const list: Array<{ name: string; dataUrl: string }> = [];
-    for (const file of Array.from(files)) {
-      if (!file.type.startsWith('image/')) continue;
-      const dataUrl = await readFileAsDataUrl(file);
-      list.push({ name: file.name, dataUrl });
+    if (!files?.length || submitting) return;
+    const images = Array.from(files).filter((file) => file.type.startsWith('image/'));
+    if (images.length === 0) {
+      setSubmitError('请选择图片文件。');
+      return;
     }
-    if (list.length > 0) {
-      setUploadedFiles((prev) => [...prev, ...list]);
-      if (!productName) {
-        setProductName(list[0].name.replace(/\.[^.]+$/, ''));
+    setSubmitError('');
+    setUseExamplePhoto(false);
+    setFilesReading((count) => count + 1);
+    try {
+      const list: Array<{ name: string; dataUrl: string }> = [];
+      for (const file of images) {
+        list.push({ name: file.name, dataUrl: await readFileAsDataUrl(file) });
       }
+      setUploadedFiles((prev) => [...prev, ...list]);
+      setProductName((name) => name || list[0].name.replace(/\.[^.]+$/, ''));
+    } catch {
+      setSubmitError('无法读取所选图片，请重新选择。');
+    } finally {
+      setFilesReading((count) => count - 1);
     }
   };
 
@@ -153,6 +165,14 @@ export function NewSkuModal() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting || filesReading > 0) return;
+    if (!uploadedFiles.length && !useExamplePhoto) {
+      setSubmitError(SOURCE_REQUIRED);
+      sourceInputRef.current?.focus({ preventScroll: true });
+      sourceGroupRef.current?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    setSubmitError('');
     setSubmitting(true);
     try {
       const sellingPoints = sellingPointsText
@@ -189,14 +209,25 @@ export function NewSkuModal() {
           video_model: videoModel,
           source_image_url: f.dataUrl,
         }));
-        await createSkusBatch(items, autoPlan);
+        const created = await createSkusBatch(items, autoPlan);
+        if (!created) {
+          setSubmitError(
+            useWorkbenchStore.getState().notice?.text || '批量创建失败，请检查表单或重试'
+          );
+        }
       } else {
-        await createSkusBatch(
+        let sourceImage = uploadedFiles[0]?.dataUrl;
+        if (!sourceImage) {
+          const example = await fetch(sampleSourceImage);
+          if (!example.ok) throw new Error('无法读取示例磨豆机图，请重试或上传货源图。');
+          sourceImage = await readFileAsDataUrl(await example.blob());
+        }
+        const created = await createSkusBatch(
           [
             {
               sku_code: skuCode.trim() || `SKU-${Date.now().toString().slice(-4)}`,
               brand_id: (brandId || brands[0]?.id) || '',
-              product_name: productName.trim() || '跨境新品测试 SKU',
+              product_name: productName.trim() || uploadedFiles[0]?.name.replace(/\.[^.]+$/, '') || '示例磨豆机',
               model_number: modelNumber.trim() || undefined,
               variants: initialVariants,
               selling_points: sellingPoints,
@@ -206,13 +237,16 @@ export function NewSkuModal() {
               production_mode: productionMode,
               image_model: imageModel,
               video_model: videoModel,
-              source_image_url:
-                uploadedFiles[0]?.dataUrl ||
-                sampleSourceImage,
+              source_image_url: sourceImage,
             },
           ],
           autoPlan
         );
+        if (!created) {
+          setSubmitError(
+            useWorkbenchStore.getState().notice?.text || '创建失败，请检查表单或重试'
+          );
+        }
       }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : '创建失败，请重试');
@@ -225,12 +259,20 @@ export function NewSkuModal() {
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="new-sku-modal-title"
+      onClick={() => setNewSkuModalOpen(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setNewSkuModalOpen(false);
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-xl border border-white/[0.12] bg-[#13161D]">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#13161D]"
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div>
-            <h2 className="text-sm font-semibold text-[#F1F3F5]">
+            <h2 id="new-sku-modal-title" className="text-sm font-semibold text-[#F1F3F5]">
               批量创建 SKU 视觉生产批次
             </h2>
             <p className="mt-0.5 text-xs text-[#8B92A1]">
@@ -239,6 +281,7 @@ export function NewSkuModal() {
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             onClick={() => setNewSkuModalOpen(false)}
             className="rounded-md p-1 text-[#8B92A1] hover:bg-white/10 hover:text-white"
           >
@@ -246,9 +289,10 @@ export function NewSkuModal() {
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
-          {submitError && (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+          {submitError && submitError !== SOURCE_REQUIRED && (
+            <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               {submitError}
             </div>
           )}
@@ -298,29 +342,52 @@ export function NewSkuModal() {
           </div>
 
           <div
+            ref={sourceGroupRef}
             onDragOver={(e) => e.preventDefault()}
             onDrop={handleDrop}
             className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-[#0B0D11] px-4 py-6 text-center transition-colors hover:border-[#E5A93C]/60"
           >
             <Upload className="h-6 w-6 text-[#E5A93C]" />
             <p className="mt-2 text-xs font-medium text-[#F1F3F5]">
-              拖拽多张商品货源图到此处批量建档
+              拖拽商品货源图到此处
             </p>
-            <p className="mt-0.5 text-[11px] text-[#8B92A1]">
-              或点击选择文件（未上传时默认使用示例磨豆机原图）
+            <p id="new-sku-source-help" className="mt-0.5 text-[11px] text-[#8B92A1]">
+              每张货源图创建一个 SKU。
             </p>
-            <label className="mt-3 cursor-pointer rounded-md border border-white/[0.12] bg-[#191D26] px-3 py-1.5 text-xs font-medium text-[#D1D5DB] hover:text-white">
-              选择图片文件
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  void handleFiles(e.target.files)
-                }
-                className="hidden"
-              />
-            </label>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <label className="relative cursor-pointer rounded-md border border-white/[0.12] bg-[#191D26] px-3 py-1.5 text-xs font-medium text-[#D1D5DB] hover:text-white focus-within:ring-2 focus-within:ring-[#E5A93C]">
+                选择图片文件
+                <input
+                  ref={sourceInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={submitting}
+                  aria-invalid={submitError === SOURCE_REQUIRED || undefined}
+                  aria-describedby={submitError === SOURCE_REQUIRED ? 'new-sku-source-help new-sku-error' : 'new-sku-source-help'}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => void handleFiles(e.target.files)}
+                  className="sr-only"
+                />
+              </label>
+              {!uploadedFiles.length && (
+                <button
+                  type="button"
+                  aria-pressed={useExamplePhoto}
+                  disabled={submitting || filesReading > 0}
+                  onClick={() => {
+                    setUseExamplePhoto(!useExamplePhoto);
+                    setSubmitError('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.12] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white aria-pressed:border-[#E5A93C] aria-pressed:text-[#FDE68A]"
+                >
+                  {useExamplePhoto && <Check className="h-3 w-3" aria-hidden="true" />}
+                  使用示例磨豆机图
+                </button>
+              )}
+            </div>
+            {submitError === SOURCE_REQUIRED && (
+              <p id="new-sku-error" role="alert" className="mt-2 text-xs text-red-300">{submitError}</p>
+            )}
 
             {uploadedFiles.length > 0 && (
               <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -343,8 +410,9 @@ export function NewSkuModal() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">SKU 编号前缀</label>
+              <label htmlFor="new-sku-code" className="mb-1 block text-xs text-[#9CA3AF]">SKU 编号前缀</label>
               <input
+                id="new-sku-code"
                 type="text"
                 required
                 value={skuCode}
@@ -354,8 +422,9 @@ export function NewSkuModal() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">绑定品牌基因包</label>
+              <label htmlFor="new-sku-brand" className="mb-1 block text-xs text-[#9CA3AF]">绑定品牌基因包</label>
               <select
+                id="new-sku-brand"
                 value={brandId}
                 onChange={(e) => setBrandId(e.target.value)}
                 className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
@@ -371,8 +440,9 @@ export function NewSkuModal() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">商品名称</label>
+              <label htmlFor="new-sku-product" className="mb-1 block text-xs text-[#9CA3AF]">商品名称</label>
               <input
+                id="new-sku-product"
                 type="text"
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
@@ -432,13 +502,15 @@ export function NewSkuModal() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-[#9CA3AF]">
+            <label htmlFor="new-sku-selling-points" className="mb-1 block text-xs text-[#9CA3AF]">
               核心卖点列表（逗号分隔，提炼后按目标语种精准转译）
             </label>
             <input
+              id="new-sku-selling-points"
               type="text"
               value={sellingPointsText}
               onChange={(e) => setSellingPointsText(e.target.value)}
+              placeholder="例如：便携机身，可调研磨"
               className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
             />
           </div>
@@ -609,11 +681,12 @@ export function NewSkuModal() {
               className="h-4 w-4 rounded border-white/20 bg-[#0B0D11] accent-[#E5A93C]"
             />
             {productionMode === 'video_only'
-              ? '创建后立即规划分镜并直接派发生视频队列'
-              : '创建后立即调用 VLM 视觉大脑生成分镜并派发渲染队列'}
+              ? '创建后生成视频分镜，等待首帧审批'
+              : '创建后生成分镜并将图片加入渲染队列'}
           </label>
+          </div>
 
-          <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
+          <div className="flex shrink-0 justify-end gap-2 border-t border-white/[0.08] bg-[#13161D] px-5 py-3.5">
             <button
               type="button"
               onClick={() => setNewSkuModalOpen(false)}
@@ -623,11 +696,11 @@ export function NewSkuModal() {
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || filesReading > 0}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#0B0D11] hover:bg-[#EEB854] disabled:opacity-50"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {submitting ? '正在创建...' : '确认创建批次'}
+              {submitting ? '正在创建...' : filesReading > 0 ? '正在读取货源图...' : '确认创建批次'}
             </button>
           </div>
         </form>

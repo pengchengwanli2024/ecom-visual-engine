@@ -77,6 +77,9 @@ function fixture(): WorkbenchStatePayload {
     retry_count: status === 'FAILED' ? 1 : 0,
     qa_score: score,
     qa_feedback: status === 'FAILED' ? '产品边缘几何偏移' : '通过',
+    image_check: status === 'COMPLETED' && taskType === 'scene'
+      ? { status: 'PASSED', method: 'vision', identity: 'same' }
+      : null,
     output_url:
       status === 'RENDERING' || status === 'PAUSED_FOR_APPROVAL'
         ? null
@@ -211,7 +214,10 @@ function fixture(): WorkbenchStatePayload {
       },
     ],
     tasks: [
-      task(0, 'main', 'COMPLETED', 8.8),
+      {
+        ...task(0, 'main', 'COMPLETED', null),
+        image_check: { status: 'PREVIEW', method: 'pixel' },
+      },
       task(1, 'scene', 'COMPLETED', 8.2),
       task(2, 'scene', 'QA_CHECK', 7.6),
       task(3, 'scene', 'FAILED', 6.8),
@@ -281,9 +287,8 @@ class MockEventSource {
 describe('workbench runtime', () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
-  let nodeExecutionDelayMs: number;
+  let pauseWorker: boolean;
   let runControlStatus: 'RUNNING' | 'COMPLETED' | 'CANCELLED';
-  let variablePayloadValid: boolean;
   let aiPatchActions: string[];
   let lastStartWorkflowBody: Record<string, unknown> | null;
   let authAdminClaimed: boolean;
@@ -295,9 +300,8 @@ describe('workbench runtime', () => {
     | null;
 
   beforeEach(() => {
-    nodeExecutionDelayMs = 0;
-    runControlStatus = 'RUNNING';
-    variablePayloadValid = false;
+    pauseWorker = false;
+    runControlStatus = 'COMPLETED';
     aiPatchActions = [];
     lastStartWorkflowBody = null;
     authAdminClaimed = false;
@@ -438,6 +442,7 @@ describe('workbench runtime', () => {
             items: [],
             count: 0,
             gateway_configured: true,
+            authorized_stores: [{ platform: 'ozon', store_ref: 'primary-store' }],
             automatic_retry: false,
           });
         }
@@ -480,6 +485,7 @@ describe('workbench runtime', () => {
           });
         }
         if (url.includes('/api/state')) return jsonResponse(fixture());
+        if (url.endsWith('/artifacts')) return jsonResponse([]);
         if (url.includes('/api/auth/me')) {
           if (authProbeDelayMs > 0) {
             await new Promise((resolve) =>
@@ -494,7 +500,7 @@ describe('workbench runtime', () => {
             currentWorkspaceId: authUser ? fixture().currentWorkspaceId : null,
           });
         }
-        if (url.includes('/brand')) return jsonResponse(fixture().skus[0]);
+        if (url.endsWith('/brand')) return jsonResponse(fixture().skus[0]);
         if (url.includes('/api/nodes/chat')) {
           const body = init?.body
             ? (JSON.parse(String(init.body)) as { nodeType?: string })
@@ -514,31 +520,13 @@ describe('workbench runtime', () => {
           });
         }
         if (url.includes('/api/nodes/execute')) {
-          if (nodeExecutionDelayMs > 0) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, nodeExecutionDelayMs)
-            );
-          }
           const body = init?.body
-            ? (JSON.parse(String(init.body)) as {
-                nodeType?: string;
-                skuId?: string;
-                nodeData?: {
-                  variableBindings?: Array<Record<string, unknown>>;
-                };
-                upstreamOutputsById?: Record<string, unknown>;
-              })
+            ? JSON.parse(String(init.body)) as { nodeType?: string }
             : {};
-          if (body.nodeType === 'codeNode') {
-            variablePayloadValid =
-              body.nodeData?.variableBindings?.[0]?.key === 'planned_title' &&
-              body.nodeData.variableBindings[0].sourceNodeId ===
-                'planner-runtime' &&
-              Boolean(body.upstreamOutputsById?.['planner-runtime']);
-          }
           const current = fixture();
+          const nodeType = body.nodeType;
           const output =
-            body.nodeType === 'plannerNode'
+            nodeType === 'plannerNode'
               ? {
                   contract_version: 1,
                   port_kind: 'plan',
@@ -550,14 +538,14 @@ describe('workbench runtime', () => {
                     prompt_payload: task.prompt_payload,
                   })),
                 }
-              : body.nodeType === 'sourceNode'
+              : nodeType === 'sourceNode'
               ? {
                   contract_version: 1,
                   port_kind: 'image',
                   source_images: ['/media/runtime.png'],
                   competitor_images: [],
                 }
-              : body.nodeType === 'brandNode'
+              : nodeType === 'brandNode'
               ? {
                   contract_version: 1,
                   port_kind: 'brand',
@@ -582,94 +570,68 @@ describe('workbench runtime', () => {
             valid: true,
             issues: [],
             workflow_version: 0,
-          });
-        }
-        if (url.includes('/api/workflow/runs/')) {
-          if (url.endsWith('/cancel') && init?.method === 'POST') {
-            runControlStatus = 'CANCELLED';
-          } else if (init?.method === 'PATCH' && init.body) {
-            const patch = JSON.parse(String(init.body)) as {
-              status?: typeof runControlStatus;
-            };
-            if (patch.status) runControlStatus = patch.status;
-          }
-          return jsonResponse({
-            id: 'run-runtime',
-            sku_id: 'sku-runtime',
-            workflow_version: 0,
-            status: runControlStatus,
-            node_count: 4,
-            success_count: runControlStatus === 'COMPLETED' ? 4 : 0,
-            error_count: 0,
-            skipped_count: 0,
-            trace: [
-              {
-                nodeId: 'source-runtime',
-                label: '历史货源节点',
-                nodeType: 'sourceNode',
-                status: 'ok',
-                startedAt: Date.now() - 20,
-                durationMs: 20,
-                summary: '历史轨迹持久化成功',
-              },
-            ],
-            timeout_seconds: 300,
-            started_at: new Date().toISOString(),
-            finished_at:
-              runControlStatus === 'RUNNING'
-                ? null
-                : new Date().toISOString(),
+            execution_source: 'draft',
+            input_sha256: 'a'.repeat(64),
           });
         }
         if (url.includes('/workflow/runs')) {
-          if (init?.method === 'POST' && init.body) {
-            lastStartWorkflowBody = JSON.parse(
-              String(init.body)
-            ) as Record<string, unknown>;
+          const isStart = init?.method === 'POST' && !url.endsWith('/cancel');
+          const isDetail = url.includes('/api/workflow/runs/');
+          if (isStart && init?.body) {
+            lastStartWorkflowBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+            runControlStatus = 'RUNNING';
           }
-          const persistedRun = {
+          if (url.endsWith('/cancel') && init?.method === 'POST') {
+            runControlStatus = 'CANCELLED';
+          } else if (isDetail && runControlStatus === 'RUNNING' && !pauseWorker) {
+            runControlStatus = 'COMPLETED';
+          }
+          const canvas = fixture().skus[0].canvas_json;
+          const historical = {
             id: 'run-runtime',
             sku_id: 'sku-runtime',
             workflow_version: 0,
-            status:
-              init?.method === 'POST'
-                ? (runControlStatus = 'RUNNING')
-                : runControlStatus,
-            node_count: 4,
-            success_count: init?.method === 'POST' ? 0 : 4,
+            execution_source: 'draft',
+            input_sha256: 'a'.repeat(64),
+            status: lastStartWorkflowBody ? 'COMPLETED' : runControlStatus,
+            node_count: canvas.nodes.length,
+            success_count: 1,
             error_count: 0,
             skipped_count: 0,
-            trace: [
-              {
-                nodeId: 'source-runtime',
-                label: '历史货源节点',
-                nodeType: 'sourceNode',
-                status: 'ok',
-                startedAt: Date.now() - 20,
-                durationMs: 20,
-                summary: '历史轨迹持久化成功',
-              },
-            ],
-            checkpoint: {
-              completed_node_ids: ['source-runtime'],
-              outputs: {
-                'source-runtime': {
-                  contract_version: 1,
-                  port_kind: 'image',
-                  source_images: ['/media/runtime.png'],
-                },
-              },
-            },
-            timeout_seconds: 300,
+            trace: [{
+              nodeId: 'source-runtime',
+              label: '历史货源节点',
+              nodeType: 'sourceNode',
+              status: 'ok',
+              startedAt: Date.now() - 20,
+              durationMs: 20,
+              summary: '历史轨迹持久化成功',
+            }],
+            checkpoint: { completed_node_ids: ['source-runtime'] },
             started_at: new Date().toISOString(),
-            finished_at:
-              init?.method === 'POST' || runControlStatus === 'RUNNING'
-                ? null
-                : new Date().toISOString(),
+            finished_at: new Date().toISOString(),
           };
-          return jsonResponse(
-            init?.method === 'POST' ? persistedRun : [persistedRun]
-          );
+          const workerRun = {
+            ...historical,
+            id: 'run-worker',
+            execution_runner: 'worker',
+            execution_canvas: canvas,
+            status: runControlStatus,
+            success_count: runControlStatus === 'COMPLETED' ? canvas.nodes.length : 0,
+            trace: canvas.nodes.map((node) => ({
+              nodeId: node.id,
+              label: node.data.label,
+              nodeType: node.type,
+              status: runControlStatus === 'COMPLETED' ? 'ok'
+                : runControlStatus === 'CANCELLED' ? 'skipped' : 'pending',
+              startedAt: 0,
+              summary: runControlStatus === 'COMPLETED' ? '后台节点已完成' : undefined,
+            })),
+            checkpoint: {},
+            finished_at: runControlStatus === 'RUNNING' ? null : new Date().toISOString(),
+          };
+          return jsonResponse(isStart || isDetail ? workerRun
+            : lastStartWorkflowBody ? [historical, workerRun] : [historical]);
         }
         return jsonResponse({ ok: true });
       })
@@ -727,6 +689,8 @@ describe('workbench runtime', () => {
     }
     expect(container.textContent).toContain('拦截 6.8');
     expect(container.textContent).toContain('待审批');
+    const imageStats = container.querySelector('[aria-label="图片质检统计"]');
+    expect(imageStats?.textContent).toBe('视觉质检通过2本地预览 1');
     expect(
       container.querySelectorAll('input[aria-label*="作为视频首帧"]')
     ).toHaveLength(2);
@@ -761,7 +725,10 @@ describe('workbench runtime', () => {
     expect(container.textContent).toContain('节点、端口、数据依赖和生成任务均已通过');
     await clickButton('试运行工作流');
     await waitForText('5/5 成功');
-    expect(variablePayloadValid).toBe(true);
+    expect(lastStartWorkflowBody?.background).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) =>
+      String(input).includes('/nodes/') && String(input).includes('/workflow/runs/')
+    )).toBe(false);
     expect(container.textContent).toContain('工作流运行记录');
     const historyButton = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent?.includes('历史运行')
@@ -771,6 +738,9 @@ describe('workbench runtime', () => {
       historyButton?.click();
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
+    const historicalRun = Array.from(container.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('1/5') && button.textContent?.includes('已完成'));
+    await act(async () => historicalRun?.click());
     await waitForText('历史货源节点');
     expect(container.textContent).toContain('历史轨迹持久化成功');
     const codeNode = container.querySelector(
@@ -939,10 +909,24 @@ describe('workbench runtime', () => {
       });
     }
     expect(container.textContent).toContain('批量创建 SKU 视觉生产批次');
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    try {
+      await clickButton('确认创建批次');
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    } finally {
+      if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollDescriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('请上传货源图，或选择示例磨豆机图。');
+    expect(vi.mocked(fetch).mock.calls.some(([input, options]) =>
+      String(input) === '/api/skus/batch' && options?.method === 'POST'
+    )).toBe(false);
   });
 
   it('cancels an active workflow and preserves the cancelled terminal state', async () => {
-    nodeExecutionDelayMs = 500;
+    pauseWorker = true;
     const waitForText = async (text: string, attempts = 50) => {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         if (container.textContent?.includes(text)) return;
@@ -1028,6 +1012,166 @@ describe('workbench runtime', () => {
         String(input).includes('/api/state?ids=sku-runtime')
       )
     ).toBe(true);
+  });
+
+  it('refreshes whole-workspace queue counts for unloaded tasks and reconnects', async () => {
+    const mockFetch = vi.mocked(fetch);
+    const defaultFetch = mockFetch.getMockImplementation()!;
+    let queueReads = 0;
+    let publishedQueue = { activeJobs: 4, queuedJobs: 3, maxJobs: 5, asOf: '2026-12-03T01:00:00.100000+00:00' };
+    mockFetch.mockImplementation(async (input, init) => {
+      if (String(input) === '/api/state/queue') {
+        queueReads += 1;
+        return jsonResponse({ workspaceId: 'workspace-runtime', queue: publishedQueue });
+      }
+      return defaultFetch(input, init);
+    });
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const stream = MockEventSource.instances.at(-1)!;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+    expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
+
+    publishedQueue = { ...publishedQueue, activeJobs: 5, queuedJobs: 1, asOf: '2026-12-03T01:00:00.200000+00:00' };
+    const readsBeforeBurst = queueReads;
+    await act(async () => {
+      for (const id of ['unloaded-1', 'unloaded-2', 'unloaded-3']) {
+        stream.emit('task_patch', {
+          workspaceId: 'workspace-runtime',
+          task: { id, sku_id: 'sku-other-page', status: 'RENDERING' },
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(queueReads - readsBeforeBurst).toBe(1);
+    expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
+    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('ids=sku-other-page'))).toBe(false);
+
+    publishedQueue = { ...publishedQueue, activeJobs: 2, asOf: '2026-12-03T01:00:00.300000+00:00' };
+    const callsBeforeReconnect = mockFetch.mock.calls.length;
+    await act(async () => {
+      stream.onerror?.(new Event('error'));
+      stream.emit('connected', { ok: true });
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
+    expect(mockFetch.mock.calls.slice(callsBeforeReconnect).some(([input]) =>
+      String(input).includes('/api/state?sku_offset=0')
+    )).toBe(true);
+  });
+
+  it('refreshes task rows from a page that arrived behind the live queue snapshot', async () => {
+    const mockFetch = vi.mocked(fetch);
+    const fallback = mockFetch.getMockImplementation()!;
+    const data = fixture();
+    const sku = { ...data.skus[0], id: 'late-page-sku' };
+    const task = { ...data.tasks[0], id: 'late-page-task', sku_id: sku.id };
+    const staleQueue = { ...data.queue, asOf: '2026-12-03T01:00:00.100000+00:00' };
+    const liveQueue = { ...staleQueue, activeJobs: 4, asOf: '2026-12-03T01:00:00.200000+00:00' };
+    mockFetch.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('sku_offset=50')) {
+        return jsonResponse({ ...data, skus: [sku], tasks: [{ ...task, status: 'PENDING' }], queue: staleQueue });
+      }
+      if (url.includes('ids=late-page-sku')) {
+        return jsonResponse({ ...data, skus: [sku], tasks: [{ ...task, status: 'RENDERING' }], queue: liveQueue });
+      }
+      return fallback(input, init);
+    });
+    useWorkbenchStore.setState({
+      currentWorkspaceId: data.currentWorkspaceId,
+      queue: liveQueue,
+      statePagination: { offset: 0, limit: 50, total: 51, has_more: true },
+    });
+    await useWorkbenchStore.getState().loadMoreSkus();
+    const state = useWorkbenchStore.getState();
+    expect(state.queue).toEqual(liveQueue);
+    expect(state.tasks.find((row) => row.id === task.id)?.status).toBe('RENDERING');
+  });
+
+  it('preserves the loaded range beyond 200 SKUs when refreshing workspace state', async () => {
+    const mockFetch = vi.mocked(fetch);
+    const fallback = mockFetch.getMockImplementation()!;
+    const data = fixture();
+    const catalog = Array.from({ length: 257 }, (_, index) => ({
+      ...data.skus[0], id: `catalog-${index}`, sku_code: `CATALOG-${index}`,
+      created_at: new Date(Date.UTC(2026, 11, 3) - index * 1000).toISOString(),
+    }));
+    const before = catalog.slice(0, 250);
+    const selected = before.at(-1)!;
+    let laterPageUnavailable = false;
+    mockFetch.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://local.test');
+      if (url.pathname !== '/api/state') return fallback(input, init);
+      const offset = Number(url.searchParams.get('sku_offset'));
+      const limit = Math.min(Number(url.searchParams.get('sku_limit')), 200);
+      const beforeId = url.searchParams.get('sku_before')?.split('|').at(-1);
+      const throughId = url.searchParams.get('sku_through')?.split('|').at(-1);
+      if (laterPageUnavailable && offset > 0) return jsonResponse({ error: 'temporarily unavailable' }, 503);
+      const start = beforeId ? catalog.findIndex((sku) => sku.id === beforeId) + 1 : offset;
+      const end = throughId ? catalog.findIndex((sku) => sku.id === throughId) + 1 : catalog.length;
+      const skus = catalog.slice(start, Math.min(start + limit, end));
+      const last = skus.at(-1);
+      return jsonResponse({
+        ...data, skus, tasks: [],
+        pagination: {
+          offset, limit, count: skus.length, total: catalog.length, has_more: start + skus.length < end,
+          cursor: last ? `${last.created_at}|${last.id}` : null,
+        },
+      });
+    });
+    useWorkbenchStore.setState({
+      currentWorkspaceId: data.currentWorkspaceId, skus: before, tasks: [], selectedSkuId: selected.id,
+      statePagination: { offset: 200, limit: 50, total: 257, has_more: true, cursor: `${selected.created_at}|${selected.id}` },
+    });
+
+    await useWorkbenchStore.getState().fetchState();
+    expect(useWorkbenchStore.getState().skus.map((sku) => sku.id)).toEqual(before.map((sku) => sku.id));
+    expect(useWorkbenchStore.getState().selectedSkuId).toBe(selected.id);
+    expect(useWorkbenchStore.getState().statePagination?.has_more).toBe(true);
+
+    laterPageUnavailable = true;
+    await useWorkbenchStore.getState().fetchState();
+    expect(useWorkbenchStore.getState().skus).toHaveLength(250);
+    expect(useWorkbenchStore.getState().selectedSkuId).toBe(selected.id);
+    expect(useWorkbenchStore.getState().notice?.type).toBe('error');
+    laterPageUnavailable = false;
+
+    await Promise.all([useWorkbenchStore.getState().fetchState(), useWorkbenchStore.getState().loadMoreSkus()]);
+    expect(useWorkbenchStore.getState().skus.map((sku) => sku.id)).toEqual(catalog.map((sku) => sku.id));
+    expect(useWorkbenchStore.getState().statePagination?.has_more).toBe(false);
+  });
+
+  it('invalidates media reviews only for the affected SKU in the current workspace', async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const state = useWorkbenchStore.getState();
+    expect(state.currentWorkspaceId).toBeTruthy();
+    const source = MockEventSource.instances.at(-1);
+    expect(source).toBeTruthy();
+    const originalVersion = state.mediaReviewVersions['sku-runtime'] ?? 0;
+    await act(async () => {
+      source?.emit('state_invalidate', {
+        reason: 'media_review', workspaceId: 'other-workspace', skuIds: ['sku-runtime'],
+      });
+      source?.emit('state_invalidate', {
+        reason: 'worker_refresh', workspaceId: state.currentWorkspaceId, skuIds: ['sku-runtime'],
+      });
+    });
+    expect(useWorkbenchStore.getState().mediaReviewVersions['sku-runtime'] ?? 0).toBe(originalVersion);
+    await act(async () => {
+      source?.emit('state_invalidate', {
+        reason: 'media_review', workspaceId: state.currentWorkspaceId, skuIds: ['sku-runtime'],
+      });
+      source?.emit('connected', { ok: true });
+    });
+    const updated = useWorkbenchStore.getState();
+    expect(updated.mediaReviewVersions).toEqual({ ...state.mediaReviewVersions, 'sku-runtime': originalVersion + 1 });
+    expect(updated.sseConnectionVersion).toBe(state.sseConnectionVersion + 1);
   });
 
   it('resumes a failed workflow from its persisted checkpoint', async () => {
@@ -1270,7 +1414,7 @@ describe('workbench runtime', () => {
     expect(body.draft).toMatchObject({
       schema: 'listing-draft-v1',
       sku: 'RUNTIME-01',
-      price: 29.9,
+      price: '29.9',
     });
     expect(body.idempotency_key).toMatch(/^freeze:/);
   });

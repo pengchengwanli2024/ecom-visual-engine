@@ -17,12 +17,20 @@ import {
   Upload,
 } from 'lucide-react';
 import { getLanguageConfig } from '../constants/localization';
+import { RENDER_HISTORY_ARTIFACT } from '../constants/models';
+import {
+  downloadSkuZip, EXTERNAL_MEDIA_PROVIDER_LABEL, fetchListingArtifacts, importExternalMedia,
+  type DeliveryProfileId, type ExternalMediaProvider, type MediaReviewTarget,
+} from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { ProductVariant, RenderTask, SkuProject } from '../types/workbench';
+import type { MediaReview, ProductVariant, RenderTask, SkuArtifact, SkuProject } from '../types/workbench';
+import { ArtifactVideoDialog } from './ArtifactVideoDialog';
+import { MediaReviewDialog } from './MediaReviewDialog';
+import { ProductCompositeDialog } from './ProductCompositeDialog';
 import { SafeImage } from './SafeImage';
 
-type FolderFilter = 'all' | 'sources' | 'competitors' | 'outputs' | 'videos' | 'logos';
-type UploadSubfolder = 'source' | 'competitor' | 'logo' | 'video';
+type FolderFilter = 'all' | 'sources' | 'competitors' | 'outputs' | 'videos' | 'logos' | 'history';
+type UploadSubfolder = 'source' | 'competitor' | 'logo' | 'video' | 'external';
 
 interface FolderMediaEntry {
   id: string;
@@ -31,8 +39,13 @@ interface FolderMediaEntry {
   url: string;
   label: string;
   isVideo: boolean;
-  removableType?: UploadSubfolder;
+  removableType?: Exclude<UploadSubfolder, 'external'>;
   taskId?: string;
+  supportsVideoFrame?: boolean;
+  sourceChanged?: boolean;
+  reviewTarget?: MediaReviewTarget;
+  mediaReview?: MediaReview | null;
+  archivedAt?: string;
   qaScore?: number | null;
 }
 
@@ -80,6 +93,11 @@ export function ProductFoldersPanel() {
     brands,
     localePresets,
     selectedSkuId,
+    currentUser,
+    mediaReviewVersions,
+    sseConnectionVersion,
+    invalidateMediaReviews,
+    fetchState,
     setSelectedSkuId,
     openCanvasForSku,
     openStudioForTask,
@@ -93,6 +111,13 @@ export function ProductFoldersPanel() {
   const [folderQuery, setFolderQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<FolderFilter>('all');
   const [uploadTarget, setUploadTarget] = useState<UploadSubfolder>('source');
+  const [deliveryProfile, setDeliveryProfile] = useState<DeliveryProfileId | ''>('');
+  const [exportingDelivery, setExportingDelivery] = useState(false);
+  const [provider, setProvider] = useState<ExternalMediaProvider>('imagegen');
+  const [archive, setArchive] = useState<{ skuId: string; rows: SkuArtifact[]; revision?: string; failed?: boolean } | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
+  const [compositeFor, setCompositeFor] = useState<{ skuId: string; sourceRef: string } | null>(null);
+  const [videoFrame, setVideoFrame] = useState<{ artifact: MediaReviewTarget; imageUrl: string; reviewId: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -122,6 +147,8 @@ export function ProductFoldersPanel() {
     () => skus.find((s) => s.id === selectedSkuId) ?? skus[0] ?? null,
     [skus, selectedSkuId]
   );
+  const activeSkuId = activeSku?.id;
+  const activeSourcePath = activeSku?.source_images[0]?.split('?')[0];
   const [draftFor, setDraftFor] = useState<string | null>(null);
   if (activeSku && draftFor !== activeSku.id) {
     setDraftFor(activeSku.id);
@@ -148,6 +175,47 @@ export function ProductFoldersPanel() {
       .filter((t) => t.sku_id === activeSku.id)
       .sort((a, b) => a.slot_index - b.slot_index);
   }, [tasks, activeSku?.id]);
+  const pausedVideos = skuTasks.filter((task) => task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL');
+  const externalVideoRevision = skuTasks
+    .filter((task) => task.video_check?.origin === 'external_upload')
+    .map((task) => task.updated_at).join(',');
+  const archiveRevision = JSON.stringify([
+    activeSkuId, activeSourcePath, activeSku?.canvas_revision, externalVideoRevision,
+    sseConnectionVersion, mediaReviewVersions[activeSkuId ?? ''],
+  ]);
+  const archiveCurrent = archive?.revision === archiveRevision && !archive.failed;
+  let frameBlockedReason = '';
+  if (videoFrame && videoFrame.artifact.skuId === activeSkuId) {
+    if (!archiveCurrent) {
+      frameBlockedReason = archive?.failed ? '无法读取最新素材审校。' : '正在核对最新素材审校…';
+    } else {
+      const latest = archive.rows.find((artifact) => artifact.id === videoFrame.artifact.id);
+      if (latest?.source_current === false) {
+        frameBlockedReason = latest.artifact_type === 'product_composite'
+          ? '货源原图已变更，请重新合成并审校。'
+          : '货源原图已变更，请按新原图重新审校。';
+      } else if (latest?.media_review?.status === 'REJECTED') {
+        frameBlockedReason = '素材已被退回，当前首帧审批已失效。';
+      } else if (latest?.media_review?.status !== 'APPROVED' || latest.media_review.id !== videoFrame.reviewId) {
+        frameBlockedReason = '素材审校已更新，请重新选择首帧。';
+      }
+    }
+  }
+  useEffect(() => {
+    if (!activeSkuId) return;
+    const controller = new AbortController();
+    void fetchListingArtifacts(activeSkuId, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setArchive({ skuId: activeSkuId, revision: archiveRevision, rows });
+    }).catch((error: Error) => {
+      if (controller.signal.aborted) return;
+      setArchive((previous) => ({
+        skuId: activeSkuId, revision: archiveRevision, failed: true,
+        rows: previous?.skuId === activeSkuId ? previous.rows : [],
+      }));
+      setNotice({ type: 'error', text: error.message });
+    });
+    return () => controller.abort();
+  }, [activeSkuId, archiveRevision, setNotice]);
 
   const activeBrand = useMemo(
     () => brands.find((b) => b.id === activeSku?.brand_id),
@@ -219,15 +287,48 @@ export function ProductFoldersPanel() {
         folder: vid ? 'videos' : 'outputs',
         folderLabel: vid ? 'videos/' : 'outputs/',
         url: t.output_url,
-        label: `${t.title} (${t.workflow_key.replace('wf_', '')})`,
+        label: `${t.title} (${t.video_check?.provider
+          ? EXTERNAL_MEDIA_PROVIDER_LABEL[t.video_check.provider]
+          : t.workflow_key.replace('wf_', '')})`,
         isVideo: vid,
         taskId: t.id,
+        reviewTarget: t.status === 'COMPLETED' && (
+          vid ? t.video_check?.status === 'DECODED' : t.image_check?.status === 'PASSED'
+        ) ? { skuId: activeSku.id, kind: 'task', id: t.id, label: t.title } : undefined,
+        mediaReview: t.media_review,
         qaScore: t.qa_score,
       });
     });
+    if (archive?.skuId === activeSku.id) {
+      archive.rows.forEach((artifact) => {
+        const historical = artifact.artifact_type === RENDER_HISTORY_ARTIFACT;
+        const video = artifact.artifact_type === 'external_video'
+          || (historical && (artifact.metadata.task_type === 'video' || isVideoUrl(artifact.url)));
+        const composite = artifact.artifact_type === 'product_composite';
+        const providerLabel = composite ? artifact.metadata.background_provider : artifact.metadata.provider;
+        const origin = typeof providerLabel === 'string' && Object.hasOwn(EXTERNAL_MEDIA_PROVIDER_LABEL, providerLabel)
+          ? EXTERNAL_MEDIA_PROVIDER_LABEL[providerLabel as ExternalMediaProvider] : null;
+        entries.push({
+          id: `artifact_${artifact.id}`,
+          folder: historical ? 'history' : video ? 'videos' : 'outputs',
+          folderLabel: historical ? '历史素材' : composite
+            ? origin ? `合成 · ${origin} 背景` : '场景合成'
+            : origin || '精修成品',
+          label: artifact.label,
+          url: artifact.url,
+          isVideo: video,
+          supportsVideoFrame: composite || artifact.artifact_type === 'external_image',
+          sourceChanged: artifact.source_current === false,
+          mediaReview: artifact.media_review,
+          archivedAt: historical ? artifact.created_at : undefined,
+          reviewTarget: historical
+            ? undefined : { skuId: activeSku.id, kind: 'artifact', id: artifact.id, label: artifact.label },
+        });
+      });
+    }
 
     return entries;
-  }, [activeSku, skuTasks]);
+  }, [activeSku, skuTasks, archive]);
 
   const visibleEntries = useMemo(() => {
     if (mediaFilter === 'all') return folderEntries;
@@ -242,6 +343,7 @@ export function ProductFoldersPanel() {
       outputs: 0,
       videos: 0,
       logos: 0,
+      history: 0,
     };
     for (const item of folderEntries) {
       counts[item.folder] += 1;
@@ -324,13 +426,26 @@ export function ProductFoldersPanel() {
   };
 
   const handleUploadFiles = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+    const files = Array.from(e.currentTarget.files ?? []);
     e.target.value = '';
-    if (!files || !activeSku) return;
+    if (!files.length || !activeSku) return;
 
     setUploading(true);
     try {
-      for (const file of Array.from(files)) {
+      if (uploadTarget === 'external') {
+        for (const file of files) {
+          const artifact = await importExternalMedia(activeSku.id, file, provider);
+          setArchive((previous) => ({
+            ...(previous?.skuId === activeSku.id ? previous : {}),
+            skuId: activeSku.id,
+            rows: [artifact, ...(previous?.skuId === activeSku.id ? previous.rows.filter((row) => row.id !== artifact.id) : [])],
+          }));
+        }
+        setMediaFilter('all');
+        setNotice({ type: 'info', text: '外部素材已归档，等待人工审校' });
+        return;
+      }
+      for (const file of files) {
         const isImg = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
         const isVid = file.type.startsWith('video/');
         if (uploadTarget === 'video' && !isVid && !isImg) {
@@ -352,8 +467,23 @@ export function ProductFoldersPanel() {
           file.name.replace(/\.[^.]+$/, '')
         );
       }
+    } catch (failure) {
+      setNotice({ type: 'error', text: (failure as Error).message });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleExportDelivery = async () => {
+    if (!activeSku || exportingDelivery) return;
+    setExportingDelivery(true);
+    try {
+      await downloadSkuZip(activeSku.id, activeSku.sku_code, 'delivery', deliveryProfile || undefined);
+      setNotice({ type: 'info', text: '正式交付包已导出' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : '正式交付包导出失败' });
+    } finally {
+      setExportingDelivery(false);
     }
   };
 
@@ -816,11 +946,13 @@ export function ProductFoldersPanel() {
                       { id: 'outputs', label: `AI 产出 (${folderCounts.outputs})` },
                       { id: 'videos', label: `视频 (${folderCounts.videos})` },
                       { id: 'logos', label: `Logo 贴图 (${folderCounts.logos})` },
+                      { id: 'history', label: `历史素材 (${folderCounts.history})` },
                     ] as const
                   ).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
+                      aria-pressed={mediaFilter === tab.id}
                       onClick={() => setMediaFilter(tab.id)}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                         mediaFilter === tab.id
@@ -834,9 +966,37 @@ export function ProductFoldersPanel() {
                 </div>
 
                 {/* Upload into Sub-folder */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex max-w-full flex-wrap items-end gap-2">
+                    <div className="min-w-0">
+                      <label htmlFor="sku-delivery-profile" className="mb-1 block text-[10px] text-[#9CA3AF]">交付规格</label>
+                      <select
+                        id="sku-delivery-profile"
+                        value={deliveryProfile}
+                        disabled={exportingDelivery}
+                        aria-describedby={deliveryProfile === 'amazon_images' ? 'amazon-delivery-help' : undefined}
+                        onChange={(event) => setDeliveryProfile(event.target.value as DeliveryProfileId | '')}
+                        className="h-8 max-w-full rounded-lg border border-white/10 bg-[#090A0D] px-2 text-[11px] text-[#D1D5DB] focus-visible:border-[#E5A93C]"
+                      >
+                        <option value="">通用 · 已审校素材</option>
+                        <option value="amazon_images">Amazon 商品图</option>
+                        <option value="ozon_images">Ozon 商品图 · 3:4</option>
+                        <option value="tiktok_video">TikTok 竖版视频 · 9:16</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={exportingDelivery}
+                      onClick={() => void handleExportDelivery()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-[11px] text-[#F3F4F6] hover:bg-white/10 disabled:opacity-60"
+                    >
+                      {exportingDelivery && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                      {exportingDelivery ? '正在打包…' : '导出正式交付包'}
+                    </button>
+                  </div>
                   <select
                     value={uploadTarget}
+                    aria-label="素材入库目录"
                     onChange={(e) => setUploadTarget(e.target.value as UploadSubfolder)}
                     className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] focus:border-[#E5A93C] focus:outline-none"
                   >
@@ -844,7 +1004,16 @@ export function ProductFoldersPanel() {
                     <option value="competitor">上传至 competitors/（竞品图）</option>
                     <option value="logo">上传至 logos/（Logo/贴图）</option>
                     <option value="video">上传至 videos/（产品视频）</option>
+                    <option value="external">导入外部生成素材</option>
                   </select>
+                  {uploadTarget === 'external' && (
+                    <select aria-label="外部素材来源" value={provider}
+                      onChange={(event) => setProvider(event.target.value as ExternalMediaProvider)}
+                      className="rounded-lg border border-white/10 bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB]">
+                      {Object.entries(EXTERNAL_MEDIA_PROVIDER_LABEL).map(([value, label]) =>
+                        <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  )}
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -852,7 +1021,9 @@ export function ProductFoldersPanel() {
                     accept={
                       uploadTarget === 'video'
                         ? 'video/mp4,video/webm'
-                        : 'image/png,image/jpeg,image/webp,image/gif'
+                        : uploadTarget === 'external'
+                          ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm'
+                          : 'image/png,image/jpeg,image/webp,image/gif'
                     }
                     onChange={(e) => void handleUploadFiles(e)}
                     className="hidden"
@@ -870,15 +1041,29 @@ export function ProductFoldersPanel() {
                     )}
                     {uploading ? '写入目录中...' : '上传文件入库'}
                   </button>
+                  {(currentUser?.role === 'editor' || currentUser?.role === 'admin') && activeSku.source_images[0] && (
+                    <button type="button"
+                      onClick={() => setCompositeFor({ skuId: activeSku.id, sourceRef: activeSku.source_images[0] })}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-[11px] text-[#F3F4F6] hover:bg-white/10">
+                      <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      合成商品场景
+                    </button>
+                  )}
                 </div>
+                {deliveryProfile === 'amazon_images' && (
+                  <p id="amazon-delivery-help" className="mt-2 text-xs text-[#9CA3AF]">
+                    主图上传前，请核对纯白背景、商品占比和类目要求。
+                  </p>
+                )}
               </div>
 
               {visibleEntries.length === 0 ? (
                 <div className="mt-4 flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] text-center text-xs text-[#6B7280]">
                   <ImageIcon className="h-6 w-6 opacity-50" />
-                  <p className="mt-2">当前子目录暂无文件</p>
+                  <p className="mt-2">{mediaFilter === 'history' ? '暂无历史素材' : '当前子目录暂无文件'}</p>
                   <p className="mt-0.5 text-[11px]">
-                    可通过右上角直接上传本地图片、Logo 或视频，AI 渲染产出也会自动归档到此目录
+                    {mediaFilter === 'history' ? '重新策划或移除节点时，已有成品会保留在这里。'
+                      : '可通过右上角直接上传本地图片、Logo 或视频，AI 渲染产出也会自动归档到此目录'}
                   </p>
                 </div>
               ) : (
@@ -938,12 +1123,31 @@ export function ProductFoldersPanel() {
                           <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
                             {item.label}
                           </div>
-                          {item.qaScore !== undefined && item.qaScore !== null && (
+                          {item.reviewTarget && (
+                            <div className="mt-0.5 text-[10px] text-[#D1D5DB]">
+                            {item.sourceChanged ? '货源原图已变更' : item.mediaReview?.status === 'APPROVED' ? '审校通过'
+                                : item.mediaReview?.status === 'REJECTED' ? '已退回' : '待审校'}
+                            </div>
+                          )}
+                          {item.archivedAt && (
+                            <div className="mt-0.5 text-[10px] text-[#9CA3AF]">
+                              {item.mediaReview?.status === 'APPROVED' ? '历史审校通过'
+                                : item.mediaReview?.status === 'REJECTED' ? '历史审校退回' : '归档时无审校'}
+                              {' · '}<time dateTime={item.archivedAt}>{new Date(item.archivedAt).toLocaleDateString('zh-CN')}</time>
+                            </div>
+                          )}
+                          {!item.reviewTarget && item.qaScore !== undefined && item.qaScore !== null && (
                             <div className="mt-0.5 font-mono-tabular text-[10px] text-[#86EFAC]">
                               QA {item.qaScore.toFixed(1)} 分
                             </div>
                           )}
                         </div>
+                        {item.reviewTarget && (
+                          <button type="button" onClick={() => setReviewTarget(item.reviewTarget!)}
+                            className="shrink-0 rounded border border-white/10 px-2 py-1 text-[10px] text-[#D1D5DB] hover:text-white">
+                            素材审校
+                          </button>
+                        )}
                         {item.taskId && !item.isVideo && (
                           <button
                             type="button"
@@ -955,6 +1159,20 @@ export function ProductFoldersPanel() {
                           </button>
                         )}
                       </div>
+                      {item.supportsVideoFrame && !item.sourceChanged && item.mediaReview?.status === 'APPROVED' && item.reviewTarget
+                        && pausedVideos.length > 0 && (currentUser?.role === 'admin' || currentUser?.role === 'editor') && (
+                          <div className="px-2.5 pb-2.5">
+                            <button type="button" disabled={!archiveCurrent}
+                              onClick={() => {
+                                if (item.reviewTarget && item.mediaReview?.id) {
+                                  setVideoFrame({ artifact: item.reviewTarget, imageUrl: item.url, reviewId: item.mediaReview.id });
+                                }
+                              }}
+                              className="min-h-8 w-full rounded border border-white/10 px-2 text-[11px] text-[#D1D5DB] hover:bg-white/10 hover:text-white disabled:opacity-50">
+                              用作视频首帧
+                            </button>
+                          </div>
+                        )}
                     </div>
                   ))}
                 </div>
@@ -963,6 +1181,46 @@ export function ProductFoldersPanel() {
           </>
         )}
       </div>
+      {compositeFor && (
+        <ProductCompositeDialog {...compositeFor}
+          onClose={() => setCompositeFor(null)}
+          onSaved={(artifact) => {
+            setCompositeFor(null);
+            if (artifact.sku_id !== activeSkuId) return;
+            setArchive((previous) => ({
+              ...(previous?.skuId === artifact.sku_id ? previous : {}),
+              skuId: artifact.sku_id,
+              rows: [artifact, ...(previous?.skuId === artifact.sku_id ? previous.rows.filter((row) => row.id !== artifact.id) : [])],
+            }));
+            setMediaFilter('outputs');
+            setNotice({ type: 'info', text: '合成图已入库，等待素材审校' });
+          }}
+        />
+      )}
+      {videoFrame && videoFrame.artifact.skuId === activeSkuId && (
+        <ArtifactVideoDialog {...videoFrame} videos={pausedVideos} blockedReason={frameBlockedReason}
+          onClose={() => setVideoFrame(null)}
+          onApproved={() => {
+            setVideoFrame(null);
+            void fetchState();
+            setNotice({ type: 'info', text: '视频首帧已批准，任务已入队' });
+          }}
+        />
+      )}
+      {reviewTarget && (
+        <MediaReviewDialog target={reviewTarget}
+          canReview={Boolean(currentUser && currentUser.role !== 'viewer')}
+          onClose={() => setReviewTarget(null)}
+          onReviewed={() => {
+            setReviewTarget(null);
+            if (reviewTarget.kind === 'artifact') {
+              invalidateMediaReviews([reviewTarget.skuId]);
+            } else {
+              void fetchState();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

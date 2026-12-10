@@ -322,6 +322,25 @@ export function SettingsAdminView() {
   const [savingEngine, setSavingEngine] = useState(false);
   const [testingComfy, setTestingComfy] = useState(false);
 
+  // 切换工作区或后端配置刷新时，同步引擎与智能体表单草稿，避免拿旧工作区参数覆盖新工作区。
+  useEffect(() => {
+    setExecutionEngine(engineConfig.execution_engine);
+    setServerUrl(engineConfig.server_url);
+    setMaxConcurrent(engineConfig.max_concurrent_jobs);
+    setDefaultVlm(engineConfig.default_vlm_model);
+    setDefaultImageModel(engineConfig.default_image_model);
+    setDefaultVideoModel(engineConfig.default_video_model);
+    setDefaultImageSize(engineConfig.default_image_size);
+    setDefaultVideoDuration(engineConfig.default_video_duration);
+  }, [engineConfig]);
+
+  useEffect(() => {
+    setAgentPersona(agentConfig.persona);
+    setAgentModel(agentConfig.model_id);
+    setAgentThinking(agentConfig.thinking_level);
+    setAgentPrompt(agentConfig.system_prompt);
+  }, [agentConfig]);
+
   // --- ComfyUI workflow editor ---
   const [selectedWfKey, setSelectedWfKey] = useState<WorkflowKey>('wf_relight_main');
   const [wfDraft, setWfDraft] = useState<ComfyWorkflowTemplate | null>(null);
@@ -520,10 +539,13 @@ export function SettingsAdminView() {
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
       if (e.data?.type === 'OAUTH_AUTH_SUCCESS') {
         void loadOAuthStatus();
         void fetchState();
         setNotice({ type: 'info', text: '第三方 OAuth 授权成功' });
+      } else if (e.data?.type === 'OAUTH_AUTH_ERROR') {
+        setNotice({ type: 'error', text: '第三方 OAuth 授权失败，请重试' });
       }
     };
     window.addEventListener('message', onMsg);

@@ -23,7 +23,8 @@ export type SkuStatus =
   | 'PLANNING'
   | 'RUNNING'
   | 'AWAITING_VIDEO'
-  | 'COMPLETED';
+  | 'COMPLETED'
+  | 'FAILED';
 
 export type AssetType = 'source' | 'cutout' | 'competitor' | 'generated' | 'video' | 'logo';
 
@@ -304,6 +305,10 @@ export interface WorkflowRun {
   id: string;
   sku_id: string;
   workflow_version: number;
+  execution_source?: 'draft' | 'published' | 'legacy';
+  execution_runner?: 'worker' | 'client';
+  input_sha256?: string | null;
+  execution_canvas?: CanvasJson;
   resumed_from_run_id?: string | null;
   status:
     | 'RUNNING'
@@ -349,7 +354,19 @@ export interface SkuArtifact {
   url: string;
   label: string;
   metadata: Record<string, unknown>;
+  source_current?: boolean;
+  media_review?: MediaReview | null;
   created_at: string;
+}
+
+export interface MediaReview {
+  id: string;
+  status: 'APPROVED' | 'REJECTED';
+  source_sha256: string;
+  output_sha256: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  note: string;
 }
 
 export interface SkuProject {
@@ -383,6 +400,7 @@ export interface SkuProject {
   canvas_json: CanvasJson;
   canvas_revision: number;
   workflow_version: number;
+  workflow_has_published_inputs?: boolean;
   workflow_published_at: string | null;
   workflow_has_unpublished_changes: boolean;
   status: SkuStatus;
@@ -406,9 +424,18 @@ export interface TaskPromptPayload {
   marketplace_profile?: MarketplaceProfile;
   product_brief?: ProductImageBrief | null;
   text_layers?: EditableTextLayer[];
+  text_layers_edited?: boolean;
   image_transform?: ImageTransform | null;
   seed: number;
   comfy_workflow_json?: Record<string, unknown>;
+}
+
+export interface ImageCheck {
+  status: 'PREVIEW' | 'PASSED' | 'REJECTED' | 'HOLD';
+  method: 'placeholder' | 'pixel' | 'vision' | 'unavailable';
+  identity?: 'same' | 'changed' | 'uncertain';
+  ratio_matches?: boolean;
+  output_sha256?: string;
 }
 
 export interface RenderTask {
@@ -426,6 +453,22 @@ export interface RenderTask {
   qa_feedback: string | null;
   output_url: string | null;
   source_frame_task_id?: string | null;
+  video_plan?: {
+    run_id: string;
+    input_sha256: string;
+    execution_source: 'published' | 'draft';
+    workflow_version: number;
+    aspect_ratio: '16:9' | '9:16';
+    video_duration: '5s' | '8s' | '10s';
+  } | null;
+  video_check?: {
+    status: 'PREVIEW' | 'DECODED' | 'FAILED' | 'STALE';
+    format_errors?: string[];
+    origin?: 'external_upload';
+    provider?: 'lovart' | 'other';
+  } | null;
+  image_check?: ImageCheck | null;
+  media_review?: MediaReview | null;
   timeout_seconds?: number;
   queue_generation?: number;
   cancel_requested_at?: string | null;
@@ -861,13 +904,16 @@ export interface QueueStats {
   activeJobs: number;
   queuedJobs: number;
   maxJobs: number;
+  asOf?: string;
 }
 
 export interface StatePagination {
   offset: number;
   limit: number | null;
+  count?: number;
   total: number;
   has_more: boolean;
+  cursor?: string | null;
 }
 
 export interface WorkbenchStatePayload {

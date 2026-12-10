@@ -5,6 +5,8 @@ import {
   formatKonvaTextForDirection,
   getBoxForSafeArea,
   getScrimForSafeArea,
+  normalizedSafeAreaBox,
+  requestedArtboardSize,
   resolveKonvaLayoutForLocale,
 } from './artboard';
 
@@ -15,6 +17,19 @@ describe('artboard sizing and locale layout', () => {
 
   it('preserves 3:4 output used by Ozon tasks', () => {
     expect(fitArtboardSize(768, 1024)).toEqual({ width: 640, height: 853 });
+  });
+
+  it('uses exact integer dimensions for an explicit portrait or landscape ratio', () => {
+    expect(requestedArtboardSize('3:4', 520)).toEqual({ width: 390, height: 520 });
+    expect(requestedArtboardSize('16:9', 640)).toEqual({ width: 640, height: 360 });
+    expect(requestedArtboardSize(undefined, 520)).toBeNull();
+    expect(requestedArtboardSize('0:4', 520)).toBeNull();
+  });
+
+  it('maps legacy template pixels to the same safe area as a normalized template', () => {
+    const normalized = { x: 0.05, y: 0.1, w: 0.4, h: 0.85 };
+    expect(normalizedSafeAreaBox({ x: 32, y: 64, w: 256, h: 544 })).toEqual(normalized);
+    expect(normalizedSafeAreaBox(normalized)).toEqual(normalized);
   });
 
   it('wraps RTL text in Unicode embedding markers and leaves LTR untouched', () => {

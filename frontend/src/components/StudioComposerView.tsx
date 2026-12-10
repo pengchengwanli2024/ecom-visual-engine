@@ -50,6 +50,8 @@ import {
   KONVA_LOCALE_LAYOUT_DEFAULTS,
   formatKonvaTextForDirection,
   getBoxForSafeArea,
+  normalizedSafeAreaBox,
+  requestedArtboardSize,
   resolveKonvaLayoutForLocale,
 } from '../utils/artboard';
 import type {
@@ -60,8 +62,9 @@ import type {
   SupportedLanguageCode,
 } from '../types/workbench';
 
-const CANVAS_SIZE = 520;
+const CANVAS_MAX_EDGE = 520;
 const MAX_MASK_HISTORY = 30;
+const FALLBACK_LAYOUT_ID = 'default-editor-layout';
 
 interface OverlayImageLayer {
   id: string;
@@ -185,6 +188,17 @@ function StudioComposerAdvanced({
     [tasks, selectedTaskId, availableTasks]
   );
 
+  const plannedAspectRatio = activeTask?.prompt_payload.aspect_ratio ??
+    (activeTask?.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined);
+  const plannedArtboard = requestedArtboardSize(plannedAspectRatio, CANVAS_MAX_EDGE);
+  const canvasWidth = plannedArtboard?.width ?? CANVAS_MAX_EDGE;
+  const canvasHeight = plannedArtboard?.height ?? CANVAS_MAX_EDGE;
+  const canvasStyle = {
+    aspectRatio: `${canvasWidth} / ${canvasHeight}`,
+    maxWidth: canvasWidth,
+  };
+  const fitProductInArtboard = plannedArtboard !== null;
+
   const activeSku = useMemo(
     () => skus.find((s) => s.id === activeTask?.sku_id) ?? skus[0] ?? null,
     [skus, activeTask]
@@ -298,7 +312,7 @@ function StudioComposerAdvanced({
     resetMaskCanvas();
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
-  }, [activeTask?.id, baseImageUrl, resetMaskCanvas]);
+  }, [activeTask?.id, baseImageUrl, canvasWidth, canvasHeight, resetMaskCanvas]);
 
   // Keyboard shortcuts: Space for temporary Pan, Ctrl/Cmd+Z for Mask Undo, Ctrl/Cmd+Shift+Z or Ctrl+Y for Redo
   useEffect(() => {
@@ -480,9 +494,8 @@ function StudioComposerAdvanced({
   const subNodeRef = useRef<Konva.Text | null>(null);
   const imageNodeMapRef = useRef<Map<string, Konva.Image>>(new Map());
 
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    templates[0]?.id || 'tpl_left_hero'
-  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState(templates[0]?.id ?? '');
+  const [readyBaseImageUrl, setReadyBaseImageUrl] = useState('');
   const [editingTemplate, setEditingTemplate] = useState(false);
   const [templateDraft, setTemplateDraft] = useState<LayoutTemplate | null>(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -523,10 +536,24 @@ function StudioComposerAdvanced({
 
   const styleCfg = useMemo(() => getCopyStyleConfig(copyStyle), [copyStyle]);
 
-  const storedTemplate: LayoutTemplate = useMemo(
-    () => templates.find((t) => t.id === selectedTemplateId) ?? templates[0],
-    [templates, selectedTemplateId]
-  );
+  const storedTemplate = templates.find((t) => t.id === selectedTemplateId) ?? templates[0];
+  const defaultSafeArea = activeTask?.prompt_payload.safe_area ?? langCfg.preferredSafeArea;
+  const fallbackTemplate: LayoutTemplate = {
+    id: FALLBACK_LAYOUT_ID,
+    name: '默认排版',
+    safe_area: defaultSafeArea,
+    safe_area_box: getBoxForSafeArea(defaultSafeArea, activeLang),
+    konva_schema: {
+      titleFontSize: 34,
+      subFontSize: 17,
+      titleColor: activeBrand?.color_palette.text ?? '#F8FAFC',
+      subColor: '#E5E7EB',
+      badgeBg: activeBrand?.color_palette.accent ?? '#E5A93C',
+      accentColor: activeBrand?.color_palette.accent ?? '#E5A93C',
+      align: langCfg.preferredAlign,
+      showBrandChip: false,
+    },
+  };
 
   const openLocaleConfigPanel = (code: SupportedLanguageCode = activeLang) => {
     const target = getLanguageConfig(code, localePresets);
@@ -536,18 +563,26 @@ function StudioComposerAdvanced({
 
   // Live preview template: uses templateDraft when editing, otherwise storedTemplate
   const activeTemplate: LayoutTemplate =
-    editingTemplate && templateDraft ? templateDraft : storedTemplate;
+    editingTemplate && templateDraft ? templateDraft : (storedTemplate ?? fallbackTemplate);
 
   useEffect(() => {
-    if (editingTemplate && storedTemplate) {
-      setTemplateDraft(JSON.parse(JSON.stringify(storedTemplate)) as LayoutTemplate);
+    if (editingTemplate) {
+      const source = storedTemplate ?? fallbackTemplate;
+      setTemplateDraft({
+        ...source,
+        safe_area_box: { ...normalizedSafeAreaBox(source.safe_area_box) },
+        konva_schema: { ...source.konva_schema },
+      });
     }
   }, [editingTemplate, storedTemplate?.id]);
 
   useEffect(() => {
     if (activeTask) {
+      const isOzonImage = activeTask.task_type !== 'video' &&
+        activeTask.prompt_payload.marketplace_profile === 'ozon_product_image';
       const taskLang =
-        activeTask.prompt_payload.copy_lang || activeSku?.target_lang || 'zh';
+        activeTask.prompt_payload.copy_lang ||
+        (isOzonImage ? 'ru' : activeSku?.target_lang || 'zh');
       const nextLocale = getLanguageConfig(taskLang, localePresets);
       const taskStyle =
         activeTask.prompt_payload.copy_style ||
@@ -556,14 +591,11 @@ function StudioComposerAdvanced({
         'luxury_minimal';
       setActiveLang(taskLang);
       setCopyStyle(taskStyle);
-      setCopyTitle(
-        activeTask.prompt_payload.overlay_copy_title || activeSku?.product_name || ''
-      );
-      setCopySub(
-        activeTask.prompt_payload.overlay_copy_sub ||
-          activeSku?.selling_points.slice(0, 2).join(' · ') ||
-          ''
-      );
+      const copyWasEdited = activeTask.prompt_payload.text_layers_edited;
+      setCopyTitle(activeTask.prompt_payload.overlay_copy_title || (copyWasEdited ? '' : activeSku?.product_name || ''));
+      setCopySub(activeTask.prompt_payload.overlay_copy_sub || (
+        isOzonImage || copyWasEdited ? '' : activeSku?.selling_points.slice(0, 2).join(' · ') || ''
+      ));
       setBackTranslation(activeTask.prompt_payload.back_translation_zh || '');
       setLayoutCheckNote('');
 
@@ -637,10 +669,18 @@ function StudioComposerAdvanced({
 
     const stage = new Konva.Stage({
       container,
-      width: CANVAS_SIZE,
-      height: CANVAS_SIZE,
+      width: canvasWidth,
+      height: canvasHeight,
     });
     stageRef.current = stage;
+    setReadyBaseImageUrl('');
+    const resizePreview = () => {
+      stage.content.style.transformOrigin = 'top left';
+      stage.content.style.transform = `scale(${container.clientWidth / canvasWidth})`;
+    };
+    resizePreview();
+    const resizeObserver = new ResizeObserver(resizePreview);
+    resizeObserver.observe(container);
 
     const bgLayer = new Konva.Layer();
     const overlayLayer = new Konva.Layer();
@@ -652,23 +692,24 @@ function StudioComposerAdvanced({
     const bgFill = new Konva.Rect({
       x: 0,
       y: 0,
-      width: CANVAS_SIZE,
-      height: CANVAS_SIZE,
+      width: canvasWidth,
+      height: canvasHeight,
       fill: '#13151C',
     });
     bgLayer.add(bgFill);
 
-    if (baseImageUrl) {
-      const img = new window.Image();
+    const img = baseImageUrl ? new window.Image() : null;
+    if (img) {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
-        const scale = Math.max(CANVAS_SIZE / img.width, CANVAS_SIZE / img.height);
+        const fit = fitProductInArtboard ? Math.min : Math.max;
+        const scale = fit(canvasWidth / img.naturalWidth, canvasHeight / img.naturalHeight);
         const drawW = img.width * scale;
         const drawH = img.height * scale;
         const kImg = new Konva.Image({
           image: img,
-          x: (CANVAS_SIZE - drawW) / 2,
-          y: (CANVAS_SIZE - drawH) / 2,
+          x: (canvasWidth - drawW) / 2,
+          y: (canvasHeight - drawH) / 2,
           width: drawW,
           height: drawH,
         });
@@ -679,36 +720,36 @@ function StudioComposerAdvanced({
           let scrimProps: Konva.RectConfig = {
             x: 0,
             y: 0,
-            width: CANVAS_SIZE,
-            height: CANVAS_SIZE,
+            width: canvasWidth,
+            height: canvasHeight,
             listening: false,
           };
           if (scrimType === 'dark_left') {
             scrimProps = {
               ...scrimProps,
               fillLinearGradientStartPoint: { x: 0, y: 0 },
-              fillLinearGradientEndPoint: { x: CANVAS_SIZE * 0.65, y: 0 },
+              fillLinearGradientEndPoint: { x: canvasWidth * 0.65, y: 0 },
               fillLinearGradientColorStops: [0, 'rgba(9,10,13,0.72)', 1, 'rgba(9,10,13,0)'],
             };
           } else if (scrimType === 'dark_right') {
             scrimProps = {
               ...scrimProps,
-              fillLinearGradientStartPoint: { x: CANVAS_SIZE, y: 0 },
-              fillLinearGradientEndPoint: { x: CANVAS_SIZE * 0.35, y: 0 },
+              fillLinearGradientStartPoint: { x: canvasWidth, y: 0 },
+              fillLinearGradientEndPoint: { x: canvasWidth * 0.35, y: 0 },
               fillLinearGradientColorStops: [0, 'rgba(9,10,13,0.78)', 1, 'rgba(9,10,13,0)'],
             };
           } else if (scrimType === 'dark_bottom') {
             scrimProps = {
               ...scrimProps,
-              fillLinearGradientStartPoint: { x: 0, y: CANVAS_SIZE },
-              fillLinearGradientEndPoint: { x: 0, y: CANVAS_SIZE * 0.5 },
+              fillLinearGradientStartPoint: { x: 0, y: canvasHeight },
+              fillLinearGradientEndPoint: { x: 0, y: canvasHeight * 0.5 },
               fillLinearGradientColorStops: [0, 'rgba(9,10,13,0.85)', 1, 'rgba(9,10,13,0)'],
             };
           } else if (scrimType === 'light_soft') {
             scrimProps = {
               ...scrimProps,
               fillLinearGradientStartPoint: { x: 0, y: 0 },
-              fillLinearGradientEndPoint: { x: CANVAS_SIZE * 0.55, y: 0 },
+              fillLinearGradientEndPoint: { x: canvasWidth * 0.55, y: 0 },
               fillLinearGradientColorStops: [
                 0,
                 'rgba(248,246,242,0.58)',
@@ -720,15 +761,16 @@ function StudioComposerAdvanced({
           bgLayer.add(new Konva.Rect(scrimProps));
         }
         bgLayer.batchDraw();
+        setReadyBaseImageUrl(baseImageUrl);
       };
       img.src = baseImageUrl;
     }
 
     const box = resolvedKonvaLayout.safeAreaBox;
-    const sx = box.x * CANVAS_SIZE;
-    const sy = box.y * CANVAS_SIZE;
-    const sw = box.w * CANVAS_SIZE;
-    const sh = box.h * CANVAS_SIZE;
+    const sx = box.x * canvasWidth;
+    const sy = box.y * canvasHeight;
+    const sw = box.w * canvasWidth;
+    const sh = box.h * canvasHeight;
     const isRtl = resolvedKonvaLayout.isRtl;
     const textAlign = resolvedKonvaLayout.align;
     const textWidth = Math.max(150, sw - 16);
@@ -923,12 +965,17 @@ function StudioComposerAdvanced({
     overlayLayer.batchDraw();
 
     return () => {
+      if (img) img.onload = null;
+      resizeObserver.disconnect();
       stage.destroy();
       stageRef.current = null;
       imageNodeMapRef.current.clear();
     };
   }, [
     baseImageUrl,
+    canvasWidth,
+    canvasHeight,
+    fitProductInArtboard,
     templateSignature,
     activeBrand?.id,
     langCfg.code,
@@ -960,7 +1007,7 @@ function StudioComposerAdvanced({
     }
     if (subNodeRef.current && titleNodeRef.current) {
       const box = resolvedKonvaLayout.safeAreaBox;
-      const maxSubY = (box.y + box.h) * CANVAS_SIZE - 40;
+      const maxSubY = (box.y + box.h) * canvasHeight - 40;
       subNodeRef.current.text(formatKonvaTextForDirection(copySub, langCfg.direction));
       subNodeRef.current.fontSize(subSize);
       subNodeRef.current.fontFamily(effectiveFont);
@@ -971,7 +1018,7 @@ function StudioComposerAdvanced({
       );
       subNodeRef.current.getLayer()?.batchDraw();
     }
-  }, [copyTitle, copySub, langCfg, activeTemplate, resolvedKonvaLayout, computeSafeFontSizes]);
+  }, [copyTitle, copySub, langCfg, activeTemplate, resolvedKonvaLayout, computeSafeFontSizes, canvasHeight]);
 
   useEffect(() => {
     if (safeRectRef.current) {
@@ -996,7 +1043,7 @@ function StudioComposerAdvanced({
           (resolvedKonvaLayout?.logoCorner ?? (langCfg.direction === 'rtl' ? 'top-left' : 'top-right')) ===
           'top-left'
             ? 28
-            : CANVAS_SIZE - targetW - 28,
+            : canvasWidth - targetW - 28,
         y: 28,
         width: targetW,
         height: targetH,
@@ -1059,6 +1106,10 @@ function StudioComposerAdvanced({
   // Template CRUD Handlers
   const handleSaveEditedTemplate = async () => {
     if (!templateDraft) return;
+    if (templateDraft.id === FALLBACK_LAYOUT_ID) {
+      await handleSaveAsNewTemplate();
+      return;
+    }
     setSavingTemplate(true);
     try {
       await updateTemplate(templateDraft.id, {
@@ -1091,9 +1142,9 @@ function StudioComposerAdvanced({
           logoSlot: overlayLayers[0]
             ? {
                 enabled: true,
-                x: Number((overlayLayers[0].x / CANVAS_SIZE).toFixed(2)),
-                y: Number((overlayLayers[0].y / CANVAS_SIZE).toFixed(2)),
-                width: Number((overlayLayers[0].width / CANVAS_SIZE).toFixed(2)),
+                x: Number((overlayLayers[0].x / canvasWidth).toFixed(2)),
+                y: Number((overlayLayers[0].y / canvasHeight).toFixed(2)),
+                width: Number((overlayLayers[0].width / canvasWidth).toFixed(2)),
                 opacity: overlayLayers[0].opacity,
               }
             : source.konva_schema.logoSlot,
@@ -1227,7 +1278,7 @@ function StudioComposerAdvanced({
 
   const handleExportPng = async () => {
     const stage = stageRef.current;
-    if (!stage) return;
+    if (!stage || !baseImageUrl || readyBaseImageUrl !== baseImageUrl) return;
     const prevGuide = safeRectRef.current?.visible() ?? false;
     const prevNodes = transformerRef.current?.nodes() ?? [];
     safeRectRef.current?.visible(false);
@@ -1378,8 +1429,9 @@ function StudioComposerAdvanced({
 
           <button
             type="button"
+            disabled={!baseImageUrl || readyBaseImageUrl !== baseImageUrl}
             onClick={() => void handleExportPng()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-[#EEB854]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-[#EEB854] disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" />
             导出高清 PNG
@@ -1996,7 +2048,8 @@ function StudioComposerAdvanced({
             onPointerUp={handleMaskPointerUp}
             onPointerCancel={handleMaskPointerUp}
             onWheel={handleMaskWheel}
-            className={`relative mx-auto aspect-square w-full max-w-[520px] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C] shadow-[0_18px_48px_rgba(0,0,0,0.5)] touch-none ${
+            style={canvasStyle}
+            className={`relative mx-auto w-full overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C] shadow-[0_18px_48px_rgba(0,0,0,0.5)] touch-none ${
               effectiveTool === 'pan'
                 ? 'cursor-grab active:cursor-grabbing'
                 : 'cursor-crosshair'
@@ -2014,13 +2067,13 @@ function StudioComposerAdvanced({
                   src={baseImageUrl}
                   alt={activeTask.title}
                   referrerPolicy="no-referrer"
-                  className="pointer-events-none h-full w-full select-none object-cover"
+                  className={`pointer-events-none h-full w-full select-none ${fitProductInArtboard ? 'object-contain' : 'object-cover'}`}
                 />
               )}
               <canvas
                 ref={maskCanvasRef}
-                width={CANVAS_SIZE}
-                height={CANVAS_SIZE}
+                width={canvasWidth}
+                height={canvasHeight}
                 className="pointer-events-none absolute inset-0 h-full w-full"
               />
             </div>
@@ -2096,13 +2149,14 @@ function StudioComposerAdvanced({
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <select
                 aria-label="选择排版模板"
-                value={selectedTemplateId}
+                value={storedTemplate?.id ?? FALLBACK_LAYOUT_ID}
                 onChange={(e) => {
                   setSelectedTemplateId(e.target.value);
                   setEditingTemplate(false);
                 }}
                 className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
               >
+                {!storedTemplate && <option value={FALLBACK_LAYOUT_ID}>默认排版</option>}
                 {templates.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
                     {tpl.name}
@@ -2525,7 +2579,8 @@ function StudioComposerAdvanced({
           {/* Konva Stage */}
           <div
             ref={konvaContainerRef}
-            className="mx-auto aspect-square w-full max-w-[520px] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C] shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
+            style={canvasStyle}
+            className="mx-auto w-full overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C] shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
           />
 
           {/* Imported Logo / Image Layer Controls */}

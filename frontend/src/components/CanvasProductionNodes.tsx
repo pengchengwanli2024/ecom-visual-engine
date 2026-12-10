@@ -239,7 +239,7 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
                 alt={sku.product_name}
                 fallbackLabel="点击上传货源图"
               />
-              <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 text-[10px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              <span data-photo-scrim="true" className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 text-[10px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                 {uploadingSlot === 'source' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -286,7 +286,7 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
                 alt="竞品参考"
                 fallbackLabel="点击上传竞品图"
               />
-              <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 text-[10px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              <span data-photo-scrim="true" className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 text-[10px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                 {uploadingSlot === 'competitor' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -703,45 +703,82 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
           </div>
         )}
 
-        {/* Measured Gradient Scrim for WCAG Status + QA Score */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pb-2 pt-6 text-[11px]">
-          <span
-            className={`font-medium ${
-              isFailed
-                ? 'text-[#FCA5A5]'
-                : isVideoGate
-                ? 'text-[#C7D2FE]'
-                : task.status === 'COMPLETED'
-                ? 'text-[#86EFAC]'
-                : 'text-[#FDE68A]'
-            }`}
-          >
-            {task.status === 'COMPLETED'
-              ? '质检通过'
-              : task.status === 'FAILED'
-              ? '质检拦截'
-              : task.status === 'TIMED_OUT'
-              ? '执行超时'
-              : task.status === 'CANCELLED'
-              ? '已取消'
-              : task.status === 'PAUSED_FOR_APPROVAL'
-              ? '高算力审批'
-              : task.status === 'RENDERING'
-              ? '渲染中'
-              : task.status === 'QA_CHECK'
-              ? '质检中'
-              : '排队中'}
-          </span>
-          {task.qa_score !== null && (
-            <span className="font-mono-tabular font-semibold text-white">
-              {task.qa_score.toFixed(1)} 分
+        {/* Bottom status bar: dark photo scrim on outputs, clean light bar when empty/loading */}
+        {task.output_url ? (
+          <div data-photo-scrim="true" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pb-2 pt-6 text-[11px]">
+            <span
+              className={`font-medium ${
+                isFailed
+                  ? 'text-[#FCA5A5]'
+                  : isVideoGate
+                  ? 'text-[#C7D2FE]'
+                  : task.status === 'COMPLETED'
+                  ? 'text-[#86EFAC]'
+                  : 'text-[#FDE68A]'
+              }`}
+            >
+              {task.status === 'COMPLETED'
+                ? '质检通过'
+                : task.status === 'FAILED'
+                ? '质检拦截'
+                : task.status === 'TIMED_OUT'
+                ? '执行超时'
+                : task.status === 'CANCELLED'
+                ? '已取消'
+                : task.status === 'PAUSED_FOR_APPROVAL'
+                ? '高算力审批'
+                : task.status === 'RENDERING'
+                ? '渲染中'
+                : task.status === 'QA_CHECK'
+                ? '质检中'
+                : '排队中'}
             </span>
-          )}
-        </div>
+            {task.qa_score !== null && (
+              <span className="font-mono-tabular font-semibold text-white">
+                {task.qa_score.toFixed(1)} 分
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between border-t border-[var(--ef-divider)] bg-[var(--ef-surface)]/85 px-3 py-1.5 text-[11px] backdrop-blur-sm">
+            <span
+              className={`font-medium ${
+                isFailed
+                  ? 'text-[#FCA5A5]'
+                  : isVideoGate
+                  ? 'text-[#C7D2FE]'
+                  : task.status === 'COMPLETED'
+                  ? 'text-[#86EFAC]'
+                  : 'text-[#FDE68A]'
+              }`}
+            >
+              {task.status === 'COMPLETED'
+                ? '质检通过'
+                : task.status === 'FAILED'
+                ? '质检拦截'
+                : task.status === 'TIMED_OUT'
+                ? '执行超时'
+                : task.status === 'CANCELLED'
+                ? '已取消'
+                : task.status === 'PAUSED_FOR_APPROVAL'
+                ? '高算力审批'
+                : task.status === 'RENDERING'
+                ? '渲染中'
+                : task.status === 'QA_CHECK'
+                ? '质检中'
+                : '排队中'}
+            </span>
+            {task.qa_score !== null && (
+              <span className="font-mono-tabular font-semibold text-[var(--ef-ink)]">
+                {task.qa_score.toFixed(1)} 分
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Node Footer Controls */}
-      <div className="nodrag flex items-center justify-between gap-1.5 px-3 py-2">
+      <div className="nodrag flex items-center justify-between gap-1 px-2.5 py-2">
         <button
           type="button"
           disabled={isBusy}
@@ -749,10 +786,10 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
             e.stopPropagation();
             void enqueueTask(task.id);
           }}
-          className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#191C26] px-2.5 py-1 text-[11px] font-medium text-[#D1D5DB] transition-colors hover:text-white disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-white/[0.1] bg-[#191C26] px-2 py-1 text-[11px] font-medium text-[#D1D5DB] transition-colors hover:text-white disabled:opacity-50"
         >
-          <RotateCcw className="h-3 w-3" />
-          {isVideoGate ? '触发视频' : task.output_url ? '重跑' : '渲染'}
+          <RotateCcw className="h-3 w-3 shrink-0" />
+          {isVideoGate ? '触发' : task.output_url ? '重跑' : '渲染'}
         </button>
 
         {(isBusy || isVideoGate) && (
@@ -762,9 +799,9 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               e.stopPropagation();
               void cancelTask(task.id);
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-[#EF4444]/35 bg-[#EF4444]/10 px-2 py-1 text-[11px] font-medium text-[#FCA5A5]"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#EF4444]/35 bg-[#EF4444]/10 px-2 py-1 text-[11px] font-medium text-[#FCA5A5]"
           >
-            <X className="h-3 w-3" />
+            <X className="h-3 w-3 shrink-0" />
             取消
           </button>
         )}
@@ -776,9 +813,9 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               e.stopPropagation();
               openStudioForTask(task.id);
             }}
-            className="inline-flex items-center gap-1 rounded-md bg-[#E5A93C]/15 px-2.5 py-1 text-[11px] font-medium text-[#E5A93C] transition-colors hover:bg-[#E5A93C]/25"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[#E5A93C]/15 px-2 py-1 text-[11px] font-medium text-[#E5A93C] transition-colors hover:bg-[#E5A93C]/25"
           >
-            <Paintbrush className="h-3 w-3" />
+            <Paintbrush className="h-3 w-3 shrink-0" />
             精修排版
           </button>
         ) : (
@@ -788,9 +825,9 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               e.stopPropagation();
               data.onSelectTask?.(task.id);
             }}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[#8B92A1] hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] text-[#8B92A1] hover:text-white"
           >
-            <SlidersHorizontal className="h-3 w-3" />
+            <SlidersHorizontal className="h-3 w-3 shrink-0" />
             检查参数
           </button>
         )}

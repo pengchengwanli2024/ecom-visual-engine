@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,34 +18,110 @@ import {
 } from 'lucide-react';
 import {
   approveListingRelease,
+  fetchListingArtifacts,
   fetchListingReleases,
   fetchOzonAttributeValues,
   fetchOzonCategoryAttributes,
   freezeListingRelease,
   inspectOzonReleaseCard,
   lookupOzonCategories,
+  observeOzonListingIdentity,
   preflightListingDraft,
   refreshListingRelease,
   rejectListingRelease,
   resolveListingRelease,
+  reviewListingPreparation,
   submitListingRelease,
   type ListingPreflightResponse,
+  type ListingPreparationResult,
   type ListingRelease,
   type ListingReleaseList,
   type ListingReleaseStatus,
   type ListingResolutionStatus,
   type OzonCardInspectResponse,
   type OzonCategoryMatch,
+  type OzonIdentityObservation,
+  type OzonPictureReadback,
+  type OzonSaleObservation,
 } from '../api/client';
+import { RENDER_HISTORY_ARTIFACT } from '../constants/models';
 import {
   parseFrozenOzonAttributes,
   parsePositiveIntInput,
   preflightErrorLabel,
+  resolveMarketplaceImageUrl,
   serializeOzonAttributes,
   translateOzonError,
   type OzonAttributeDraft,
 } from '../api/listing';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import type { SkuArtifact } from '../types/workbench';
+
+function preparationIssue(code: string): string {
+  const [kind, item] = code.split(':', 2);
+  const labels: Record<string, string> = {
+    listing_preparation_required: '请填写商品准备包',
+    listing_preparation_target_required: '请选择平台、店铺和市场',
+    candidate_not_found: '准备包中的候选 SKU 不属于当前工作区',
+    candidate_sku_mismatch: '准备包中的 SKU 与草稿不一致',
+    offer_id_mismatch: '准备包中的商家货号与草稿不一致',
+    platform_sku_unverified: '平台 SKU 缺少匹配的回读证据',
+    independent_evidence_required: '需补齐两条独立的商品证据',
+    independent_quotes_required: '需补齐两家供应商的独立报价',
+    ozon_title_name_mismatch: 'Ozon 商品名称必须与已审核的上架标题一致',
+    duplicate_evidence_id: '准备包含重复的证据编号',
+    lineage_reference_missing: '事实或卖点引用了缺失的证据',
+    translation_source_mismatch: '翻译原文与登记的 SHA-256 不一致',
+    ozon_russian_copy_required: 'Ozon 草稿需填写俄语文案',
+    unique_artifacts_required: '请选择至少一张归档图，每张图只选一次',
+    artifact_unavailable: '无法读取归档图片',
+    artifact_historical: '历史素材不能用于本次上架',
+    artifact_review_required: '归档图片需要通过人工审校',
+    artifact_ozon_format_invalid: 'Ozon 配图需为 3:4 的 JPEG 或 PNG',
+    draft_images_mismatch: '草稿配图与准备包归档图不一致',
+    manual_images_conflict: '手动上传模式与草稿图片链接冲突',
+    field_unverified: '最终字段缺少匹配的证据',
+    translation_unverified: '最终字段缺少匹配的翻译出处',
+    verification_pending: '待核实',
+  };
+  const itemLabels: Record<string, string> = {
+    title: '标题', description: '描述', rights: '素材权利', physical_goods: '实物',
+  };
+  const label = labels[kind];
+  const namedItem = itemLabels[item] ?? item;
+  return label ? [label, namedItem].filter(Boolean).join(' · ') : preflightErrorLabel(code);
+}
+
+function parsePreparation(text: string): Record<string, unknown> | undefined {
+  if (!text.trim()) return;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('准备包需要是有效的 JSON');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('准备包需要是一个 JSON 对象');
+  }
+  return value as Record<string, unknown>;
+}
+
+function preparationError(reason: unknown): string {
+  if (!(reason instanceof Error)) return '准备包校验失败';
+  try {
+    const result = JSON.parse(reason.message) as unknown;
+    if (Array.isArray(result)) {
+      const fields = result.map((issue) => issue.loc?.slice(1).join('.')).filter(Boolean);
+      if (fields.length) return `准备包格式有误，请核对 ${fields.slice(0, 5).join('、')}`;
+    }
+    if (result && typeof result === 'object' && 'issues' in result && Array.isArray(result.issues)) {
+      return result.issues.map((issue) => preparationIssue(String(issue))).join('，');
+    }
+  } catch {
+    // Plain-text API errors are already meaningful to the operator.
+  }
+  return reason.message;
+}
 
 const RESOLVE_ERROR_LABELS: Record<string, string> = {
   listing_release_external_ref_required: '已创建必须填平台商品 ID',
@@ -57,6 +133,56 @@ const RESOLVE_ERROR_LABELS: Record<string, string> = {
   listing_release_idempotency_conflict: '请求重复或参数冲突，请刷新后重试',
   invalid_note: '备注太长或格式不正确',
   invalid_idempotency_key: '幂等键不合法，请重试',
+};
+
+const READBACK_STATUS_LABELS: Record<OzonIdentityObservation['status'], string> = {
+  MATCHED: '商品身份匹配',
+  NOT_FOUND: '平台未返回该货号',
+  AMBIGUOUS: '商品身份待核实',
+  MISMATCH: '商品身份不符',
+  UNKNOWN: '本次回读未确认',
+};
+
+const SALE_STATUS_LABELS: Record<OzonSaleObservation['status'], string> = {
+  IN_SALE: 'Seller 列为在售',
+  NOT_IN_SALE: 'Seller 未列为在售',
+  UNKNOWN: '本次未确认 Seller 在售状态',
+};
+
+const MODERATION_LABELS: Record<string, string> = {
+  approved: '审核通过',
+  pending: '等待审核',
+  moderating: '审核中',
+  declined: '审核未通过',
+};
+
+const PICTURE_STATUS_LABELS: Record<OzonPictureReadback['status'], string> = {
+  IDENTITY_REQUIRED: '配图待核对。请先查询并保存商品身份回读。',
+  CARD_UNAVAILABLE: '未取得商品卡，配图仍待核对。',
+  IDENTITY_MISMATCH: '商品卡 ID 与身份回读不一致。请核对商家货号。',
+  UNAVAILABLE: 'Seller 暂未返回该商品的配图结果，请稍后重试。',
+  ERRORS: 'Seller 报告配图错误，请在 Seller 后台查看详情。',
+  NO_PHOTOS: 'Seller 暂未返回商品图片。',
+  OBSERVED: 'Seller 已返回商品图片。',
+  COUNT_MATCHED: 'Seller 返回的图片数量与本申请一致，请在后台核对主图和顺序。',
+  COUNT_MISMATCH: 'Seller 返回的图片数量与本申请不一致。',
+};
+
+const READBACK_REASON_LABELS: Record<string, string> = {
+  unexpected_response: '平台响应格式异常',
+  multiple_products_returned: '平台返回多条商品记录',
+  missing_offer_id: '平台未返回商家货号',
+  offer_id_mismatch: '商家货号与冻结记录不符',
+  product_id_missing_or_conflicting: '平台商品 ID 缺失或有冲突',
+  product_id_mismatch: '平台商品 ID 与历史证据不符',
+  platform_sku_mismatch: '平台 SKU 与已核实记录不符',
+  platform_sku_missing_or_ambiguous: '平台 SKU 缺失或无法唯一确认',
+  incomplete_list: 'Seller 返回的在售列表不完整',
+  product_identity_mismatch: '在售记录与已核对的商品不符',
+  seller_signals_conflict: 'Seller 返回的在售状态和商品资料不一致',
+  seller_api_error: 'Ozon 未能完成查询',
+  seller_api_unavailable: '暂无法连接 Ozon',
+  invalid_json: 'Ozon 返回了无法解析的内容',
 };
 
 /** 把后端错误码/403 JSON 折叠成运营能看懂的中文。 */
@@ -78,13 +204,13 @@ function resolveErrorMessage(message: string): string {
       /* not JSON */
     }
   }
-  return text;
+  return translateOzonError(new Error(text), '记录核对结果失败');
 }
 
 const STATUS_LABELS: Record<ListingReleaseStatus, string> = {
   FROZEN: '已冻结，待批准',
   APPROVED: '已批准，待提交',
-  SUBMITTING: '提交结果待确认',
+  SUBMITTING: '正在等待平台回执',
   CONFIRMED: '平台已确认',
   SIMULATED: '本地模拟完成',
   UNKNOWN: '结果未知，仅可复核',
@@ -101,6 +227,23 @@ const STATUS_TONES: Record<ListingReleaseStatus, string> = {
   REJECTED: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
 };
 
+function requiresRestoreReview(release: ListingRelease | null): boolean {
+  return release?.status === 'UNKNOWN' && release.result.outcome === 'unknown_after_restore';
+}
+
+function listingStatusLabel(release: ListingRelease): string {
+  if (requiresRestoreReview(release)) return '恢复后待核对';
+  if (release.platform === 'ozon') {
+    if (release.status === 'CONFIRMED') return '商品身份已核对';
+    if (release.status === 'UNKNOWN') {
+      const receipt = release.result.ozon_submission_receipt?.status;
+      if (receipt === 'CONFIRMED') return '导入已受理，待商品回读';
+      if (receipt === 'REJECTED') return '导入失败，待商品复核';
+    }
+  }
+  return STATUS_LABELS[release.status];
+}
+
 function actionKey(action: string): string {
   const suffix =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -114,26 +257,31 @@ function shortSha(value: string): string {
 }
 
 function releaseSku(release: ListingRelease): string {
-  return String(release.frozen.sku || release.frozen.offer_id || '未命名 SKU');
+  return String(release.frozen.sku || '未关联候选 SKU');
 }
 
 function releaseTitle(release: ListingRelease): string {
   return String(release.frozen.title || release.frozen.name || releaseSku(release));
 }
 
-export function ListingReleasePanel() {
+export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
+  initialReleaseId?: string;
+  onPriceRequest?: (listingId: string) => void;
+} = {}) {
   const skus = useWorkbenchStore((state) => state.skus);
+  const tasks = useWorkbenchStore((state) => state.tasks);
   const currentUser = useWorkbenchStore((state) => state.currentUser);
   const setNotice = useWorkbenchStore((state) => state.setNotice);
   const [data, setData] = useState<ListingReleaseList | null>(null);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(initialReleaseId ?? '');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [skuId, setSkuId] = useState(skus[0]?.id || '');
+  const [ozonOfferId, setOzonOfferId] = useState('');
   const [title, setTitle] = useState(skus[0]?.product_name || '');
   const [price, setPrice] = useState('');
-  const [currency, setCurrency] = useState('EUR');
+  const [currency, setCurrency] = useState('RUB');
   const [platform, setPlatform] = useState('ozon');
   const [storeRef, setStoreRef] = useState('primary-store');
   const [market, setMarket] = useState('RU');
@@ -148,6 +296,10 @@ export function ListingReleasePanel() {
   const [ozonWidth, setOzonWidth] = useState('');
   const [ozonHeight, setOzonHeight] = useState('');
   const [ozonWeight, setOzonWeight] = useState('');
+  const [ozonVat, setOzonVat] = useState('');
+  const vatId = useId();
+  const vatHelpId = vatId + '-hint';
+  const targetFieldsSet = useRef(false);
   const [ozonAttributes, setOzonAttributes] = useState<OzonAttributeDraft[]>([]);
   const [ozonAttrsLoading, setOzonAttrsLoading] = useState(false);
   const [ozonAttrsError, setOzonAttrsError] = useState('');
@@ -155,9 +307,22 @@ export function ListingReleasePanel() {
     useState<OzonCardInspectResponse | null>(null);
   const [ozonCardLoading, setOzonCardLoading] = useState(false);
   const [ozonCardError, setOzonCardError] = useState('');
+  const ozonCardRequest = useRef<AbortController | null>(null);
+  const [observingIdentity, setObservingIdentity] = useState(false);
+  const [identityError, setIdentityError] = useState<{ releaseId: string; message: string } | null>(null);
   const [preflighting, setPreflighting] = useState(false);
   const [preflightResult, setPreflightResult] =
     useState<ListingPreflightResponse | null>(null);
+  const [preparationText, setPreparationText] = useState('');
+  const [listingDescription, setListingDescription] = useState<string | null>(null);
+  const [artifacts, setArtifacts] = useState<SkuArtifact[]>([]);
+  const [loadedArtifactKey, setLoadedArtifactKey] = useState('');
+  const [artifactLoadError, setArtifactLoadError] = useState('');
+  const [reviewingPreparation, setReviewingPreparation] = useState(false);
+  const [preparationResult, setPreparationResult] =
+    useState<{ request: string; artifactKey: string; result: ListingPreparationResult } | null>(null);
+  const [reviewedReleaseId, setReviewedReleaseId] = useState('');
+  const [releaseActionError, setReleaseActionError] = useState<{ releaseId: string; message: string } | null>(null);
   const [note, setNote] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
@@ -171,36 +336,109 @@ export function ListingReleasePanel() {
   const [resolveError, setResolveError] = useState('');
 
   const sku = useMemo(
-    () => skus.find((item) => item.id === skuId) || skus[0] || null,
+    () => (skuId ? skus.find((item) => item.id === skuId) || null : null),
     [skuId, skus]
   );
+  const mediaReviewVersion = useWorkbenchStore((state) => state.mediaReviewVersions[skuId]);
+  const sseConnectionVersion = useWorkbenchStore((state) => state.sseConnectionVersion);
+  const listingReleaseVersion = useWorkbenchStore((state) => state.listingReleaseVersion);
+  const listRequest = useRef<AbortController | null>(null);
+  const hasLoadedList = useRef(false);
+  const artifactKey = JSON.stringify([skuId, sku?.source_images[0]?.split('?')[0], mediaReviewVersion, sseConnectionVersion]);
+  const artifactsLoaded = loadedArtifactKey === artifactKey;
   const releases = data?.items || [];
   const selected =
-    releases.find((item) => item.id === selectedId) || releases[0] || null;
-
-  const load = async (keepSelection = true) => {
-    setLoading(true);
-    setError('');
-    try {
-      const next = await fetchListingReleases();
-      setData(next);
-      if (!keepSelection || !next.items.some((item) => item.id === selectedId)) {
-        setSelectedId(next.items[0]?.id || '');
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '上架申请加载失败');
-    } finally {
-      setLoading(false);
-    }
-  };
+    releases.find((item) => item.id === selectedId) ?? (initialReleaseId ? null : releases[0] ?? null);
+  const requiresPreparation = Boolean(data?.requires_preparation);
+  const target = data?.submission_target;
+  const isOzonRelease = selected?.platform === 'ozon';
+  const restoreReview = requiresRestoreReview(selected);
+  const missingRestoredImportTask = restoreReview && isOzonRelease && !selected.result.ozon_import_task_id;
+  const showOzonReadback = isOzonRelease && (selected.attempts > 0 || restoreReview)
+    && ['CONFIRMED', 'UNKNOWN', 'REJECTED'].includes(selected.status);
+  const canReview = Boolean(currentUser && currentUser.role !== 'viewer');
+  const submissionReceipt = isOzonRelease ? selected.result.ozon_submission_receipt : undefined;
+  const latestIdentity = selected?.readback?.latest;
+  const lastMatchedIdentity = selected?.readback?.last_match;
+  const latestSale = latestIdentity?.status === 'MATCHED' ? latestIdentity.availability : undefined;
+  const saleNotes = latestSale ? [
+    latestSale.moderation_status && (MODERATION_LABELS[latestSale.moderation_status.toLowerCase()]
+      ?? `审核状态 ${latestSale.moderation_status}`),
+    latestSale.has_price === false && '缺少售价',
+    latestSale.has_stock === false && '无库存',
+    latestSale.archived && '已归档',
+  ].filter(Boolean).join(' · ') : '';
+  const inspectedCard = ozonCardInspect?.release_id === selected?.id ? ozonCardInspect : null;
+  const inspectedPictures = inspectedCard?.pictures;
+  const pictureCounts = inspectedPictures ? [
+    inspectedPictures.actual_count !== null && `回读 ${inspectedPictures.actual_count} 张`,
+    inspectedPictures.expected_count !== null && `本申请 ${inspectedPictures.expected_count} 张`,
+    inspectedPictures.error_count && `${inspectedPictures.error_count} 条配图错误`,
+  ].filter(Boolean).join(' · ') : '';
+  const confirmedProductId = isOzonRelease
+    ? (latestIdentity?.status === 'MATCHED' ? latestIdentity.product_id ?? '' : '')
+    : resolveExternalRef.trim();
+  const canRecordResolution = resolveStatus === 'CONFIRMED'
+    ? Boolean(confirmedProductId)
+    : Boolean(resolveReason.trim() && (!isOzonRelease
+      || (latestIdentity?.status === 'NOT_FOUND' && !lastMatchedIdentity && !missingRestoredImportTask)));
 
   useEffect(() => {
-    void load(false);
-    // Initial load only; subsequent actions refresh explicitly.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!skuId) return;
+    setArtifactLoadError('');
+    const controller = new AbortController();
+    void fetchListingArtifacts(skuId, controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      setArtifacts(rows);
+      setLoadedArtifactKey(artifactKey);
+    }).catch(() => {
+      if (!controller.signal.aborted) setArtifactLoadError('归档图读取失败，请切换 SKU 后重试');
+    });
+    return () => controller.abort();
+  }, [skuId, artifactKey]);
+
+  const load = useCallback(async ({ background = false, preferredId }: {
+    background?: boolean;
+    preferredId?: string;
+  } = {}) => {
+    if (preferredId) setSelectedId(preferredId);
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    const quiet = background && hasLoadedList.current;
+    if (!quiet) {
+      setLoading(true);
+      setError('');
+    }
+    try {
+      const next = await fetchListingReleases(controller.signal, preferredId ?? initialReleaseId);
+      if (controller.signal.aborted) return;
+      hasLoadedList.current = true;
+      setData(next);
+      if (!targetFieldsSet.current && next.submission_target) {
+        const defaults = next.submission_target;
+        targetFieldsSet.current = true;
+        setPlatform(defaults.platform);
+        setMarket(defaults.market);
+        setStoreRef(defaults.store_ref);
+        if (defaults.currency) setCurrency(defaults.currency);
+      }
+      setSelectedId((current) => (current && current === initialReleaseId) || next.items.some((item) => item.id === current)
+        ? current : next.items[0]?.id || '');
+    } catch (reason) {
+      if (!controller.signal.aborted && !quiet) setError(translateOzonError(reason, '上架申请加载失败'));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [initialReleaseId]);
+
+  useEffect(() => {
+    void load({ background: true });
+    return () => listRequest.current?.abort();
+  }, [listingReleaseVersion, load, sseConnectionVersion]);
 
   const skipNextSkuTitleSyncRef = useRef(false);
+  const skuTitle = sku?.product_name;
 
   useEffect(() => {
     if (!skuId && skus[0]) setSkuId(skus[0].id);
@@ -209,47 +447,60 @@ export function ListingReleasePanel() {
   useEffect(() => {
     if (skipNextSkuTitleSyncRef.current) {
       skipNextSkuTitleSyncRef.current = false;
-    } else if (sku) {
-      setTitle(sku.product_name);
+    } else if (skuTitle) {
+      setTitle(skuTitle);
     }
     setPreflightResult(null);
-  }, [sku]);
+  }, [skuId, skuTitle]);
 
   useEffect(() => {
     setPreflightResult(null);
   }, [platform]);
 
   useEffect(() => {
-    // 切换申请时收起并清空上一次的核对结论草稿与 Ozon 卡片核对结果。
+    // 切换申请时收起并清空上一次的核对结论草稿。
     setResolveOpen(false);
     setResolveStatus('CONFIRMED');
     setResolveExternalRef('');
     setResolveReason('');
     setResolveNote('');
     setResolveError('');
-    setOzonCardInspect(null);
-    setOzonCardError('');
   }, [selectedId]);
 
+  useEffect(() => {
+    setOzonCardInspect(null);
+    setOzonCardError('');
+    setOzonCardLoading(false);
+    return () => ozonCardRequest.current?.abort();
+  }, [selected?.id, latestIdentity?.observed_at]);
+
   const run = async (name: string, operation: () => Promise<ListingRelease>) => {
+    const releaseId = selected?.id;
     setBusy(name);
     setError('');
+    setReleaseActionError(null);
     try {
       const result = await operation();
-      setSelectedId(result.id);
-      await load(true);
+      await load({ preferredId: result.id });
       setNotice?.({
         type: 'info',
-        text: `${releaseSku(result)}：${STATUS_LABELS[result.status]}`,
+        text: `${releaseSku(result)}：${listingStatusLabel(result)}`,
       });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '操作失败');
+      if (name === 'freeze') {
+        setError(preparationError(reason));
+      } else if (releaseId) {
+        setReleaseActionError({ releaseId, message: translateOzonError(reason, '操作失败') });
+      }
     } finally {
       setBusy('');
     }
   };
 
-  const buildListingDraft = (numericPrice: number | null): Record<string, unknown> => {
+  const buildListingDraft = (
+    numericPrice: number | null,
+    preparation?: Record<string, unknown>,
+  ): Record<string, unknown> => {
     const activeSku = sku;
     const isOzon = platform === 'ozon';
     const hasDimensions = Boolean(
@@ -261,20 +512,51 @@ export function ListingReleasePanel() {
     const height = parsePositiveIntInput(ozonHeight);
     const weight = parsePositiveIntInput(ozonWeight);
     const serializedAttributes = isOzon ? serializeOzonAttributes(ozonAttributes) : [];
+    const publicMediaBase = data?.public_media_base_url;
+    const skuRenderedImages = activeSku
+      ? tasks
+          .filter(
+            (t) =>
+              t.sku_id === activeSku.id &&
+              (t.task_type === 'main' || t.task_type === 'scene') &&
+              Boolean(t.output_url)
+          )
+          .sort((a, b) => a.slot_index - b.slot_index)
+          .slice(0, 6)
+          .map((t) => resolveMarketplaceImageUrl(String(t.output_url), publicMediaBase))
+      : [];
+    const preparedImages = Array.isArray(preparation?.artifact_ids) && artifactsLoaded
+      ? preparation.artifact_ids.flatMap((id: unknown) => {
+        const artifact = artifacts.find((item) => item.id === id && item.artifact_type !== RENDER_HISTORY_ARTIFACT);
+        if (!artifact) return [];
+        return [artifact.url.startsWith('/media/') || !publicMediaBase
+          ? artifact.url
+          : resolveMarketplaceImageUrl(artifact.url, publicMediaBase)];
+      }) : [];
+    const draftImages = preparation ? preparedImages : skuRenderedImages.length > 0
+        ? skuRenderedImages
+        : (activeSku?.source_images || []).map((url) =>
+            resolveMarketplaceImageUrl(url, publicMediaBase)
+          );
+    const description = listingDescription ?? (
+      (preparation && isOzon ? activeSku?.localized_copy?.ru?.selling_points : activeSku?.selling_points) ?? []
+    ).join('\n');
+    const sellingPoints = listingDescription !== null || (preparation && isOzon)
+      ? description.split('\n').map((line) => line.trim()).filter(Boolean)
+      : activeSku?.selling_points || [];
 
     return {
       schema: 'listing-draft-v1',
       sku: activeSku?.sku_code || '',
       title: title.trim(),
-      description: activeSku ? activeSku.selling_points.join('\n') : '',
-      price: numericPrice,
+      description: description.trim(),
+      price: isOzon && numericPrice !== null ? price.trim() : numericPrice,
       currency,
-      ...(isOzon && imagesManual
-        ? { images_manual: true }
-        : { images: activeSku?.source_images || [] }),
-      selling_points: activeSku?.selling_points || [],
-      target_language: activeSku?.target_lang || 'en',
+      ...(isOzon && imagesManual ? { images_manual: true } : { images: draftImages }),
+      selling_points: sellingPoints,
+      target_language: isOzon && preparation ? 'ru' : activeSku?.target_lang || 'en',
       brand_id: activeSku?.brand_id || null,
+      ...((isOzon || preparation) && ozonOfferId.trim() ? { offer_id: ozonOfferId.trim() } : {}),
       ...(isOzon
         ? {
             description_category_id: ozonCategoryId.trim(),
@@ -294,6 +576,7 @@ export function ListingReleasePanel() {
             ...(hasWeight
               ? { weight: weight && Number.isFinite(weight) ? weight : 0 }
               : {}),
+            ...(ozonVat.trim() ? { vat: ozonVat.trim().replace(',', '.') } : {}),
           }
         : {}),
     };
@@ -424,15 +707,42 @@ export function ListingReleasePanel() {
 
   const inspectOzonCard = async () => {
     if (!selected || selected.platform !== 'ozon') return;
+    ozonCardRequest.current?.abort();
+    const controller = new AbortController();
+    ozonCardRequest.current = controller;
     setOzonCardLoading(true);
     setOzonCardError('');
+    setOzonCardInspect(null);
     try {
-      const res = await inspectOzonReleaseCard(selected.id);
-      setOzonCardInspect(res);
+      const res = await inspectOzonReleaseCard(selected.id, controller.signal);
+      if (!controller.signal.aborted) setOzonCardInspect(res);
     } catch (reason) {
-      setOzonCardError(translateOzonError(reason, '核对 Ozon 卡片失败'));
+      if (!controller.signal.aborted) setOzonCardError(translateOzonError(reason, '核对 Ozon 卡片失败'));
     } finally {
-      setOzonCardLoading(false);
+      if (!controller.signal.aborted) setOzonCardLoading(false);
+      if (ozonCardRequest.current === controller) ozonCardRequest.current = null;
+    }
+  };
+
+  const observeOzonIdentity = async () => {
+    if (!selected || !showOzonReadback) return;
+    setObservingIdentity(true);
+    setIdentityError(null);
+    try {
+      const result = await observeOzonListingIdentity(selected.id);
+      setData((current) => current && {
+        ...current,
+        items: current.items.map((item) => item.id === result.release_id
+          ? { ...item, readback: result.readback }
+          : item),
+      });
+    } catch (reason) {
+      setIdentityError({
+        releaseId: selected.id,
+        message: translateOzonError(reason, '保存 Ozon 回读失败'),
+      });
+    } finally {
+      setObservingIdentity(false);
     }
   };
 
@@ -446,14 +756,89 @@ export function ListingReleasePanel() {
     try {
       const numericPrice = price.trim() ? Number(price) : null;
       const draft = buildListingDraft(
-        numericPrice !== null && Number.isFinite(numericPrice) ? numericPrice : null
+        numericPrice !== null && Number.isFinite(numericPrice) ? numericPrice : null,
+        parsePreparation(preparationText),
       );
-      const result = await preflightListingDraft({ platform, draft });
+      const result = await preflightListingDraft({ platform, store_ref: storeRef, market, draft });
       setPreflightResult(result);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '预检失败');
     } finally {
       setPreflighting(false);
+    }
+  };
+
+  const draftRequest = (preparation?: Record<string, unknown>) => {
+    const numericPrice = price.trim() ? Number(price) : null;
+    return {
+      platform,
+      store_ref: storeRef,
+      market: market.toUpperCase(),
+      draft: buildListingDraft(
+        numericPrice !== null && Number.isFinite(numericPrice) ? numericPrice : null,
+        preparation,
+      ),
+      preparation,
+    };
+  };
+
+  let currentPreparationResult: ListingPreparationResult | null = null;
+  if (preparationResult?.artifactKey === artifactKey) {
+    try {
+      if (JSON.stringify(draftRequest(parsePreparation(preparationText))) === preparationResult.request) {
+        currentPreparationResult = preparationResult.result;
+      }
+    } catch {
+      // A format error is announced when the operator requests validation.
+    }
+  }
+
+  const prepareTemplate = () => {
+    if (!sku) return;
+    const pack = {
+      schema: 'ecomflow-listing-prep-v1',
+      candidate: { sku_id: sku.id, candidate_sku: sku.sku_code },
+      offer_id: ozonOfferId.trim(),
+      evidence: [],
+      supplier_quotes: [],
+      translations: [],
+      lineage: { facts: [], claims: [], fields: [] as Record<string, unknown>[] },
+      verification: {
+        rights: { status: 'pending', evidence_ids: [] },
+        physical_goods: { status: 'pending', evidence_ids: [] },
+      },
+      artifact_ids: artifactsLoaded
+        ? artifacts.filter((item) => item.artifact_type !== 'external_video'
+          && item.artifact_type !== RENDER_HISTORY_ARTIFACT && item.source_current !== false
+          && item.media_review?.status === 'APPROVED')
+          .slice(0, 6).map((item) => item.id)
+        : [],
+    };
+    const draft = buildListingDraft(null, pack);
+    const fields = { title: draft.title, description: draft.description } as Record<string, unknown>;
+    if (Array.isArray(draft.selling_points)) {
+      draft.selling_points.forEach((point, index) => { fields[`selling_points.${index}`] = point; });
+    }
+    pack.lineage.fields = Object.entries(fields).map(([id, text]) => ({
+      id, text, claim_ids: [], translation_ids: [],
+    }));
+    setPreparationText(JSON.stringify(pack, null, 2));
+  };
+
+  const reviewPreparation = async () => {
+    setError('');
+    setReviewingPreparation(true);
+    try {
+      const payload = draftRequest(parsePreparation(preparationText));
+      setPreparationResult({
+        request: JSON.stringify(payload),
+        artifactKey,
+        result: await reviewListingPreparation(payload),
+      });
+    } catch (reason) {
+      setError(preparationError(reason));
+    } finally {
+      setReviewingPreparation(false);
     }
   };
 
@@ -469,6 +854,13 @@ export function ListingReleasePanel() {
       return;
     }
     if (platform === 'ozon') {
+      if (
+        (data?.publisher_mode === 'ozon' || data?.publisher_mode === 'unavailable') &&
+        !ozonOfferId.trim()
+      ) {
+        setError(preflightErrorLabel('listing_ozon_offer_id_missing'));
+        return;
+      }
       const hasDimensions = Boolean(
         ozonDepth.trim() || ozonWidth.trim() || ozonHeight.trim()
       );
@@ -496,13 +888,17 @@ export function ListingReleasePanel() {
         }
       }
     }
-    const draft = buildListingDraft(numericPrice);
+    let preparation;
+    try {
+      preparation = parsePreparation(preparationText);
+      if (requiresPreparation && !preparation) throw new Error('冻结前请填写商品准备包');
+    } catch (reason) {
+      setError(preparationError(reason));
+      return;
+    }
     await run('freeze', () =>
       freezeListingRelease({
-        platform,
-        store_ref: storeRef,
-        market: market.toUpperCase(),
-        draft,
+        ...draftRequest(preparation),
         idempotency_key: actionKey('freeze'),
         note,
       })
@@ -516,6 +912,7 @@ export function ListingReleasePanel() {
         expected_sha: selected.preview_sha256,
         idempotency_key: actionKey('approve'),
         note: reviewNote,
+        reviewed_preparation: selected.preparation ? reviewedReleaseId === selected.id : undefined,
       })
     );
   };
@@ -537,18 +934,9 @@ export function ListingReleasePanel() {
 
   const recordResolution = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selected || selected.status !== 'UNKNOWN') return;
-    const externalRef = resolveExternalRef.trim();
+    if (!selected || selected.status !== 'UNKNOWN' || !canReview || !canRecordResolution || observingIdentity) return;
     const reason = resolveReason.trim();
     const extraNote = resolveNote.trim();
-    if (resolveStatus === 'CONFIRMED' && !externalRef) {
-      setResolveError('已创建必须填平台商品 ID');
-      return;
-    }
-    if (resolveStatus === 'REJECTED' && !reason) {
-      setResolveError('未创建必须填核对到的原因');
-      return;
-    }
     // 后端 REJECTED 的 note 就是拒绝原因；选填备注拼在后面。
     const notePayload =
       resolveStatus === 'REJECTED'
@@ -562,18 +950,17 @@ export function ListingReleasePanel() {
       const result = await resolveListingRelease(selected.id, {
         status: resolveStatus,
         idempotency_key: actionKey('resolve'),
-        ...(resolveStatus === 'CONFIRMED' ? { external_ref: externalRef } : {}),
+        ...(resolveStatus === 'CONFIRMED' ? { external_ref: confirmedProductId } : {}),
         ...(notePayload ? { note: notePayload.slice(0, 1000) } : {}),
       });
       setResolveOpen(false);
       setResolveExternalRef('');
       setResolveReason('');
       setResolveNote('');
-      setSelectedId(result.id);
-      await load(true);
+      await load({ preferredId: result.id });
       setNotice?.({
         type: 'info',
-        text: `${releaseSku(result)}：${STATUS_LABELS[result.status]}`,
+        text: `${releaseSku(result)}：${listingStatusLabel(result)}`,
       });
     } catch (reason) {
       setResolveError(
@@ -585,11 +972,6 @@ export function ListingReleasePanel() {
       setResolving(false);
     }
   };
-
-  const canRecordResolution =
-    resolveStatus === 'CONFIRMED'
-      ? resolveExternalRef.trim().length > 0
-      : resolveReason.trim().length > 0;
 
   const submit = () => {
     if (!selected) return;
@@ -614,28 +996,40 @@ export function ListingReleasePanel() {
   const selectedApprovalExpired = Boolean(
     selected &&
       selected.status === 'APPROVED' &&
-      selected.approval_expires_at &&
-      Number.isFinite(Date.parse(selected.approval_expires_at)) &&
-      Date.parse(selected.approval_expires_at) <= Date.now()
+      (selected.approval_expired ||
+        (selected.approval_expires_at &&
+          Number.isFinite(Date.parse(selected.approval_expires_at)) &&
+          Date.parse(selected.approval_expires_at) <= Date.now()))
   );
+  const submissionBlocked = data?.listing_writes_enabled === false
+    || (requiresPreparation && (!data?.external_execution_allowed || !selected?.preparation?.authorization_version));
 
   const loadSelectedIntoForm = () => {
     if (!selected) return;
     const frozen = selected.frozen || {};
-    const targetCode = String(frozen.sku || frozen.offer_id || '').trim();
+    const targetCode = String(frozen.sku || '').trim();
     const matchedSku = skus.find((item) => item.sku_code === targetCode) || null;
-    if (matchedSku && matchedSku.id !== sku?.id) {
-      skipNextSkuTitleSyncRef.current = true;
-      setSkuId(matchedSku.id);
+    if (matchedSku) {
+      if (matchedSku.id !== sku?.id) {
+        skipNextSkuTitleSyncRef.current = true;
+        setSkuId(matchedSku.id);
+      }
+    } else if (targetCode) {
+      setSkuId('');
+      setError(`原草稿关联的候选 SKU（${targetCode}）已不存在，请重新选择候选 SKU 后再冻结`);
     }
 
+    targetFieldsSet.current = true;
     setPlatform(selected.platform);
+    setOzonOfferId(selected.platform === 'ozon' ? String(frozen.offer_id ?? '') : '');
     setMarket(selected.market);
     setStoreRef(selected.store_ref);
     setNote(selected.note || '');
     setTitle(String(frozen.title || frozen.name || matchedSku?.product_name || ''));
+    setListingDescription(selected.preparation ? String(frozen.description ?? '') : null);
+    setPreparationText(selected.preparation ? JSON.stringify(selected.preparation.input, null, 2) : '');
     setPrice(frozen.price != null ? String(frozen.price) : '');
-    setCurrency(String(frozen.currency || 'EUR').toUpperCase());
+    setCurrency(String(frozen.currency || '').toUpperCase());
 
     if (selected.platform === 'ozon') {
       setOzonCategoryId(
@@ -653,6 +1047,7 @@ export function ListingReleasePanel() {
       setOzonWidth(dims?.width != null ? String(dims.width) : '');
       setOzonHeight(dims?.height != null ? String(dims.height) : '');
       setOzonWeight(frozen.weight != null ? String(frozen.weight) : '');
+      setOzonVat(frozen.vat != null ? String(frozen.vat) : '');
       setOzonAttributes(parseFrozenOzonAttributes(frozen.attributes));
     } else {
       setOzonCategoryId('');
@@ -662,6 +1057,7 @@ export function ListingReleasePanel() {
       setOzonWidth('');
       setOzonHeight('');
       setOzonWeight('');
+      setOzonVat('');
       setOzonAttributes([]);
     }
 
@@ -676,7 +1072,7 @@ export function ListingReleasePanel() {
   };
 
   return (
-    <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(420px,1.05fr)]">
+    <div className="grid min-h-0 flex-1 items-start gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(420px,1.05fr)]">
       <div className="space-y-4">
         <form
           onSubmit={freeze}
@@ -692,12 +1088,39 @@ export function ListingReleasePanel() {
             <FileLock2 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
           </div>
 
+          <div role="status">
+            {(data?.publisher_mode === 'ozon' || data?.publisher_mode === 'external') && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {data.publisher_mode === 'ozon' ? '已配置 Ozon 直连。' : '已配置上架网关。'}
+                {target
+                  ? `授权店铺 ${target.store_ref} · ${target.market}${target.currency ? ` · ${target.currency}` : ''}`
+                  : data.listing_writes_enabled === false ? '上架写入已暂停，仍可查看台账和核对回执。'
+                    : data.external_execution_allowed ? '提交前核对授权版本与独立批准。' : '当前工作区缺少可用的店铺提交配置。'}
+              </div>
+            )}
+            {(data?.publisher_mode === 'simulated' || data?.publisher_mode === 'unavailable') && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A78BFA]/20 bg-[#A78BFA]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#DDD6FE]">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {data.listing_writes_enabled === false
+                  ? '上架写入已暂停，仍可查看台账和核对回执。'
+                  : data.publisher_mode === 'unavailable'
+                  ? '生产提交网关未配置，当前只能准备和审批草稿。'
+                  : '当前为本地模拟，提交结果只记录在工作台。'}
+              </div>
+            )}
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">商品 SKU</span>
+              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">候选 SKU</span>
               <select
                 value={sku?.id || ''}
-                onChange={(event) => setSkuId(event.target.value)}
+                onChange={(event) => {
+                  setSkuId(event.target.value);
+                  setOzonOfferId('');
+                  setListingDescription(null);
+                }}
                 className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
               >
                 {skus.map((item) => (
@@ -707,6 +1130,20 @@ export function ListingReleasePanel() {
                 ))}
               </select>
             </label>
+            {(platform === 'ozon' || requiresPreparation || Boolean(preparationText)) && (
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">{platform === 'ozon' ? 'Ozon 商家货号' : '商家货号'}</span>
+                <input
+                  value={ozonOfferId}
+                  onChange={(event) => {
+                    setOzonOfferId(event.target.value);
+                    setPreflightResult(null);
+                  }}
+                  placeholder="offer_id"
+                  className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                />
+              </label>
+            )}
             <label className="block">
               <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">上架标题</span>
               <input
@@ -727,6 +1164,7 @@ export function ListingReleasePanel() {
                 step="0.01"
                 value={price}
                 onChange={(event) => {
+                  targetFieldsSet.current = true;
                   setPrice(event.target.value);
                   setPreflightResult(null);
                 }}
@@ -740,6 +1178,7 @@ export function ListingReleasePanel() {
                 value={currency}
                 maxLength={3}
                 onChange={(event) => {
+                  targetFieldsSet.current = true;
                   setCurrency(event.target.value.toUpperCase());
                   setPreflightResult(null);
                 }}
@@ -750,7 +1189,10 @@ export function ListingReleasePanel() {
               <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">平台</span>
               <select
                 value={platform}
-                onChange={(event) => setPlatform(event.target.value)}
+                onChange={(event) => {
+                  targetFieldsSet.current = true;
+                  setPlatform(event.target.value);
+                }}
                 className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
               >
                 <option value="ozon">Ozon</option>
@@ -763,7 +1205,11 @@ export function ListingReleasePanel() {
               <input
                 value={market}
                 maxLength={16}
-                onChange={(event) => setMarket(event.target.value.toUpperCase())}
+                onChange={(event) => {
+                  targetFieldsSet.current = true;
+                  setMarket(event.target.value.toUpperCase());
+                  setPreflightResult(null);
+                }}
                 className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs uppercase text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
               />
             </label>
@@ -771,15 +1217,19 @@ export function ListingReleasePanel() {
               <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">店铺引用</span>
               <input
                 value={storeRef}
-                onChange={(event) => setStoreRef(event.target.value)}
+                onChange={(event) => {
+                  targetFieldsSet.current = true;
+                  setStoreRef(event.target.value);
+                  setPreflightResult(null);
+                }}
                 className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
               />
             </label>
             {platform === 'ozon' && (
               <>
-                <div className="sm:col-span-2 rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+                <div className="sm:col-span-2 border-t border-[var(--ef-border)] pt-3.5">
                   <label className="block">
-                    <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                    <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                       Ozon 类目搜索（只读查询官方类目树）
                     </span>
                     <div className="flex gap-2">
@@ -878,7 +1328,7 @@ export function ListingReleasePanel() {
                     className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
                   />
                 </label>
-                <div className="sm:col-span-2 rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+                <div className="sm:col-span-2 rounded-xl bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-[#E5E7EB]">
                     <input
                       type="checkbox"
@@ -893,69 +1343,67 @@ export function ListingReleasePanel() {
                     <span>在 Ozon 后台手动上传图片（无需公网 HTTPS 图床）</span>
                   </label>
                   {imagesManual && (
-                    <p className="mt-1.5 pl-6 text-[11px] leading-5 text-[#9CA3AF]">
+                    <p className="mt-1 pl-6 text-[11px] leading-5 text-[#9CA3AF]">
                       API 仅创建商品卡，建卡后请在 Ozon Seller 后台上传图片并核对。
                     </p>
                   )}
                 </div>
-                <div className="sm:col-span-2 rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+                <div className="sm:col-span-2 border-t border-[var(--ef-border)] pt-3.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#AEB5C2]">包装尺寸与重量</span>
+                    <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">包装尺寸与重量</span>
                     <span className="text-[10px] text-[#6B7280]">
-                      可选；留空不提交，建卡后可在后台补填
+                      {target?.platform === 'ozon' ? '正式导入必填' : '模拟时可留空'}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      { name: 'depth', label: '包装长度 (mm)', value: ozonDepth, setValue: setOzonDepth },
+                      { name: 'width', label: '包装宽度 (mm)', value: ozonWidth, setValue: setOzonWidth },
+                      { name: 'height', label: '包装高度 (mm)', value: ozonHeight, setValue: setOzonHeight },
+                      { name: 'weight', label: '包装重量 (g)', value: ozonWeight, setValue: setOzonWeight },
+                    ].map(({ name, label, value, setValue }) => (
+                      <label key={name} className="block min-w-0 text-[11px] text-[#AEB5C2]">
+                        <span>{label}</span>
+                        <input
+                          name={name}
+                          aria-label={label}
+                          inputMode="numeric"
+                          value={value}
+                          onChange={(event) => {
+                            setValue(event.target.value);
+                            setPreflightResult(null);
+                          }}
+                          className="mt-1 min-h-11 w-full rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-base text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60 sm:min-h-9 sm:text-xs"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="mt-3 text-[11px] text-[#AEB5C2]">
+                    <label htmlFor={vatId}>Ozon VAT 比例{target?.platform === 'ozon' ? '（必填）' : ''}</label>
+                    <p id={vatHelpId} className="mt-1 leading-5 text-[#9CA3AF]">填写店铺确认的 0 到 1 之间的小数。</p>
                     <input
-                      aria-label="包装长度 (mm)"
-                      inputMode="numeric"
-                      value={ozonDepth}
+                      id={vatId}
+                      name="vat"
+                      inputMode="decimal"
+                      aria-describedby={vatHelpId}
+                      aria-required={target?.platform === 'ozon' || undefined}
+                      aria-invalid={preflightResult?.errors.some((code) => code.startsWith('listing_ozon_vat_')) || undefined}
+                      value={ozonVat}
                       onChange={(event) => {
-                        setOzonDepth(event.target.value);
+                        setOzonVat(event.target.value);
                         setPreflightResult(null);
                       }}
-                      placeholder="长 (mm)"
-                      className="h-8 rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
-                    />
-                    <input
-                      aria-label="包装宽度 (mm)"
-                      inputMode="numeric"
-                      value={ozonWidth}
-                      onChange={(event) => {
-                        setOzonWidth(event.target.value);
-                        setPreflightResult(null);
-                      }}
-                      placeholder="宽 (mm)"
-                      className="h-8 rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
-                    />
-                    <input
-                      aria-label="包装高度 (mm)"
-                      inputMode="numeric"
-                      value={ozonHeight}
-                      onChange={(event) => {
-                        setOzonHeight(event.target.value);
-                        setPreflightResult(null);
-                      }}
-                      placeholder="高 (mm)"
-                      className="h-8 rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
-                    />
-                    <input
-                      aria-label="包装重量 (g)"
-                      inputMode="numeric"
-                      value={ozonWeight}
-                      onChange={(event) => {
-                        setOzonWeight(event.target.value);
-                        setPreflightResult(null);
-                      }}
-                      placeholder="重 (g)"
-                      className="h-8 rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-base text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60 sm:min-h-9 sm:text-xs"
                     />
                   </div>
                 </div>
-                <div className="sm:col-span-2 rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#AEB5C2]">
-                      Ozon 商品属性（选填，用于直连建卡）
+                <details
+                  open={ozonAttributes.length > 0 || Boolean(ozonAttrsError) || undefined}
+                  className="sm:col-span-2 border-t border-[var(--ef-border)] pt-3"
+                >
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                      Ozon 商品属性（选填{ozonAttributes.length > 0 ? ` · ${ozonAttributes.length} 项` : ''}）
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
@@ -980,7 +1428,7 @@ export function ListingReleasePanel() {
                         手动添加属性
                       </button>
                     </div>
-                  </div>
+                  </summary>
                   {ozonAttrsError && (
                     <p
                       role="alert"
@@ -1107,10 +1555,10 @@ export function ListingReleasePanel() {
                       ))}
                     </div>
                   )}
-                </div>
+                </details>
               </>
             )}
-            <label className="block">
+            <label className="block sm:col-span-2">
               <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">申请备注</span>
               <input
                 value={note}
@@ -1121,25 +1569,65 @@ export function ListingReleasePanel() {
             </label>
           </div>
 
-          {data?.publisher_mode === 'ozon' && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]">
-              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              已配置 Ozon Seller 直连。提交仍会先校验冻结哈希与人工批准，未知结果不会重发。
+          <details open={requiresPreparation || undefined} className="mt-4 rounded-xl border border-white/[0.09] px-3 py-2.5">
+            <summary className="cursor-pointer text-xs font-medium text-[#E5E7EB]">商品准备包</summary>
+            <div className="mt-3 space-y-3">
+              <p className="text-[11px] leading-5 text-[#AEB5C2]">
+                关联商品证据、两家报价、文案出处和审校通过的归档图片。核对后提交给独立审核人。
+              </p>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">{platform === 'ozon' ? '俄语上架描述' : '上架描述'}</span>
+                <textarea
+                  rows={3}
+                  value={listingDescription ?? (platform === 'ozon' ? sku?.localized_copy?.ru?.selling_points ?? [] : sku?.selling_points ?? []).join('\n')}
+                  onChange={(event) => setListingDescription(event.target.value)}
+                  placeholder="每行一条卖点"
+                  className="w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">准备包 JSON</span>
+                <textarea
+                  rows={5}
+                  value={preparationText}
+                  onChange={(event) => setPreparationText(event.target.value)}
+                  spellCheck={false}
+                  className="w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 font-mono text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                />
+              </label>
+              {artifactLoadError && <p role="status" className="text-[11px] text-[#FDE68A]">{artifactLoadError}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button" onClick={prepareTemplate}
+                  disabled={!sku || Boolean(preparationText.trim()) || !artifactsLoaded}
+                  className="rounded-lg border border-white/[0.12] px-3 py-2 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+                >生成当前 SKU 模板</button>
+                <button
+                  type="button" onClick={() => void reviewPreparation()}
+                  disabled={!sku || reviewingPreparation}
+                  className="rounded-lg border border-[#E5A93C]/35 px-3 py-2 text-xs text-[#FCD34D] hover:bg-[#E5A93C]/10 disabled:opacity-50"
+                >{reviewingPreparation ? '正在核对…' : '核对准备包'}</button>
+              </div>
+              <div role="status" className="text-[11px] leading-5" aria-atomic="true">
+                {currentPreparationResult?.status === 'READY_FOR_REVIEW' && (
+                  <p className="text-[#86EFAC]">待独立审核 · 已核对 {currentPreparationResult.media.length} 张归档图</p>
+                )}
+                {currentPreparationResult?.status === 'HOLD' && (
+                  <div className="text-[#FDE68A]">
+                    <p>暂停冻结 · 请补齐以下项目</p>
+                    <ul className="list-disc pl-5">
+                      {currentPreparationResult.issues.map((code) => <li key={code}>{preparationIssue(code)}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-          {data?.publisher_mode !== 'external' &&
-            data?.publisher_mode !== 'ozon' && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#A78BFA]/20 bg-[#A78BFA]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#DDD6FE]">
-              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {data?.publisher_mode === 'unavailable'
-                ? '生产提交网关未配置，提交会返回 503，不会自动改走模拟。'
-                : '当前为本地模拟：冻结、批准、幂等与未知态完整可用，但不会写入真实平台。'}
-            </div>
-          )}
+          </details>
 
           {preflightResult && (
             <div
               data-testid="listing-preflight-result"
+              role="status"
               className={`mt-4 rounded-xl border px-3 py-2.5 text-[11px] leading-5 ${
                 preflightResult.ok
                   ? 'border-[#22C55E]/25 bg-[#22C55E]/[0.08] text-[#86EFAC]'
@@ -1149,7 +1637,7 @@ export function ListingReleasePanel() {
               {preflightResult.ok ? (
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>预检通过：已满足当前平台直连必填项，可安全冻结。</span>
+                  <span>草稿已满足当前平台直连必填项。</span>
                 </div>
               ) : (
                 <div>
@@ -1168,7 +1656,7 @@ export function ListingReleasePanel() {
           )}
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-4">
-            <p className="text-[10px] text-[#6B7280]">冻结的是完整草稿及其 SHA-256</p>
+            <p className="text-[10px] text-[#AEB5C2]">冻结草稿与已核对的商品证据。</p>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1185,7 +1673,7 @@ export function ListingReleasePanel() {
               </button>
               <button
                 type="submit"
-                disabled={busy === 'freeze' || !sku}
+                disabled={busy === 'freeze' || !sku || currentPreparationResult?.status === 'HOLD'}
                 className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
               >
                 {busy === 'freeze' ? (
@@ -1224,6 +1712,9 @@ export function ListingReleasePanel() {
               刷新
             </button>
           </div>
+          {initialReleaseId && selectedId === initialReleaseId && !loading && !error && !selected && (
+            <p role="status" className="px-4 py-2 text-xs text-[#FCD34D]">找不到原申请。请返回运营智能刷新建议。</p>
+          )}
           <div className="max-h-64 overflow-auto p-2">
             {loading && !releases.length ? (
               <p className="px-2 py-6 text-center text-[11px] text-[#6B7280]">
@@ -1238,6 +1729,7 @@ export function ListingReleasePanel() {
                 <button
                   key={release.id}
                   type="button"
+                  aria-pressed={selected?.id === release.id}
                   onClick={() => setSelectedId(release.id)}
                   className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
                     selected?.id === release.id
@@ -1257,7 +1749,7 @@ export function ListingReleasePanel() {
                   <span
                     className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] ${STATUS_TONES[release.status]}`}
                   >
-                    {STATUS_LABELS[release.status]}
+                    {listingStatusLabel(release)}
                   </span>
                 </button>
               ))
@@ -1287,13 +1779,40 @@ export function ListingReleasePanel() {
                     {selected.platform.toUpperCase()} / {selected.store_ref} /{' '}
                     {selected.market}
                   </p>
+                  {selected.platform === 'ozon' && typeof selected.frozen.offer_id === 'string' &&
+                    selected.frozen.offer_id && (
+                    <p className="mt-1 break-all text-[10px] text-[#AEB5C2]">
+                      Ozon 商家货号 · {selected.frozen.offer_id}
+                    </p>
+                  )}
                 </div>
                 <span
                   className={`rounded-md border px-2 py-1 text-[10px] ${STATUS_TONES[selected.status]}`}
                 >
-                  {STATUS_LABELS[selected.status]}
+                  {listingStatusLabel(selected)}
                 </span>
               </div>
+              <ol aria-label="上架审批进度" className="mt-3.5 grid grid-cols-4 gap-1.5 text-[10px]">
+                {(
+                  [
+                    { label: '1. 冻结', done: true },
+                    { label: '2. 独立批准', done: ['APPROVED', 'SUBMITTING', 'CONFIRMED', 'SIMULATED', 'UNKNOWN'].includes(selected.status) },
+                    { label: '3. 平台提交', done: ['SUBMITTING', 'CONFIRMED', 'SIMULATED', 'UNKNOWN'].includes(selected.status) || selected.attempts > 0 },
+                    { label: '4. 身份核对', done: selected.status === 'CONFIRMED' || selected.status === 'SIMULATED' },
+                  ] as const
+                ).map((step) => (
+                  <li
+                    key={step.label}
+                    className={`rounded-lg px-2 py-1 text-center font-medium ${
+                      step.done
+                        ? 'bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
+                        : 'bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
+                    }`}
+                  >
+                    {step.label}
+                  </li>
+                ))}
+              </ol>
               <dl className="mt-4 grid grid-cols-2 gap-2 text-[10px]">
                 <div className="rounded-lg bg-white/[0.035] p-2.5">
                   <dt className="text-[#6B7280]">冻结哈希</dt>
@@ -1330,14 +1849,24 @@ export function ListingReleasePanel() {
                   图片模式：Ozon Seller 后台手动上传（冻结时未附带图片链接）
                 </p>
               )}
-              <details className="mt-3 rounded-lg border border-white/[0.06] px-3 py-2">
-                <summary className="cursor-pointer text-[10px] text-[#9CA3AF]">
+              <details className="mt-3 rounded-lg border border-white/[0.09] px-3 py-2">
+                <summary className="cursor-pointer text-xs text-[#D1D5DB]">
                   查看冻结内容
                 </summary>
                 <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-[10px] leading-5 text-[#7C8496]">
                   {JSON.stringify(selected.frozen, null, 2)}
                 </pre>
               </details>
+              {selected.preparation && (
+                <details className="mt-3 rounded-lg border border-white/[0.09] px-3 py-2">
+                  <summary className="cursor-pointer text-xs text-[#D1D5DB]">
+                    查看商品证据与 {selected.preparation.media.length} 张归档图
+                  </summary>
+                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-5 text-[#AEB5C2]">
+                    {JSON.stringify({ ...selected.preparation.input, media: selected.preparation.media }, null, 2)}
+                  </pre>
+                </details>
+              )}
               {selected.note && (
                 <p className="mt-3 text-[11px] leading-5 text-[#9CA3AF]">
                   备注：{selected.note}
@@ -1347,6 +1876,14 @@ export function ListingReleasePanel() {
                 <p className="mt-3 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] text-[#FCA5A5]">
                   驳回原因：{selected.rejection_reason}
                 </p>
+              )}
+              {submissionReceipt?.reference && (
+                <p className="mt-3 break-all text-[11px] text-[#AEB5C2]">
+                  提交回执编号 · {submissionReceipt.reference}
+                </p>
+              )}
+              {submissionReceipt?.reason && (
+                <p className="mt-1 text-[11px] text-[#FCA5A5]">导入回执 · {submissionReceipt.reason}</p>
               )}
               {selectedApprovalExpired && (
                 <div
@@ -1359,16 +1896,89 @@ export function ListingReleasePanel() {
                   </span>
                 </div>
               )}
+              {showOzonReadback && (
+                <section aria-label="Ozon 商品身份回读" className="mt-3 space-y-2 rounded-xl border border-white/[0.09] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[#E5E7EB]">Ozon 商品身份回读</h3>
+                    {canReview && (
+                      <button
+                        type="button"
+                        onClick={() => void observeOzonIdentity()}
+                        disabled={observingIdentity || resolving}
+                        className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/[0.12] px-3 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+                      >
+                        {observingIdentity && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                        {observingIdentity ? '正在查询…' : '查询并保存回读'}
+                      </button>
+                    )}
+                  </div>
+                  {identityError?.releaseId === selected.id && (
+                    <p role="alert" className="text-[11px] leading-5 text-[#FCA5A5]">{identityError.message}</p>
+                  )}
+                  <div role="status" className="space-y-1 text-[11px] leading-5 text-[#AEB5C2]">
+                    {latestIdentity ? (
+                      <>
+                        <p className={latestIdentity.status === 'MATCHED' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                          {READBACK_STATUS_LABELS[latestIdentity.status]}
+                          {latestIdentity.reason && READBACK_REASON_LABELS[latestIdentity.reason]
+                            ? ` · ${READBACK_REASON_LABELS[latestIdentity.reason]}` : ''}
+                        </p>
+                        {latestIdentity.product_id && <p>返回的商品 ID · {latestIdentity.product_id}</p>}
+                        {latestIdentity.platform_sku && <p>平台 SKU · {latestIdentity.platform_sku}</p>}
+                        {latestIdentity.status === 'MATCHED' && (
+                          <p className={latestSale?.status === 'IN_SALE' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                            {latestSale ? SALE_STATUS_LABELS[latestSale.status] : '在售状态待查询'}
+                            {latestSale?.reason && READBACK_REASON_LABELS[latestSale.reason]
+                              ? ` · ${READBACK_REASON_LABELS[latestSale.reason]}` : ''}
+                          </p>
+                        )}
+                        {saleNotes && <p>{saleNotes}</p>}
+                        <p><time dateTime={latestIdentity.observed_at}>{new Date(latestIdentity.observed_at).toLocaleString('zh-CN')}</time></p>
+                        <details>
+                          <summary className="cursor-pointer text-[#D1D5DB]">查看回读来源</summary>
+                          <p className="break-all font-mono-tabular">{latestIdentity.source_ref}</p>
+                          {latestIdentity.source_sha256 && (
+                            <p className="break-all font-mono-tabular">SHA-256 · {latestIdentity.source_sha256}</p>
+                          )}
+                          {latestSale && (
+                            <div className="mt-1">
+                              <p className="break-all font-mono-tabular">{latestSale.source_ref}</p>
+                              {latestSale.source_sha256 && (
+                                <p className="break-all font-mono-tabular">SHA-256 · {latestSale.source_sha256}</p>
+                              )}
+                              <time dateTime={latestSale.observed_at}>{new Date(latestSale.observed_at).toLocaleString('zh-CN')}</time>
+                            </div>
+                          )}
+                        </details>
+                        {lastMatchedIdentity && latestIdentity.status !== 'MATCHED' && (
+                          <p>上次匹配 · 商品 ID {lastMatchedIdentity.product_id} · 平台 SKU {lastMatchedIdentity.platform_sku}</p>
+                        )}
+                      </>
+                    ) : <p>尚无独立回读记录。</p>}
+                  </div>
+                </section>
+              )}
+              {selected.status === 'SUBMITTING' && (
+                <p role="status" className="mt-3 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs text-[#FDE68A]">
+                  正在等待平台响应。可点击「只读复核」更新状态。
+                </p>
+              )}
               {selected.status === 'UNKNOWN' && (
                 <div className="mt-3 space-y-3">
                   <div className="flex gap-2 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] leading-5 text-[#FCA5A5]">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      平台结果未知。请先查询原申请或平台任务，系统禁止用新幂等键自动重发；
-                      核对后可以把结论记回来，避免内容被永久冻结。
+                      {restoreReview
+                        ? '申请已从备份恢复。请先核对原店铺和货号，再记录平台结果。'
+                        : isOzonRelease && (submissionReceipt?.status === 'CONFIRMED' || submissionReceipt?.status === 'REJECTED')
+                        ? '已收到导入回执。系统已锁定重发，请先核对平台商品，再记录结论。'
+                        : '平台结果未知，系统已锁定重发。取得匹配的平台证据后，可在此记录核对结论。'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {missingRestoredImportTask && latestIdentity?.status === 'NOT_FOUND' && (
+                    <p className="text-xs leading-5 text-[#AEB5C2]">请从来源台账或卖家后台查找原导入任务回执，再确认是否未创建。</p>
+                  )}
+                  {canReview && <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -1388,8 +1998,8 @@ export function ListingReleasePanel() {
                     <span className="text-[10px] leading-4 text-[#6B7280]">
                       系统不会重发；这里只记录你在平台后台核对到的事实。
                     </span>
-                  </div>
-                  {resolveOpen && (
+                  </div>}
+                  {canReview && resolveOpen && (
                     <form
                       onSubmit={recordResolution}
                       className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0D1016] p-3.5"
@@ -1419,7 +2029,7 @@ export function ListingReleasePanel() {
                               onChange={() => setResolveStatus('REJECTED')}
                               className="accent-[#E5A93C]"
                             />
-                            未创建（平台没有这份商品）
+                            {isOzonRelease ? '未创建（导入任务失败）' : '未创建（平台没有这份商品）'}
                           </label>
                         </div>
                       </fieldset>
@@ -1430,15 +2040,16 @@ export function ListingReleasePanel() {
                           </span>
                           <input
                             aria-label="平台商品 ID"
-                            value={resolveExternalRef}
+                            value={isOzonRelease ? confirmedProductId : resolveExternalRef}
+                            readOnly={isOzonRelease}
                             maxLength={200}
                             onChange={(event) => setResolveExternalRef(event.target.value)}
                             placeholder="例如 Ozon product_id / 平台商品编号"
                             className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
                           />
-                          {!resolveExternalRef.trim() && (
+                          {!confirmedProductId && (
                             <span className="mt-1 block text-[10px] text-[#F59E0B]">
-                              已创建必须填平台商品 ID
+                              {isOzonRelease ? '完成商品身份回读后自动填入匹配的 ID' : '已创建必须填平台商品 ID'}
                             </span>
                           )}
                         </label>
@@ -1459,6 +2070,11 @@ export function ListingReleasePanel() {
                           {!resolveReason.trim() && (
                             <span className="mt-1 block text-[10px] text-[#F59E0B]">
                               未创建必须填原因
+                            </span>
+                          )}
+                          {isOzonRelease && (
+                            <span className="mt-1 block text-[10px] text-[#AEB5C2]">
+                              需要商品查询为空，且本次提交对应的 Ozon 导入任务有失败回执。
                             </span>
                           )}
                         </label>
@@ -1487,7 +2103,7 @@ export function ListingReleasePanel() {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="submit"
-                          disabled={!canRecordResolution || resolving}
+                          disabled={!canRecordResolution || resolving || observingIdentity}
                           className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {resolving ? (
@@ -1514,6 +2130,18 @@ export function ListingReleasePanel() {
 
             {selected.status === 'FROZEN' && (
               <div className="space-y-2.5">
+                {selected.preparation && (
+                  <label className="flex items-start gap-2 text-xs leading-5 text-[#D1D5DB]">
+                    <input
+                      type="checkbox"
+                      checked={reviewedReleaseId === selected.id}
+                      onChange={(event) => setReviewedReleaseId(event.target.checked ? selected.id : '')}
+                      disabled={isCreator}
+                      className="mt-1 accent-[#E5A93C]"
+                    />
+                    我已核对素材权利、实物和最终上架文案的出处
+                  </label>
+                )}
                 <label className="block">
                   <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
                     批准备注
@@ -1529,7 +2157,7 @@ export function ListingReleasePanel() {
                   <button
                     type="button"
                     onClick={approve}
-                    disabled={isCreator || busy === 'approve'}
+                    disabled={isCreator || busy === 'approve' || Boolean(selected.preparation && reviewedReleaseId !== selected.id)}
                     title={isCreator ? '申请人不能批准自己的申请' : undefined}
                     className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#22C55E] px-4 text-xs font-semibold text-[#07140A] hover:bg-[#4ADE80] disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -1560,13 +2188,47 @@ export function ListingReleasePanel() {
               </div>
             )}
 
+            {selected.status === 'APPROVED' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    aria-label="驳回原因"
+                    value={rejectReason}
+                    onChange={(event) => setRejectReason(event.target.value)}
+                    placeholder="如需撤回/驳回该已批准申请，请填写原因"
+                    className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#EF4444]/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={reject}
+                    disabled={busy === 'reject'}
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#EF4444]/30 px-3 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/10 disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    驳回申请
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {releaseActionError?.releaseId === selected.id && (
+              <p role="alert" className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                {releaseActionError.message}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
+              {selected.status === 'APPROVED' && submissionBlocked && (
+                <p role="status" className="basis-full text-xs leading-5 text-[#FDE68A]">
+                  该申请缺少可用的店铺写入授权。核对授权后，补齐准备包并重新冻结、审批。
+                </p>
+              )}
               {selected.status === 'APPROVED' && (
                 <button
                   type="button"
                   onClick={submit}
-                  disabled={busy === 'submit'}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+                  disabled={busy === 'submit' || selectedApprovalExpired || submissionBlocked}
+                  title={selectedApprovalExpired ? '24 小时批准有效期已过，请重新冻结并审批' : undefined}
+                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {busy === 'submit' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1612,6 +2274,12 @@ export function ListingReleasePanel() {
                   核对 Ozon 卡片
                 </button>
               )}
+              {onPriceRequest && selected.platform === 'ozon' && selected.status === 'CONFIRMED' && (
+                <button type="button" onClick={() => onPriceRequest(selected.id)}
+                  className="inline-flex min-h-10 items-center rounded-lg border border-[#E5A93C]/30 px-3 text-xs text-[#FCD34D] hover:bg-[#E5A93C]/10">
+                  打开商品改价
+                </button>
+              )}
             </div>
             {ozonCardError && (
               <p
@@ -1621,63 +2289,71 @@ export function ListingReleasePanel() {
                 {ozonCardError}
               </p>
             )}
-            {ozonCardInspect && (
+            <p role="status" className="sr-only">
+              {inspectedPictures ? PICTURE_STATUS_LABELS[inspectedPictures.status] : ''}
+            </p>
+            {inspectedCard && (
               <div
                 data-testid="listing-ozon-card-result"
                 className="rounded-xl border border-white/[0.08] bg-[#0D1016] p-3 text-[11px] leading-5"
               >
-                <div className="flex items-center justify-between gap-2 text-[10px] text-[#7C8496]">
-                  <span>Ozon 后台商品卡现状（只读核对，不会修改平台）</span>
-                  <span className="font-mono-tabular">{ozonCardInspect.offer_id}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#AEB5C2]">
+                  <span>Ozon 商品卡回读</span>
+                  <span className="break-all font-mono-tabular">{inspectedCard.offer_id}</span>
                 </div>
-                {!ozonCardInspect.card.found ? (
+                {!inspectedCard.card.found ? (
                   <p className="mt-1.5 text-[#FDE68A]">
-                    Ozon 后台暂未查到 offer_id 为 {ozonCardInspect.offer_id} 的商品卡。
+                    没有取得可核对的商品卡。
                   </p>
                 ) : (
                   <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
                     <div className="text-[#D1D5DB]">
                       Ozon product_id：
                       <span className="font-mono-tabular font-semibold text-white">
-                        {ozonCardInspect.card.product_id ?? '—'}
+                        {inspectedCard.card.product_id_exact ?? (Number.isSafeInteger(inspectedCard.card.product_id)
+                          ? inspectedCard.card.product_id : '—')}
                       </span>
                     </div>
+                    {inspectedPictures?.actual_count == null && inspectedPictures?.status !== 'IDENTITY_MISMATCH' && (
+                      <div className="text-[#D1D5DB]">商品卡记录 · {inspectedCard.card.images_count} 张</div>
+                    )}
                     <div
                       className={
-                        ozonCardInspect.card.images_count > 0
-                          ? 'text-[#86EFAC]'
-                          : 'text-[#FDE68A]'
-                      }
-                    >
-                      图片数量：
-                      {ozonCardInspect.card.images_count > 0
-                        ? `已上传 ${ozonCardInspect.card.images_count} 张`
-                        : '0 张（尚未在后台上传图片）'}
-                    </div>
-                    <div
-                      className={
-                        ozonCardInspect.card.dimensions_complete
+                        inspectedCard.card.dimensions_complete
                           ? 'text-[#86EFAC]'
                           : 'text-[#FDE68A]'
                       }
                     >
                       包装尺寸：
-                      {ozonCardInspect.card.dimensions_complete
-                        ? `${ozonCardInspect.card.dimensions.depth} × ${ozonCardInspect.card.dimensions.width} × ${ozonCardInspect.card.dimensions.height} mm`
+                      {inspectedCard.card.dimensions_complete
+                        ? `${inspectedCard.card.dimensions.depth} × ${inspectedCard.card.dimensions.width} × ${inspectedCard.card.dimensions.height} mm`
                         : '未补全'}
                     </div>
                     <div
                       className={
-                        ozonCardInspect.card.weight_complete
+                        inspectedCard.card.weight_complete
                           ? 'text-[#86EFAC]'
                           : 'text-[#FDE68A]'
                       }
                     >
                       包装重量：
-                      {ozonCardInspect.card.weight_complete
-                        ? `${ozonCardInspect.card.weight} g`
+                      {inspectedCard.card.weight_complete
+                        ? `${inspectedCard.card.weight} g`
                         : '未补全'}
                     </div>
+                  </div>
+                )}
+                {inspectedPictures && (
+                  <div className="mt-2 border-t border-white/[0.08] pt-2">
+                    <p className={inspectedPictures.status === 'COUNT_MATCHED' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                      {PICTURE_STATUS_LABELS[inspectedPictures.status]}
+                    </p>
+                    {pictureCounts && <p className="text-[#AEB5C2]">{pictureCounts}</p>}
+                    {inspectedPictures.observed_at && (
+                      <time dateTime={inspectedPictures.observed_at} className="text-[#AEB5C2]">
+                        {new Date(inspectedPictures.observed_at).toLocaleString('zh-CN')}
+                      </time>
+                    )}
                   </div>
                 )}
               </div>

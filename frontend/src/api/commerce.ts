@@ -3,8 +3,9 @@ const base = import.meta.env.VITE_API_BASE ?? "";
 async function readError(res: Response): Promise<string> {
   const raw = await res.text();
   try {
-    const data = JSON.parse(raw) as { detail?: unknown };
-    if (typeof data.detail === "string") return data.detail;
+    const data = JSON.parse(raw) as { detail?: unknown; error?: unknown };
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+    if (typeof data.error === "string" && data.error) return data.error;
     if (data.detail) return JSON.stringify(data.detail);
   } catch {
     /* ignore */
@@ -13,7 +14,7 @@ async function readError(res: Response): Promise<string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(base + path, init);
+  const res = await fetch(base + path, { credentials: "include", ...init });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as T;
 }
@@ -101,6 +102,7 @@ export type SkuCostImportRow = {
 
 export type SkuCostImportResult = {
   applied: number;
+  skipped?: number;
   total: number;
   rows: SkuCostImportRow[];
 };

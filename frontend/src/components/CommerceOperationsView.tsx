@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -12,14 +12,22 @@ import {
 } from 'lucide-react';
 import {
   calculateRestockPlan,
+  calculateSnapshotRestock,
   calculateUnitEconomics,
   type RestockResult,
+  type RestockSnapshotBasis,
   type UnitEconomicsResult,
 } from '../api/client';
 import { ListingReleasePanel } from './ListingReleasePanel';
 import { CommerceOverviewPanel } from './CommerceOverviewPanel';
+import { OzonPriceReleasePanel } from './OzonPriceReleasePanel';
+import { OzonFbsPanel } from './OzonFbsPanel';
+import { useWorkbenchStore, type CommerceReleaseKind } from '../store/useWorkbenchStore';
 
-type CommerceTab = 'overview' | 'economics' | 'restock' | 'listing';
+type CommerceTab = 'overview' | 'economics' | 'restock' | 'listing' | 'price' | 'fbs';
+const RELEASE_TABS = { listing: 'listing', ozon_price: 'price', ozon_fbs: 'fbs' } as const satisfies Record<CommerceReleaseKind, CommerceTab>;
+
+const COMMERCE_TAB_CLASS = 'inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-2 text-[11px] transition-colors sm:gap-1.5 sm:px-3 sm:text-xs';
 
 const FIELD_LABELS: Record<string, string> = {
   currency: '结算币种',
@@ -59,7 +67,7 @@ function StatusBanner({
 }) {
   if (status === 'CALCULATED') {
     return (
-      <div className="flex items-start gap-2 rounded-xl border border-[#22C55E]/25 bg-[#22C55E]/[0.08] px-3.5 py-3 text-xs text-[#86EFAC]">
+      <div role="status" className="flex items-start gap-2 rounded-xl border border-[#22C55E]/25 bg-[#22C55E]/[0.08] px-3.5 py-3 text-xs text-[#86EFAC]">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div>
           <p className="font-semibold">测算已完成，等待经营人员复核</p>
@@ -71,7 +79,7 @@ function StatusBanner({
     );
   }
   return (
-    <div className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-3 text-xs text-[#FCD34D]">
+    <div role="status" className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-3 text-xs text-[#FCD34D]">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div>
@@ -122,6 +130,8 @@ function MoneyField({
   value,
   onChange,
   suffix,
+  step = 'any',
+  max,
   placeholder = '必填',
 }: {
   id: string;
@@ -129,6 +139,8 @@ function MoneyField({
   value: string;
   onChange: (value: string) => void;
   suffix?: string;
+  step?: string;
+  max?: string;
   placeholder?: string;
 }) {
   return (
@@ -141,7 +153,8 @@ function MoneyField({
         id={id}
         type="number"
         min="0"
-        step={suffix === '%' ? '0.01' : '0.01'}
+        max={max}
+        step={step}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
@@ -271,6 +284,8 @@ function EconomicsPanel() {
               id={`commerce-${key}`}
               label={label}
               suffix="0–1"
+              step="any"
+              max="1"
               value={fields[key as keyof typeof fields]}
               onChange={(value) => update(key as keyof typeof fields, value)}
             />
@@ -353,7 +368,63 @@ function EconomicsPanel() {
   );
 }
 
-function RestockPanel() {
+const RESTOCK_SOURCE_ERRORS: Record<string, string> = {
+  collection_store_not_authorized: '当前工作区无权读取此店铺。请返回经营概览。',
+  restock_snapshot_unavailable: '销售或库存快照缺失、过期或未通过核验。请返回经营概览重新采集。',
+  restock_snapshot_changed: '快照已更新。请返回经营概览，从最新快照发起测算。',
+  restock_sku_incomplete: '此 SKU 缺少销售或库存记录。请返回经营概览核对数据来源。',
+  restock_snapshot_period_invalid: '该快照的销售观察期无法用于补货测算，请核对起止时间。',
+};
+
+const RESTOCK_FIELDS = [
+  { key: 'available', suffix: '件' },
+  { key: 'sold_units', suffix: '件' },
+  { key: 'window_days', suffix: '天', max: '365' },
+  { key: 'lead_time_days', suffix: '天', max: '365' },
+  { key: 'safety_days', suffix: '天', max: '365' },
+  { key: 'pack_size', suffix: '件', max: '1000000000' },
+] as const;
+
+const snapshotTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+
+function RestockSource({ basis }: { basis: RestockSnapshotBasis }) {
+  const { sales, inventory } = basis.snapshot_sources;
+  return (
+    <section className="mb-4 rounded-xl border border-white/[0.08] bg-[#0D1016] p-3">
+      <h3 className="break-all text-xs font-semibold text-[#E5E7EB]">
+        {basis.sku_namespace === 'seller_offer_id' && '商家货号 '}
+        {basis.sku_namespace === 'platform_sku' && '平台 SKU '}
+        {basis.sku} <span className="font-normal text-[#9CA3AF]">· {basis.platform} · {basis.store_ref}</span>
+      </h3>
+      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[11px] leading-5">
+        <div><dt className="text-[#9CA3AF]">观察期销量</dt><dd>{basis.sold_units} 件</dd></div>
+        <div><dt className="text-[#9CA3AF]">当前可用库存</dt><dd>{basis.available} 件</dd></div>
+        <div className="col-span-2">
+          <dt className="text-[#9CA3AF]">销售观察期</dt>
+          <dd>{snapshotTime.format(new Date(basis.period_start))} 至 {snapshotTime.format(new Date(basis.period_end))}</dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="text-[#9CA3AF]">销售来源</dt>
+          <dd className="break-all">{sales.source_ref}</dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="text-[#9CA3AF]">库存来源</dt>
+          <dd className="break-all">{inventory.source_ref} · {snapshotTime.format(new Date(inventory.observed_at))}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function RestockPanel({
+  basis,
+  onOverview,
+  onManual,
+}: {
+  basis?: RestockSnapshotBasis;
+  onOverview: () => void;
+  onManual: () => void;
+}) {
   const [fields, setFields] = useState({
     available: '',
     sold_units: '',
@@ -365,23 +436,41 @@ function RestockPanel() {
   const [result, setResult] = useState<RestockResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (basis) titleRef.current?.focus();
+  }, [basis]);
 
   const update = (key: keyof typeof fields, value: string) => {
     setFields((current) => ({ ...current, [key]: value }));
+    setError('');
+    setResult(null);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setLoading(true);
     setError('');
+    setResult(null);
     try {
-      const payload = Object.fromEntries(
-        Object.entries(fields).map(([key, value]) => [key, numberValue(value)])
-      );
-      setResult(await calculateRestockPlan(payload));
+      const parameters = {
+        lead_time_days: numberValue(fields.lead_time_days),
+        safety_days: numberValue(fields.safety_days),
+        pack_size: numberValue(fields.pack_size),
+      };
+      const next = basis
+        ? await calculateSnapshotRestock(basis, parameters)
+        : await calculateRestockPlan({
+            ...parameters,
+            available: numberValue(fields.available),
+            sold_units: numberValue(fields.sold_units),
+            window_days: numberValue(fields.window_days),
+          });
+      setResult(next);
     } catch (reason) {
-      setResult(null);
-      setError(reason instanceof Error ? reason.message : '补货测算失败');
+      const message = reason instanceof Error ? reason.message : '补货测算失败';
+      setError(RESTOCK_SOURCE_ERRORS[message] ?? message);
     } finally {
       setLoading(false);
     }
@@ -401,30 +490,40 @@ function RestockPanel() {
         className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
       >
         <div className="mb-4">
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">库存覆盖与补货测算</h2>
+          <h2 ref={titleRef} tabIndex={-1} className="text-sm font-semibold text-[#F3F4F6]">
+            {basis ? '按店铺快照测算补货' : '库存覆盖与补货测算'}
+          </h2>
           <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-            通过观察窗口外推日销量，按交期与安全天数计算目标库存，再按装箱数向上取整。
+            {basis
+              ? '补齐交期、安全库存天数和装箱数。销量、库存和观察期来自下方快照。'
+              : '输入销量、库存和观察期，按交期与安全天数计算目标库存，再按装箱数向上取整。'}
           </p>
+          <div className="mt-2 flex flex-wrap gap-x-3">
+            <button type="button" onClick={onOverview} className="min-h-8 text-[11px] text-[#FCD34D] hover:underline">
+              {basis ? '返回经营概览' : '从经营概览引用快照'}
+            </button>
+            {basis && (
+              <button type="button" onClick={onManual} className="min-h-8 text-[11px] text-[#AEB5C2] hover:underline">
+                改为手动输入
+              </button>
+            )}
+          </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {[
-            ['available', '当前可用库存'],
-            ['sold_units', '观察期销量'],
-            ['window_days', '观察窗口天数'],
-            ['lead_time_days', '采购交期天数'],
-            ['safety_days', '安全库存天数'],
-            ['pack_size', '供应商装箱数'],
-          ].map(([key, label]) => (
+        {basis && <RestockSource basis={basis} />}
+        <fieldset disabled={loading} className="grid gap-3 sm:grid-cols-2">
+          {(basis ? RESTOCK_FIELDS.slice(3) : RESTOCK_FIELDS).map((field) => (
             <MoneyField
-              key={key}
-              id={`restock-${key}`}
-              label={label}
-              suffix="件 / 天"
-              value={fields[key as keyof typeof fields]}
-              onChange={(value) => update(key as keyof typeof fields, value)}
+              key={field.key}
+              id={`restock-${field.key}`}
+              label={fieldLabel(field.key)}
+              suffix={field.suffix}
+              max={'max' in field ? field.max : undefined}
+              step="1"
+              value={fields[field.key]}
+              onChange={(value) => update(field.key, value)}
             />
           ))}
-        </div>
+        </fieldset>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
           <p className="flex items-center gap-1.5 text-[10px] text-[#6B7280]">
             <ShieldCheck className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
@@ -508,34 +607,46 @@ function RestockPanel() {
 }
 
 export function CommerceOperationsView() {
-  const [tab, setTab] = useState<CommerceTab>('economics');
+  const workspaceId = useWorkbenchStore((state) => state.currentWorkspaceId);
+  const candidate = useWorkbenchStore((state) => state.commerceReleaseTarget);
+  const target = candidate?.workspaceId === workspaceId ? candidate : null;
+  const targetTab = target ? RELEASE_TABS[target.kind] : undefined;
+  const [tab, setTab] = useState<CommerceTab>(targetTab ?? 'economics');
+  const targetTabRef = useRef<HTMLButtonElement>(null);
+  const focusId = tab === targetTab ? target?.id : undefined;
+  useEffect(() => {
+    if (target) targetTabRef.current?.focus();
+  }, [target]);
+  const [restockSelection, setRestockSelection] = useState<{
+    workspaceId: typeof workspaceId;
+    basis: RestockSnapshotBasis;
+  }>();
+  const [priceSelection, setPriceSelection] = useState<{ workspaceId: typeof workspaceId; listingId: string }>();
+  const basis = restockSelection?.workspaceId === workspaceId ? restockSelection?.basis : undefined;
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-auto bg-[#090A0D]">
-      <div className="border-b border-white/[0.07] bg-[#0B0D11] px-4 py-4 sm:px-6">
-        <div className="mx-auto flex max-w-[1480px] flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E5A93C]">
-              Commerce Operations
-            </p>
-            <h1 className="mt-1 text-lg font-semibold tracking-tight text-[#F3F4F6]">
+    <div className="flex h-full min-h-0 flex-col overflow-auto bg-[var(--ef-bg)]">
+      <div className="border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <h1 className="text-base font-semibold tracking-tight text-[var(--ef-ink)]">
               经营测算
             </h1>
-            <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-              从可复核测算到冻结上架与独立批准；缺证据或结果未知时暂停，不替经营者猜测。
-            </p>
+            <span className="hidden text-xs text-[var(--ef-ink-muted)] md:inline">
+              可复核测算 · 冻结上架与独立审批
+            </span>
           </div>
           <div
             role="tablist"
             aria-label="经营测算类型"
-            className="inline-flex rounded-xl border border-white/[0.08] bg-[#11141B] p-1"
+            className="grid w-full grid-cols-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5 min-[390px]:grid-cols-3 sm:w-auto sm:grid-cols-6"
           >
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'overview'}
               onClick={() => setTab('overview')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+              className={`${COMMERCE_TAB_CLASS} ${
                 tab === 'overview'
                   ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
                   : 'text-[#9CA3AF] hover:text-white'
@@ -549,7 +660,7 @@ export function CommerceOperationsView() {
               role="tab"
               aria-selected={tab === 'economics'}
               onClick={() => setTab('economics')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+              className={`${COMMERCE_TAB_CLASS} ${
                 tab === 'economics'
                   ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
                   : 'text-[#9CA3AF] hover:text-white'
@@ -563,7 +674,7 @@ export function CommerceOperationsView() {
               role="tab"
               aria-selected={tab === 'restock'}
               onClick={() => setTab('restock')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+              className={`${COMMERCE_TAB_CLASS} ${
                 tab === 'restock'
                   ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
                   : 'text-[#9CA3AF] hover:text-white'
@@ -576,8 +687,9 @@ export function CommerceOperationsView() {
               type="button"
               role="tab"
               aria-selected={tab === 'listing'}
+              ref={targetTab === 'listing' ? targetTabRef : undefined}
               onClick={() => setTab('listing')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+              className={`${COMMERCE_TAB_CLASS} ${
                 tab === 'listing'
                   ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
                   : 'text-[#9CA3AF] hover:text-white'
@@ -586,14 +698,63 @@ export function CommerceOperationsView() {
               <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
               上架审批
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'price'}
+              ref={targetTab === 'price' ? targetTabRef : undefined}
+              onClick={() => setTab('price')}
+              className={`${COMMERCE_TAB_CLASS} ${
+                tab === 'price'
+                  ? 'bg-[#E5A93C] font-semibold text-[#090A0D]'
+                  : 'text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              <CircleDollarSign className="h-3.5 w-3.5" aria-hidden="true" />
+              改价审批
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'fbs'} onClick={() => setTab('fbs')}
+              ref={targetTab === 'fbs' ? targetTabRef : undefined}
+              className={`${COMMERCE_TAB_CLASS} ${tab === 'fbs'
+                ? 'bg-[#E5A93C] font-semibold text-[#090A0D]' : 'text-[#9CA3AF] hover:text-white'}`}>
+              <PackageSearch className="h-3.5 w-3.5" aria-hidden="true" />
+              FBS 发货
+            </button>
           </div>
         </div>
       </div>
       <div className="mx-auto flex w-full max-w-[1480px] flex-1 flex-col p-4 sm:p-6">
-        {tab === 'overview' && <CommerceOverviewPanel />}
+        {tab === 'overview' && (
+          <CommerceOverviewPanel
+            key={workspaceId}
+            initialStore={basis}
+            onRestock={(snapshotBasis) => {
+              setRestockSelection({ workspaceId, basis: snapshotBasis });
+              setTab('restock');
+            }}
+          />
+        )}
         {tab === 'economics' && <EconomicsPanel />}
-        {tab === 'restock' && <RestockPanel />}
-        {tab === 'listing' && <ListingReleasePanel />}
+        {tab === 'restock' && (
+          <RestockPanel
+            key={JSON.stringify([workspaceId, basis?.sku])}
+            basis={basis}
+            onOverview={() => setTab('overview')}
+            onManual={() => setRestockSelection(undefined)}
+          />
+        )}
+        {tab === 'listing' && (
+          <ListingReleasePanel key={workspaceId} initialReleaseId={focusId} onPriceRequest={(listingId) => {
+            setPriceSelection({ workspaceId, listingId });
+            setTab('price');
+          }} />
+        )}
+        {tab === 'price' && (
+          <OzonPriceReleasePanel key={workspaceId}
+            initialReleaseId={focusId}
+            initialListingId={priceSelection?.workspaceId === workspaceId ? priceSelection?.listingId : undefined} />
+        )}
+        {tab === 'fbs' && <OzonFbsPanel key={workspaceId} initialReleaseId={focusId} />}
       </div>
     </div>
   );

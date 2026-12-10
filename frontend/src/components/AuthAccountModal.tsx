@@ -36,6 +36,7 @@ export function AuthAccountModal() {
     () => currentUser?.email || users[0]?.email || rememberedEmail()
   );
   const [password, setPassword] = useState('');
+  const [claimPassword, setClaimPassword] = useState('');
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -79,13 +80,13 @@ export function AuthAccountModal() {
   };
 
   const handleClaim = async () => {
-    if (password.length < 6) return;
+    if (claimPassword.length < 6) return;
     setBusy(true);
     setError('');
     setSuccess('');
     try {
-      const ok = await claimAdminPassword(password, email.trim() || undefined);
-      if (ok) setPassword('');
+      const ok = await claimAdminPassword(claimPassword, email.trim() || undefined);
+      if (ok) setClaimPassword('');
       else setError(useWorkbenchStore.getState().notice?.text || '初始化失败');
     } finally {
       setBusy(false);
@@ -125,8 +126,16 @@ export function AuthAccountModal() {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auth-account-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onClick={() => setAuthModalOpen(false)}
+      onClick={() => {
+        if (currentUser) setAuthModalOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && currentUser) setAuthModalOpen(false);
+      }}
     >
       <div
         className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#12141C] shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
@@ -135,7 +144,7 @@ export function AuthAccountModal() {
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-[#E5A93C]" />
-            <span className="text-sm font-semibold text-[#F3F4F6]">账号与会话</span>
+            <span id="auth-account-modal-title" className="text-sm font-semibold text-[#F3F4F6]">账号与会话</span>
             <InfoTip
               title="安全会话机制"
               content="密码在服务端采用 PBKDF2 加盐哈希校验；会话令牌的哈希保存在 PostgreSQL，并通过 HttpOnly Cookie 或 Bearer 请求头鉴权。"
@@ -315,14 +324,14 @@ export function AuthAccountModal() {
                   type="password"
                   autoComplete="new-password"
                   aria-label="设置管理员密码"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  value={claimPassword}
+                  onChange={(e) => setClaimPassword(e.target.value)}
                   placeholder="设置 6 位以上管理员密码"
                   className="flex-1 rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
                 />
                 <button
                   type="button"
-                  disabled={busy || password.length < 6}
+                  disabled={busy || claimPassword.length < 6}
                   onClick={() => void handleClaim()}
                   className="rounded-lg bg-[#E5A93C] px-3.5 py-2 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-[#EEB854] disabled:opacity-45"
                 >

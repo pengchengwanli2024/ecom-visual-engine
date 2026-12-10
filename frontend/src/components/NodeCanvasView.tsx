@@ -106,12 +106,12 @@ import { SafeImage } from './SafeImage';
 import { StoryboardTableView } from './StoryboardTableView';
 import { WorkflowArchitectModal } from './WorkflowArchitectModal';
 import { WorkflowTraceList } from './WorkflowTraceList';
+import { WorkflowHttpReceipts } from './WorkflowHttpReceipts';
 import {
   buildEdgeLabelProps,
   cloneCanvasSnapshot as cloneSnapshot,
   defaultEdgeColor,
   serializeCanvasJson,
-  topologicalWorkflowOrder,
   type CanvasHistorySnapshot as HistorySnapshot,
 } from '../utils/workflowGraph';
 import {
@@ -122,7 +122,6 @@ import {
 import {
   formatWorkflowDuration,
   formatWorkflowTimestamp,
-  workflowLastNodeId,
   workflowRunStatusLabel,
   workflowRunDurationMs,
   workflowTraceFromRun,
@@ -167,6 +166,7 @@ function NodeCanvasInner() {
     nodeModules,
     engineConfig,
     selectedSkuId,
+    currentWorkspaceId,
     setSelectedSkuId,
     setActiveView,
     setEngineDrawerOpen,
@@ -183,7 +183,6 @@ function NodeCanvasInner() {
     getWorkflowRun,
     cancelWorkflowRun,
     listWorkflowRuns,
-    updateWorkflowRun,
     createTaskNode,
     deleteTaskNode,
     createNodeModule,
@@ -240,14 +239,16 @@ function NodeCanvasInner() {
     'params' | 'chat' | 'comfy'
   >('params');
   const [planning, setPlanning] = useState(false);
-  const [runningFlow, setRunningFlow] = useState(false);
+  const [startingFlow, setStartingFlow] = useState(false);
+  const [observedRunId, setObservedRunId] = useState<string | null>(null);
+  const runningFlow = startingFlow || observedRunId !== null;
   const [cancellingFlow, setCancellingFlow] = useState(false);
   const [workflowTrace, setWorkflowTrace] = useState<WorkflowTraceEntry[]>([]);
   const [workflowTraceOpen, setWorkflowTraceOpen] = useState(false);
   const [workflowTraceVersion, setWorkflowTraceVersion] = useState<number | null>(
     null
   );
-  const [workflowTraceMode, setWorkflowTraceMode] = useState<'current' | 'history'>(
+  const [workflowTraceMode, setWorkflowTraceMode] = useState<'current' | 'history' | 'httpReceipts'>(
     'current'
   );
   const [workflowHistory, setWorkflowHistory] = useState<WorkflowRun[]>([]);
@@ -259,10 +260,11 @@ function NodeCanvasInner() {
     useState<WorkflowValidationResult | null>(null);
   const [workflowValidationOpen, setWorkflowValidationOpen] = useState(false);
   const [workflowPublishing, setWorkflowPublishing] = useState(false);
-  const runAbortRef = useRef<AbortController | null>(null);
-  const runTerminationRef = useRef<'cancelled' | 'timeout' | null>(null);
+  const startRequestRef = useRef<{ cancelled: boolean } | null>(null);
   const activeWorkflowRunIdRef = useRef<string | null>(null);
-  const workflowTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scope = JSON.stringify([currentWorkspaceId, activeSku?.id]);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
 
   // Undo / Redo history stacks managed with useReactFlow state
@@ -322,9 +324,11 @@ function NodeCanvasInner() {
           ['FAILED', 'CANCELLED', 'TIMED_OUT'].includes(
             selectedWorkflowRun.status
           ) &&
-          completedNodeIds.length > 0 &&
+          !checkpoint.uncertain_http_node_id &&
+          !checkpoint.restore_http_review_required &&
+          (completedNodeIds.length > 0 || Boolean(checkpoint.http_retry)) &&
           activeSku &&
-          selectedWorkflowRun.workflow_version === activeSku.workflow_version
+          selectedWorkflowRun.input_sha256
       ),
     };
   }, [activeSku, selectedWorkflowRun]);
@@ -363,10 +367,11 @@ function NodeCanvasInner() {
   const loadWorkflowHistory = useCallback(async () => {
     const skuId = activeSku?.id;
     if (!skuId) return;
+    const requestedScope = scopeRef.current;
     setWorkflowHistoryLoading(true);
     try {
       const runs = await listWorkflowRuns(skuId, 30);
-      if (!runs) return;
+      if (!runs || scopeRef.current !== requestedScope) return;
       setWorkflowHistory(runs);
       setSelectedWorkflowRunId((current) =>
         current && runs.some((run) => run.id === current)
@@ -374,13 +379,24 @@ function NodeCanvasInner() {
           : runs[0]?.id ?? null
       );
     } finally {
-      setWorkflowHistoryLoading(false);
+      if (scopeRef.current === requestedScope) setWorkflowHistoryLoading(false);
     }
   }, [activeSku?.id, listWorkflowRuns]);
 
   useEffect(() => {
     if (workflowTraceOpen) void loadWorkflowHistory();
   }, [activeSku?.id, loadWorkflowHistory, workflowTraceOpen]);
+
+  const showReceiptRun = useCallback(async (runId: string) => {
+    const requestedScope = scopeRef.current;
+    const run = await getWorkflowRun(runId);
+    if (!run || scopeRef.current !== requestedScope || run.sku_id !== activeSku?.id) return;
+    setWorkflowHistory((runs) => runs.some((item) => item.id === run.id)
+      ? runs.map((item) => item.id === run.id ? run : item)
+      : [run, ...runs]);
+    setSelectedWorkflowRunId(run.id);
+    setWorkflowTraceMode('history');
+  }, [getWorkflowRun, activeSku?.id]);
 
   const selectTraceNode = useCallback(
     (nodeId: string) => {
@@ -986,419 +1002,151 @@ function NodeCanvasInner() {
     ]
   );
 
+  const applyWorkflowRun = useCallback((run: WorkflowRun) => {
+    const trace = workflowTraceFromRun(run);
+    setWorkflowTrace(trace);
+    setWorkflowTraceVersion(run.workflow_version);
+    setWorkflowHistory((current) => [run, ...current.filter((item) => item.id !== run.id)]);
+    const active = run.status === 'RUNNING' || run.status === 'CANCELLING';
+    activeWorkflowRunIdRef.current = active ? run.id : null;
+    setObservedRunId(activeWorkflowRunIdRef.current);
+
+    const entries = new Map(trace.map((entry) => [entry.nodeId, entry]));
+    const outputs = run.checkpoint?.outputs as Record<string, unknown> | undefined;
+    setNodes((current) => current.map((node) => {
+      const entry = entries.get(node.id);
+      if (!entry || entry.nodeType !== node.type) return node;
+      if (entry.status === 'pending' || entry.status === 'skipped') {
+        return node.data.runState ? { ...node, data: { ...node.data, runState: undefined } } : node;
+      }
+      const { status, summary, error, durationMs } = entry;
+      return {
+        ...node,
+        data: { ...node.data, runState: { status, summary, error, durationMs, output: outputs?.[node.id] } },
+      };
+    }));
+  }, [setNodes]);
+
+  const skuId = activeSku?.id;
+  useEffect(() => {
+    let disposed = false;
+    setWorkflowHistory([]);
+    setSelectedWorkflowRunId(null);
+    setWorkflowTrace([]);
+    setWorkflowTraceVersion(null);
+    setWorkflowHistoryLoading(false);
+    setWorkflowTraceOpen(false);
+    setObservedRunId(null);
+    setStartingFlow(false);
+    setCancellingFlow(false);
+    activeWorkflowRunIdRef.current = null;
+    if (skuId) {
+      void listWorkflowRuns(skuId, 30).then((runs) => {
+        if (disposed || startRequestRef.current || activeWorkflowRunIdRef.current) return;
+        const active = runs?.find((run) => run.execution_runner === 'worker'
+          && (run.status === 'RUNNING' || run.status === 'CANCELLING'));
+        if (!active) return;
+        applyWorkflowRun(active);
+        setSelectedWorkflowRunId(active.id);
+        setWorkflowTraceMode('current');
+        setWorkflowTraceOpen(true);
+      });
+    }
+    return () => {
+      disposed = true;
+      startRequestRef.current = null;
+      activeWorkflowRunIdRef.current = null;
+    };
+  }, [skuId, scope, listWorkflowRuns, applyWorkflowRun]);
+
+  useEffect(() => {
+    if (!observedRunId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const run = await getWorkflowRun(observedRunId);
+      if (stopped || scopeRef.current !== scope || activeWorkflowRunIdRef.current !== observedRunId) return;
+      if (run) {
+        applyWorkflowRun(run);
+        if (activeWorkflowRunIdRef.current === null) {
+          setNotice({
+            type: run.status === 'FAILED' || run.status === 'TIMED_OUT' ? 'error' : 'info',
+            text: run.checkpoint?.uncertain_http_node_id
+              ? 'HTTP 写入结果待核对，请打开运行记录中的「HTTP 回执」'
+              : `工作流${workflowRunStatusLabel(run.status)}，${run.success_count}/${run.node_count} 个节点成功`,
+          });
+          return;
+        }
+      }
+      timer = setTimeout(() => void poll(), 1500);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [observedRunId, scope, getWorkflowRun, applyWorkflowRun, setNotice]);
+
   const handleCancelWorkflowGraph = useCallback(async () => {
-    const runId = activeWorkflowRunIdRef.current;
-    runTerminationRef.current = 'cancelled';
     setCancellingFlow(true);
-    runAbortRef.current?.abort();
+    if (startRequestRef.current) {
+      startRequestRef.current.cancelled = true;
+      return;
+    }
+    const runId = activeWorkflowRunIdRef.current;
     if (!runId) {
-      setNotice({ type: 'info', text: '工作流已停止，尚未创建运行记录' });
+      setCancellingFlow(false);
       return;
     }
     const cancelled = await cancelWorkflowRun(runId);
-    if (cancelled) {
-      setWorkflowHistory((current) => [
-        cancelled,
-        ...current.filter((run) => run.id !== cancelled.id),
-      ]);
-      setSelectedWorkflowRunId(cancelled.id);
-      setNotice({
-        type: 'info',
-        text: '工作流已取消，后续节点将不再执行',
-      });
+    if (scopeRef.current !== scope) return;
+    setCancellingFlow(false);
+    if (cancelled && activeWorkflowRunIdRef.current === runId) {
+      applyWorkflowRun(cancelled);
+      setNotice({ type: 'info', text: `工作流${workflowRunStatusLabel(cancelled.status)}` });
     }
-  }, [cancelWorkflowRun, setNotice]);
+  }, [scope, cancelWorkflowRun, applyWorkflowRun, setNotice]);
 
-  const handleRunWorkflowGraph = useCallback(async (resumeRun?: WorkflowRun) => {
-    if (!activeSku || runningFlow) return;
-    const currentNodes = getNodes();
-    const currentEdges = getEdges();
-    if (currentNodes.length === 0) {
-      setNotice({
-        type: 'info',
-        text: '当前画布为空，请先添加或通过 AI 创建节点。',
-      });
+  const handleRunWorkflowGraph = useCallback(async (
+    resumeRun?: WorkflowRun,
+    source: 'draft' | 'published' = 'draft',
+  ) => {
+    if (!skuId || startRequestRef.current || activeWorkflowRunIdRef.current) return;
+    const draft = !resumeRun && source === 'draft';
+    if (draft && getNodes().length === 0) {
+      setNotice({ type: 'info', text: '当前画布为空，请先添加节点' });
       return;
     }
-    if (
-      resumeRun &&
-      resumeRun.workflow_version !== activeSku.workflow_version
-    ) {
-      setNotice({
-        type: 'error',
-        text: '运行版本与当前已发布工作流不一致，不能安全续跑',
-      });
-      return;
-    }
-    const resumeCheckpoint = resumeRun?.checkpoint || {};
-    const resumeCompletedIds = new Set(
-      Array.isArray(resumeCheckpoint.completed_node_ids)
-        ? resumeCheckpoint.completed_node_ids.filter(
-            (value): value is string => typeof value === 'string'
-          )
-        : []
-    );
-    const checkpointOutputs =
-      resumeCheckpoint.outputs &&
-      typeof resumeCheckpoint.outputs === 'object' &&
-      !Array.isArray(resumeCheckpoint.outputs)
-        ? { ...(resumeCheckpoint.outputs as Record<string, unknown>) }
-        : {};
-    const checkpointBranches =
-      resumeCheckpoint.branches &&
-      typeof resumeCheckpoint.branches === 'object' &&
-      !Array.isArray(resumeCheckpoint.branches)
-        ? { ...(resumeCheckpoint.branches as Record<string, string>) }
-        : {};
-    const checkpointBlockedIds = new Set(
-      Array.isArray(resumeCheckpoint.blocked_node_ids)
-        ? resumeCheckpoint.blocked_node_ids.filter(
-            (value): value is string => typeof value === 'string'
-          )
-        : []
-    );
-
-    const { order, cycleNodeIds } = topologicalWorkflowOrder(
-      currentNodes,
-      currentEdges
-    );
-    if (cycleNodeIds.length > 0) {
-      setWorkflowTraceVersion(activeSku.workflow_version);
-      setWorkflowTrace(
-        currentNodes.map((node) => ({
-          nodeId: node.id,
-          label: node.data.label || node.type || '节点',
-          nodeType: node.type || 'customNode',
-          status: cycleNodeIds.includes(node.id) ? 'error' : 'pending',
-          startedAt: 0,
-          error: cycleNodeIds.includes(node.id) ? '检测到循环依赖' : undefined,
-        }))
-      );
+    const request = { cancelled: false };
+    startRequestRef.current = request;
+    setStartingFlow(true);
+    try {
+      if (draft) {
+        await saveCanvasJson(skuId, serializeCanvasSnapshot(skuId, getNodes(), getEdges()));
+      }
+      if (request.cancelled || startRequestRef.current !== request) return;
+      const run = await startWorkflowRun(skuId, { resumeFromRunId: resumeRun?.id, source });
+      if (!run) return;
+      const result = request.cancelled ? await cancelWorkflowRun(run.id) ?? run : run;
+      if (startRequestRef.current !== request) return;
+      applyWorkflowRun(result);
+      setSelectedWorkflowRunId(result.id);
       setWorkflowTraceMode('current');
       setWorkflowTraceOpen(true);
-      setNotice({
-        type: 'error',
-        text: `工作流存在循环依赖，涉及 ${cycleNodeIds.length} 个节点。请移除环路后重试。`,
-      });
-      return;
-    }
-
-    setRunningFlow(true);
-    setCancellingFlow(false);
-    setWorkflowTraceOpen(true);
-    setWorkflowTraceMode('current');
-    setWorkflowValidationOpen(false);
-    setWorkflowTraceVersion(activeSku.workflow_version);
-    let traceEntries: WorkflowTraceEntry[] = order.map((nodeId) => {
-      const node = currentNodes.find((item) => item.id === nodeId);
-      const resumed = resumeCompletedIds.has(nodeId);
-      return {
-        nodeId,
-        label: node?.data.label || node?.type || '节点',
-        nodeType: node?.type || 'customNode',
-        status: resumed ? 'ok' : 'pending',
-        startedAt: 0,
-        summary: resumed ? '断点续跑，已跳过已完成节点' : undefined,
-      };
-    });
-    setWorkflowTrace(traceEntries);
-
-    const controller = new AbortController();
-    runAbortRef.current = controller;
-    runTerminationRef.current = null;
-    activeWorkflowRunIdRef.current = null;
-    const idempotencyKey = `workflow-${
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-    }`;
-    const persistedRun = await startWorkflowRun(activeSku.id, {
-      idempotencyKey,
-      timeoutSeconds: 300,
-      resumeFromRunId: resumeRun?.id,
-    });
-    if (!persistedRun) {
-      setRunningFlow(false);
-      runAbortRef.current = null;
-      return;
-    }
-
-    activeWorkflowRunIdRef.current = persistedRun.id;
-    setWorkflowHistory((current) => [
-      persistedRun,
-      ...current.filter((run) => run.id !== persistedRun.id),
-    ]);
-    setSelectedWorkflowRunId(persistedRun.id);
-
-    const timeoutSeconds = persistedRun.timeout_seconds ?? 300;
-    const deadline =
-      Date.parse(persistedRun.started_at) +
-      Math.max(1, timeoutSeconds) * 1000;
-    workflowTimeoutRef.current = setTimeout(() => {
-      if (runTerminationRef.current || controller.signal.aborted) return;
-      runTerminationRef.current = 'timeout';
-      setNotice({
-        type: 'error',
-        text: `工作流超过 ${timeoutSeconds} 秒，正在终止执行`,
-      });
-      controller.abort();
-      void getWorkflowRun(persistedRun.id).then((run) => {
-        if (!run) return;
-        setWorkflowHistory((current) => [
-          run,
-          ...current.filter((item) => item.id !== run.id),
-        ]);
-      });
-    }, Math.max(0, deadline - Date.now()));
-
-    const outputsById: Record<string, unknown> = { ...checkpointOutputs };
-    const branchById: Record<string, string> = { ...checkpointBranches };
-    const blockedIds = new Set<string>(checkpointBlockedIds);
-    let okCount = order.filter((nodeId) =>
-      resumeCompletedIds.has(nodeId)
-    ).length;
-    let errCount = 0;
-    let skippedCount = 0;
-
-    try {
-      const updateTrace = (
-        nodeId: string,
-        patch: Partial<WorkflowTraceEntry>
-      ) => {
-        traceEntries = traceEntries.map((entry) =>
-          entry.nodeId === nodeId ? { ...entry, ...patch } : entry
-        );
-        setWorkflowTrace(traceEntries);
-      };
-
-      for (const nid of order) {
-        if (controller.signal.aborted) break;
-        if (resumeCompletedIds.has(nid)) {
-          const resumedBranch = branchById[nid];
-          if (resumedBranch) {
-            for (const outEdge of currentEdges.filter(
-              (edge) => edge.source === nid
-            )) {
-              if (
-                outEdge.sourceHandle &&
-                outEdge.sourceHandle !== resumedBranch
-              ) {
-                blockedIds.add(outEdge.target);
-              }
-            }
-          }
-          continue;
-        }
-        const incomingEdges = currentEdges.filter((edge) => edge.target === nid);
-        if (incomingEdges.some((edge) => blockedIds.has(edge.source))) {
-          blockedIds.add(nid);
-          skippedCount += 1;
-          updateTrace(nid, {
-            status: 'skipped',
-            summary: '上游节点失败或未执行，已跳过',
-          });
-          continue;
-        }
-
-        const node = currentNodes.find((item) => item.id === nid);
-        const startedAt = performance.now();
-        updateTrace(nid, { status: 'running', startedAt: Date.now() });
-        await updateWorkflowRun(persistedRun.id, {
-          status: 'RUNNING',
-          heartbeat: true,
-          last_node_id: nid,
-          checkpoint: {
-            completed_node_ids: traceEntries
-              .filter((entry) => entry.status === 'ok')
-              .map((entry) => entry.nodeId),
-            outputs: outputsById,
-            branches: branchById,
-            blocked_node_ids: [...blockedIds],
-          },
-        });
-
-        const upstreamMap: Record<string, unknown> = {};
-        const upstreamMapById: Record<string, unknown> = {};
-        for (const edge of incomingEdges) {
-          if (edge.source in outputsById) {
-            const sourceNode = currentNodes.find(
-              (item) => item.id === edge.source
-            );
-            upstreamMap[sourceNode?.data.label || edge.source] =
-              outputsById[edge.source];
-            upstreamMapById[edge.source] = outputsById[edge.source];
-          }
-        }
-        const res = await handleExecuteSingleNode(
-          nid,
-          upstreamMap,
-          controller.signal,
-          upstreamMapById
-        );
-        if (controller.signal.aborted) break;
-        if (res && res.status === 'ok') {
-          okCount += 1;
-          outputsById[nid] = res.output;
-          if (res.branch) {
-            branchById[nid] = res.branch;
-            for (const outEdge of currentEdges.filter(
-              (edge) => edge.source === nid
-            )) {
-              if (
-                outEdge.sourceHandle &&
-                outEdge.sourceHandle !== res.branch
-              ) {
-                blockedIds.add(outEdge.target);
-              }
-            }
-          }
-          updateTrace(nid, {
-            status: 'ok',
-            durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
-            summary: res.summary || '节点执行成功',
-          });
-        } else {
-          errCount += 1;
-          blockedIds.add(nid);
-          updateTrace(nid, {
-            status: 'error',
-            durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
-            summary: '节点执行失败',
-            error:
-              res?.error ||
-              node?.data.runState?.error ||
-              (res ? '节点返回失败状态' : '节点执行服务没有返回结果'),
-          });
-        }
-      }
-
-      if (controller.signal.aborted) {
-        const reason =
-          runTerminationRef.current === 'timeout'
-            ? '工作流超时，未开始或正在执行的节点已停止'
-            : '用户取消，未开始或正在执行的节点已停止';
-        traceEntries = traceEntries.map((entry) =>
-          entry.status === 'pending' || entry.status === 'running'
-            ? { ...entry, status: 'skipped', summary: reason }
-            : entry
-        );
-        setWorkflowTrace(traceEntries);
-        skippedCount = traceEntries.filter(
-          (entry) => entry.status === 'skipped'
-        ).length;
-      }
-
-      const serverRun = await getWorkflowRun(persistedRun.id);
-      const terminalStatus =
-        serverRun &&
-        ['CANCELLED', 'TIMED_OUT'].includes(serverRun.status)
-          ? serverRun.status
-          : runTerminationRef.current === 'timeout'
-            ? 'TIMED_OUT'
-            : runTerminationRef.current === 'cancelled'
-              ? 'CANCELLED'
-              : errCount > 0
-                ? 'FAILED'
-                : 'COMPLETED';
-      const finishedRun = await updateWorkflowRun(persistedRun.id, {
-        status: terminalStatus,
-        node_count: traceEntries.length,
-        success_count: okCount,
-        error_count: errCount,
-        skipped_count: skippedCount,
-        trace: traceEntries as unknown as Array<Record<string, unknown>>,
-        checkpoint: {
-          completed_node_ids: Object.keys(outputsById),
-          outputs: outputsById,
-          branches: branchById,
-          blocked_node_ids: [...blockedIds],
-          last_node_id: workflowLastNodeId(traceEntries),
-        },
-        last_node_id: workflowLastNodeId(traceEntries),
-      });
-      if (finishedRun) {
-        setWorkflowHistory((current) => [
-          finishedRun,
-          ...current.filter((run) => run.id !== finishedRun.id),
-        ]);
-        setSelectedWorkflowRunId(finishedRun.id);
-      }
-      setNotice({
-        type:
-          terminalStatus === 'COMPLETED'
-            ? 'info'
-            : terminalStatus === 'CANCELLED'
-              ? 'info'
-              : 'error',
-        text:
-          terminalStatus === 'CANCELLED'
-            ? `工作流已取消：${okCount} 个成功，${skippedCount} 个跳过`
-            : terminalStatus === 'TIMED_OUT'
-              ? `工作流已超时：${okCount} 个成功，${skippedCount} 个跳过`
-              : `工作流运行结束：${okCount} 个成功${
-                  errCount > 0 ? `，${errCount} 个失败` : ''
-                }${skippedCount > 0 ? `，${skippedCount} 个跳过` : ''}`,
-      });
+      setWorkflowValidationOpen(false);
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : '工作流运行时发生未知错误';
-      if (!controller.signal.aborted) {
-        setNotice({ type: 'error', text: `工作流运行中断：${message}` });
-      }
-      const serverRun = await getWorkflowRun(persistedRun.id);
-      const failedStatus =
-        serverRun &&
-        ['CANCELLED', 'TIMED_OUT'].includes(serverRun.status)
-          ? serverRun.status
-          : 'FAILED';
-      const failedRun = await updateWorkflowRun(persistedRun.id, {
-        status: failedStatus,
-        node_count: traceEntries.length,
-        success_count: traceEntries.filter((entry) => entry.status === 'ok')
-          .length,
-        error_count: traceEntries.filter((entry) => entry.status === 'error')
-          .length,
-        skipped_count: traceEntries.filter(
-          (entry) => entry.status === 'skipped'
-        ).length,
-        trace: traceEntries as unknown as Array<Record<string, unknown>>,
-        checkpoint: {
-          completed_node_ids: traceEntries
-            .filter((entry) => entry.status === 'ok')
-            .map((entry) => entry.nodeId),
-          outputs: outputsById,
-          branches: branchById,
-          blocked_node_ids: [...blockedIds],
-          last_node_id: workflowLastNodeId(traceEntries),
-        },
-      });
-      if (failedRun) {
-        setWorkflowHistory((current) => [
-          failedRun,
-          ...current.filter((run) => run.id !== failedRun.id),
-        ]);
+      if (startRequestRef.current === request) {
+        setNotice({ type: 'error', text: error instanceof Error ? error.message : '启动工作流失败' });
       }
     } finally {
-      if (workflowTimeoutRef.current) {
-        clearTimeout(workflowTimeoutRef.current);
-        workflowTimeoutRef.current = null;
+      if (startRequestRef.current === request) {
+        startRequestRef.current = null;
+        setStartingFlow(false);
+        setCancellingFlow(false);
       }
-      runAbortRef.current = null;
-      activeWorkflowRunIdRef.current = null;
-      setRunningFlow(false);
-      setCancellingFlow(false);
     }
-  }, [
-    activeSku,
-    runningFlow,
-    getNodes,
-    getEdges,
-    handleExecuteSingleNode,
-    setNotice,
-    startWorkflowRun,
-    getWorkflowRun,
-    updateWorkflowRun,
-  ]);
+  }, [skuId, getNodes, getEdges, setNotice, saveCanvasJson, serializeCanvasSnapshot,
+    startWorkflowRun, cancelWorkflowRun, applyWorkflowRun]);
 
   const attachNodeCallbacks = useCallback(
     (node: Node<CustomNodeData>): Node<CustomNodeData> => ({
@@ -2305,13 +2053,13 @@ function NodeCanvasInner() {
             nodeTypes={nodeTypes}
             fitView
             fitViewOptions={{ padding: 0.14 }}
-            style={{ background: '#090A0D' }}
+            style={{ background: 'var(--ef-canvas-bg)' }}
           >
             <Background
               variant={BackgroundVariant.Dots}
-              color="#1E2330"
-              gap={22}
-              size={1.2}
+              color="var(--ef-canvas-dot)"
+              gap={24}
+              size={1.25}
             />
             <Controls position="bottom-right" style={{ marginBottom: 96 }} />
             <MiniMap
@@ -2387,7 +2135,7 @@ function NodeCanvasInner() {
 
       {/* Top-Left Floating Context Strip + Canvas/Storyboard Switch */}
       <div className="pointer-events-none absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#13151C]/90 px-2.5 py-1.5 backdrop-blur-md">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] px-2.5 py-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           <button
             type="button"
             onClick={() => setActiveView('matrix')}
@@ -2413,7 +2161,7 @@ function NodeCanvasInner() {
           </select>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#13151C]/90 p-1 backdrop-blur-md">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           <span
             className={`inline-flex items-center gap-1 px-2 py-1 font-mono-tabular text-[10px] ${
               !activeSku.workflow_version
@@ -2481,7 +2229,7 @@ function NodeCanvasInner() {
         <div
           role="group"
           aria-label="画布与分镜表视图切换"
-          className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#13151C]/90 p-1 backdrop-blur-md"
+          className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
         >
           <button
             type="button"
@@ -2531,7 +2279,7 @@ function NodeCanvasInner() {
       {/* Left Floating Rail + Modular Node Library Drawer */}
       {canvasViewMode === 'canvas' && (
       <div className="pointer-events-none absolute left-4 top-[4.5rem] z-20 flex items-start gap-2.5">
-        <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-white/[0.08] bg-[#13151C]/92 p-1.5 backdrop-blur-md">
+        <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           {(
             [
               { id: 'nodes', icon: Blocks, label: '节点模块库' },
@@ -3056,11 +2804,11 @@ function NodeCanvasInner() {
                       } 成功 · ${
                         workflowTraceVersion ? `v${workflowTraceVersion}` : '草稿'
                       }`
-                    : `${workflowHistory.length} 条持久化记录`}
+                    : workflowTraceMode === 'history' ? `${workflowHistory.length} 条持久化记录` : ''}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <button
+                {workflowTraceMode !== 'httpReceipts' && <button
                   type="button"
                   disabled={workflowHistoryLoading}
                   onClick={() => void loadWorkflowHistory()}
@@ -3072,7 +2820,7 @@ function NodeCanvasInner() {
                       workflowHistoryLoading ? 'animate-spin' : ''
                     }`}
                   />
-                </button>
+                </button>}
                 <button
                   type="button"
                   onClick={() => setWorkflowTraceOpen(false)}
@@ -3087,6 +2835,7 @@ function NodeCanvasInner() {
             <div className="flex border-b border-white/[0.07] px-2 pt-1.5">
               <button
                 type="button"
+                aria-pressed={workflowTraceMode === 'current'}
                 onClick={() => setWorkflowTraceMode('current')}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
                   workflowTraceMode === 'current'
@@ -3099,6 +2848,7 @@ function NodeCanvasInner() {
               </button>
               <button
                 type="button"
+                aria-pressed={workflowTraceMode === 'history'}
                 onClick={() => setWorkflowTraceMode('history')}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
                   workflowTraceMode === 'history'
@@ -3114,9 +2864,24 @@ function NodeCanvasInner() {
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                aria-pressed={workflowTraceMode === 'httpReceipts'}
+                onClick={() => setWorkflowTraceMode('httpReceipts')}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                  workflowTraceMode === 'httpReceipts'
+                    ? 'border-[#E5A93C] text-[#F3F4F6]'
+                    : 'border-transparent text-[#7C8496] hover:text-[#D1D5DB]'
+                }`}
+              >
+                <FileText className="h-3 w-3" aria-hidden="true" />
+                HTTP 回执
+              </button>
             </div>
 
-            {workflowTraceMode === 'current' ? (
+            {workflowTraceMode === 'httpReceipts' ? (
+              <WorkflowHttpReceipts key={scope} skuId={activeSku.id} onShowRun={(id) => void showReceiptRun(id)} />
+            ) : workflowTraceMode === 'current' ? (
               workflowTrace.length > 0 ? (
                 <WorkflowTraceList
                   entries={workflowTrace}
@@ -3178,7 +2943,7 @@ function NodeCanvasInner() {
                               {workflowRunStatusLabel(run.status)}
                             </span>
                             <span className="font-mono-tabular text-[9px] text-[#6B7280]">
-                              {run.workflow_version
+                              {run.execution_source === 'legacy' ? '历史记录' : run.workflow_version
                                 ? `v${run.workflow_version}`
                                 : '草稿'}
                             </span>
@@ -3206,7 +2971,7 @@ function NodeCanvasInner() {
                         <div className="min-w-0">
                           <div className="truncate text-[10px] font-medium text-[#E5E7EB]">
                             {workflowRunStatusLabel(selectedWorkflowRun.status)} ·{' '}
-                            {selectedWorkflowRun.workflow_version
+                            {selectedWorkflowRun.execution_source === 'legacy' ? '历史运行' : selectedWorkflowRun.workflow_version
                               ? `工作流 v${selectedWorkflowRun.workflow_version}`
                               : '草稿运行'}
                           </div>
@@ -3375,7 +3140,7 @@ function NodeCanvasInner() {
             type="button"
             disabled={runningFlow}
             onClick={() => void handleRunWorkflowGraph()}
-            title="按拓扑顺序试运行画布中的触发器 / LLM / 条件 / 代码 / 聚合 / HTTP 节点"
+            title="在后台运行当前草稿，可在运行记录中查看进度"
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#22C55E]/40 bg-[#22C55E]/12 px-3 py-1.5 text-xs font-medium text-[#86EFAC] whitespace-nowrap shrink-0 transition-colors hover:bg-[#22C55E]/22 disabled:opacity-50"
           >
             {runningFlow ? (
@@ -3385,6 +3150,14 @@ function NodeCanvasInner() {
             )}
             试运行工作流
           </button>
+
+          {activeSku.workflow_has_published_inputs && (
+            <button type="button" disabled={runningFlow}
+              onClick={() => void handleRunWorkflowGraph(undefined, 'published')}
+              className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-[#D1D5DB] hover:bg-white/10 disabled:opacity-50">
+              运行发布版
+            </button>
+          )}
 
           {runningFlow && (
             <button

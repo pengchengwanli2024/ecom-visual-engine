@@ -7,10 +7,13 @@ import { ListingReleasePanel } from './ListingReleasePanel';
 import {
   draftFromSku,
   parseFrozenOzonAttributes,
+  preflightErrorLabel,
+  resolveMarketplaceImageUrl,
   serializeOzonAttributes,
+  translateOzonError,
 } from '../api/listing';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { ListingRelease } from '../api/client';
+import type { ListingRelease, OzonIdentityObservation } from '../api/client';
 import type { SkuProject } from '../types/workbench';
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -160,7 +163,8 @@ beforeEach(() => {
       card: {
         found: true,
         offer_id: 'SKU-001',
-        product_id: 123456789,
+        product_id: 9007199254740992,
+        product_id_exact: '9007199254740993',
         name: 'Шарф',
         images_count: 4,
         primary_image: 'https://cdn.example.com/1.jpg',
@@ -170,6 +174,9 @@ beforeEach(() => {
         weight_complete: false,
         attributes_count: 4,
         missing_on_card: ['dimensions', 'weight'],
+      },
+      pictures: {
+        status: 'ERRORS', product_id: '9007199254740993', expected_count: 4, actual_count: 4, error_count: 1,
       },
       marketplace_writes: false,
       platform: 'ozon',
@@ -211,6 +218,24 @@ beforeEach(() => {
       if (url.includes('/ozon-card')) {
         return ozonCardResponder(init);
       }
+      if (url.endsWith('/ozon-readback') && init?.method === 'POST') {
+        const latest: OzonIdentityObservation = {
+          status: 'MATCHED',
+          requested_offer_id: 'SKU-001',
+          offer_id: 'SKU-001',
+          product_id: '9007199254740993',
+          platform_sku: '456',
+          source_ref: 'ozon:/v3/product/info/list?offer_id=SKU-001',
+          source_version: 'v3',
+          source_sha256: 'b'.repeat(64),
+          observed_at: '2026-12-02T08:01:00Z',
+        };
+        return jsonResponse({
+          release_id: 'release-unknown',
+          readback: { latest, last_match: latest },
+          marketplace_writes: false,
+        });
+      }
       if (url.includes('/preflight') && init?.method === 'POST') {
         return preflightResponder(init);
       }
@@ -228,6 +253,9 @@ beforeEach(() => {
           listingItems = [makeRelease({ status: 'CONFIRMED', external_ref: 'OZON-123' })];
         }
         return response;
+      }
+      if (url.endsWith('/refresh')) {
+        return jsonResponse(listingItems[0]);
       }
       if (url.includes('/api/commerce/listing')) {
         return jsonResponse({
@@ -296,7 +324,65 @@ const resolveSubmitButton = () =>
     (item) => item.textContent?.trim() === '提交核对结果'
   ) as HTMLButtonElement | undefined;
 
+it('reloads the open listing ledger on workspace changes without replacing the draft or selection', async () => {
+  const originalWorkspace = useWorkbenchStore.getState().currentWorkspaceId;
+  useWorkbenchStore.setState({ currentWorkspaceId: 'ws-runtime', skus: [makeSku()] });
+  const original = makeRelease({ status: 'FROZEN', attempts: 0 });
+  listingItems = [original];
+  const stream = new class extends EventTarget { close() {} }();
+  vi.stubGlobal('EventSource', vi.fn(function () { return stream; }));
+  const disconnect = useWorkbenchStore.getState().connectEvents();
+  const notify = (workspaceId: string) => stream.dispatchEvent(new MessageEvent('state_invalidate', {
+    data: JSON.stringify({ workspaceId, reason: 'listing_release', skuIds: [] }),
+  }));
+  const listReads = () => requests.filter(({ url }) => url === '/api/commerce/listing').length;
+  try {
+    await render();
+    await waitForText('已冻结，待批准');
+    await act(async () => setInput('上架售价', '1299'));
+    const initialReads = listReads();
+    listingItems = [
+      makeRelease({ id: 'newer-release', frozen: { sku: 'NEW', title: '另一笔申请' } }),
+      { ...original, status: 'APPROVED' },
+    ];
+    await act(async () => { notify('ws-other'); });
+    expect(listReads()).toBe(initialReads);
+    await act(async () => { notify('ws-runtime'); });
+    await waitForText('提交冻结内容');
+    expect(listReads()).toBe(initialReads + 1);
+    expect(requests.some(({ url }) => url.startsWith('/api/state'))).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('[aria-label="上架售价"]')?.value).toBe('1299');
+    listingItems = [listingItems[0], { ...original, status: 'REJECTED', rejection_reason: '复核未通过' }];
+    await act(async () => { stream.dispatchEvent(new Event('connected')); });
+    await waitForText('复核未通过');
+    expect(listReads()).toBe(initialReads + 2);
+  } finally {
+    await act(async () => {
+      disconnect();
+      useWorkbenchStore.setState({ currentWorkspaceId: originalWorkspace });
+    });
+  }
+});
+
 describe('ListingReleasePanel resolve UNKNOWN', () => {
+  beforeEach(() => {
+    listingItems = [makeRelease({ platform: 'shopify' })];
+  });
+
+  it('shows an active submission until a read-only refresh reports an unknown outcome', async () => {
+    listingItems = [makeRelease({ platform: 'shopify', status: 'SUBMITTING' })];
+    await render();
+    await waitForText('正在等待平台响应');
+    expect(container.textContent).not.toContain('记录核对结果');
+    expect(container.textContent).not.toContain('提交冻结内容');
+
+    listingItems = [makeRelease({ platform: 'shopify', status: 'UNKNOWN' })];
+    await clickButton('只读复核');
+    await waitForText('记录核对结果');
+    expect(requests.some(({ url, init }) => url.endsWith('/refresh') && (!init?.method || init.method === 'GET'))).toBe(true);
+    expect(requests.some(({ url }) => url.endsWith('/submit') || url.endsWith('/resolve'))).toBe(false);
+  });
+
   it('offers 记录核对结果 only for UNKNOWN releases', async () => {
     await render();
     await waitForText('结果未知，仅可复核');
@@ -304,7 +390,7 @@ describe('ListingReleasePanel resolve UNKNOWN', () => {
 
     listingItems = [makeRelease({ status: 'CONFIRMED', external_ref: 'OZON-123' })];
     await clickButton('刷新');
-    await waitForText('平台已确认');
+    await waitForText('商品身份已核对');
     expect(container.textContent).not.toContain('记录核对结果');
   });
 
@@ -338,7 +424,7 @@ describe('ListingReleasePanel resolve UNKNOWN', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await clickButton('提交核对结果');
-    await waitForText('平台已确认');
+    await waitForText('商品身份已核对');
 
     const resolveCall = requests.find(
       (item) => item.url.endsWith('/resolve') && item.init?.method === 'POST'
@@ -356,7 +442,7 @@ describe('ListingReleasePanel resolve UNKNOWN', () => {
     expect(body.external_ref).toBe('OZON-123');
     expect(body.note).toBe('后台核对后确认已创建');
     expect(listingCalls()).toBeGreaterThanOrEqual(2);
-    expect(useWorkbenchStore.getState().notice?.text).toContain('平台已确认');
+    expect(useWorkbenchStore.getState().notice?.text).toContain('商品身份已核对');
     // 提交成功后表单收起
     expect(container.textContent).not.toContain('平台商品 ID（必填）');
   });
@@ -396,6 +482,33 @@ describe('ListingReleasePanel resolve UNKNOWN', () => {
 });
 
 describe('ListingReleasePanel Ozon lookup, preflight and manual images', () => {
+  it('shows the import receipt without treating it as an independently confirmed card', async () => {
+    listingItems = [makeRelease({
+      result: { ozon_submission_receipt: { status: 'CONFIRMED', reference: '42', reason: '' } },
+    })];
+    await render();
+    await waitForText('导入已受理，待商品回读');
+    expect(container.textContent).toContain('提交回执编号 · 42');
+    expect(container.textContent).not.toContain('商品身份已核对');
+  });
+
+  it('requires Ozon identity evidence and uses its exact product ID for reconciliation', async () => {
+    await render();
+    await waitForText('记录核对结果');
+    await clickButton('记录核对结果');
+    expect(resolveSubmitButton()?.disabled).toBe(true);
+    await clickButton('查询并保存回读');
+    await waitForText('商品身份匹配');
+    expect(container.textContent).toContain('平台 SKU · 456');
+    const id = container.querySelector<HTMLInputElement>('[aria-label="平台商品 ID"]');
+    expect(id?.value).toBe('9007199254740993');
+    expect(id?.readOnly).toBe(true);
+    expect(resolveSubmitButton()?.disabled).toBe(false);
+    await clickButton('提交核对结果');
+    const submit = requests.find((item) => item.url.endsWith('/resolve'));
+    expect(JSON.parse(String(submit?.init?.body)).external_ref).toBe('9007199254740993');
+  });
+
   it('looks up Ozon categories and fills category and type ids on selection', async () => {
     useWorkbenchStore.setState({ skus: [makeSku()] });
     await render();
@@ -532,11 +645,14 @@ describe('ListingReleasePanel Ozon lookup, preflight and manual images', () => {
     await render();
     await waitForText('核对 Ozon 卡片');
     await clickButton('核对 Ozon 卡片');
-    await waitForText('123456789');
+    await waitForText('9007199254740993');
 
     const cardResult = container.querySelector('[data-testid="listing-ozon-card-result"]');
-    expect(cardResult?.textContent).toContain('123456789');
-    expect(cardResult?.textContent).toContain('已上传 4 张');
+    expect(cardResult?.textContent).toContain('9007199254740993');
+    expect(cardResult?.textContent).not.toContain('9007199254740992');
+    expect(cardResult?.textContent).toContain('Seller 报告配图错误');
+    expect(cardResult?.textContent).toContain('回读 4 张 · 本申请 4 张 · 1 条配图错误');
+    expect(cardResult?.textContent).not.toContain('图片数量与本申请一致');
     expect(cardResult?.textContent).toContain('未补全');
   });
 
@@ -649,13 +765,16 @@ describe('listing helpers in api/listing.ts', () => {
 
     const draftWithImages = draftFromSku(sku, 129, { tasks, currency: 'rub' });
     expect(draftWithImages.currency).toBe('RUB');
+    expect(draftWithImages.sku).toBe(sku.sku_code);
+    expect(draftWithImages).not.toHaveProperty('offer_id');
     expect(draftWithImages.images).toEqual([
       `${window.location.origin}/media/main.png`,
       'https://cdn.example.com/scene2.jpg',
     ]);
 
-    const manualDraft = draftFromSku(sku, 129, { tasks, imagesManual: true });
+    const manualDraft = draftFromSku(sku, 129, { tasks, imagesManual: true, offerId: ' STORE-001 ' });
     expect(manualDraft.currency).toBe('CNY');
+    expect(manualDraft.offer_id).toBe('STORE-001');
     expect(manualDraft.images_manual).toBe(true);
     expect('images' in manualDraft).toBe(false);
   });
@@ -678,6 +797,28 @@ describe('listing helpers in api/listing.ts', () => {
     expect(parsed[0].dictionaryValueId).toBe('61576');
     expect(parsed[1].dictionaryValueId).toBe('');
     expect(serializeOzonAttributes(parsed)).toEqual(frozen);
+  });
+
+  it('resolveMarketplaceImageUrl avoids wrapping authenticated /api/media/raw/ proxy paths with window origin and translates error codes', () => {
+    expect(resolveMarketplaceImageUrl('/api/media/raw/workspaces/ws-1/hero.png')).toBe(
+      '/api/media/raw/workspaces/ws-1/hero.png'
+    );
+    expect(
+      resolveMarketplaceImageUrl(
+        '/api/media/raw/workspaces/ws-1/hero.png?token=preview#image',
+        'https://cdn.acme.test/ecom-assets'
+      )
+    ).toBe('https://cdn.acme.test/ecom-assets/workspaces/ws-1/hero.png');
+    expect(
+      resolveMarketplaceImageUrl(
+        '/media/workspaces/ws-1/hero.png',
+        'https://cdn.acme.test/ecom-assets'
+      )
+    ).toBe('https://cdn.acme.test/ecom-assets/workspaces/ws-1/hero.png');
+    expect(preflightErrorLabel('listing_ozon_https_images_required')).toContain('HTTPS');
+    expect(translateOzonError(new Error('listing_release_approval_expired'), 'fallback')).toContain(
+      '24 小时批准有效期已过'
+    );
   });
 });
 

@@ -15,11 +15,27 @@ export function qaTone(score: number | null | undefined): QaTone {
   return "bad";
 }
 
-/** 已完成的场景图可以送去转视频。没有质检分表示本地预览，由人工放行；有分数时必须达到 7.5。 */
-export function canApproveScene(status: string, score: number | null | undefined): boolean {
+/** 场景图须质检达标，或带有明确的本地预览标识。 */
+export function canApproveScene(
+  status: string,
+  check: RenderTask["image_check"],
+  feedback?: string | null,
+  review?: RenderTask["media_review"],
+): boolean {
   if (status !== "COMPLETED") return false;
-  if (score == null || Number.isNaN(score)) return true;
-  return score >= 7.5;
+  if (review?.status === "REJECTED" && review.output_sha256 === check?.output_sha256) return false;
+  return (check?.status === "PASSED" && check.method === "vision")
+    || Boolean(feedback?.startsWith("本地预览："));
+}
+
+export function expectedVideoPlanIds(tasks: RenderTask[], skuId: string): Record<string, string | null> {
+  const pending = tasks.filter(task =>
+    task.sku_id === skuId && task.task_type === "video" && task.status === "PAUSED_FOR_APPROVAL");
+  return Object.fromEntries(pending.map(task => [task.id, task.video_plan?.run_id ?? null]));
+}
+
+export function videoPlanLabel(plan: NonNullable<RenderTask["video_plan"]>): string {
+  return plan.execution_source === "published" ? `发布版 v${plan.workflow_version}` : "草稿运行";
 }
 
 export interface SceneApprovalCandidate {
@@ -27,8 +43,10 @@ export interface SceneApprovalCandidate {
   sku_id: string;
   task_type: string;
   status: string;
-  qa_score: number | null;
+  image_check?: RenderTask["image_check"];
+  qa_feedback?: string | null;
   output_url?: string | null;
+  media_review?: RenderTask["media_review"];
 }
 
 export function groupApprovedScenesBySku(
@@ -42,7 +60,7 @@ export function groupApprovedScenesBySku(
       !selected.has(task.id) ||
       task.task_type !== "scene" ||
       !task.output_url ||
-      !canApproveScene(task.status, task.qa_score)
+      !canApproveScene(task.status, task.image_check, task.qa_feedback, task.media_review)
     ) {
       continue;
     }
@@ -163,6 +181,14 @@ export function derivedAssetsForSkus(skus: SkuProject[]): Asset[] {
   return assets;
 }
 
+export function mergeQueueSnapshot(current: QueueStats, incoming?: QueueStats): QueueStats {
+  // The API uses fixed-width UTC timestamps to retain ordering within a millisecond.
+  if (!incoming || (current.asOf && (!incoming.asOf || incoming.asOf < current.asOf))) {
+    return current;
+  }
+  return incoming;
+}
+
 export function mergePaginatedStateDelta(
   state: {
     skus: SkuProject[];
@@ -190,7 +216,7 @@ export function mergePaginatedStateDelta(
     skus: [...skuMap.values()],
     tasks: [...taskMap.values()],
     assets: [...assetMap.values()],
-    queue: data.queue || state.queue,
+    queue: mergeQueueSnapshot(state.queue, data.queue),
     statePagination: data.pagination ?? state.statePagination,
   };
 }
@@ -228,7 +254,7 @@ export function mergeRefreshedSkusDelta(
     skus: [...skuMap.values()],
     tasks,
     assets,
-    queue: data.queue || state.queue,
+    queue: mergeQueueSnapshot(state.queue, data.queue),
   };
 }
 
@@ -236,7 +262,6 @@ export function applyTaskPatchDelta(
   state: {
     skus: SkuProject[];
     tasks: RenderTask[];
-    queue: QueueStats;
   },
   patch: Partial<RenderTask> & { id: string; sku_id: string },
   skuStatus?: string | null,
@@ -256,13 +281,6 @@ export function applyTaskPatchDelta(
   );
   return {
     tasks,
-    queue: {
-      ...state.queue,
-      activeJobs: tasks.filter(
-        (task) => task.status === "RENDERING" || task.status === "QA_CHECK",
-      ).length,
-      queuedJobs: tasks.filter((task) => task.status === "PENDING").length,
-    },
     skus: skuStatus
       ? state.skus.map((sku) =>
           sku.id === patch.sku_id

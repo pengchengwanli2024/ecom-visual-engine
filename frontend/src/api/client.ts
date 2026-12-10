@@ -1,12 +1,14 @@
 import type { Locale, SkuRow } from "../types/domain";
+import type { MediaReview, RenderTask, SkuArtifact } from "../types/workbench";
 
 const base = import.meta.env.VITE_API_BASE ?? "";
 
 async function readError(res: Response): Promise<string> {
   const raw = await res.text();
   try {
-    const data = JSON.parse(raw) as { detail?: unknown };
-    if (typeof data.detail === "string") return data.detail;
+    const data = JSON.parse(raw) as { detail?: unknown; error?: unknown };
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+    if (typeof data.error === "string" && data.error) return data.error;
     if (data.detail) return JSON.stringify(data.detail);
   } catch {
     if (res.status >= 500) return "无法连接后端";
@@ -15,9 +17,62 @@ async function readError(res: Response): Promise<string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${base}${path}`, init);
+  const res = await fetch(`${base}${path}`, {
+    credentials: "include",
+    ...init,
+  });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as T;
+}
+
+export interface RenderReceipt {
+  task_id: string;
+  request_id: string;
+  run_id?: string | null;
+  restored?: boolean;
+  can_query?: boolean;
+}
+
+export function fetchRenderReceipts(signal: AbortSignal) {
+  return request<RenderReceipt[]>("/api/render-receipts", { signal });
+}
+
+export function verifyRenderReceipt(receipt: RenderReceipt, runId: string, signal: AbortSignal) {
+  return request<RenderReceipt>(`/api/tasks/${encodeURIComponent(receipt.task_id)}/render-receipt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id: receipt.request_id, run_id: runId }),
+    signal,
+  });
+}
+
+export interface WorkflowHttpReceipt {
+  request_id: string;
+  run_id: string | null;
+  target_host: string;
+  method: string;
+  started_at: string;
+  awaiting_response: boolean;
+  resume_ready: boolean;
+  restored_hold: boolean;
+  can_review: boolean;
+}
+
+export function fetchWorkflowHttpReceipts(skuId: string, signal: AbortSignal) {
+  return request<WorkflowHttpReceipt[]>(`/api/workflow/http-writes?sku_id=${encodeURIComponent(skuId)}`, { signal });
+}
+
+export function recordWorkflowHttpNotApplied(
+  requestId: string, evidence: string, signal: AbortSignal, postBackupVerified: boolean
+) {
+  return request<{ request_id: string; outcome: "NOT_APPLIED"; resume_ready: boolean }>(
+    `/api/workflow/http-writes/${encodeURIComponent(requestId)}/not-applied`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ evidence_reference: evidence, post_backup_verified: postBackupVerified }),
+      signal,
+    },
+  );
 }
 
 export function taskSocketUrl(): string {
@@ -93,6 +148,17 @@ export function approveVideos(skuId: string, approvedSceneTaskIds: string[]) {
   });
 }
 
+export function approveArtifactVideo(skuId: string, artifactId: string, task: RenderTask, reviewId: string) {
+  return request<{ enqueued_video_task_ids: string[] }>(`/api/skus/${encodeURIComponent(skuId)}/approve-videos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      scene_artifact_id: artifactId, video_task_id: task.id, expected_scene_review_id: reviewId,
+      expected_video_plan_ids: { [task.id]: task.video_plan?.run_id ?? null },
+    }),
+  });
+}
+
 export function saveCanvas(
   skuId: string,
   topology: unknown,
@@ -135,16 +201,99 @@ export function translateCopy(title: string, sub: string, lang: Locale) {
   });
 }
 
-export async function downloadSkuZip(skuId: string, filename: string): Promise<void> {
-  const res = await fetch(`${base}/api/skus/${skuId}/export`);
+export type DeliveryProfileId = 'amazon_images' | 'ozon_images' | 'tiktok_video';
+
+export async function downloadSkuZip(
+  skuId: string, filename: string, purpose: "review" | "delivery" = "review",
+  profile?: DeliveryProfileId,
+): Promise<void> {
+  const params = new URLSearchParams({ purpose });
+  if (profile) params.set('profile', profile);
+  const res = await fetch(`${base}/api/skus/${encodeURIComponent(skuId)}/export?${params}`, {
+    credentials: "include",
+  });
   if (!res.ok) throw new Error(await readError(res));
   const blob = await res.blob();
   const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = href;
-  link.download = filename;
+  const suffix = purpose === "review" ? "-审校" : "-正式交付";
+  link.download = filename.replace(/\.zip$/i, "") + suffix + (profile ? `-${profile}` : '') + '.zip';
   link.click();
   URL.revokeObjectURL(href);
+}
+
+export interface MediaReviewTarget {
+  skuId: string;
+  kind: "task" | "artifact";
+  id: string;
+  label: string;
+}
+
+export interface MediaReviewDetail {
+  source_url: string;
+  output_url: string;
+  source_sha256: string;
+  output_sha256: string;
+  is_video: boolean;
+  can_approve?: boolean;
+  review: MediaReview | null;
+  review_id: string | null;
+}
+
+function reviewPath({ skuId, kind, id }: MediaReviewTarget): string {
+  return `/api/skus/${encodeURIComponent(skuId)}/media-review/${kind}/${encodeURIComponent(id)}`;
+}
+
+export function inspectMediaReview(target: MediaReviewTarget, signal: AbortSignal) {
+  return request<MediaReviewDetail>(reviewPath(target), { signal });
+}
+
+export function reviewMedia(target: MediaReviewTarget, detail: MediaReviewDetail, decision: MediaReview["status"], note: string) {
+  return request<MediaReviewDetail>(reviewPath(target), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      decision, note, source_sha256: detail.source_sha256,
+      output_sha256: detail.output_sha256, previous_review_id: detail.review_id,
+    }),
+  });
+}
+
+export const EXTERNAL_MEDIA_PROVIDER_LABEL = {
+  imagegen: "ImageGen", lovart: "Lovart", other: "其他来源",
+};
+export type ExternalMediaProvider = keyof typeof EXTERNAL_MEDIA_PROVIDER_LABEL;
+export type ExternalVideoProvider = Exclude<ExternalMediaProvider, "imagegen">;
+
+export function importExternalMedia(skuId: string, file: File, provider: ExternalMediaProvider) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("provider", provider);
+  return request<SkuArtifact>(`/api/skus/${encodeURIComponent(skuId)}/artifacts/external`, {
+    method: "POST", body: form,
+  });
+}
+
+export function saveProductComposite(skuId: string, sourceRef: string, mask: File, background: File, provider: ExternalMediaProvider) {
+  const form = new FormData();
+  form.append("source_ref", sourceRef);
+  form.append("mask", mask);
+  form.append("background", background);
+  form.append("background_provider", provider);
+  return request<SkuArtifact>(`/api/skus/${encodeURIComponent(skuId)}/artifacts/composite`, {
+    method: "POST", body: form,
+  });
+}
+
+export function importTaskVideo(task: RenderTask, file: File, provider: ExternalVideoProvider) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("provider", provider);
+  form.append("expected_updated_at", task.updated_at);
+  return request<RenderTask>(`/api/tasks/${encodeURIComponent(task.id)}/external-video`, {
+    method: "POST", body: form,
+  });
 }
 
 export interface UnitEconomicsPayload {
@@ -200,7 +349,27 @@ export interface RestockResult {
   suggested_qty?: number | null;
   urgency?: 'P0' | 'P1' | 'P2' | null;
   reason?: string;
+  snapshot_basis?: RestockSnapshotBasis;
 }
+
+export interface RestockSnapshotBasis extends CollectionStore {
+  sku: string;
+  sku_namespace?: ReportSkuNamespace | null;
+  available: number;
+  sold_units: number;
+  period_start: string;
+  period_end: string;
+  snapshot_sources: SnapshotSources;
+}
+
+type SnapshotSources = Record<'sales' | 'inventory', {
+  snapshot_id: string;
+  source_ref: string;
+  source_sha256: string;
+  observed_at: string;
+}>;
+
+type ReportSkuNamespace = 'seller_offer_id' | 'platform_sku';
 
 export function calculateUnitEconomics(payload: UnitEconomicsPayload) {
   return request<UnitEconomicsResult>('/api/commerce/unit-economics', {
@@ -218,6 +387,24 @@ export function calculateRestockPlan(payload: RestockPayload) {
   });
 }
 
+export function calculateSnapshotRestock(
+  basis: RestockSnapshotBasis,
+  parameters: Pick<RestockPayload, 'lead_time_days' | 'safety_days' | 'pack_size'>
+) {
+  return request<RestockResult>('/api/commerce/restock-plan/from-snapshots', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      platform: basis.platform,
+      store_ref: basis.store_ref,
+      sku: basis.sku,
+      sales_snapshot_id: basis.snapshot_sources.sales.snapshot_id,
+      inventory_snapshot_id: basis.snapshot_sources.inventory.snapshot_id,
+      ...parameters,
+    }),
+  });
+}
+
 export type ListingReleaseStatus =
   | 'FROZEN'
   | 'APPROVED'
@@ -226,6 +413,37 @@ export type ListingReleaseStatus =
   | 'SIMULATED'
   | 'UNKNOWN'
   | 'REJECTED';
+
+export interface OzonSaleObservation {
+  status: 'IN_SALE' | 'NOT_IN_SALE' | 'UNKNOWN';
+  reason?: string;
+  moderation_status?: string;
+  has_price?: boolean;
+  has_stock?: boolean;
+  archived?: boolean;
+  source_ref: string;
+  source_sha256: string | null;
+  observed_at: string;
+}
+
+export interface OzonIdentityObservation {
+  status: 'MATCHED' | 'NOT_FOUND' | 'AMBIGUOUS' | 'MISMATCH' | 'UNKNOWN';
+  reason?: string;
+  requested_offer_id: string;
+  offer_id?: string;
+  product_id?: string | null;
+  platform_sku?: string;
+  source_ref: string;
+  source_version: string;
+  source_sha256: string | null;
+  observed_at: string;
+  availability?: OzonSaleObservation;
+}
+
+export interface OzonListingReadback {
+  latest: OzonIdentityObservation;
+  last_match: OzonIdentityObservation | null;
+}
 
 export interface ListingRelease {
   id: string;
@@ -243,13 +461,22 @@ export interface ListingRelease {
   approved_by: string | null;
   approved_at: string | null;
   approval_expires_at: string | null;
+  approval_expired?: boolean;
   rejection_reason: string;
   external_ref: string;
-  result: Record<string, unknown>;
+  result: Record<string, unknown> & {
+    ozon_submission_receipt?: { status: string; reference: string; reason: string };
+  };
   created_at: string;
   updated_at: string;
   external_submission: boolean;
   marketplace_writes: boolean;
+  readback?: OzonListingReadback | null;
+  preparation?: {
+    input: Record<string, unknown>;
+    media: ListingPreparedMedia[];
+    authorization_version: string | null;
+  } | null;
 }
 
 export interface ListingReleaseList {
@@ -257,17 +484,54 @@ export interface ListingReleaseList {
   count: number;
   publisher_mode: 'external' | 'ozon' | 'simulated' | 'unavailable';
   external_execution_allowed: boolean;
+  listing_writes_enabled?: boolean;
+  submission_target?: { platform: string; store_ref: string; market: string; currency?: string } | null;
+  requires_preparation?: boolean;
+  public_media_base_url?: string;
 }
 
-export function fetchListingReleases() {
-  return request<ListingReleaseList>('/api/commerce/listing');
+export function fetchListingReleases(signal?: AbortSignal, focusId?: string) {
+  const query = focusId ? `?${new URLSearchParams({ focus_id: focusId })}` : '';
+  return request<ListingReleaseList>('/api/commerce/listing' + query, { signal });
 }
 
-export function freezeListingRelease(payload: {
+export interface ListingPreparedMedia {
+  artifact_id: string;
+  content_sha256: string;
+  mime: string;
+}
+
+export interface ListingPreparationResult {
+  status: 'HOLD' | 'READY_FOR_REVIEW';
+  issues: string[];
+  media: ListingPreparedMedia[];
+}
+
+interface ListingDraftRequest {
   platform: string;
   store_ref: string;
   market: string;
   draft: Record<string, unknown>;
+  preparation?: Record<string, unknown>;
+}
+
+export function reviewListingPreparation(payload: ListingDraftRequest) {
+  return request<ListingPreparationResult>('/api/commerce/listing/preparation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchListingArtifacts(skuId: string, signal?: AbortSignal) {
+  const artifacts = await request<SkuArtifact[]>(
+    `/api/skus/${encodeURIComponent(skuId)}/artifacts`, { signal }
+  );
+  if (!Array.isArray(artifacts)) throw new Error('素材归档列表格式不正确');
+  return artifacts;
+}
+
+export function freezeListingRelease(payload: ListingDraftRequest & {
   idempotency_key: string;
   note?: string;
 }) {
@@ -280,7 +544,7 @@ export function freezeListingRelease(payload: {
 
 export function approveListingRelease(
   releaseId: string,
-  payload: { expected_sha: string; idempotency_key: string; note?: string }
+  payload: { expected_sha: string; idempotency_key: string; note?: string; reviewed_preparation?: boolean }
 ) {
   return request<ListingRelease>(
     `/api/commerce/listing/${encodeURIComponent(releaseId)}/approve`,
@@ -352,6 +616,13 @@ export function refreshListingRelease(releaseId: string) {
   );
 }
 
+export function observeOzonListingIdentity(releaseId: string) {
+  return request<{ release_id: string; readback: OzonListingReadback }>(
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/ozon-readback`,
+    { method: 'POST' }
+  );
+}
+
 export interface ListingPreflightResponse {
   ok: boolean;
   platform: string;
@@ -377,6 +648,8 @@ export interface OzonCategoryLookupResponse {
 
 export function preflightListingDraft(payload: {
   platform: string;
+  store_ref?: string;
+  market?: string;
   draft: Record<string, unknown>;
 }) {
   return request<ListingPreflightResponse>('/api/commerce/listing/preflight', {
@@ -437,6 +710,7 @@ export interface OzonProductCardSummary {
   found: boolean;
   offer_id: string;
   product_id: number | null;
+  product_id_exact?: string | null;
   name: string;
   images_count: number;
   primary_image: string;
@@ -448,11 +722,24 @@ export interface OzonProductCardSummary {
   missing_on_card: string[];
 }
 
+export interface OzonPictureReadback {
+  status: 'IDENTITY_REQUIRED' | 'CARD_UNAVAILABLE' | 'IDENTITY_MISMATCH' | 'UNAVAILABLE'
+    | 'ERRORS' | 'NO_PHOTOS' | 'OBSERVED' | 'COUNT_MATCHED' | 'COUNT_MISMATCH';
+  expected_count: number | null;
+  actual_count: number | null;
+  error_count: number | null;
+  product_id: string | null;
+  observed_at?: string;
+  source_ref?: string;
+  source_sha256?: string;
+}
+
 export interface OzonCardInspectResponse {
   release_id: string;
   offer_id: string;
   images_manual: boolean;
   card: OzonProductCardSummary;
+  pictures?: OzonPictureReadback;
   marketplace_writes: boolean;
   platform: string;
 }
@@ -489,9 +776,9 @@ export function fetchOzonAttributeValues(payload: {
   );
 }
 
-export function inspectOzonReleaseCard(releaseId: string) {
+export function inspectOzonReleaseCard(releaseId: string, signal?: AbortSignal) {
   return request<OzonCardInspectResponse>(
-    `/api/commerce/listing/${encodeURIComponent(releaseId)}/ozon-card`
+    `/api/commerce/listing/${encodeURIComponent(releaseId)}/ozon-card`, { signal }
   );
 }
 
@@ -527,10 +814,16 @@ export interface CollectionJob {
   marketplace_writes: false;
 }
 
+export interface CollectionStore {
+  platform: string;
+  store_ref: string;
+}
+
 export interface CollectionJobList {
   items: CollectionJob[];
   count: number;
   gateway_configured: boolean;
+  authorized_stores: CollectionStore[];
   automatic_retry: false;
 }
 
@@ -583,12 +876,14 @@ export interface OperatingOverview {
   marketplace_writes: false;
   review_required: true;
   data_source: string;
+  sku_namespace?: ReportSkuNamespace | null;
   collection_jobs?: CollectionJob[];
   currency?: string;
   period_start?: string;
   period_end?: string;
   sales_observed_at?: string;
   inventory_observed_at?: string;
+  snapshot_sources?: SnapshotSources;
   totals?: {
     gross_revenue: string;
     refunds: string;
@@ -608,6 +903,15 @@ export interface OperatingOverview {
     velocity_per_day: number;
     days_of_cover: number | null;
     stock_state: 'HEALTHY' | 'LOW_COVER' | 'OUT_OF_STOCK' | 'INCOMPLETE';
+    catalog_identity_review_required?: true;
+    catalog_product?: {
+      sku_id: string;
+      sku_code: string;
+      release_id: string;
+      seller_offer_id: string;
+      platform_product_id: string;
+      platform_sku: string | null;
+    };
   }>;
   assumptions?: string[];
 }

@@ -3,8 +3,9 @@ const base = import.meta.env.VITE_API_BASE ?? "";
 async function readError(res: Response): Promise<string> {
   const raw = await res.text();
   try {
-    const data = JSON.parse(raw) as { detail?: unknown };
-    if (typeof data.detail === "string") return data.detail;
+    const data = JSON.parse(raw) as { detail?: unknown; error?: unknown };
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+    if (typeof data.error === "string" && data.error) return data.error;
     if (data.detail) return JSON.stringify(data.detail);
   } catch {
     /* ignore */
@@ -13,7 +14,7 @@ async function readError(res: Response): Promise<string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(base + path, init);
+  const res = await fetch(base + path, { credentials: "include", ...init });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as T;
 }
@@ -106,6 +107,7 @@ export type BriefCommerce = {
   missing: string[];
   stale: boolean;
   currency: string | null;
+  store?: { platform: string; store_ref: string } | null;
   totals: BriefCommerceTotals | null;
   out_of_stock: number | null;
   low_cover: number | null;
@@ -168,8 +170,9 @@ export type ReportSummary = {
   summary: unknown;
   /** 最近一次投递状态；旧响应可能没有这个字段。 */
   delivery?: ReportDelivery | null;
-  /** 后端标记「已成功投递过」，刷新页面后仍允许强制重发。 */
+  /** 最近一次投递已取得可核对的回执。 */
   already_sent?: boolean;
+  restore_held_at?: string | null;
 };
 
 /** 单篇日报全文（GET /api/intel/reports/{id}）。 */
@@ -180,6 +183,7 @@ export type Report = {
   markdown: string;
   summary: unknown;
   payload: unknown;
+  restore_held_at?: string | null;
 };
 
 /** 新建日报的 201 响应（POST /api/intel/reports）。 */
@@ -250,10 +254,13 @@ export function fetchSuggestions(windowHours = 24): Promise<SuggestionList> {
   return request<SuggestionList>("/api/intel/suggestions?" + query);
 }
 
-export function applySuggestion(id: string): Promise<ApplySuggestionResult> {
+export function applySuggestion(
+  id: string,
+  windowHours = 24
+): Promise<ApplySuggestionResult> {
   return post<ApplySuggestionResult>(
     "/api/intel/suggestions/" + encodeURIComponent(id) + "/apply",
-    {}
+    { window_hours: windowHours }
   );
 }
 
@@ -304,13 +311,16 @@ export type EffectReport = {
   applies: EffectApply[];
 };
 
-export type ReportDeliveryStatus = "sent" | "skipped" | "failed";
+export type ReportDeliveryStatus = "sent" | "skipped" | "failed" | "sending" | "unknown";
 
 export type ReportDelivery = {
   status: ReportDeliveryStatus;
   reason?: string;
   http_status?: number;
   detail?: string;
+  delivery_id?: string;
+  receipt_id?: string;
+  channel_ref?: string;
 };
 
 export type PushReportResult = {
@@ -325,10 +335,10 @@ export function fetchEffect(days = 7, limit = 100): Promise<EffectReport> {
   return request<EffectReport>("/api/intel/effect?" + query);
 }
 
-export function pushReport(reportId: string, force = false): Promise<PushReportResult> {
+export function pushReport(reportId: string, force = false, expectedDeliveryId?: string): Promise<PushReportResult> {
   const query = new URLSearchParams({ force: force ? "true" : "false" });
   return post<PushReportResult>(
     "/api/intel/reports/" + encodeURIComponent(reportId) + "/push?" + query,
-    {}
+    expectedDeliveryId ? { expected_delivery_id: expectedDeliveryId } : {}
   );
 }

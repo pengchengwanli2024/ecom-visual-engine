@@ -69,7 +69,9 @@ import { BUILTIN_NODE_MODULES } from '../constants/nodeModules';
 import type { NodeModuleDefinition as NodeModuleDefinitionForMerge } from '../types/workbench';
 import {
   applyTaskPatchDelta,
+  expectedVideoPlanIds,
   mergePaginatedStateDelta,
+  mergeQueueSnapshot,
   mergeRefreshedSkusDelta,
 } from '../utils/board';
 
@@ -89,6 +91,7 @@ export type WorkbenchView =
   | 'intel'
   | 'settings';
 export type AssetHubTab = 'folders' | 'library' | 'research' | 'extractor';
+export type CommerceReleaseKind = 'listing' | 'ozon_price' | 'ozon_fbs';
 export type EngineDrawerTab =
   | 'members'
   | 'nodes'
@@ -101,8 +104,38 @@ export type EngineDrawerTab =
 
 const CLIENT_SESSION_ID = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 const STATE_PAGE_SIZE = 50;
+const STATE_MAX_PAGE_SIZE = 200;
 const STATE_TASK_LIMIT = 2000;
 const canvasSaveQueues = new Map<string, Promise<void>>();
+const workspacePageReads = new Map<string | null, Promise<void>>();
+
+function queueWorkspacePageRead(workspaceId: string | null, read: () => Promise<void>): Promise<void> {
+  const previous = workspacePageReads.get(workspaceId) ?? Promise.resolve();
+  const pending = previous.catch(() => undefined).then(read);
+  workspacePageReads.set(workspaceId, pending);
+  return pending.finally(() => {
+    if (workspacePageReads.get(workspaceId) === pending) workspacePageReads.delete(workspaceId);
+  });
+}
+
+function statePageUrl({
+  offset, limit, taskLimit, before, through, minimal,
+}: {
+  offset: number;
+  limit: number;
+  taskLimit: number;
+  before?: string | null;
+  through?: string | null;
+  minimal?: boolean;
+}): string {
+  const query = new URLSearchParams({
+    sku_offset: String(offset), sku_limit: String(limit), task_limit: String(taskLimit),
+  });
+  if (before) query.set('sku_before', before);
+  if (through) query.set('sku_through', through);
+  if (minimal) query.set('minimal', 'true');
+  return `/api/state?${query}`;
+}
 
 interface WorkbenchStore {
   brands: BrandPreset[];
@@ -139,6 +172,7 @@ interface WorkbenchStore {
   statePagination: StatePagination | null;
 
   activeView: WorkbenchView;
+  commerceReleaseTarget: { kind: CommerceReleaseKind; id: string; workspaceId: string | null } | null;
   assetHubTab: AssetHubTab;
   pendingExtractUrls: string[];
   pendingResearchContext: {
@@ -156,9 +190,13 @@ interface WorkbenchStore {
 
   loading: boolean;
   sseConnected: boolean;
+  sseConnectionVersion: number;
+  mediaReviewVersions: Record<string, number>;
+  listingReleaseVersion: number;
   notice: { type: 'info' | 'error'; text: string } | null;
 
   setActiveView: (view: WorkbenchView) => void;
+  openCommerceRelease: (kind: CommerceReleaseKind, id: string) => void;
   setAssetHubTab: (tab: AssetHubTab) => void;
   openExtractorWithUrls: (
     urls: string[],
@@ -178,9 +216,10 @@ interface WorkbenchStore {
   createWorkspace: (name: string) => Promise<boolean>;
   setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
 
-  fetchState: () => Promise<void>;
+  fetchState: (options?: { skuLimit?: number; taskLimit?: number }) => Promise<void>;
   loadMoreSkus: () => Promise<void>;
-  refreshSkus: (skuIds: string[]) => Promise<void>;
+  refreshSkus: (skuIds: string[]) => Promise<boolean>;
+  invalidateMediaReviews: (skuIds: string[]) => void;
   connectEvents: () => () => void;
 
   updateEngineConfig: (
@@ -321,7 +360,8 @@ interface WorkbenchStore {
     skuId: string,
     dataUrl: string,
     fileName: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    expectedUpdatedAt?: string
   ) => Promise<SkuArtifact | null>;
   validateWorkflow: (skuId: string) => Promise<WorkflowValidationResult | null>;
   publishWorkflow: (skuId: string) => Promise<WorkflowValidationResult | null>;
@@ -332,6 +372,7 @@ interface WorkbenchStore {
       idempotencyKey?: string;
       timeoutSeconds?: number;
       resumeFromRunId?: string;
+      source?: 'draft' | 'published';
     }
   ) => Promise<WorkflowRun | null>;
   getWorkflowRun: (runId: string) => Promise<WorkflowRun | null>;
@@ -440,6 +481,12 @@ interface WorkbenchStore {
       image_transform?: ImageTransform | null;
     }
   ) => Promise<boolean>;
+  updateTaskChecked: (
+    taskId: string,
+    patch: Parameters<WorkbenchStore['updateTask']>[1],
+    expectedUpdatedAt: string,
+    workspaceId: string | null
+  ) => Promise<RenderTask>;
   inpaintTask: (
     taskId: string,
     baseImageUrl: string,
@@ -559,7 +606,7 @@ interface WorkbenchStore {
       upstreamOutputs?: Record<string, unknown>;
       upstreamOutputsById?: Record<string, unknown>;
     },
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; runId?: string }
   ) => Promise<{
     nodeId: string;
     nodeType: string;
@@ -680,6 +727,12 @@ function buildAuthHeaders(token: string | null, json = true): Record<string, str
   return headers;
 }
 
+function workspaceReadHeaders(token: string | null, workspaceId: string | null): Record<string, string> {
+  const headers = buildAuthHeaders(token, false);
+  if (workspaceId) headers['X-Workspace-Id'] = workspaceId;
+  return headers;
+}
+
 const WORKSPACE_COOKIE = 'ecom_workspace_id';
 
 function readWorkspaceCookie(): string | null {
@@ -694,7 +747,11 @@ function readWorkspaceCookie(): string | null {
 function writeWorkspaceCookie(workspaceId: string | null): void {
   if (typeof document === 'undefined') return;
   const value = workspaceId ? encodeURIComponent(workspaceId) : '';
-  document.cookie = `${WORKSPACE_COOKIE}=${value}; Path=/; SameSite=Lax; Max-Age=${
+  const secure =
+    typeof window !== 'undefined' && window.location?.protocol === 'https:'
+      ? '; Secure'
+      : '';
+  document.cookie = `${WORKSPACE_COOKIE}=${value}; Path=/; SameSite=Lax${secure}; Max-Age=${
     workspaceId ? 31536000 : 0
   }`;
 }
@@ -723,6 +780,20 @@ async function responseError(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
+async function patchTask(
+  taskId: string,
+  patch: Parameters<WorkbenchStore['updateTask']>[1] & { expected_updated_at?: string },
+  headers: Record<string, string> = {}
+): Promise<RenderTask> {
+  const res = await fetch(`/api/tasks/${taskId}`, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await responseError(res, '保存节点参数失败'));
+  return (await res.json()) as RenderTask;
+}
+
 function showError(
   set: (partial: Partial<WorkbenchStore>) => void,
   error: unknown,
@@ -740,8 +811,9 @@ function setValidationNotice(
   set: (partial: Partial<WorkbenchStore>) => void,
   result: WorkflowValidationResult
 ) {
-  const errors = result.issues.filter((issue) => issue.severity === 'error').length;
-  const warnings = result.issues.filter(
+  const issues = Array.isArray(result.issues) ? result.issues : [];
+  const errors = issues.filter((issue) => issue.severity === 'error').length;
+  const warnings = issues.filter(
     (issue) => issue.severity === 'warning'
   ).length;
   set({
@@ -791,6 +863,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   statePagination: null,
 
   activeView: 'matrix',
+  commerceReleaseTarget: null,
   assetHubTab: 'folders',
   pendingExtractUrls: [],
   pendingResearchContext: null,
@@ -805,11 +878,18 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
 
   loading: true,
   sseConnected: false,
+  sseConnectionVersion: 0,
+  mediaReviewVersions: {},
+  listingReleaseVersion: 0,
   notice: null,
 
   setActiveView: (view) => {
-    set({ activeView: view });
+    set({ activeView: view, commerceReleaseTarget: null });
     void get().reportPresence(view, get().selectedSkuId);
+  },
+  openCommerceRelease: (kind, id) => {
+    set({ activeView: 'commerce', commerceReleaseTarget: { kind, id, workspaceId: get().currentWorkspaceId } });
+    void get().reportPresence('commerce', get().selectedSkuId);
   },
   setAssetHubTab: (tab) => set({ assetHubTab: tab }),
   openExtractorWithUrls: (urls, context) =>
@@ -865,8 +945,18 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     writeWorkspaceCookie(workspaceId);
     set({
       currentWorkspaceId: workspaceId,
+      commerceReleaseTarget: null,
+      brands: [],
+      skus: [],
+      tasks: [],
+      templates: [],
+      assets: [],
+      statePagination: null,
+      queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
       selectedSkuId: null,
       selectedTaskId: null,
+      mediaReviewVersions: {},
+      listingReleaseVersion: 0,
       notice: { type: 'info', text: '正在切换工作区…' },
     });
     await get().fetchState();
@@ -896,183 +986,323 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   },
   setNotice: (notice) => set({ notice }),
 
-  fetchState: async () => {
-    try {
-      const res = await fetch(
-        `/api/state?sku_offset=0&sku_limit=${STATE_PAGE_SIZE}&task_limit=${STATE_TASK_LIMIT}`,
-        {
-        headers: buildAuthHeaders(get().authToken, false),
-        }
+  fetchState: (options) => {
+    const requestedWorkspaceId = get().currentWorkspaceId;
+    return queueWorkspacePageRead(requestedWorkspaceId, async () => {
+      const isCurrent = () => get().currentWorkspaceId === requestedWorkspaceId;
+      if (!isCurrent()) return;
+      const previous = get().statePagination;
+      let through = previous?.cursor ?? null;
+      const skuLimit = Math.max(
+        STATE_PAGE_SIZE,
+        options?.skuLimit ?? Math.min((previous?.offset ?? 0) + (previous?.count ?? previous?.limit ?? 0), previous?.total ?? 0)
       );
-      if (res.status === 401) {
-        const hadSession = Boolean(get().authToken || get().currentUser);
-        writeWorkspaceCookie(null);
+      const taskLimit = Math.max(
+        STATE_TASK_LIMIT,
+        Math.min(options?.taskLimit ?? skuLimit * 10, 5000)
+      );
+      const handleDenied = async (res: Response) => {
+        if (res.status === 401) {
+          const hadSession = Boolean(get().authToken || get().currentUser);
+          writeWorkspaceCookie(null);
+          set({
+            loading: false,
+            currentUser: null,
+            authToken: null,
+            currentWorkspaceId: null,
+            workspaces: [],
+            brands: [],
+            skus: [],
+            tasks: [],
+            templates: [],
+            assets: [],
+            statePagination: null,
+            queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
+            isAuthModalOpen: true,
+            notice: {
+              type: 'error',
+              text: hadSession
+                ? '登录会话已失效，请重新登录'
+                : '请登录后继续',
+            },
+          });
+          await get().fetchAuthMe();
+          return true;
+        }
+        if (res.status === 403 && requestedWorkspaceId) {
+          writeWorkspaceCookie(null);
+          set({
+            currentWorkspaceId: null, statePagination: null,
+            brands: [], skus: [], tasks: [], templates: [], assets: [],
+            queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
+          });
+          await get().fetchState();
+          return true;
+        }
+        return false;
+      };
+      try {
+        let res = await fetch(statePageUrl({ offset: 0, limit: Math.min(skuLimit, STATE_MAX_PAGE_SIZE), taskLimit, through }), {
+          headers: workspaceReadHeaders(get().authToken, requestedWorkspaceId),
+        });
+        if (!isCurrent() || await handleDenied(res)) return;
+        if (!res.ok) throw new Error('无法拉取工作台数据');
+        let data = (await res.json()) as WorkbenchStatePayload;
+        if (!isCurrent()) return;
+        if (data.pagination?.cursor === undefined) through = null;
+        // The old boundary may have been deleted along with everything before it.
+        if (through && data.skus.length === 0 && (data.pagination?.total ?? 0) > 0) {
+          through = null;
+          res = await fetch(statePageUrl({ offset: 0, limit: STATE_PAGE_SIZE, taskLimit }), {
+            headers: workspaceReadHeaders(get().authToken, data.currentWorkspaceId),
+          });
+          if (!isCurrent() || await handleDenied(res)) return;
+          if (!res.ok) throw new Error('无法重新加载工作台分页');
+          data = (await res.json()) as WorkbenchStatePayload;
+        }
+        while (data.pagination?.has_more && (through !== null || data.skus.length < skuLimit)) {
+          const page = data.pagination;
+          const offset = page.offset + (page.count ?? page.limit ?? 0);
+          const limit = through ? STATE_PAGE_SIZE : Math.min(STATE_PAGE_SIZE, skuLimit - data.skus.length);
+          if (!isCurrent()) return;
+          const response = await fetch(statePageUrl({
+            offset, limit, taskLimit, before: page.cursor, through, minimal: true,
+          }), { headers: workspaceReadHeaders(get().authToken, data.currentWorkspaceId) });
+          if (!isCurrent() || await handleDenied(response)) return;
+          if (!response.ok) throw new Error('无法恢复已加载的 SKU，原列表已保留');
+          const next = (await response.json()) as WorkbenchStatePayload;
+          if (next.currentWorkspaceId !== data.currentWorkspaceId || !next.pagination ||
+              (next.pagination.has_more && next.skus.length === 0)) {
+            throw new Error('分页已变化，无法恢复已加载的 SKU');
+          }
+          const { statePagination: pagination, ...merged } =
+            mergePaginatedStateDelta({ ...data, statePagination: data.pagination ?? null }, next);
+          data = { ...data, ...merged, pagination };
+        }
+        if (!isCurrent()) return;
+        if (through && data.pagination) {
+          data.pagination = { ...data.pagination, has_more: data.skus.length < data.pagination.total };
+        }
+        writeWorkspaceCookie(data.currentWorkspaceId || null);
+        set((state) => ({
+          brands: data.brands,
+          skus: data.skus,
+          tasks: data.tasks,
+          templates: data.templates,
+          assets: data.assets,
+          queue: data.currentWorkspaceId === state.currentWorkspaceId
+            ? mergeQueueSnapshot(state.queue, data.queue)
+            : data.queue,
+          engineConfig: data.engineConfig || state.engineConfig,
+          agentConfig: data.agentConfig || state.agentConfig,
+          connectors: Array.isArray(data.connectors) ? data.connectors : state.connectors,
+          oauthConfigs: Array.isArray(data.oauthConfigs)
+            ? data.oauthConfigs
+            : state.oauthConfigs,
+          researchReports: Array.isArray(data.researchReports)
+            ? data.researchReports
+            : state.researchReports,
+          localePresets:
+            Array.isArray(data.localePresets) && data.localePresets.length > 0
+              ? data.localePresets
+              : state.localePresets,
+          nodeModules: mergeNodeModules(Array.isArray(data.nodeModules) ? data.nodeModules : []),
+          users: Array.isArray(data.users) ? data.users : state.users,
+          onlinePresence: Array.isArray(data.onlinePresence)
+            ? data.onlinePresence
+            : state.onlinePresence,
+          comments: Array.isArray(data.comments) ? data.comments : state.comments,
+          activityLog: Array.isArray(data.activityLog) ? data.activityLog : state.activityLog,
+          adminClaimed: Boolean(data.adminClaimed),
+          skills: Array.isArray(data.skills) ? data.skills : state.skills,
+          memories: Array.isArray(data.memories) ? data.memories : state.memories,
+          evolutionProposals: Array.isArray(data.evolutionProposals)
+            ? data.evolutionProposals
+            : state.evolutionProposals,
+          evolutionHistory: Array.isArray(data.evolutionHistory)
+            ? data.evolutionHistory
+            : state.evolutionHistory,
+          currentWorkspaceId:
+            data.currentWorkspaceId || state.currentWorkspaceId || null,
+          workspaces: Array.isArray(data.workspaces)
+            ? data.workspaces
+            : state.workspaces,
+          statePagination: data.pagination ?? null,
+          currentUser:
+            state.currentUser && Array.isArray(data.users)
+              ? data.users.find((u) => u.id === state.currentUser?.id) ?? null
+              : null,
+          selectedSkuId:
+            state.selectedSkuId && data.skus.some((sku) => sku.id === state.selectedSkuId)
+              ? state.selectedSkuId
+              : data.skus[0]?.id || null,
+          selectedTaskId:
+            state.selectedTaskId && data.tasks.some((task) => task.id === state.selectedTaskId)
+              ? state.selectedTaskId
+              : data.tasks.find((task) => Boolean(task.output_url))?.id ||
+                data.tasks[0]?.id ||
+                null,
+          loading: false,
+          notice: null,
+        }));
+        void get().fetchAuthMe();
+      } catch (err) {
+        if (get().currentWorkspaceId !== requestedWorkspaceId) return;
         set({
           loading: false,
-          currentUser: null,
-          authToken: null,
-          currentWorkspaceId: null,
-          workspaces: [],
-          isAuthModalOpen: true,
           notice: {
             type: 'error',
-            text: hadSession
-              ? '登录会话已失效，请重新登录'
-              : '请登录后继续',
+            text: err instanceof Error ? err.message : '加载工作台失败',
           },
         });
-        await get().fetchAuthMe();
-        return;
       }
-      if (res.status === 403 && get().currentWorkspaceId) {
-        writeWorkspaceCookie(null);
-        set({ currentWorkspaceId: null });
-        return get().fetchState();
-      }
-      if (!res.ok) throw new Error('无法拉取工作台数据');
-      const data = (await res.json()) as WorkbenchStatePayload;
-      writeWorkspaceCookie(data.currentWorkspaceId || null);
-      set((state) => ({
-        brands: data.brands,
-        skus: data.skus,
-        tasks: data.tasks,
-        templates: data.templates,
-        assets: data.assets,
-        queue: data.queue,
-        engineConfig: data.engineConfig || state.engineConfig,
-        agentConfig: data.agentConfig || state.agentConfig,
-        connectors: Array.isArray(data.connectors) ? data.connectors : state.connectors,
-        oauthConfigs: Array.isArray(data.oauthConfigs)
-          ? data.oauthConfigs
-          : state.oauthConfigs,
-        researchReports: Array.isArray(data.researchReports)
-          ? data.researchReports
-          : state.researchReports,
-        localePresets:
-          Array.isArray(data.localePresets) && data.localePresets.length > 0
-            ? data.localePresets
-            : state.localePresets,
-        nodeModules: mergeNodeModules(Array.isArray(data.nodeModules) ? data.nodeModules : []),
-        users: Array.isArray(data.users) ? data.users : state.users,
-        onlinePresence: Array.isArray(data.onlinePresence)
-          ? data.onlinePresence
-          : state.onlinePresence,
-        comments: Array.isArray(data.comments) ? data.comments : state.comments,
-        activityLog: Array.isArray(data.activityLog) ? data.activityLog : state.activityLog,
-        adminClaimed: Boolean(data.adminClaimed),
-        skills: Array.isArray(data.skills) ? data.skills : state.skills,
-        memories: Array.isArray(data.memories) ? data.memories : state.memories,
-        evolutionProposals: Array.isArray(data.evolutionProposals)
-          ? data.evolutionProposals
-          : state.evolutionProposals,
-        evolutionHistory: Array.isArray(data.evolutionHistory)
-          ? data.evolutionHistory
-          : state.evolutionHistory,
-        currentWorkspaceId:
-          data.currentWorkspaceId || state.currentWorkspaceId || null,
-        workspaces: Array.isArray(data.workspaces)
-          ? data.workspaces
-          : state.workspaces,
-        statePagination: data.pagination ?? null,
-        currentUser:
-          state.currentUser && Array.isArray(data.users)
-            ? data.users.find((u) => u.id === state.currentUser?.id) ?? null
-            : null,
-        selectedSkuId:
-          state.selectedSkuId && data.skus.some((sku) => sku.id === state.selectedSkuId)
-            ? state.selectedSkuId
-            : data.skus[0]?.id || null,
-        selectedTaskId:
-          state.selectedTaskId && data.tasks.some((task) => task.id === state.selectedTaskId)
-            ? state.selectedTaskId
-            : data.tasks.find((task) => Boolean(task.output_url))?.id ||
-              data.tasks[0]?.id ||
-              null,
-        loading: false,
-        notice: null,
-      }));
-      void get().fetchAuthMe();
-    } catch (err) {
-      set({
-        loading: false,
-        notice: {
-          type: 'error',
-          text: err instanceof Error ? err.message : '加载工作台失败',
-        },
-      });
-    }
+    });
   },
 
-  loadMoreSkus: async () => {
-    const pagination = get().statePagination;
-    if (!pagination?.has_more || !pagination.limit) return;
-    try {
-      const offset = pagination.offset + pagination.limit;
-      const res = await fetch(
-        `/api/state?sku_offset=${offset}&sku_limit=${pagination.limit}&task_limit=${STATE_TASK_LIMIT}&minimal=true`,
-        { headers: buildAuthHeaders(get().authToken, false) }
-      );
-      if (!res.ok) throw new Error(await responseError(res, '加载更多 SKU 失败'));
-      const data = (await res.json()) as WorkbenchStatePayload;
-      set((state) => mergePaginatedStateDelta(state, data));
-    } catch (error) {
-      showError(set, error, '加载更多 SKU 失败');
-    }
+  loadMoreSkus: () => {
+    const workspaceId = get().currentWorkspaceId;
+    return queueWorkspacePageRead(workspaceId, async () => {
+      if (get().currentWorkspaceId !== workspaceId) return;
+      const pagination = get().statePagination;
+      if (!pagination?.has_more || !pagination.limit) return;
+      try {
+        const offset = pagination.offset + (pagination.count ?? pagination.limit);
+        const res = await fetch(
+          statePageUrl({ offset, limit: STATE_PAGE_SIZE, taskLimit: STATE_TASK_LIMIT, before: pagination.cursor, minimal: true }),
+          { headers: workspaceReadHeaders(get().authToken, workspaceId) }
+        );
+        if (!res.ok) throw new Error(await responseError(res, '加载更多 SKU 失败'));
+        const data = (await res.json()) as WorkbenchStatePayload;
+        const state = get();
+        if (state.currentWorkspaceId !== workspaceId || data.currentWorkspaceId !== workspaceId) return;
+        set((state) => mergePaginatedStateDelta(state, data));
+        if (data.queue.asOf && state.queue.asOf && data.queue.asOf < state.queue.asOf) {
+          await get().refreshSkus(data.skus.map((sku) => sku.id));
+        }
+      } catch (error) {
+        if (get().currentWorkspaceId === workspaceId) showError(set, error, '加载更多 SKU 失败');
+      }
+    });
   },
 
   refreshSkus: async (skuIds) => {
+    const workspaceId = get().currentWorkspaceId;
     const ids = Array.from(
       new Set(skuIds.map((id) => id.trim()).filter(Boolean))
     ).slice(0, 100);
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     try {
       const res = await fetch(
         `/api/state?ids=${encodeURIComponent(ids.join(','))}&minimal=true&task_limit=${STATE_TASK_LIMIT}`,
-        { headers: buildAuthHeaders(get().authToken, false) }
+        { headers: workspaceReadHeaders(get().authToken, workspaceId) }
       );
       if (!res.ok) throw new Error(await responseError(res, '刷新 SKU 失败'));
       const data = (await res.json()) as WorkbenchStatePayload;
+      if (get().currentWorkspaceId !== workspaceId || data.currentWorkspaceId !== workspaceId) return false;
       set((state) => mergeRefreshedSkusDelta(state, ids, data));
+      return true;
     } catch (error) {
-      showError(set, error, '刷新 SKU 失败');
+      if (get().currentWorkspaceId === workspaceId) showError(set, error, '刷新 SKU 失败');
+      return false;
     }
   },
 
+  invalidateMediaReviews: (skuIds) => set((state) => {
+    const versions = { ...state.mediaReviewVersions };
+    for (const id of skuIds) versions[id] = (versions[id] ?? 0) + 1;
+    return { mediaReviewVersions: versions };
+  }),
+
   connectEvents: () => {
+    const workspaceId = get().currentWorkspaceId;
     const cid = get().clientId;
     const uid = get().currentUser?.id || '';
     const view = get().activeView;
     const sku = get().selectedSkuId || '';
-    const es = new EventSource(
-      `/api/events?clientId=${encodeURIComponent(cid)}&userId=${encodeURIComponent(
-        uid
-      )}&view=${encodeURIComponent(view)}&skuId=${encodeURIComponent(sku)}`
-    );
+    const query = new URLSearchParams({ clientId: cid, userId: uid, view, skuId: sku });
+    if (workspaceId) query.set('workspaceId', workspaceId);
+    const es = new EventSource(`/api/events?${query}`);
+    let closed = false;
+    let connectedOnce = false;
+    const isCurrent = () => !closed && get().currentWorkspaceId === workspaceId;
     let invalidationTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingFullRefresh = false;
     const pendingSkuIds = new Set<string>();
     const scheduleInvalidation = (skuIds: string[], refreshAll: boolean) => {
       for (const skuId of skuIds) pendingSkuIds.add(skuId);
-      if (invalidationTimer) clearTimeout(invalidationTimer);
+      pendingFullRefresh ||= refreshAll;
+      if (invalidationTimer !== null) return;
       invalidationTimer = setTimeout(() => {
+        if (!isCurrent()) return;
         const ids = [...pendingSkuIds];
+        const refreshAll = pendingFullRefresh;
         pendingSkuIds.clear();
+        pendingFullRefresh = false;
         invalidationTimer = null;
-        if (ids.length > 0) {
-          void get().refreshSkus(ids);
-        } else if (refreshAll) {
+        if (refreshAll) {
           void get().fetchState();
+        } else {
+          for (let start = 0; start < ids.length; start += 100) {
+            void get().refreshSkus(ids.slice(start, start + 100));
+          }
         }
       }, 120);
     };
 
-    es.addEventListener('connected', () => {
-      set({ sseConnected: true });
+    let queueTimer: ReturnType<typeof setTimeout> | null = null;
+    let queueRequest: AbortController | null = null;
+    let queueRefreshPending = false;
+    const scheduleQueueRefresh = () => {
+      queueRefreshPending = true;
+      if (queueTimer !== null || queueRequest || !isCurrent()) return;
+      queueTimer = setTimeout(() => void refreshQueue(), 120);
+    };
+    const refreshQueue = async () => {
+      queueTimer = null;
+      if (!isCurrent()) return;
+      queueRefreshPending = false;
+      const controller = new AbortController();
+      queueRequest = controller;
+      try {
+        const response = await fetch('/api/state/queue', {
+          headers: workspaceReadHeaders(get().authToken, workspaceId),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { workspaceId: string; queue: QueueStats };
+        if (isCurrent() && data.workspaceId === workspaceId) {
+          set((state) => ({ queue: mergeQueueSnapshot(state.queue, data.queue) }));
+        }
+      } catch {
+        // The next task event or reconnect can refresh the counters.
+      } finally {
+        queueRequest = null;
+        if (queueRefreshPending) scheduleQueueRefresh();
+      }
+    };
+
+    const safeParse = <T,>(raw: string): T | null => {
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return null;
+      }
+    };
+
+    es.addEventListener('connected', (e) => {
+      const data = safeParse<{ workspaceId?: string }>((e as MessageEvent).data);
+      if (!isCurrent() || (data?.workspaceId && data.workspaceId !== workspaceId)) return;
+      set((state) => ({ sseConnected: true, sseConnectionVersion: state.sseConnectionVersion + 1 }));
+      scheduleQueueRefresh();
+      if (connectedOnce) scheduleInvalidation([], true);
+      connectedOnce = true;
       void get().reportPresence();
-      void get().fetchState();
     });
 
     es.addEventListener('state_sync', (e) => {
-      const data = JSON.parse((e as MessageEvent).data) as WorkbenchStatePayload;
+      if (!isCurrent()) return;
+      const data = safeParse<WorkbenchStatePayload>((e as MessageEvent).data);
+      if (!data) return;
       set((state) => {
         if (
           state.currentWorkspaceId &&
@@ -1087,7 +1317,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         tasks: data.tasks,
         templates: data.templates,
         assets: data.assets,
-        queue: data.queue,
+        queue: mergeQueueSnapshot(state.queue, data.queue),
         engineConfig: data.engineConfig || state.engineConfig,
         agentConfig: data.agentConfig || state.agentConfig,
         connectors: Array.isArray(data.connectors) ? data.connectors : state.connectors,
@@ -1128,40 +1358,38 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     });
 
     es.addEventListener('task_patch', (e) => {
-      const data = JSON.parse((e as MessageEvent).data) as {
+      if (!isCurrent()) return;
+      const data = safeParse<{
         workspaceId?: string;
         eventType?: string;
         task?: Partial<RenderTask> & { id?: string | null; sku_id?: string };
         skuStatus?: string | null;
-      };
+      }>((e as MessageEvent).data);
+      if (!data) return;
       const patch = data.task;
-      if (!patch?.id || !patch.sku_id) return;
-      set((state) => {
-        if (
-          state.currentWorkspaceId &&
-          data.workspaceId &&
-          state.currentWorkspaceId !== data.workspaceId
-        ) {
-          return state;
-        }
-        const nextDelta = applyTaskPatchDelta(
-          state,
-          patch as Partial<RenderTask> & { id: string; sku_id: string },
-          data.skuStatus
-        );
-        if (!nextDelta) {
-          void get().refreshSkus([patch.sku_id as string]);
-          return state;
-        }
-        return nextDelta;
-      });
+      if (!patch?.id || !patch.sku_id || (data.workspaceId && data.workspaceId !== workspaceId)) return;
+      const state = get();
+      const nextDelta = applyTaskPatchDelta(
+        state,
+        { ...patch, id: patch.id, sku_id: patch.sku_id },
+        data.skuStatus
+      );
+      if (nextDelta) {
+        set(nextDelta);
+      } else if (state.skus.some((item) => item.id === patch.sku_id)) {
+        scheduleInvalidation([patch.sku_id], false);
+      }
+      scheduleQueueRefresh();
     });
 
     es.addEventListener('state_invalidate', (e) => {
-      const data = JSON.parse((e as MessageEvent).data) as {
+      if (!isCurrent()) return;
+      const data = safeParse<{
         workspaceId?: string;
         skuIds?: string[];
-      };
+        reason?: string;
+      }>((e as MessageEvent).data);
+      if (!data) return;
       if (
         get().currentWorkspaceId &&
         data.workspaceId &&
@@ -1169,43 +1397,61 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       ) {
         return;
       }
+      if (data.reason === 'listing_release') {
+        if (data.workspaceId && data.workspaceId === get().currentWorkspaceId) {
+          set((state) => ({ listingReleaseVersion: state.listingReleaseVersion + 1 }));
+        }
+        return;
+      }
       const skuIds = Array.isArray(data.skuIds)
         ? data.skuIds.filter((id): id is string => typeof id === 'string')
         : [];
-      scheduleInvalidation(skuIds, skuIds.length === 0);
+      if (data.reason === 'media_review' && skuIds.length > 0) get().invalidateMediaReviews(skuIds);
+      if (data.reason === 'worker_invalidate' && skuIds.length > 0) {
+        const loadedIds = new Set(get().skus.map((item) => item.id));
+        scheduleInvalidation(skuIds.filter((id) => loadedIds.has(id)), false);
+        scheduleQueueRefresh();
+      } else {
+        scheduleInvalidation(skuIds, skuIds.length === 0);
+      }
     });
 
     es.addEventListener('presence_updated', (e) => {
-      const presence = JSON.parse((e as MessageEvent).data) as OnlinePresence[];
+      const presence = safeParse<OnlinePresence[]>((e as MessageEvent).data);
       if (Array.isArray(presence)) {
         set({ onlinePresence: presence });
       }
     });
 
     es.addEventListener('comments_updated', (e) => {
-      const comments = JSON.parse((e as MessageEvent).data) as CollabComment[];
+      const comments = safeParse<CollabComment[]>((e as MessageEvent).data);
       if (Array.isArray(comments)) {
         set({ comments });
       }
     });
 
     es.addEventListener('task_updated', (e) => {
-      const updated = JSON.parse((e as MessageEvent).data) as RenderTask;
+      const updated = safeParse<RenderTask>((e as MessageEvent).data);
+      if (!updated?.id) return;
       set((state) => ({
         tasks: state.tasks.map((t) => (t.id === updated.id ? updated : t)),
       }));
     });
 
     es.addEventListener('sku_updated', (e) => {
-      const updated = JSON.parse((e as MessageEvent).data) as SkuProject;
+      const updated = safeParse<SkuProject>((e as MessageEvent).data);
+      if (!updated?.id) return;
       set((state) => ({
         skus: state.skus.map((s) => (s.id === updated.id ? updated : s)),
       }));
     });
 
     es.addEventListener('queue_stats', (e) => {
-      const stats = JSON.parse((e as MessageEvent).data) as QueueStats;
-      set({ queue: stats });
+      if (!isCurrent()) return;
+      const stats = safeParse<QueueStats>((e as MessageEvent).data);
+      if (stats) {
+        set((state) => ({ queue: mergeQueueSnapshot(state.queue, stats) }));
+      }
     });
 
     es.addEventListener('error', (e) => {
@@ -1223,12 +1469,15 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     });
 
     es.onerror = () => {
-      set({ sseConnected: false });
+      if (isCurrent()) set({ sseConnected: false });
     };
 
     return () => {
+      closed = true;
       es.close();
       if (invalidationTimer) clearTimeout(invalidationTimer);
+      if (queueTimer !== null) clearTimeout(queueTimer);
+      queueRequest?.abort();
       set({ sseConnected: false });
     };
   },
@@ -1334,11 +1583,11 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     try {
       const res = await fetch('/api/skus/batch', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders(get().authToken),
         body: JSON.stringify({ items }),
       });
+      if (!res.ok) throw new Error(await responseError(res, '新建 SKU 失败'));
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '新建 SKU 失败');
 
       await get().fetchState();
       const createdItems = Array.isArray(data.created) ? data.created : [];
@@ -1380,10 +1629,16 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       const res = await fetch(`/api/skus/${skuId}/approve-videos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved_scene_task_ids: sceneTaskIds }),
+        body: JSON.stringify({
+          approved_scene_task_ids: sceneTaskIds,
+          expected_video_plan_ids: expectedVideoPlanIds(get().tasks, skuId),
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || data.detail || '视频任务放行失败');
+      if (!res.ok) {
+        if (res.status === 409) void get().fetchState();
+        throw new Error(data.error || data.detail || '视频任务放行失败');
+      }
       const count = Array.isArray(data.enqueued_video_task_ids)
         ? data.enqueued_video_task_ids.length
         : 0;
@@ -1528,7 +1783,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       await get().fetchState();
       const dispatched =
         enqueueMode === 'video_only'
-          ? '已完成分镜规划并直接派发视频生成队列'
+          ? '已完成视频分镜规划，等待首帧审批'
           : autoEnqueueImages || (enqueueMode && enqueueMode !== 'none')
           ? '已完成 10 格分镜规划并按生产模式派发队列'
           : '已完成竞品拉片与 10 格提示词规划';
@@ -1621,7 +1876,10 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       const res = await fetch('/api/tasks/trigger-videos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sku_id: skuId }),
+        body: JSON.stringify({
+          sku_id: skuId,
+          expected_video_plan_ids: skuId ? expectedVideoPlanIds(get().tasks, skuId) : undefined,
+        }),
       });
       if (!res.ok) throw new Error(await responseError(res, '触发视频任务失败'));
       const data = await res.json();
@@ -1688,7 +1946,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     }
   },
 
-  saveRefinedArtifact: async (skuId, dataUrl, fileName, metadata = {}) => {
+  saveRefinedArtifact: async (skuId, dataUrl, fileName, metadata = {}, expectedUpdatedAt) => {
     try {
       const res = await fetch(`/api/skus/${skuId}/artifacts/refined`, {
         method: 'POST',
@@ -1698,6 +1956,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
           fileName,
           label: fileName,
           metadata,
+          expected_updated_at: expectedUpdatedAt,
         }),
       });
       if (!res.ok) {
@@ -1707,7 +1966,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       set({
         notice: {
           type: 'info',
-          text: `精修 PNG 已归档：${fileName}，下次导出 ZIP 会自动包含`,
+          text: `精修 PNG 已归档：${fileName}。另一位成员通过审校后可正式交付。`,
         },
       });
       return artifact;
@@ -1740,11 +1999,24 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     try {
       const res = await fetch(`/api/skus/${skuId}/workflow/publish`, {
         method: 'POST',
+        headers: buildAuthHeaders(get().authToken, false),
       });
-      const data = (await res.json()) as WorkflowValidationResult;
-      if (!res.ok || !data.valid) {
-        setValidationNotice(set, data);
-        return data;
+      let data: Partial<WorkflowValidationResult> | null = null;
+      try {
+        data = (await res.clone().json()) as Partial<WorkflowValidationResult>;
+      } catch {
+        data = null;
+      }
+      if (!res.ok) {
+        if (data && Array.isArray(data.issues)) {
+          setValidationNotice(set, data as WorkflowValidationResult);
+          return data as WorkflowValidationResult;
+        }
+        throw new Error(await responseError(res, '发布工作流失败'));
+      }
+      if (!data || !data.valid) {
+        setValidationNotice(set, (data || { valid: false, issues: [] }) as WorkflowValidationResult);
+        return (data || null) as WorkflowValidationResult | null;
       }
       await get().fetchState();
       set({
@@ -1753,7 +2025,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
           text: `工作流 v${data.workflow_version} 已发布`,
         },
       });
-      return data;
+      return data as WorkflowValidationResult;
     } catch (error) {
       showError(set, error, '发布工作流失败');
       return null;
@@ -1767,7 +2039,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       });
       if (!res.ok) throw new Error(await responseError(res, '放弃草稿失败'));
       await get().fetchState();
-      set({ notice: { type: 'info', text: '已恢复到最近发布版本' } });
+      set({ notice: { type: 'info', text: '已恢复最近发布的画布和生成参数' } });
       return true;
     } catch (error) {
       showError(set, error, '放弃草稿失败');
@@ -1791,6 +2063,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         body: JSON.stringify({
           idempotency_key: idempotencyKey,
           timeout_seconds: options?.timeoutSeconds ?? 300,
+          background: true,
+          source: options?.source,
           ...(options?.resumeFromRunId
             ? { resume_from_run_id: options.resumeFromRunId }
             : {}),
@@ -1902,13 +2176,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
 
   updateTask: async (taskId, patch) => {
     try {
-      const res = await fetch(`/api/tasks/${taskId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) throw new Error(await responseError(res, '保存节点参数失败'));
-      const updated = (await res.json()) as RenderTask;
+      const updated = await patchTask(taskId, patch);
       set((state) => ({
         tasks: state.tasks.map((t) => (t.id === taskId ? updated : t)),
         notice: { type: 'info', text: `已保存节点「${updated.title}」参数` },
@@ -1918,6 +2186,17 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       showError(set, error, '保存节点参数失败');
       return false;
     }
+  },
+
+  updateTaskChecked: async (taskId, patch, expectedUpdatedAt, workspaceId) => {
+    const headers = workspaceReadHeaders(get().authToken, workspaceId);
+    const updated = await patchTask(taskId, { ...patch, expected_updated_at: expectedUpdatedAt }, headers);
+    if (get().currentWorkspaceId === workspaceId) {
+      set((state) => ({
+        tasks: state.tasks.map((task) => task.id === taskId && task.updated_at <= updated.updated_at ? updated : task),
+      }));
+    }
+    return updated;
   },
 
   inpaintTask: async (taskId, baseImageUrl, maskDataUrl, instruction) => {
@@ -2944,7 +3223,10 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
 
   executeNode: async (payload, options) => {
     try {
-      const res = await fetch('/api/nodes/execute', {
+      const path = options?.runId
+        ? `/api/workflow/runs/${encodeURIComponent(options.runId)}/nodes/${encodeURIComponent(payload.nodeId)}/execute`
+        : '/api/nodes/execute';
+      const res = await fetch(path, {
         method: 'POST',
         headers: buildAuthHeaders(get().authToken),
         body: JSON.stringify(payload),
@@ -3055,11 +3337,13 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   },
 
   fetchAuthMe: async () => {
+    const workspaceId = get().currentWorkspaceId;
     try {
       set({ authError: null });
       const res = await fetch('/api/auth/me', {
-        headers: buildAuthHeaders(get().authToken, false),
+        headers: workspaceReadHeaders(get().authToken, workspaceId),
       });
+      if (get().currentWorkspaceId !== workspaceId) return;
       if (!res.ok) {
         set({
           currentUser: null,
@@ -3076,6 +3360,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         workspaces: WorkspaceSummary[];
         currentWorkspaceId: string | null;
       };
+      if (get().currentWorkspaceId !== workspaceId) return;
       set((state) => ({
         currentUser: data.user ?? null,
         adminClaimed: Boolean(data.adminClaimed),
@@ -3090,6 +3375,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         authError: null,
       }));
     } catch {
+      if (get().currentWorkspaceId !== workspaceId) return;
       set({
         authReady: true,
         authError: '认证服务暂时不可用，请稍后重试',
@@ -3206,11 +3492,15 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       authError: null,
       currentWorkspaceId: null,
       workspaces: [],
+      mediaReviewVersions: {},
+      listingReleaseVersion: 0,
       brands: [],
       skus: [],
       tasks: [],
       templates: [],
       assets: [],
+      statePagination: null,
+      queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
       selectedSkuId: null,
       selectedTaskId: null,
       activeView: 'matrix',
@@ -3292,7 +3582,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       const state = get();
       await fetch('/api/collab/presence', {
         method: 'POST',
-        headers: buildAuthHeaders(state.authToken),
+        headers: { ...workspaceReadHeaders(state.authToken, state.currentWorkspaceId), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: state.clientId,
           activeView: viewOverride ?? state.activeView,
@@ -3592,7 +3882,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       name: 'jaaz-studio-workbench-v1',
       version: 1,
       partialize: (state) => ({
-        authToken: state.authToken,
+        // 不把原始会话令牌写入 localStorage（防 XSS 窃取），认证依靠服务端 HttpOnly Cookie 与内存态令牌。
         currentWorkspaceId: state.currentWorkspaceId,
         activeView: state.activeView,
         assetHubTab: state.assetHubTab,

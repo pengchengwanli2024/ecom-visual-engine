@@ -20,7 +20,7 @@ import { Image as KonvaImage, Layer, Line, Rect, Stage, Text, Transformer } from
 import Konva from 'konva';
 import type { KonvaSchema, Locale, SafeAreaSide } from '../../types/domain';
 import type { EditableTextLayer, ImageTransform } from '../../types/workbench';
-import { fitArtboardSize } from '../../utils/artboard';
+import { fitArtboardSize, requestedArtboardSize } from '../../utils/artboard';
 import { applyQuickTextCommand } from '../../utils/textEditRules';
 
 interface BrushStroke {
@@ -30,6 +30,7 @@ interface BrushStroke {
 
 interface Props {
   imageElement: HTMLImageElement;
+  aspectRatio?: string;
   safeArea: SafeAreaSide;
   initialTitle: string;
   initialSub: string;
@@ -38,6 +39,8 @@ interface Props {
   primaryColor: string;
   accentColor: string;
   layoutSchema?: KonvaSchema | null;
+  onDraftChange?: () => void;
+  exportBlocked?: boolean;
   onSubmitInpaintMask: (maskDataUrl: string, instruction?: string) => void;
   onTranslate: (
     lang: Locale,
@@ -62,7 +65,7 @@ interface Props {
     engine_language?: string;
   } | null>;
   onExportZip: () => void;
-  onPersistPng?: (dataUrl: string, fileName: string) => Promise<void> | void;
+  onPersistPng?: (dataUrl: string, fileName: string) => Promise<boolean>;
 }
 
 const LOCALES: Array<{ lang: Locale; label: string }> = [
@@ -167,6 +170,7 @@ function defaultLayers(
 
 export function KonvaTextWorkbench({
   imageElement,
+  aspectRatio,
   safeArea,
   initialTitle,
   initialSub,
@@ -175,6 +179,8 @@ export function KonvaTextWorkbench({
   primaryColor,
   accentColor,
   layoutSchema,
+  onDraftChange,
+  exportBlocked,
   onSubmitInpaintMask,
   onTranslate,
   onCopyCommit,
@@ -187,9 +193,13 @@ export function KonvaTextWorkbench({
 }: Props) {
   const stageRef = useRef<Konva.Stage>(null);
   const maskLayerRef = useRef<Konva.Layer>(null);
+  const typeLayerRef = useRef<Konva.Layer>(null);
+  const safeAreaGuideRef = useRef<Konva.Rect>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
   const imageRef = useRef<Konva.Image>(null);
   const textNodes = useRef<Record<string, Konva.Text>>({});
+  const textInputChanged = useRef(false);
+  const imageInputChanged = useRef(false);
   const [mode, setMode] = useState<
     'typography' | 'image' | 'inpaint' | 'replace-text'
   >('typography');
@@ -200,6 +210,7 @@ export function KonvaTextWorkbench({
   const [layers, setLayers] = useState<EditableTextLayer[]>([]);
   const [quickCommand, setQuickCommand] = useState('');
   const [translating, setTranslating] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrWarning, setOcrWarning] = useState('');
   const [imageTransform, setImageTransform] = useState<ImageTransform>({
@@ -207,12 +218,18 @@ export function KonvaTextWorkbench({
     ...(initialImageTransform || {}),
   });
 
-  const artboardSize = fitArtboardSize(
-    imageElement.naturalWidth,
-    imageElement.naturalHeight
-  );
+  const fittedArtboard = fitArtboardSize(imageElement.naturalWidth, imageElement.naturalHeight);
+  const maxEdge = Math.max(fittedArtboard.width, fittedArtboard.height);
+  const artboardSize = requestedArtboardSize(aspectRatio, maxEdge) ?? fittedArtboard;
   const artboardWidth = artboardSize.width;
   const artboardHeight = artboardSize.height;
+  const imageScale = Math.min(
+    artboardWidth / imageElement.naturalWidth,
+    artboardHeight / imageElement.naturalHeight,
+  );
+  const imageWidth = imageElement.naturalWidth * imageScale;
+  const imageHeight = imageElement.naturalHeight * imageScale;
+  const scaleX = artboardWidth / 640;
   const scaleY = artboardHeight / 640;
   const box = useMemo(() => {
     const side = safeArea === 'none' ? 'none' : safeArea;
@@ -221,22 +238,20 @@ export function KonvaTextWorkbench({
         ? layoutSchema.safe_area
         : SAFE_AREA_RECTS[side];
     return {
-      x: source.x,
+      x: Math.round(source.x * scaleX),
       y: Math.round(source.y * scaleY),
-      width: source.width,
+      width: Math.round(source.width * scaleX),
       height: Math.round(source.height * scaleY),
     };
-  }, [layoutSchema, safeArea, scaleY]);
+  }, [layoutSchema, safeArea, scaleX, scaleY]);
   const titleSize = layoutSchema?.title.fontSize ?? 30;
   const subSize = layoutSchema?.subtitle.fontSize ?? 16;
 
   useEffect(() => {
-    const next =
-      initialTextLayers && initialTextLayers.length > 0
-        ? initialTextLayers.map((layer) => ({ ...layer }))
-        : defaultLayers(initialTitle, initialSub, box, titleSize, subSize);
+    const next = initialTextLayers?.map((layer) => ({ ...layer }))
+      ?? defaultLayers(initialTitle, initialSub, box, titleSize, subSize);
     setLayers(next);
-    setSelectedId(next[0]?.id || '');
+    setSelectedId((current) => next.some((layer) => layer.id === current) ? current : next[0]?.id || '');
   }, [
     initialTitle,
     initialSub,
@@ -261,7 +276,7 @@ export function KonvaTextWorkbench({
     if (!image) return;
     image.cache();
     image.getLayer()?.batchDraw();
-  }, [imageElement, imageTransform]);
+  }, [imageElement, imageTransform, imageWidth, imageHeight]);
 
   useEffect(() => {
     const node = textNodes.current[selectedId];
@@ -277,6 +292,7 @@ export function KonvaTextWorkbench({
   const selectedLayer = layers.find((layer) => layer.id === selectedId) || null;
 
   const commitLayers = (next: EditableTextLayer[]) => {
+    textInputChanged.current = false;
     setLayers(next);
     const title = next.find((layer) => layer.role === 'title')?.text || '';
     const sub = next.find((layer) => layer.role === 'subtitle')?.text || '';
@@ -285,6 +301,10 @@ export function KonvaTextWorkbench({
     } else {
       onCopyCommit(title, sub);
     }
+  };
+
+  const commitTextInput = () => {
+    if (textInputChanged.current) commitLayers(layers);
   };
 
   const patchLayer = (
@@ -296,7 +316,12 @@ export function KonvaTextWorkbench({
       layer.id === id ? { ...layer, ...patch } : layer
     );
     setLayers(next);
-    if (commit) commitLayers(next);
+    if (commit) {
+      commitLayers(next);
+    } else {
+      textInputChanged.current = true;
+      onDraftChange?.();
+    }
   };
 
   const addLayer = () => {
@@ -421,17 +446,32 @@ export function KonvaTextWorkbench({
   };
 
   const handleExportPng = async () => {
-    if (!stageRef.current) return;
-    const mask = maskLayerRef.current;
-    if (mask) mask.visible(false);
-    const uri = stageRef.current.toDataURL({ pixelRatio: 2 });
-    if (mask) mask.visible(mode !== 'typography');
-    const link = document.createElement('a');
+    const stage = stageRef.current;
+    if (!stage || exportBlocked || exporting) return;
+    const typeLayer = typeLayerRef.current;
+    const showTypeLayer = typeLayer?.visible() ?? false;
+    const visibleGuides = [maskLayerRef.current, safeAreaGuideRef.current, transformerRef.current]
+      .filter((node) => node?.visible());
+    visibleGuides.forEach((node) => node?.hide());
+    typeLayer?.show();
+    let uri: string;
+    try {
+      uri = stage.toDataURL({ pixelRatio: 2 });
+    } finally {
+      typeLayer?.visible(showTypeLayer);
+      visibleGuides.forEach((node) => node?.show());
+    }
     const fileName = 'ecom_text_lossless_2x.png';
-    link.download = fileName;
-    link.href = uri;
-    link.click();
-    await onPersistPng?.(uri, fileName);
+    setExporting(true);
+    try {
+      if (onPersistPng && !(await onPersistPng(uri, fileName))) return;
+      const link = document.createElement('a');
+      link.download = fileName;
+      link.href = uri;
+      link.click();
+    } finally {
+      setExporting(false);
+    }
   };
 
   const translateTextLayers = async (lang: Locale) => {
@@ -465,7 +505,19 @@ export function KonvaTextWorkbench({
   ) => {
     const next = { ...imageTransform, ...patch };
     setImageTransform(next);
-    if (commit) onImageTransformCommit?.(next);
+    if (commit) {
+      imageInputChanged.current = false;
+      onImageTransformCommit?.(next);
+    } else {
+      imageInputChanged.current = true;
+      onDraftChange?.();
+    }
+  };
+
+  const commitImageInput = () => {
+    if (!imageInputChanged.current) return;
+    imageInputChanged.current = false;
+    onImageTransformCommit?.(imageTransform);
   };
 
   return (
@@ -614,7 +666,7 @@ export function KonvaTextWorkbench({
               onChange={(event) =>
                 patchLayer(selectedLayer.id, { text: event.target.value })
               }
-              onBlur={() => commitLayers(layers)}
+              onBlur={commitTextInput}
               className="mt-1 w-full rounded-md border border-white/10 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
             />
           </label>
@@ -630,7 +682,9 @@ export function KonvaTextWorkbench({
                   font_size: Number(event.target.value),
                 })
               }
-              onMouseUp={() => commitLayers(layers)}
+              onPointerUp={commitTextInput}
+              onKeyUp={commitTextInput}
+              onBlur={commitTextInput}
               className="mt-2 w-full accent-amber-400"
             />
           </label>
@@ -642,7 +696,7 @@ export function KonvaTextWorkbench({
               onChange={(event) =>
                 patchLayer(selectedLayer.id, { fill: event.target.value })
               }
-              onBlur={() => commitLayers(layers)}
+              onBlur={commitTextInput}
               className="mt-1 h-8 w-full rounded border border-white/10 bg-slate-900"
             />
           </label>
@@ -797,9 +851,9 @@ export function KonvaTextWorkbench({
                         [control.key]: Number(event.target.value),
                       })
                     }
-                    onMouseUp={() =>
-                      onImageTransformCommit?.(imageTransform)
-                    }
+                    onPointerUp={commitImageInput}
+                    onKeyUp={commitImageInput}
+                    onBlur={commitImageInput}
                     className="mt-1 w-full accent-sky-400"
                   />
                 </label>
@@ -891,12 +945,12 @@ export function KonvaTextWorkbench({
             <KonvaImage
               ref={imageRef}
               image={imageElement}
-              width={artboardWidth}
-              height={artboardHeight}
+              width={imageWidth}
+              height={imageHeight}
               x={artboardWidth / 2 + imageTransform.offset_x}
               y={artboardHeight / 2 + imageTransform.offset_y}
-              offsetX={artboardWidth / 2}
-              offsetY={artboardHeight / 2}
+              offsetX={imageWidth / 2}
+              offsetY={imageHeight / 2}
               scaleX={imageTransform.zoom * (imageTransform.flip_x ? -1 : 1)}
               scaleY={imageTransform.zoom * (imageTransform.flip_y ? -1 : 1)}
               rotation={imageTransform.rotation}
@@ -909,6 +963,7 @@ export function KonvaTextWorkbench({
                 Konva.Filters.Contrast,
                 Konva.Filters.HSL,
               ]}
+              onDragStart={onDraftChange}
               onDragEnd={(event) =>
                 patchImageTransform(
                   {
@@ -936,8 +991,9 @@ export function KonvaTextWorkbench({
               />
             ))}
           </Layer>
-          <Layer visible={mode === 'typography'}>
+          <Layer ref={typeLayerRef} visible={mode === 'typography'}>
             <Rect
+              ref={safeAreaGuideRef}
               x={box.x}
               y={box.y}
               width={box.width}
@@ -964,6 +1020,8 @@ export function KonvaTextWorkbench({
                 draggable={!layer.locked}
                 onClick={() => setSelectedId(layer.id)}
                 onTap={() => setSelectedId(layer.id)}
+                onDragStart={onDraftChange}
+                onTransformStart={onDraftChange}
                 onDragEnd={(event) => {
                   const next = layers.map((item) =>
                     item.id === layer.id
@@ -1041,14 +1099,15 @@ export function KonvaTextWorkbench({
             onClick={onExportZip}
             className="rounded-md bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
           >
-            导出 SKU ZIP
+            下载审校包
           </button>
           <button
             type="button"
             onClick={() => void handleExportPng()}
-            className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950"
+            disabled={exportBlocked || exporting}
+            className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-40"
           >
-            导出 2x PNG
+            {exporting ? '正在归档…' : '导出 2x PNG'}
           </button>
         </div>
       </div>

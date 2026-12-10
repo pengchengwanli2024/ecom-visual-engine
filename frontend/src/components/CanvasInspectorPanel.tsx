@@ -187,6 +187,9 @@ export function CanvasInspectorPanel({
   >('1:1');
   const [draftImageSize, setDraftImageSize] = useState<'1K' | '2K' | '4K'>('1K');
   const [draftVideoDuration, setDraftVideoDuration] = useState<'5s' | '8s' | '10s'>('5s');
+  const customVideo = engineConfig.workflows?.some((workflow) =>
+    workflow.workflow_key === 'wf_i2v_video' && workflow.custom_json && Object.keys(workflow.custom_json).length > 0,
+  );
   const [draftPrompt, setDraftPrompt] = useState('');
   const [draftCamera, setDraftCamera] = useState('');
   const [draftSafeArea, setDraftSafeArea] = useState<SafeAreaPosition>('left');
@@ -253,20 +256,15 @@ export function CanvasInspectorPanel({
     if (!inspectorTask) return;
     const isVid = inspectorTask.task_type === 'video';
     setDraftTaskType(inspectorTask.task_type);
-    setDraftModelId(
-      inspectorTask.prompt_payload.model_id ||
-        (isVid
-          ? sku.video_model || engineConfig.default_video_model
-          : sku.image_model || engineConfig.default_image_model)
+    const storedAspect = inspectorTask.prompt_payload.aspect_ratio;
+    const configuredModel = inspectorTask.prompt_payload.model_id || (
+      isVid ? sku.video_model || engineConfig.default_video_model : sku.image_model || engineConfig.default_image_model
     );
-    setDraftAspectRatio(
-      inspectorTask.prompt_payload.aspect_ratio ||
-        (isVid
-          ? engineConfig.default_video_aspect
-          : inspectorTask.task_type === 'scene'
-          ? '4:3'
-          : '1:1')
-    );
+    setDraftModelId(isVid && engineConfig.execution_engine === 'comfyui_api' && !customVideo
+      ? 'minimax-h3-i2v' : configuredModel);
+    setDraftAspectRatio(isVid
+      ? (storedAspect === '16:9' || storedAspect === '9:16' ? storedAspect : engineConfig.default_video_aspect)
+      : (storedAspect || (inspectorTask.task_type === 'scene' ? '4:3' : '1:1')));
     setDraftImageSize(
       inspectorTask.prompt_payload.image_size || engineConfig.default_image_size
     );
@@ -593,7 +591,7 @@ export function CanvasInspectorPanel({
   const handleSaveRenderTask = async (andRerun: boolean) => {
     if (!inspectorTask) return;
     const langCfg = getLanguageConfig(draftCopyLang);
-    await updateTask(inspectorTask.id, {
+    const saved = await updateTask(inspectorTask.id, {
       task_type: draftTaskType,
       model_id: draftModelId || undefined,
       aspect_ratio: draftAspectRatio,
@@ -610,7 +608,7 @@ export function CanvasInspectorPanel({
       back_translation_zh: draftBackTrans || undefined,
       seed: Number(draftSeed) || 42100,
     });
-    if (andRerun) {
+    if (saved && andRerun) {
       await enqueueTask(inspectorTask.id);
     }
   };
@@ -920,7 +918,7 @@ export function CanvasInspectorPanel({
             fallbackLabel="尚未出图"
             videoControls
           />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3.5 pb-2 pt-5 text-xs">
+          <div data-photo-scrim="true" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3.5 pb-2 pt-5 text-xs">
             <span className="text-[#E5E7EB]">{taskStatusLabel(inspectorTask.status)}</span>
             {inspectorTask.qa_score !== null && (
               <span className="font-mono-tabular font-semibold text-[#E5A93C]">
@@ -1326,6 +1324,11 @@ export function CanvasInspectorPanel({
                       onChange={(e) => {
                         const nextType = e.target.value as TaskType;
                         setDraftTaskType(nextType);
+                        setDraftModelId(nextType === 'video' && engineConfig.execution_engine === 'comfyui_api' && !customVideo
+                          ? 'minimax-h3-i2v'
+                          : nextType === 'video'
+                            ? sku.video_model || engineConfig.default_video_model
+                            : sku.image_model || engineConfig.default_image_model);
                         setDraftAspectRatio(
                           nextType === 'video'
                             ? engineConfig.default_video_aspect
@@ -1343,6 +1346,7 @@ export function CanvasInspectorPanel({
                     </select>
                     <select
                       value={draftAspectRatio}
+                      aria-label="画面比例"
                       onChange={(e) =>
                         setDraftAspectRatio(
                           e.target.value as '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
@@ -1383,14 +1387,20 @@ export function CanvasInspectorPanel({
                       ))}
                   </select>
                   {draftTaskType === 'video' ? (
-                    <div className="flex items-center justify-between pt-0.5">
-                      <span className="text-[11px] text-[#7C8496]">时长</span>
-                      <div className="flex gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                      <div className="text-[11px] text-[#9CA3AF]">
+                        {engineConfig.execution_engine === 'comfyui_api'
+                          ? (customVideo ? '规格由自定义工作流决定'
+                            : draftAspectRatio === '9:16' ? '576 × 1024' : '1024 × 576')
+                          : '时长'}
+                      </div>
+                      <div className="flex gap-1" role="group" aria-label="视频时长">
                         {(['5s', '8s', '10s'] as const).map((d) => (
                           <button
                             key={d}
                             type="button"
                             onClick={() => setDraftVideoDuration(d)}
+                            aria-pressed={draftVideoDuration === d}
                             className={`rounded border px-2 py-0.5 font-mono-tabular text-[10px] ${
                               draftVideoDuration === d
                                 ? 'border-[#E5A93C] bg-[#E5A93C]/15 text-[#E5A93C]'
@@ -1442,6 +1452,7 @@ export function CanvasInspectorPanel({
                     <label className="mb-1 block text-[11px] text-[#7C8496]">运镜</label>
                     <input
                       type="text"
+                      aria-label="运镜"
                       value={draftCamera}
                       onChange={(e) => setDraftCamera(e.target.value)}
                       className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-xs text-[#F3F4F6]"
@@ -1599,6 +1610,10 @@ export function CanvasInspectorPanel({
                         );
                       })}
                     </div>
+                  ) : selectedNode.type === 'sourceNode' ? (
+                    <p className="mt-2 text-[10px] leading-relaxed text-[#8B92A1]">
+                      货源输入节点作为画布起点，无需上游连线。
+                    </p>
                   ) : (
                     <p className="mt-2 text-[10px] leading-relaxed text-[#F59E0B]">
                       当前节点没有输入连线。运行时可能缺少必要变量。

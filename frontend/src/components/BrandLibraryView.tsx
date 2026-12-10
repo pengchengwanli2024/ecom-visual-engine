@@ -324,11 +324,11 @@ export function BrandLibraryView() {
     : [];
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#090A0D]">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
       {/* Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0D0F14] px-6 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 sm:px-6">
         <div className="flex items-center gap-2">
-          <h1 className="text-base font-semibold text-[#F3F4F6]">品牌基因库</h1>
+          <h1 className="text-base font-semibold text-[var(--ef-ink)]">品牌基因库</h1>
           <InfoTip
             align="left"
             content="管理 Logo 标识、五色体系、字体层级、摄影布光基因与情绪板，保存后自动注入全站生图提示词与精修排版台。"
