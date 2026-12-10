@@ -21,7 +21,7 @@ jobs:
       matrix:
         language: [python, javascript-typescript]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
@@ -29,6 +29,15 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           # The private repository may not have Code Scanning enabled. Still run
-          # the analysis and retain the SARIF artifact instead of failing the
-          # workflow on an unavailable repository feature.
+          # the analysis and retain the SARIF artifact instead of failing or
+          # retrying unavailable Code Scanning API uploads.
           upload: never
+          upload-database: false
+          output: sarif-results
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: sarif-results
+          if-no-files-found: warn
+          retention-days: 14

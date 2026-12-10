@@ -42,8 +42,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -64,8 +64,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -79,28 +79,29 @@ jobs:
   browser-acceptance:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      E2E_OUTPUT_DIR: ${{ runner.temp }}/ecomflow-browser-acceptance
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm exec -- playwright-core install --with-deps chromium
-      - run: |
+      - name: Run browser acceptance
+        env:
+          E2E_OUTPUT_DIR: ${{ runner.temp }}/ecomflow-browser-acceptance
+        run: |
           export CHROME_PATH=$(node --input-type=module -e 'import { chromium } from "playwright-core"; console.log(chromium.executablePath())')
           bash ../scripts/accept-browser.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ecomflow-browser-acceptance
-          path: ${{ env.E2E_OUTPUT_DIR }}
+          path: ${{ runner.temp }}/ecomflow-browser-acceptance
           retention-days: 14
 
   production-config:
@@ -108,7 +109,7 @@ jobs:
     env:
       ENV_FILE: .env.production.example
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.production.yml --profile observability config --quiet
       - run: docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
       - name: Check backup rehearsal network isolation
