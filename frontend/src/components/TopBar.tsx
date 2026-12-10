@@ -1,5 +1,4 @@
-import { Moon, Plus, Search, Settings, Sparkles, Sun, Users, Wifi, WifiOff } from 'lucide-react';
-import { ListingReleaseButton } from './ListingReleaseModal';
+import { Moon, PackageCheck, Plus, Search, Settings, Sparkles, Sun, Users, Wifi, WifiOff } from 'lucide-react';
 import {
   useWorkbenchStore,
   type WorkbenchView,
@@ -26,10 +25,12 @@ export function TopBar({
   theme = 'light',
   onToggleTheme,
   onOpenCommandPalette,
+  onOpenListingModal,
 }: {
   theme?: StudioTheme;
   onToggleTheme?: () => void;
   onOpenCommandPalette?: () => void;
+  onOpenListingModal?: () => void;
 }) {
   const activeView = useWorkbenchStore((s) => s.activeView);
   const setActiveView = useWorkbenchStore((s) => s.setActiveView);
@@ -273,7 +274,17 @@ export function TopBar({
           )}
         </button>
 
-        <ListingReleaseButton />
+        {onOpenListingModal && (
+          <button
+            type="button"
+            onClick={onOpenListingModal}
+            title="上架发布：冻结 → 批准 → 提交 → 复核"
+            className="hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
+          >
+            <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>上架</span>
+          </button>
+        )}
 
         <button
           type="button"

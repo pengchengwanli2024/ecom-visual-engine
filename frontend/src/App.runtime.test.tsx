@@ -1509,7 +1509,9 @@ describe('workbench runtime', () => {
     });
     await waitForText('上架发布');
     await waitForText('冻结快照（生成 sha256）');
-    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+    const listingDialog = container.querySelector('[role="dialog"]');
+    expect(listingDialog).toBeTruthy();
+    expect(listingDialog?.closest('header')).toBeNull();
   });
 
   it('does not show first-time admin claim after the backend is initialized', async () => {

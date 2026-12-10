@@ -1139,7 +1139,7 @@ export function MatrixBoardView() {
       {runtimeStatus?.preview_only && !previewBannerDismissed && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F59E0B]/20 bg-[#F59E0B]/[0.07] px-4 py-1.5 text-[11px] text-[#B45309] dark:text-[#FCD34D] sm:px-6">
           <span className="min-w-0 flex-1">
-            当前为本地离线预览模式（生成占位图用于体验精修排版与审批流程），尚未连接真实生图引擎。
+            当前为本地离线预览模式（基于上传商品图合成预览，用于体验精修排版与审批流程），尚未连接云端生图引擎。
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <button

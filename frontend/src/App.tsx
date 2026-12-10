@@ -70,6 +70,11 @@ const GlobalCopilotDrawer = lazy(() =>
     default: module.GlobalCopilotDrawer,
   }))
 );
+const ListingReleaseModal = lazy(() =>
+  import('./components/ListingReleaseModal').then((module) => ({
+    default: module.ListingReleaseModal,
+  }))
+);
 
 function ViewLoading() {
   return (
@@ -107,6 +112,7 @@ export default function App() {
   } = useWorkbenchStore();
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [listingModalOpen, setListingModalOpen] = useState(false);
   const [theme, setTheme] = useState<StudioTheme>(() => getInitialTheme());
 
   useEffect(() => {
@@ -155,6 +161,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenListingModal={() => setListingModalOpen(true)}
       />
 
       {notice && (
@@ -215,9 +222,10 @@ export default function App() {
       </main>
 
       <ViewErrorBoundary
-        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}-${isCopilotOpen}`}
+        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}-${isCopilotOpen}-${listingModalOpen}`}
         onReturnHome={() => {
           setCommandPaletteOpen(false);
+          setListingModalOpen(false);
           setNewSkuModalOpen(false);
           setCollabDrawerOpen(false);
           setAuthModalOpen(false);
@@ -230,6 +238,9 @@ export default function App() {
           {isCollabDrawerOpen && <CollaborationDrawer />}
           {isAuthModalOpen && <AuthAccountModal />}
           {isCopilotOpen && <GlobalCopilotDrawer />}
+          {listingModalOpen && (
+            <ListingReleaseModal onClose={() => setListingModalOpen(false)} />
+          )}
           {commandPaletteOpen && (
             <CommandPaletteModal
               open={commandPaletteOpen}
