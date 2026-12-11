@@ -33,12 +33,11 @@ import {
   type EngineDrawerTab,
   type VideoDirectorTab,
   type WorkbenchView,
-  type WorkspaceSubTab,
 } from '../store/useWorkbenchStore';
 
 interface CommandItem {
   id: string;
-  group: '主模块' | '工作空间' | '视频导演' | '快捷指令' | 'SKU 工程' | '系统设置';
+  group: '主模块' | '视频导演' | '快捷指令' | 'SKU 工程' | '系统设置';
   label: string;
   subtitle?: string;
   keywords: string;
@@ -58,7 +57,6 @@ export function CommandPaletteModal({
     skills,
     evolutionProposals,
     setActiveView,
-    openWorkspaceTab,
     openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
@@ -91,10 +89,6 @@ export function CommandPaletteModal({
       setActiveView(view);
       onClose();
     };
-    const workspaceGo = (tab: WorkspaceSubTab) => {
-      openWorkspaceTab(tab);
-      onClose();
-    };
     const videoGo = (tab: VideoDirectorTab) => {
       openVideoDirector(tab);
       onClose();
@@ -105,7 +99,7 @@ export function CommandPaletteModal({
     };
 
     const base: CommandItem[] = [
-      // 5 Top-Level Modules + Settings
+      // 9 Top-Level Modules + Settings
       {
         id: 'view_home',
         group: '主模块',
@@ -125,13 +119,49 @@ export function CommandPaletteModal({
         run: () => navGo('smart-ops'),
       },
       {
-        id: 'view_workspace',
+        id: 'ws_batch',
         group: '主模块',
-        label: '工作空间',
-        subtitle: '批量任务、品牌套件、工作流、图像精修、视频导演',
-        keywords: 'workspace 工作空间 批量 品牌 工作流 精修 视频',
+        label: '批量任务',
+        subtitle: 'SKU 批次看板与队列调度',
+        keywords: 'matrix batch 批量 任务 矩阵 看板 sku',
         icon: LayoutGrid,
-        run: () => navGo('workspace'),
+        run: () => navGo('batch'),
+      },
+      {
+        id: 'ws_brands',
+        group: '主模块',
+        label: '品牌套件',
+        subtitle: '品牌色板、字体、布光与参考规则板',
+        keywords: 'brand dna kit 品牌 套件 基因 情绪板',
+        icon: Palette,
+        run: () => navGo('brands'),
+      },
+      {
+        id: 'ws_workflow',
+        group: '主模块',
+        label: '工作流',
+        subtitle: 'DAG 节点编排与分镜流',
+        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
+        icon: GitBranch,
+        run: () => navGo('workflow'),
+      },
+      {
+        id: 'ws_studio',
+        group: '主模块',
+        label: '图像精修',
+        subtitle: '去背景、多语翻译与矢量排版',
+        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
+        icon: Paintbrush,
+        run: () => navGo('studio'),
+      },
+      {
+        id: 'ws_video',
+        group: '主模块',
+        label: '视频导演',
+        subtitle: '分镜拆解、连续性资产、光学重拍与时间轴',
+        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
+        icon: Clapperboard,
+        run: () => navGo('video'),
       },
       {
         id: 'view_marketplace',
@@ -159,53 +189,6 @@ export function CommandPaletteModal({
         keywords: 'settings admin 设置 管理',
         icon: Settings,
         run: () => navGo('settings'),
-      },
-
-      // 5 Workspace Sub-Tools
-      {
-        id: 'ws_batch',
-        group: '工作空间',
-        label: '工作空间 · 批量任务',
-        subtitle: 'SKU 批次看板与队列调度',
-        keywords: 'workspace matrix batch 批量 任务 矩阵 看板 sku',
-        icon: LayoutGrid,
-        run: () => workspaceGo('batch'),
-      },
-      {
-        id: 'ws_brands',
-        group: '工作空间',
-        label: '工作空间 · 品牌套件',
-        subtitle: '品牌色板、字体、布光与参考规则板',
-        keywords: 'brand dna kit workspace 品牌 套件 基因 情绪板',
-        icon: Palette,
-        run: () => workspaceGo('brands'),
-      },
-      {
-        id: 'ws_workflow',
-        group: '工作空间',
-        label: '工作空间 · 工作流',
-        subtitle: 'DAG 节点编排与分镜流',
-        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
-        icon: GitBranch,
-        run: () => workspaceGo('workflow'),
-      },
-      {
-        id: 'ws_studio',
-        group: '工作空间',
-        label: '工作空间 · 图像精修',
-        subtitle: '去背景、多语翻译与矢量排版',
-        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
-        icon: Paintbrush,
-        run: () => workspaceGo('studio'),
-      },
-      {
-        id: 'ws_video',
-        group: '工作空间',
-        label: '工作空间 · 视频导演',
-        subtitle: '分镜拆解、连续性资产、光学重拍与时间轴',
-        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
-        icon: Clapperboard,
-        run: () => workspaceGo('video'),
       },
 
       // 4 Video Director Sub-Views
@@ -404,7 +387,6 @@ export function CommandPaletteModal({
     skills.length,
     pendingProposals,
     setActiveView,
-    openWorkspaceTab,
     openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
@@ -459,7 +441,6 @@ export function CommandPaletteModal({
   const groups: Array<CommandItem['group']> = [
     '快捷指令',
     '主模块',
-    '工作空间',
     '视频导演',
     'SKU 工程',
     '系统设置',

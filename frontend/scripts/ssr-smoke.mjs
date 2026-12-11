@@ -64,7 +64,6 @@ const cases = [
   ["App", "/src/App.tsx", "default"],
   ["HomeView", "/src/components/HomeView.tsx", "HomeView"],
   ["SmartOpsView", "/src/components/SmartOpsView.tsx", "SmartOpsView"],
-  ["WorkspaceHubView", "/src/components/WorkspaceHubView.tsx", "WorkspaceHubView"],
   ["MatrixBoardView", "/src/components/MatrixBoardView.tsx", "MatrixBoardView"],
   ["NodeCanvasView", "/src/components/NodeCanvasView.tsx", "NodeCanvasView"],
   ["UnifiedKonvaWorkbench", "/src/components/UnifiedKonvaWorkbench.tsx", "UnifiedKonvaWorkbench"],
@@ -98,7 +97,11 @@ try {
       for (const navId of [
         "topbar-nav-home",
         "topbar-nav-smart-ops",
-        "topbar-nav-workspace",
+        "topbar-nav-batch",
+        "topbar-nav-brands",
+        "topbar-nav-workflow",
+        "topbar-nav-studio",
+        "topbar-nav-video",
         "topbar-nav-marketplace",
         "topbar-nav-research",
       ]) {
@@ -107,29 +110,12 @@ try {
         }
       }
       for (const forbidden of [
-        "topbar-nav-workflow",
-        "topbar-nav-studio",
-        "topbar-nav-video",
+        "topbar-nav-workspace",
+        "workspace-submenu",
         "video-director-submenu",
       ]) {
         if (html.includes(forbidden)) {
           throw new Error(`App SSR rendered removed TopBar item ${forbidden}`);
-        }
-      }
-    }
-    if (name === "WorkspaceHubView") {
-      if (html.includes("工作空间-工作台")) {
-        throw new Error("WorkspaceHubView SSR still contains redundant header text");
-      }
-      for (const tabId of [
-        "workspace-subtab-batch",
-        "workspace-subtab-brands",
-        "workspace-subtab-workflow",
-        "workspace-subtab-studio",
-        "workspace-subtab-video",
-      ]) {
-        if (!html.includes(`data-testid="${tabId}"`)) {
-          throw new Error(`WorkspaceHubView SSR missing sub-tab ${tabId}`);
         }
       }
     }

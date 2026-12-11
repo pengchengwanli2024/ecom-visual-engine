@@ -96,7 +96,7 @@ export function VideoDirectorView() {
               pill
               leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
               onClick={() => {
-                setActiveView('workspace');
+                setActiveView('batch');
                 setNewSkuModalOpen(true);
               }}
             >

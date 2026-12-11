@@ -97,7 +97,7 @@ function resetStoreWithSpies(overrides: Record<string, unknown> = {}) {
     }),
     openWorkspaceTab: vi.fn((tab, skuId) => {
       useWorkbenchStore.setState({
-        activeView: 'workspace',
+        activeView: tab,
         workspaceSubTab: tab,
         selectedSkuId: skuId ?? useWorkbenchStore.getState().selectedSkuId,
       });
@@ -117,20 +117,20 @@ function resetStoreWithSpies(overrides: Record<string, unknown> = {}) {
     openCanvasForSku: vi.fn((skuId) => {
       useWorkbenchStore.setState({
         selectedSkuId: skuId,
-        activeView: 'workspace',
+        activeView: 'workflow',
         workspaceSubTab: 'workflow',
       });
     }),
     openStudioForTask: vi.fn((taskId) => {
       useWorkbenchStore.setState({
         selectedTaskId: taskId,
-        activeView: 'workspace',
+        activeView: 'studio',
         workspaceSubTab: 'studio',
       });
     }),
     openVideoDirector: vi.fn((tab, skuId) => {
       useWorkbenchStore.setState({
-        activeView: 'workspace',
+        activeView: 'video',
         workspaceSubTab: 'video',
         videoDirectorTab: tab ?? 'script',
         selectedSkuId: skuId ?? useWorkbenchStore.getState().selectedSkuId,

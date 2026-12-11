@@ -2026,8 +2026,7 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
                           .getElementById('intel-cost-profiles-section')
                           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       } else if (rule === 'missing_source_image') {
-                        store.setActiveView('workspace');
-                        store.setWorkspaceSubTab('batch');
+                        store.setActiveView('batch');
                       }
                     }}
                   />

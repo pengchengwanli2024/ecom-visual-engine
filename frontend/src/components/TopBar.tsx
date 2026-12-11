@@ -1,13 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
 import {
-  Check,
-  ChevronDown,
-  Clapperboard,
-  LayoutGrid,
   Moon,
   PackageCheck,
-  Paintbrush,
-  Palette,
   Plus,
   Search,
   Settings,
@@ -16,44 +9,33 @@ import {
   Users,
   Wifi,
   WifiOff,
-  Workflow,
 } from 'lucide-react';
 import {
   normalizeView,
   useWorkbenchStore,
   type CanonicalWorkbenchView,
-  type WorkspaceSubTab,
 } from '../store/useWorkbenchStore';
 import type { StudioTheme } from '../utils/theme';
 
 interface TopNavItem {
   id: CanonicalWorkbenchView;
   label: string;
-  hasWorkspaceSubmenu?: boolean;
 }
 
 const NAV_GROUPS: ReadonlyArray<ReadonlyArray<TopNavItem>> = [
   [{ id: 'home', label: '首页' }],
+  [{ id: 'smart-ops', label: '智能运营' }],
   [
-    { id: 'smart-ops', label: '智能运营' },
-    { id: 'workspace', label: '工作空间', hasWorkspaceSubmenu: true },
+    { id: 'batch', label: '批量任务' },
+    { id: 'brands', label: '品牌套件' },
+    { id: 'workflow', label: '工作流' },
+    { id: 'studio', label: '图像精修' },
+    { id: 'video', label: '视频导演' },
   ],
   [
     { id: 'marketplace', label: '应用市场' },
     { id: 'research', label: '调研与数据' },
   ],
-];
-
-const WORKSPACE_SUBMENU: ReadonlyArray<{
-  id: WorkspaceSubTab;
-  label: string;
-  icon: typeof LayoutGrid;
-}> = [
-  { id: 'batch', label: '批量任务', icon: LayoutGrid },
-  { id: 'brands', label: '品牌套件', icon: Palette },
-  { id: 'workflow', label: '工作流', icon: Workflow },
-  { id: 'studio', label: '图像精修', icon: Paintbrush },
-  { id: 'video', label: '视频导演', icon: Clapperboard },
 ];
 
 export function TopBar({
@@ -70,7 +52,6 @@ export function TopBar({
   const activeView = useWorkbenchStore((s) => s.activeView);
   const workspaceSubTab = useWorkbenchStore((s) => s.workspaceSubTab);
   const setActiveView = useWorkbenchStore((s) => s.setActiveView);
-  const openWorkspaceTab = useWorkbenchStore((s) => s.openWorkspaceTab);
   const setNewSkuModalOpen = useWorkbenchStore((s) => s.setNewSkuModalOpen);
   const setCollabDrawerOpen = useWorkbenchStore((s) => s.setCollabDrawerOpen);
   const setAuthModalOpen = useWorkbenchStore((s) => s.setAuthModalOpen);
@@ -88,59 +69,7 @@ export function TopBar({
   const queue = useWorkbenchStore((s) => s.queue);
   const engineConfig = useWorkbenchStore((s) => s.engineConfig);
 
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
-  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const currentView = normalizeView(activeView).view;
-
-  const clearCloseTimer = () => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  };
-
-  const openWorkspaceMenu = () => {
-    clearCloseTimer();
-    setWorkspaceMenuOpen(true);
-  };
-
-  const scheduleCloseWorkspaceMenu = () => {
-    clearCloseTimer();
-    closeTimerRef.current = setTimeout(() => {
-      setWorkspaceMenuOpen(false);
-    }, 140);
-  };
-
-  useEffect(() => {
-    return () => {
-      clearCloseTimer();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!workspaceMenuOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (
-        workspaceMenuRef.current &&
-        !workspaceMenuRef.current.contains(event.target as Node)
-      ) {
-        setWorkspaceMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setWorkspaceMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [workspaceMenuOpen]);
+  const currentView = normalizeView(activeView, workspaceSubTab).view;
 
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
   const pendingEvolutionCount = evolutionProposals.filter(
@@ -216,13 +145,13 @@ export function TopBar({
         </button>
 
         {currentUser && workspaces.length > 0 && (
-          <label className="relative hidden min-w-0 items-center xl:flex">
+          <label className="relative hidden min-w-0 items-center min-[1400px]:flex">
             <span className="sr-only">当前工作区</span>
             <select
               aria-label="切换工作区"
               value={currentWorkspaceId || workspaces[0]?.id || ''}
               onChange={(event) => void setCurrentWorkspace(event.target.value)}
-              className="max-w-[92px] appearance-none truncate rounded-lg border border-transparent bg-transparent py-1 pl-1.5 pr-4 text-xs font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus:border-[var(--ef-accent)] 2xl:max-w-[116px]"
+              className="max-w-[88px] appearance-none truncate rounded-lg border border-transparent bg-transparent py-1 pl-1.5 pr-4 text-xs font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus:border-[var(--ef-accent)] 2xl:max-w-[116px]"
             >
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
@@ -240,12 +169,12 @@ export function TopBar({
         )}
       </div>
 
-      {/* Zone 2: 5-Module Navigation Tabs (lg:overflow-visible keeps Workspace dropdown unclipped) */}
+      {/* Zone 2: 9 Flat Main Navigation Tabs */}
       <nav
         aria-label="主工作台视图"
-        className="no-scrollbar order-3 flex w-full min-w-0 items-center overflow-x-auto border-t border-[var(--ef-divider)] lg:order-none lg:h-full lg:w-auto lg:flex-1 lg:overflow-visible lg:border-0"
+        className="no-scrollbar order-3 flex w-full min-w-0 items-center overflow-x-auto border-t border-[var(--ef-divider)] lg:order-none lg:h-full lg:w-auto lg:flex-1 lg:border-0"
       >
-        <div className="flex h-full shrink-0 items-center gap-0.5 lg:mx-auto lg:gap-1">
+        <div className="flex h-full shrink-0 items-center gap-0.5 lg:mx-auto xl:gap-1">
           {currentUser && workspaces.length > 0 && (
             <select
               aria-label="切换工作区（移动端）"
@@ -261,115 +190,15 @@ export function TopBar({
             </select>
           )}
           {NAV_GROUPS.map((group, groupIndex) => (
-            <div key={groupIndex} className="flex h-full shrink-0 items-center gap-0.5 lg:gap-1">
+            <div key={groupIndex} className="flex h-full shrink-0 items-center gap-0.5 xl:gap-1">
               {groupIndex > 0 && (
                 <span
                   aria-hidden="true"
-                  className="mx-1 hidden h-3 w-px bg-[var(--ef-border-strong)] xl:inline-block"
+                  className="mx-0.5 hidden h-3 w-px bg-[var(--ef-border-strong)] min-[1360px]:inline-block"
                 />
               )}
               {group.map((item) => {
                 const isActive = currentView === item.id;
-
-                if (item.hasWorkspaceSubmenu) {
-                  return (
-                    <div
-                      key={item.id}
-                      ref={workspaceMenuRef}
-                      className="relative flex h-full shrink-0 items-center"
-                      onMouseEnter={openWorkspaceMenu}
-                      onMouseLeave={scheduleCloseWorkspaceMenu}
-                    >
-                      <button
-                        type="button"
-                        data-testid={`topbar-nav-${item.id}`}
-                        aria-haspopup="menu"
-                        aria-expanded={workspaceMenuOpen}
-                        onClick={() => {
-                          setActiveView('workspace');
-                          openWorkspaceMenu();
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'ArrowDown') {
-                            event.preventDefault();
-                            openWorkspaceMenu();
-                          } else if (event.key === 'Escape') {
-                            setWorkspaceMenuOpen(false);
-                          }
-                        }}
-                        className={`ef-spring relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-2 text-[12.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] lg:h-full lg:rounded-none lg:px-2.5 lg:py-0 xl:px-3 xl:text-[13px] ${
-                          isActive
-                            ? 'font-semibold text-[var(--ef-ink)]'
-                            : 'font-medium text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
-                        }`}
-                      >
-                        <span>{item.label}</span>
-                        <ChevronDown
-                          aria-hidden="true"
-                          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
-                            workspaceMenuOpen ? 'rotate-180' : ''
-                          }`}
-                        />
-                        {isActive && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[var(--ef-ink)] xl:inset-x-2.5"
-                          />
-                        )}
-                      </button>
-
-                      {workspaceMenuOpen && (
-                        <div className="absolute left-1/2 top-full z-50 -translate-x-1/2 pt-1.5">
-                          <div
-                            role="menu"
-                            aria-label="工作空间工具"
-                            data-testid="workspace-submenu"
-                            className="min-w-[164px] rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
-                          >
-                            {WORKSPACE_SUBMENU.map((sub) => {
-                              const SubIcon = sub.icon;
-                              const subActive =
-                                isActive && workspaceSubTab === sub.id;
-                              return (
-                                <button
-                                  key={sub.id}
-                                  type="button"
-                                  role="menuitem"
-                                  data-testid={`workspace-subitem-${sub.id}`}
-                                  onClick={() => {
-                                    openWorkspaceTab(sub.id);
-                                    setWorkspaceMenuOpen(false);
-                                  }}
-                                  className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] ${
-                                    subActive
-                                      ? 'bg-[var(--ef-surface-subtle)] font-semibold text-[var(--ef-ink)]'
-                                      : 'font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                                  }`}
-                                >
-                                  <SubIcon
-                                    className={`h-3.5 w-3.5 shrink-0 ${
-                                      subActive
-                                        ? 'text-[var(--ef-accent)]'
-                                        : 'text-[var(--ef-ink-muted)]'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="flex-1 truncate">{sub.label}</span>
-                                  {subActive && (
-                                    <Check
-                                      className="h-3.5 w-3.5 shrink-0 text-[var(--ef-accent)]"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
 
                 return (
                   <button
@@ -377,7 +206,7 @@ export function TopBar({
                     type="button"
                     data-testid={`topbar-nav-${item.id}`}
                     onClick={() => setActiveView(item.id)}
-                    className={`ef-spring relative inline-flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-2 text-[12.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] lg:h-full lg:rounded-none lg:px-2.5 lg:py-0 xl:px-3 xl:text-[13px] ${
+                    className={`ef-spring relative inline-flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-2 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] lg:h-full lg:rounded-none lg:px-1.5 lg:py-0 xl:px-2.5 xl:text-[12.5px] 2xl:px-3 2xl:text-[13px] ${
                       isActive
                         ? 'font-semibold text-[var(--ef-ink)]'
                         : 'font-medium text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
@@ -387,7 +216,7 @@ export function TopBar({
                     {isActive && (
                       <span
                         aria-hidden="true"
-                        className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[var(--ef-ink)] xl:inset-x-2.5"
+                        className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--ef-ink)] xl:inset-x-2"
                       />
                     )}
                   </button>

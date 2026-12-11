@@ -114,7 +114,11 @@ export interface NormalizedViewTarget {
 const CANONICAL_VIEWS = new Set<CanonicalWorkbenchView>([
   'home',
   'smart-ops',
-  'workspace',
+  'batch',
+  'brands',
+  'workflow',
+  'studio',
+  'video',
   'marketplace',
   'research',
   'settings',
@@ -135,19 +139,29 @@ function isWorkspaceSubTab(value: unknown): value is WorkspaceSubTab {
   );
 }
 
-export function normalizeView(view?: string | null): NormalizedViewTarget {
+export function normalizeView(
+  view?: string | null,
+  fallbackSubTab?: unknown
+): NormalizedViewTarget {
   switch (view) {
+    case 'workspace': {
+      const targetTab = isWorkspaceSubTab(fallbackSubTab)
+        ? fallbackSubTab
+        : 'batch';
+      return { view: targetTab, workspaceSubTab: targetTab };
+    }
     case 'matrix':
-      return { view: 'workspace', workspaceSubTab: 'batch' };
+    case 'batch':
+      return { view: 'batch', workspaceSubTab: 'batch' };
     case 'brands':
-      return { view: 'workspace', workspaceSubTab: 'brands' };
+      return { view: 'brands', workspaceSubTab: 'brands' };
     case 'canvas':
     case 'workflow':
-      return { view: 'workspace', workspaceSubTab: 'workflow' };
+      return { view: 'workflow', workspaceSubTab: 'workflow' };
     case 'studio':
-      return { view: 'workspace', workspaceSubTab: 'studio' };
+      return { view: 'studio', workspaceSubTab: 'studio' };
     case 'video':
-      return { view: 'workspace', workspaceSubTab: 'video' };
+      return { view: 'video', workspaceSubTab: 'video' };
     case 'assets':
       return { view: 'research' };
     case 'commerce':
@@ -1010,7 +1024,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   notice: null,
 
   setActiveView: (view) => {
-    const normalized = normalizeView(view);
+    const normalized = normalizeView(view, get().workspaceSubTab);
     set((state) => ({
       activeView: normalized.view,
       workspaceSubTab: normalized.workspaceSubTab ?? state.workspaceSubTab,
@@ -1024,12 +1038,12 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     const nextSkuId =
       skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
     set({
-      activeView: 'workspace',
+      activeView: tab,
       workspaceSubTab: tab,
       selectedSkuId: nextSkuId,
       commerceReleaseTarget: null,
     });
-    void get().reportPresence('workspace', nextSkuId);
+    void get().reportPresence(tab, nextSkuId);
   },
   setSmartOpsTab: (tab) => set({ smartOpsTab: tab }),
   setVideoDirectorTab: (tab) => set({ videoDirectorTab: tab }),
@@ -1057,11 +1071,11 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   openCanvasForSku: (skuId) => {
     set({
       selectedSkuId: skuId,
-      activeView: 'workspace',
+      activeView: 'workflow',
       workspaceSubTab: 'workflow',
       commerceReleaseTarget: null,
     });
-    void get().reportPresence('workspace', skuId);
+    void get().reportPresence('workflow', skuId);
   },
   openStudioForTask: (taskId) => {
     const task = get().tasks.find((t) => t.id === taskId);
@@ -1069,22 +1083,22 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     set({
       selectedTaskId: taskId,
       selectedSkuId: nextSkuId,
-      activeView: 'workspace',
+      activeView: 'studio',
       workspaceSubTab: 'studio',
       commerceReleaseTarget: null,
     });
-    void get().reportPresence('workspace', nextSkuId);
+    void get().reportPresence('studio', nextSkuId);
   },
   openVideoDirector: (tab, skuId) => {
     const nextSkuId = skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
     set((state) => ({
       selectedSkuId: nextSkuId,
-      activeView: 'workspace',
+      activeView: 'video',
       workspaceSubTab: 'video',
       videoDirectorTab: tab ?? state.videoDirectorTab,
       commerceReleaseTarget: null,
     }));
-    void get().reportPresence('workspace', nextSkuId);
+    void get().reportPresence('video', nextSkuId);
   },
   openVideoDirectorForSku: (skuId) => {
     get().openVideoDirector(undefined, skuId);
@@ -4229,7 +4243,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     }),
     {
       name: 'jaaz-studio-workbench-v1',
-      version: 3,
+      version: 4,
       migrate: (persistedState: unknown) => {
         const raw =
           persistedState && typeof persistedState === 'object'
@@ -4237,7 +4251,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
             : {};
         const rawView =
           typeof raw.activeView === 'string' ? raw.activeView : undefined;
-        const normalized = normalizeView(rawView);
+        const normalized = normalizeView(rawView, raw.workspaceSubTab);
         const workspaceSubTab: WorkspaceSubTab =
           normalized.workspaceSubTab ??
           (isWorkspaceSubTab(raw.workspaceSubTab)
@@ -4273,7 +4287,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         const normalized = normalizeView(
           typeof raw.activeView === 'string'
             ? raw.activeView
-            : currentState.activeView
+            : currentState.activeView,
+          raw.workspaceSubTab ?? currentState.workspaceSubTab
         );
         const persistedSubTab = isWorkspaceSubTab(raw.workspaceSubTab)
           ? raw.workspaceSubTab
@@ -4297,7 +4312,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       partialize: (state) => ({
         // 不把原始会话令牌写入 localStorage（防 XSS 窃取），认证依靠服务端 HttpOnly Cookie 与内存态令牌。
         currentWorkspaceId: state.currentWorkspaceId,
-        activeView: normalizeView(state.activeView).view,
+        activeView: normalizeView(state.activeView, state.workspaceSubTab).view,
         workspaceSubTab: state.workspaceSubTab,
         smartOpsTab: state.smartOpsTab,
         videoDirectorTab: state.videoDirectorTab,

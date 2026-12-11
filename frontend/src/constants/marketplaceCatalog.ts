@@ -816,7 +816,7 @@ export async function navigateForMarketplaceTarget(
       return;
     }
     driver.setWorkspaceSubTab(tab);
-    driver.setActiveView('workspace');
+    driver.setActiveView(tab);
   };
 
   const launchWorkflowTarget = async () => {
@@ -896,9 +896,10 @@ export async function navigateForMarketplaceTarget(
         routeWorkspaceTab(target.sub_tab);
         return;
       }
-      driver.setActiveView('workspace');
+      driver.setActiveView('batch');
       return;
     }
+    case 'batch':
     case 'matrix': {
       routeWorkspaceTab('batch');
       return;

@@ -248,7 +248,7 @@ function ComplianceRiskRadarCard({
   const jumpToWorkspace = (skuId: string) => {
     setSelectedSkuId(skuId);
     setWorkspaceSubTab('batch');
-    setActiveView('workspace');
+    setActiveView('batch');
   };
 
   const jumpToStudio = (skuId: string) => {

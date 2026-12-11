@@ -15,9 +15,29 @@ const SmartOpsView = lazy(() =>
     default: module.SmartOpsView,
   }))
 );
-const WorkspaceHubView = lazy(() =>
-  import('./components/WorkspaceHubView').then((module) => ({
-    default: module.WorkspaceHubView,
+const MatrixBoardView = lazy(() =>
+  import('./components/MatrixBoardView').then((module) => ({
+    default: module.MatrixBoardView,
+  }))
+);
+const BrandLibraryView = lazy(() =>
+  import('./components/BrandLibraryView').then((module) => ({
+    default: module.BrandLibraryView,
+  }))
+);
+const NodeCanvasView = lazy(() =>
+  import('./components/NodeCanvasView').then((module) => ({
+    default: module.NodeCanvasView,
+  }))
+);
+const StudioComposerView = lazy(() =>
+  import('./components/StudioComposerView').then((module) => ({
+    default: module.StudioComposerView,
+  }))
+);
+const VideoDirectorView = lazy(() =>
+  import('./components/VideoDirectorView').then((module) => ({
+    default: module.VideoDirectorView,
   }))
 );
 const MarketplaceView = lazy(() =>
@@ -80,6 +100,7 @@ function ViewLoading() {
 export default function App() {
   const {
     activeView,
+    workspaceSubTab,
     loading,
     notice,
     setNotice,
@@ -107,7 +128,7 @@ export default function App() {
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [theme, setTheme] = useState<StudioTheme>(() => getInitialTheme());
-  const currentView = normalizeView(activeView).view;
+  const currentView = normalizeView(activeView, workspaceSubTab).view;
 
   useEffect(() => {
     applyTheme(theme);
@@ -228,7 +249,11 @@ export default function App() {
               {currentView === 'smart-ops' && (
                 <SmartOpsView key={currentWorkspaceId ?? undefined} />
               )}
-              {currentView === 'workspace' && <WorkspaceHubView />}
+              {currentView === 'batch' && <MatrixBoardView embedded />}
+              {currentView === 'brands' && <BrandLibraryView embedded />}
+              {currentView === 'workflow' && <NodeCanvasView />}
+              {currentView === 'studio' && <StudioComposerView />}
+              {currentView === 'video' && <VideoDirectorView />}
               {currentView === 'marketplace' && <MarketplaceView />}
               {currentView === 'research' && <AssetLibraryView />}
               {currentView === 'settings' && <SettingsAdminView />}

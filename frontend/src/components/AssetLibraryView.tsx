@@ -301,14 +301,14 @@ export function AssetLibraryView() {
       if (created?.skuIds?.[0]) {
         setSelectedSkuId(created.skuIds[0]);
         setWorkspaceSubTab('batch');
-        setActiveView('workspace');
+        setActiveView('batch');
         setNotice({
           type: 'info',
           text: `已将「${report.keyword}」转为批量 SKU 任务 (${skuCode})`,
         });
         return;
       }
-      setActiveView('workspace');
+      setActiveView('batch');
       setWorkspaceSubTab('batch');
       setNewSkuModalOpen(true);
     } finally {
@@ -435,7 +435,7 @@ export function AssetLibraryView() {
       if (result && overrideAction === 'batch') {
         if (result.skuId) setSelectedSkuId(result.skuId);
         setWorkspaceSubTab('batch');
-        setActiveView('workspace');
+        setActiveView('batch');
       } else if (result && (overrideAction === 'workflow' || effectiveMode === 'create_sku') && result.skuId) {
         if (overrideAction === 'workflow') {
           await applyWorkflowBlueprint(result.skuId, 'bp_amazon_fast', 'replace', false);

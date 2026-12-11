@@ -41,7 +41,6 @@ import {
   normalizeView,
   useWorkbenchStore,
   type WorkbenchView,
-  type WorkspaceSubTab,
 } from '../store/useWorkbenchStore';
 import type { DirectPolishOperation } from '../types/workbench';
 
@@ -345,28 +344,21 @@ function renderFormattedLine(line: string, lineIndex: number) {
   );
 }
 
-const WORKSPACE_SUBTAB_LABELS: Record<WorkspaceSubTab, string> = {
-  batch: '工作空间 · 批量任务',
-  brands: '工作空间 · 品牌套件',
-  workflow: '工作空间 · 工作流',
-  studio: '工作空间 · 图像精修',
-  video: '工作空间 · 视频导演',
-};
-
 const VIEW_LABELS: Record<WorkbenchView, string> = {
   home: '首页',
   'smart-ops': '智能运营',
-  workspace: '工作空间',
+  batch: '批量任务',
+  brands: '品牌套件',
+  workflow: '工作流',
+  studio: '图像精修',
+  video: '视频导演',
   marketplace: '应用市场',
   research: '调研与数据',
   settings: '系统设置',
   // Legacy aliases
-  matrix: '工作空间 · 批量任务',
-  brands: '工作空间 · 品牌套件',
-  canvas: '工作空间 · 工作流',
-  workflow: '工作空间 · 工作流',
-  studio: '工作空间 · 图像精修',
-  video: '工作空间 · 视频导演',
+  workspace: '批量任务',
+  matrix: '批量任务',
+  canvas: '工作流',
   assets: '调研与数据',
   commerce: '智能运营 · 经营测算',
   intel: '智能运营 · 简报风控',
@@ -383,9 +375,13 @@ const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
     '测算贡献毛利与补货安全天数',
     '/pricing-cfo 诊断毛利结构与广告上限',
   ],
+  batch: [
+    '盘点当前批次状态并推荐下一步',
+    '批量更换品牌或重跑失败任务',
+    '如何切换真实 AI 渲染引擎？',
+  ],
   workspace: [
     '盘点当前批次状态并推荐下一步',
-    '将当前品牌套件蒸馏为团队 AI 技能',
     '批量更换品牌或重跑失败任务',
   ],
   workflow: [
@@ -469,15 +465,10 @@ export function GlobalCopilotDrawer() {
     setNotice,
   } = useWorkbenchStore();
 
-  const canonicalView = normalizeView(activeView).view;
-  const isInWorkspace = canonicalView === 'workspace';
-  const isInStudio = isInWorkspace && workspaceSubTab === 'studio';
-  const isInWorkflow = isInWorkspace && workspaceSubTab === 'workflow';
-  const effectiveContextView: WorkbenchView = isInWorkspace
-    ? workspaceSubTab === 'batch'
-      ? 'workspace'
-      : workspaceSubTab
-    : canonicalView;
+  const canonicalView = normalizeView(activeView, workspaceSubTab).view;
+  const isInStudio = canonicalView === 'studio';
+  const isInWorkflow = canonicalView === 'workflow';
+  const effectiveContextView: WorkbenchView = canonicalView;
 
   const activeSku = useMemo(
     () => skus.find((item) => item.id === selectedSkuId) ?? skus[0] ?? null,
@@ -616,9 +607,7 @@ export function GlobalCopilotDrawer() {
   }, [autoRefs, dismissedRefKeys, manualRefs]);
 
   const contextSummary = useMemo(() => {
-    const viewLabel = isInWorkspace
-      ? WORKSPACE_SUBTAB_LABELS[workspaceSubTab]
-      : VIEW_LABELS[canonicalView] || canonicalView;
+    const viewLabel = VIEW_LABELS[canonicalView] || canonicalView;
     const parts = [viewLabel];
     if (activeSku) parts.push(`${activeSku.sku_code} · ${activeSku.product_name}`);
     if (isInStudio && activeTask) {
@@ -636,8 +625,6 @@ export function GlobalCopilotDrawer() {
     copilotContextNodeId,
     isInStudio,
     isInWorkflow,
-    isInWorkspace,
-    workspaceSubTab,
   ]);
 
   const [messages, setMessages] = useState<ChatEntry[]>([

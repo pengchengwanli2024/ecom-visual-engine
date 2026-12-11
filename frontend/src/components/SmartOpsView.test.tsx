@@ -374,16 +374,14 @@ describe('SmartOpsView', () => {
       '1'
     );
 
-    // Jump to Studio for sku-1 (which has task-1) -> workspace + studio sub-tab
+    // Jump to Studio for sku-1 (which has task-1) -> direct top-level studio view
     await clickSelector('[data-testid="smartops-fix-studio-sku-1"]');
-    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
-    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('studio');
+    expect(useWorkbenchStore.getState().activeView).toBe('studio');
     expect(useWorkbenchStore.getState().selectedTaskId).toBe('task-1');
 
-    // Jump to Workspace for blocked sku-2
+    // Jump to Batch for blocked sku-2
     await clickSelector('[data-testid="smartops-fix-workspace-sku-2"]');
-    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
-    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('batch');
+    expect(useWorkbenchStore.getState().activeView).toBe('batch');
     expect(useWorkbenchStore.getState().selectedSkuId).toBe('sku-2');
   });
 
@@ -519,14 +517,12 @@ describe('SmartOpsView', () => {
     // Research -> 一键转批量任务
     await clickSelector('[data-testid="research-handoff-batch"]');
     expect(requests.some((r) => r.url.includes('/api/skus/batch'))).toBe(true);
-    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
-    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('batch');
+    expect(useWorkbenchStore.getState().activeView).toBe('batch');
 
-    // Research -> 建工作流 -> workspace + workflow sub-tab
+    // Research -> 建工作流 -> direct top-level workflow view
     await clickSelector('[data-testid="research-handoff-workflow"]');
     expect(requests.some((r) => r.url.includes('/workflow/blueprint'))).toBe(true);
-    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
-    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('workflow');
+    expect(useWorkbenchStore.getState().activeView).toBe('workflow');
 
     // Switch to 素材库 tab and verify top actions are not duplicated in the filter toolbar
     // and that direct_polish assets localize cleanly with SKU workflow handoff

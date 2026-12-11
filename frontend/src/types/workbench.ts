@@ -1415,18 +1415,19 @@ export interface WorkbenchStatePayload {
 export type CanonicalWorkbenchView =
   | 'home'
   | 'smart-ops'
-  | 'workspace'
+  | 'batch'
+  | 'brands'
+  | 'workflow'
+  | 'studio'
+  | 'video'
   | 'marketplace'
   | 'research'
   | 'settings';
 
 export type LegacyWorkbenchView =
+  | 'workspace'
   | 'matrix'
-  | 'brands'
   | 'canvas'
-  | 'workflow'
-  | 'studio'
-  | 'video'
   | 'assets'
   | 'commerce'
   | 'intel';
