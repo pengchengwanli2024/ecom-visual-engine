@@ -184,7 +184,7 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
       const result = await readFbsQuote(posting.trim());
       setQuote(result);
       setBoxes([boxFor(result.products)]);
-      return '已读取货件和收货点限制。';
+      return '已读取货件限制';
     });
   }
 
@@ -204,7 +204,7 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
       save(await freezeFbs({ ...proposal, idempotency_key: key(scope) }));
       operationKeys.current.delete(scope);
       setMeasured(false);
-      return '包裹已冻结，请由另一位成员独立审批。';
+      return '已冻结，待他人独立审批';
     });
   }
 
@@ -284,13 +284,13 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
         <h2 className="text-sm font-semibold text-[var(--ef-ink)]">Ozon FBS 备货申请</h2>
         {!loading && !enabled && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink-secondary)]">
-            <span>本工作区的发货写入未启用。</span>
+            <span>未启用 Ozon FBS 写入 · 仅只读查询</span>
             <button
               type="button"
               onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
               className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
             >
-              前往设置配置
+              去设置
             </button>
           </div>
         )}
@@ -347,7 +347,7 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
                 <label className="flex min-h-10 items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
                   <input type="checkbox" className="accent-[var(--ef-primary)]" checked={measured}
                     onChange={(event) => setMeasured(event.target.checked)} />
-                  已按实物核对各包裹尺寸、重量、数量及收货点限制
+                  已按实物核对包裹尺寸、重量与数量
                 </label>
                 <button className={mainButton} type="submit" disabled={working || !measured}>冻结包裹申请</button>
               </form>
@@ -364,9 +364,9 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
         </div>
         {listError && <p role="alert" className="mt-2 text-xs text-[var(--ef-blocked)]">{listError}</p>}
         {initialReleaseId && selectedId === initialReleaseId && !loading && !listError && !selected && (
-          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
+          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">未找到原申请</p>
         )}
-        {!items.length && !listError && <p className={`mt-3 ${muted}`}>{loading ? '正在读取台账…' : '暂无发货申请。'}</p>}
+        {!items.length && !listError && <p className={`mt-3 ${muted}`}>{loading ? '加载中…' : '暂无记录'}</p>}
         {items.length > 0 && <ul className="my-3 max-h-64 space-y-2 overflow-auto">
           {items.map((item) => <li key={item.id}>
             <button type="button" aria-pressed={selectedId === item.id} className={`${button} w-full text-left aria-pressed:border-[var(--ef-accent)] aria-pressed:bg-[var(--ef-accent-tint)]`}
@@ -403,11 +403,11 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
             {selected.result.resolved_by && <p className={muted}>核对人 {selected.result.resolved_by}</p>}
           </details>
           {selected.status === 'FROZEN' && canReview && (user?.id === selected.created_by
-            ? <p className={muted}>请由另一位成员独立批准。</p>
+            ? <p className={muted}>需由他人独立批准</p>
             : <label className="flex min-h-10 items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
               <input type="checkbox" checked={checkedId === selected.id} className="accent-[var(--ef-primary)]"
                 onChange={(event) => setCheckedId(event.target.checked ? selected.id : '')} />
-              已核对每个包裹的货品、数量和实测数据
+              已核对包裹货品、数量与实测数据
             </label>)}
           {canReview && ['FROZEN', 'APPROVED'].includes(selected.status) && (
             <label className={muted}>驳回原因<input className={`mt-1 ${input}`} value={reason} maxLength={1000}
@@ -455,7 +455,7 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
               {feedbackFor('scan')}
             </form>
           )}
-          {selected.status === 'UNKNOWN' && <p className={muted}>等待核对全组包裹，台账会拦截重复提交。</p>}
+          {selected.status === 'UNKNOWN' && <p className={muted}>待核对包裹 · 已锁重复提交</p>}
           {selected.status === 'CONFIRMED' && matchedPostings.length > 0 && (
             <section className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3" aria-label="Seller 交运单据">
               <h3 className="text-xs font-semibold text-[var(--ef-ink)]">Seller 交运单据</h3>

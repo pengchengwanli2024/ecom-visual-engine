@@ -1416,20 +1416,29 @@ export type CanonicalWorkbenchView =
   | 'home'
   | 'smart-ops'
   | 'workspace'
-  | 'workflow'
-  | 'studio'
-  | 'video'
   | 'marketplace'
   | 'research'
   | 'settings';
 
 export type LegacyWorkbenchView =
   | 'matrix'
-  | 'canvas'
   | 'brands'
+  | 'canvas'
+  | 'workflow'
+  | 'studio'
+  | 'video'
   | 'assets'
   | 'commerce'
   | 'intel';
+
+export type WorkbenchView = CanonicalWorkbenchView | LegacyWorkbenchView;
+
+export type WorkspaceSubTab =
+  | 'batch'
+  | 'brands'
+  | 'workflow'
+  | 'studio'
+  | 'video';
 
 export interface TranslateLayerInput {
   id: string;
@@ -1460,7 +1469,7 @@ export type MarketplaceSource = 'lovart' | 'tapnow' | 'libtv' | 'ecommerce';
 export type MarketplaceKind = 'skill' | 'plugin' | 'template';
 
 export interface MarketplaceLaunchTarget {
-  view: CanonicalWorkbenchView;
+  view: WorkbenchView;
   sub_tab?: string;
   copilot_skill_id?: string;
   blueprint_id?: string;

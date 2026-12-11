@@ -153,7 +153,7 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
     setQuote(null);
     const result = await quoteOzonPrice(listingId);
     setQuote(result);
-    setStatus('已读取 Ozon 当前基础售价。');
+    setStatus('已读取 Ozon 售价');
   });
 
   const freeze = (event: FormEvent<HTMLFormElement>) => {
@@ -165,7 +165,7 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
       save(await freezeOzonPrice({ ...proposal, idempotency_key: operationKey(scope) }));
       operationKeys.current.delete(scope);
       setNewPrice('');
-      setStatus('改价申请已冻结，请由另一位成员独立审批。');
+      setStatus('已冻结，待他人独立审批');
     });
   };
 
@@ -204,13 +204,13 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
         </h2>
         {!initialLoading && !enabled && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
-            <span>当前工作区未启用 Ozon 改价写入。</span>
+            <span>未启用 Ozon 改价写入 · 仅只读查价</span>
             <button
               type="button"
               onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
               className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
             >
-              前往设置配置
+              去设置
             </button>
           </div>
         )}
@@ -230,7 +230,7 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
             ))}
           </select>
           {!initialLoading && !listings.length && !initialListingId &&
-            <p className={muted}>请先通过上架台账确认 Ozon 商品身份。</p>}
+            <p className={muted}>需先在上架台账核对商品</p>}
           <button type="button" className={secondary} disabled={busy || !listingId} onClick={() => void readQuote()}>
             读取 Ozon 售价
           </button>
@@ -247,7 +247,7 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
                   <input id={fieldId + '-new'} type="text" inputMode="decimal" required maxLength={15}
                     pattern="[0-9]{1,12}([.][0-9]{1,2})?" className={field + ' !mt-1 font-mono-tabular'} value={newPrice} disabled={busy}
                     aria-describedby={fieldId + '-price-help'} onChange={(event) => setNewPrice(event.target.value)} />
-                  <p id={fieldId + '-price-help'} className={muted}>大于 0，最多两位小数</p>
+                  <p id={fieldId + '-price-help'} className={muted}>&gt; 0，最多两位小数</p>
                   <button type="submit" className={primary} disabled={busy}>冻结改价申请</button>
                 </>
               )}
@@ -264,10 +264,10 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
         </div>
         {listError && <p role="alert" className="mt-3 text-xs leading-5 text-[var(--ef-blocked)]">{listError}</p>}
         {initialReleaseId && selectedId === initialReleaseId && !initialLoading && !listError && !selected && (
-          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
+          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">未找到原申请</p>
         )}
-        {initialLoading && <p role="status" className={`mt-3 ${muted}`}>正在读取改价台账…</p>}
-        {!initialLoading && !items.length && !listError && <p className={`mt-3 ${muted}`}>暂无改价申请。</p>}
+        {initialLoading && <p role="status" className={`mt-3 ${muted}`}>加载中…</p>}
+        {!initialLoading && !items.length && !listError && <p className={`mt-3 ${muted}`}>暂无记录</p>}
         {items.length > 0 && (
           <ul className="mt-3 max-h-54 space-y-1.5 overflow-auto">
             {items.map((release) => (
@@ -307,11 +307,11 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
               </dl>
             </details>
             {selected.status === 'FROZEN' && canReview && (
-              user?.id === selected.created_by ? <p className={muted}>请由另一位成员独立批准。</p> : (
+              user?.id === selected.created_by ? <p className={muted}>需由他人独立批准</p> : (
                 <label className="flex items-start gap-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
                   <input type="checkbox" className="mt-1 accent-[var(--ef-primary)]" checked={reviewedId === selected.id}
                     onChange={(event) => setReviewedId(event.target.checked ? selected.id : '')} />
-                  已核对店铺、商品 ID、原售价和冻结新售价
+                  已核对店铺、商品与新旧售价
                 </label>
               )
             )}

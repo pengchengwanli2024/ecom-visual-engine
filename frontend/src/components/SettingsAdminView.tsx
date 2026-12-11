@@ -142,13 +142,13 @@ const SIDEBAR_TABS: Array<{
   icon: typeof Users;
 }> = [
   { id: 'members', label: '成员与权限', icon: Users },
-  { id: 'nodes', label: '节点模块库', icon: Blocks },
-  { id: 'skills', label: '技能与插件', icon: Sparkles },
-  { id: 'memory', label: '记忆与进化', icon: Brain },
-  { id: 'engine', label: '引擎与模型', icon: Cpu },
-  { id: 'workflows', label: 'ComfyUI 模板', icon: Workflow },
-  { id: 'oauth', label: '外部集成 OAuth', icon: KeyRound },
-  { id: 'connectors', label: 'MCP 与连接器', icon: PlugZap },
+  { id: 'nodes', label: '节点模块', icon: Blocks },
+  { id: 'skills', label: '技能插件', icon: Sparkles },
+  { id: 'memory', label: '记忆进化', icon: Brain },
+  { id: 'engine', label: '引擎模型', icon: Cpu },
+  { id: 'workflows', label: 'ComfyUI', icon: Workflow },
+  { id: 'oauth', label: 'OAuth', icon: KeyRound },
+  { id: 'connectors', label: '连接器', icon: PlugZap },
 ];
 
 const SKILL_CATEGORIES: Array<{ id: SkillCategory; label: string }> = [
@@ -472,8 +472,8 @@ export function SettingsAdminView() {
       setNotice({
         type: 'info',
         text: data.count
-          ? `发现 ${data.count} 个超过 24 小时未引用的媒体对象`
-          : '未发现孤立媒体对象',
+          ? `发现 ${data.count} 个孤立媒体`
+          : '无孤立媒体',
       });
     } catch (error) {
       setNotice({
@@ -523,8 +523,8 @@ export function SettingsAdminView() {
       setNotice({
         type: 'info',
         text: data.prunable?.total
-          ? `发现 ${data.prunable.total} 条超过 ${days} 天的终态历史运行记录可清理`
-          : `当前没有超过 ${days} 天的可清理终态历史运行记录`,
+          ? `可清理 ${data.prunable.total} 条历史记录`
+          : '无可清理历史记录',
       });
     } catch (error) {
       setNotice({
@@ -552,7 +552,7 @@ export function SettingsAdminView() {
       await previewRetentionPolicy(retentionDays);
       setNotice({
         type: 'info',
-        text: `已按 ${retentionDays} 天策略清理 ${data.deleted?.total || 0} 条终态历史运行记录`,
+        text: `已清理 ${data.deleted?.total || 0} 条历史记录`,
       });
     } catch (error) {
       setNotice({
@@ -778,13 +778,7 @@ export function SettingsAdminView() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] md:flex-row">
       {/* Admin Navigation (Horizontal Tabs on Mobile, Slim Left Rail on Desktop) */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 md:w-[216px] md:border-b-0 md:border-r md:p-3">
-        <div className="mb-1.5 flex items-center justify-between px-1 md:mb-3 md:px-2 md:pt-1">
-          <span className="font-display text-xs font-semibold tracking-tight text-[var(--ef-ink)]">
-            设置与管理
-          </span>
-        </div>
-
+      <aside className="flex w-full shrink-0 flex-col border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 md:w-[208px] md:border-b-0 md:border-r md:p-3">
         <nav className="flex gap-1 overflow-x-auto pb-0.5 md:block md:space-y-0.5 md:overflow-visible md:pb-0">
           {SIDEBAR_TABS.map((item) => {
             const Icon = item.icon;
@@ -868,8 +862,8 @@ export function SettingsAdminView() {
           {/* 1. Members & Multi-User RBAC */}
           {engineDrawerTab === 'members' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
-                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
                   团队成员与权限
                 </h2>
                 <div className="flex items-center gap-2">
@@ -1273,9 +1267,9 @@ export function SettingsAdminView() {
           {/* 2. Node Module Library Management */}
           {engineDrawerTab === 'nodes' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
-                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
-                  节点模块库
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                  节点模块
                 </h2>
                 <div className="flex items-center gap-2">
                   <button
@@ -1386,8 +1380,8 @@ export function SettingsAdminView() {
           {/* 2B. Skills & Plugins */}
           {engineDrawerTab === 'skills' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
-                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
                   技能与插件
                 </h2>
                 <button
@@ -1647,8 +1641,8 @@ export function SettingsAdminView() {
           {/* 2C. Layered Memory & Evolution */}
           {engineDrawerTab === 'memory' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-4">
-                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
                   记忆与进化
                 </h2>
                 <div className="flex items-center gap-2">
@@ -1906,9 +1900,9 @@ export function SettingsAdminView() {
           {/* 3. Engine & AI Models — Lovart Light × TapNow Dark Monochrome Compute Center */}
           {engineDrawerTab === 'engine' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-4">
-                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
-                  渲染引擎与大模型
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                  引擎与模型
                 </h2>
                 <div className="flex items-center gap-2">
                   <button
@@ -1955,14 +1949,6 @@ export function SettingsAdminView() {
                       ? '云端旗舰'
                       : '混合路由'}
                   </span>
-                  <span className="text-[var(--ef-ink-muted)]">·</span>
-                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                    {routingPolicy === 'local_batch'
-                      ? 'ComfyUI / Local VLM'
-                      : routingPolicy === 'cloud_flagship'
-                      ? 'Nano Banana / Cloud Video'
-                      : '本地初稿 → 云端终渲'}
-                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                   <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
@@ -1981,16 +1967,11 @@ export function SettingsAdminView() {
 
               {/* 3-Way Hybrid Compute Routing Policy Cards */}
               <section className="space-y-2.5" aria-label="混合算力路由策略">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Layers className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                    <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
-                      算力路由策略
-                    </h3>
-                  </div>
-                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-                    本地 ¥0 · 云端按量
-                  </span>
+                <div className="flex items-center gap-2">
+                  <Layers className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                  <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+                    算力路由策略
+                  </h3>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -2058,7 +2039,7 @@ export function SettingsAdminView() {
                     </div>
                     <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
-                      本地就绪 · ¥0
+                      本地 ¥0
                     </span>
                   </div>
 
@@ -2151,7 +2132,7 @@ export function SettingsAdminView() {
                         className={ghostBtnCls}
                       >
                         {testingVlm && <Loader2 className="h-3 w-3 animate-spin" />}
-                        测试大模型连通
+                        测通
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
@@ -2263,14 +2244,9 @@ export function SettingsAdminView() {
 
                   {/* Cloud Video Matrix */}
                   <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Video className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                        <span className="font-medium text-[var(--ef-ink)]">云端视频</span>
-                      </div>
-                      <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                        Idempotency-Key
-                      </span>
+                    <div className="flex items-center gap-2">
+                      <Video className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                      <span className="font-medium text-[var(--ef-ink)]">云端视频</span>
                     </div>
 
                     <div className="space-y-1.5">
@@ -2349,7 +2325,7 @@ export function SettingsAdminView() {
                         type="text"
                         value={cloudVideoModel}
                         onChange={(e) => setCloudVideoModel(e.target.value)}
-                        placeholder="gemini-omni-1.2-flash / kling-v2-master / seedance-2.0"
+                        placeholder="模型 ID"
                         className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                       />
                     </div>
@@ -2635,7 +2611,7 @@ export function SettingsAdminView() {
 
               <details className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs">
                 <summary className="cursor-pointer font-medium text-[var(--ef-ink-secondary)]">
-                  .env 环境变量参考
+                  环境变量 (.env)
                 </summary>
                 <pre className="mt-2.5 overflow-x-auto rounded-xl bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
 {`VLM_PROVIDER=local
@@ -2656,9 +2632,9 @@ SEEDANCE_API_KEY=<env>`}
           {/* 4. ComfyUI Workflows */}
           {engineDrawerTab === 'workflows' && wfDraft && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-4">
-                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
-                  ComfyUI 底层工作流模板
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                  ComfyUI 工作流
                 </h2>
                 <div className="flex items-center gap-2">
                   <input
@@ -2815,9 +2791,9 @@ SEEDANCE_API_KEY=<env>`}
           {/* 5. External Integrations & OAuth */}
           {engineDrawerTab === 'oauth' && oauthDraft && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-4">
-                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
-                  外部集成与 OAuth
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                  OAuth 集成
                 </h2>
                 <button
                   type="button"
@@ -2904,7 +2880,7 @@ SEEDANCE_API_KEY=<env>`}
                         className={primaryBtnCls}
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        OAuth 授权登录
+                        授权登录
                       </button>
                     )}
                   </div>
@@ -2926,7 +2902,7 @@ SEEDANCE_API_KEY=<env>`}
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Client Secret 环境变量
+                      Secret 环境变量
                     </label>
                     <input
                       type="text"
@@ -2986,7 +2962,7 @@ SEEDANCE_API_KEY=<env>`}
                 {currentOAuthStatus?.redirectUri && (
                   <div className="flex items-center justify-between rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
                     <span className="truncate">
-                      回调 URI · {currentOAuthStatus.redirectUri}
+                      {currentOAuthStatus.redirectUri}
                     </span>
                     <button
                       type="button"
@@ -3014,7 +2990,7 @@ SEEDANCE_API_KEY=<env>`}
                       }
                       className="accent-[var(--ef-accent)]"
                     />
-                    渲染完成后自动同步
+                    渲染后自动同步
                   </label>
 
                   <div className="flex items-center gap-2">
@@ -3054,9 +3030,9 @@ SEEDANCE_API_KEY=<env>`}
           {/* 6. MCP & Plugins */}
           {engineDrawerTab === 'connectors' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
-                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
-                  MCP 与外部工作流插件
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
+                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                  MCP 与连接器
                 </h2>
               </div>
 
@@ -3065,7 +3041,7 @@ SEEDANCE_API_KEY=<env>`}
                   type="text"
                   value={newConnName}
                   onChange={(e) => setNewConnName(e.target.value)}
-                  placeholder="连接器名称"
+                  placeholder="名称"
                   className={inputCls}
                 />
                 <select
@@ -3074,7 +3050,7 @@ SEEDANCE_API_KEY=<env>`}
                   className={selectCls}
                 >
                   <option value="mcp">MCP HTTP</option>
-                  <option value="webhook">Webhook (n8n/Dify)</option>
+                  <option value="webhook">Webhook</option>
                 </select>
                 <input
                   type="url"
@@ -3087,7 +3063,7 @@ SEEDANCE_API_KEY=<env>`}
                   type="text"
                   value={newConnAuthEnv}
                   onChange={(e) => setNewConnAuthEnv(e.target.value)}
-                  placeholder="鉴权环境变量"
+                  placeholder="鉴权 Env"
                   className={`font-mono-tabular ${inputCls}`}
                 />
                 <button
@@ -3125,16 +3101,16 @@ SEEDANCE_API_KEY=<env>`}
                               : 'bg-[var(--ef-ink-subtle)]'
                           }`}
                         />
+                        <span className="text-[10px] text-[var(--ef-ink-muted)]">
+                          {conn.status === 'connected'
+                            ? '已连通'
+                            : conn.status === 'error'
+                            ? '失败'
+                            : '待测'}
+                        </span>
                       </div>
                       <div className="mt-1 truncate font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                         {conn.endpoint_url || conn.provider}
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[var(--ef-ink-secondary)]">
-                        {conn.status === 'connected'
-                          ? '已连通'
-                          : conn.status === 'error'
-                          ? '测试失败'
-                          : '待测试'}
                         {conn.last_message ? ` · ${conn.last_message}` : ''}
                       </div>
                     </div>

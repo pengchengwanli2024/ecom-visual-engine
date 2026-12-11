@@ -7,6 +7,8 @@ import {
   buildFallbackMarketplaceResponse,
   consumePendingMarketplaceSourceFilter,
   MARKETPLACE_CATALOG,
+  navigateForMarketplaceTarget,
+  type MarketplaceNavigationDriver,
 } from '../constants/marketplaceCatalog';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { MarketplaceItem, RenderTask, SkuProject } from '../types/workbench';
@@ -93,6 +95,13 @@ function resetStoreWithSpies(overrides: Record<string, unknown> = {}) {
     setWorkspaceSubTab: vi.fn((tab) => {
       useWorkbenchStore.setState({ workspaceSubTab: tab });
     }),
+    openWorkspaceTab: vi.fn((tab, skuId) => {
+      useWorkbenchStore.setState({
+        activeView: 'workspace',
+        workspaceSubTab: tab,
+        selectedSkuId: skuId ?? useWorkbenchStore.getState().selectedSkuId,
+      });
+    }),
     setSmartOpsTab: vi.fn((tab) => {
       useWorkbenchStore.setState({ smartOpsTab: tab });
     }),
@@ -106,14 +115,23 @@ function resetStoreWithSpies(overrides: Record<string, unknown> = {}) {
       useWorkbenchStore.setState({ isNewSkuModalOpen: open });
     }),
     openCanvasForSku: vi.fn((skuId) => {
-      useWorkbenchStore.setState({ selectedSkuId: skuId, activeView: 'workflow' });
+      useWorkbenchStore.setState({
+        selectedSkuId: skuId,
+        activeView: 'workspace',
+        workspaceSubTab: 'workflow',
+      });
     }),
     openStudioForTask: vi.fn((taskId) => {
-      useWorkbenchStore.setState({ selectedTaskId: taskId, activeView: 'studio' });
+      useWorkbenchStore.setState({
+        selectedTaskId: taskId,
+        activeView: 'workspace',
+        workspaceSubTab: 'studio',
+      });
     }),
     openVideoDirector: vi.fn((tab, skuId) => {
       useWorkbenchStore.setState({
-        activeView: 'video',
+        activeView: 'workspace',
+        workspaceSubTab: 'video',
         videoDirectorTab: tab ?? 'script',
         selectedSkuId: skuId ?? useWorkbenchStore.getState().selectedSkuId,
       });
@@ -146,6 +164,7 @@ function resetStoreWithSpies(overrides: Record<string, unknown> = {}) {
     selectedSkuId: 'sku-grinder-1',
     selectedTaskId: 'task-main-1',
     activeView: 'home',
+    workspaceSubTab: 'batch',
     notice: null,
     isNewSkuModalOpen: false,
     isCopilotOpen: false,
@@ -174,8 +193,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('marketplaceCatalog integrity', () => {
-  it('contains all 24 real items across Lovart (7), TapNow (5), LibTV (6), and E-Commerce (6)', () => {
+describe('marketplaceCatalog integrity & routing', () => {
+  it('contains all 24 real items across Lovart (7), TapNow (5), LibTV (6), and E-Commerce (6) with concise copy', () => {
     expect(MARKETPLACE_CATALOG).toHaveLength(24);
     const ids = new Set(MARKETPLACE_CATALOG.map((item) => item.id));
     expect(ids.size).toBe(24);
@@ -190,16 +209,87 @@ describe('marketplaceCatalog integrity', () => {
     });
 
     for (const item of MARKETPLACE_CATALOG) {
+      expect(item.summary.length).toBeLessThanOrEqual(24);
       expect(item.capabilities.length).toBeGreaterThanOrEqual(3);
+      for (const cap of item.capabilities) {
+        expect(cap.length).toBeLessThanOrEqual(14);
+      }
       expect(item.contracts.length).toBeGreaterThanOrEqual(2);
       expect(item.suggested_prompts.length).toBeGreaterThanOrEqual(2);
       expect(item.launch_target.view).toBeTruthy();
+      const serialized = [
+        item.title_zh,
+        item.summary,
+        ...item.capabilities,
+        ...item.contracts,
+        ...item.suggested_prompts,
+      ].join(' ');
+      expect(serialized).not.toMatch(/品牌基因|工作台/);
     }
+  });
+
+  it('routes workspace sub-tabs, legacy views, smart-ops, and research cleanly', async () => {
+    const spies = resetStoreWithSpies();
+    const driver: MarketplaceNavigationDriver = {
+      selectedSkuId: 'sku-grinder-1',
+      firstSkuId: 'sku-grinder-1',
+      firstTaskIdForSku: 'task-main-1',
+      setActiveView: spies.setActiveView,
+      setWorkspaceSubTab: spies.setWorkspaceSubTab,
+      openWorkspaceTab: spies.openWorkspaceTab,
+      setSmartOpsTab: spies.setSmartOpsTab,
+      setAssetHubTab: spies.setAssetHubTab,
+      openCanvasForSku: spies.openCanvasForSku,
+      openStudioForTask: spies.openStudioForTask,
+      openVideoDirector: spies.openVideoDirector,
+      openCopilot: spies.openCopilot,
+      setNewSkuModalOpen: spies.setNewSkuModalOpen,
+      applyWorkflowBlueprint: spies.applyWorkflowBlueprint,
+      setNotice: spies.setNotice,
+    };
+
+    await navigateForMarketplaceTarget(
+      { view: 'workspace', sub_tab: 'brands' },
+      driver
+    );
+    expect(spies.openWorkspaceTab).toHaveBeenCalledWith('brands', 'sku-grinder-1');
+
+    await navigateForMarketplaceTarget(
+      { view: 'workspace', sub_tab: 'studio' },
+      driver
+    );
+    expect(spies.openStudioForTask).toHaveBeenCalledWith('task-main-1');
+
+    await navigateForMarketplaceTarget(
+      { view: 'studio' },
+      { ...driver, firstTaskIdForSku: null }
+    );
+    expect(spies.openWorkspaceTab).toHaveBeenCalledWith('studio', 'sku-grinder-1');
+
+    await navigateForMarketplaceTarget(
+      { view: 'workflow' },
+      { ...driver, selectedSkuId: null, firstSkuId: null }
+    );
+    expect(spies.openWorkspaceTab).toHaveBeenCalledWith('workflow', null);
+
+    await navigateForMarketplaceTarget(
+      { view: 'smart-ops', sub_tab: 'economics' },
+      driver
+    );
+    expect(spies.setSmartOpsTab).toHaveBeenCalledWith('economics');
+    expect(spies.setActiveView).toHaveBeenCalledWith('smart-ops');
+
+    await navigateForMarketplaceTarget(
+      { view: 'research', sub_tab: 'research' },
+      driver
+    );
+    expect(spies.setAssetHubTab).toHaveBeenCalledWith('research');
+    expect(spies.setActiveView).toHaveBeenCalledWith('research');
   });
 });
 
 describe('HomeView', () => {
-  it('switches creation modes, inserts / skill capsules, and executes real workflow/batch/studio/video/copilot actions', async () => {
+  it('omits redundant header chrome & fluff, switches modes, inserts / capsules, and executes real actions', async () => {
     const spies = resetStoreWithSpies();
     const fallback = buildFallbackMarketplaceResponse();
     vi.stubGlobal(
@@ -210,6 +300,16 @@ describe('HomeView', () => {
     await act(async () => {
       root.render(<HomeView />);
     });
+
+    // De-fluff checks: no redundant PageShell <header> bar or old marketing blurbs
+    expect(container.querySelector('header')).toBeNull();
+    expect(container.textContent).not.toContain('Studio 3.0');
+    expect(container.textContent).not.toContain('跨境视觉创作与智能运营总控台');
+    expect(container.textContent).not.toContain('5 种工作流起点');
+    expect(container.textContent).not.toContain('实时同步应用市场启用状态');
+    expect(container.textContent).not.toContain('Lovart × TapNow × LibTV');
+    expect(container.textContent).toContain('批量任务');
+    expect(container.textContent).toContain('品牌套件');
 
     // Insert / skill capsule
     const capsuleBtn = container.querySelector(
@@ -297,7 +397,7 @@ describe('HomeView', () => {
     });
   });
 
-  it('wires quick-launch cards, real blueprint pills, three-house filtered jump, and recent SKU shortcuts', async () => {
+  it('wires quick-launch cards, blueprint pills, workspace tab shortcuts, capability jump, and recent SKU actions', async () => {
     const spies = resetStoreWithSpies();
     const serverCatalog = buildFallbackMarketplaceResponse();
     // Simulate 1 disabled Lovart item returned from API to verify live sync
@@ -345,11 +445,30 @@ describe('HomeView', () => {
     });
     expect(spies.openVideoDirector).toHaveBeenCalledWith('script', 'sku-grinder-1');
 
-    // Recent SKU card renders thumbnail & direct studio button
+    // 品牌套件 shortcut routes via openWorkspaceTab('brands')
+    await act(async () => {
+      (
+        container.querySelector('[data-testid="home-link-brands"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(spies.openWorkspaceTab).toHaveBeenCalledWith('brands');
+
+    // Recent SKU card renders thumbnail, 批量任务 (not 工作台), & direct studio button
     const recentCard = container.querySelector(
       '[data-testid="home-recent-sku-sku-grinder-1"]'
     );
     expect(recentCard?.textContent).toContain('手摇咖啡磨豆机');
+    expect(recentCard?.textContent).not.toContain('工作台');
+
+    const batchShortcut = Array.from(
+      recentCard?.querySelectorAll('button') ?? []
+    ).find((b) => b.textContent?.trim() === '批量任务');
+    expect(batchShortcut).toBeTruthy();
+    await act(async () => {
+      batchShortcut!.click();
+    });
+    expect(spies.openWorkspaceTab).toHaveBeenCalledWith('batch', 'sku-grinder-1');
+
     const studioShortcut = Array.from(
       recentCard?.querySelectorAll('button') ?? []
     ).find((b) => b.textContent?.trim() === '精修');
@@ -385,7 +504,7 @@ describe('HomeView', () => {
 });
 
 describe('MarketplaceView', () => {
-  it('supports search, source tabs, kind pills, persisted toggle with optimistic rollback, detail drawer, and one-click launch', async () => {
+  it('omits redundant header bar, supports unified toolbar filtering, persisted toggle with rollback, detail drawer, and launch', async () => {
     const spies = resetStoreWithSpies();
     const serverState = buildFallbackMarketplaceResponse();
     let failNextToggle = false;
@@ -445,12 +564,19 @@ describe('MarketplaceView', () => {
       root.render(<MarketplaceView />);
     });
 
+    // De-fluff checks: no redundant header bar or verbose subtitle
+    expect(container.querySelector('header')).toBeNull();
+    expect(container.textContent).not.toContain('三家融合技能、插件与跨境电商模板目录');
+    expect(
+      container.querySelector('[data-testid="marketplace-toolbar"]')
+    ).toBeTruthy();
+
     // All 24 cards rendered initially
     expect(
       container.querySelectorAll('[data-testid^="marketplace-card-"]').length
     ).toBe(24);
     expect(
-      container.querySelector('[data-testid="marketplace-kpi-total"]')?.textContent
+      container.querySelector('[data-testid="marketplace-tab-all"]')?.textContent
     ).toContain('24');
 
     // Filter by TapNow source tab -> 5 items
@@ -573,6 +699,8 @@ describe('MarketplaceView', () => {
     );
     expect(drawer).toBeTruthy();
     expect(drawer?.textContent).toContain('bp_amazon_fast');
+    expect(drawer?.textContent).toContain('推荐指令');
+    expect(drawer?.textContent).not.toContain('（点击立即唤起助手）');
 
     // Click suggested prompt inside drawer -> launches Copilot
     await act(async () => {

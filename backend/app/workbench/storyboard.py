@@ -168,13 +168,13 @@ def _build_asset_locks(
 
     if brand is not None:
         palette = brand.color_palette or {}
-        accent = palette.get("accent") or "#E5A93C"
-        primary = palette.get("primary") or "#16181D"
+        accent = palette.get("accent") or "#2563EB"
+        primary = palette.get("primary") or "#111315"
         guidelines = str(brand_meta.get("visual_guidelines") or brand.lighting_style or "").strip()
         locks.append(
             {
                 "role": "brand_vi",
-                "label": f"品牌基因锁 · {brand.name}",
+                "label": f"品牌套件锁 · {brand.name}",
                 "rule": (
                     f"色板锁定主色 {primary} / 强调色 {accent}"
                     + (f"，视觉规范：{guidelines[:100]}" if guidelines else "")

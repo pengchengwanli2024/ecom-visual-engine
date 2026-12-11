@@ -345,10 +345,16 @@ describe('SmartOpsView', () => {
     await waitForText('跨境平台合规风控雷达');
     await waitForText('待处理建议');
 
-    expect(container.querySelector('[data-testid="smartops-tab-ops"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="smartops-tab-economics"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="smartops-tab-release"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="smartops-tab-growth-skills"]')).toBeTruthy();
+    // No redundant repeated page title/subtitle heading below TopBar
+    expect(container.querySelector('h1')).toBeNull();
+    expect(container.textContent).not.toContain('简报风控 · 毛利补货 · 上架发布 · 增长技能');
+    expect(container.textContent).not.toContain('已通过平台宣称与构图校验');
+
+    expect(container.querySelector('[data-testid="smartops-tab-ops"]')?.textContent).toContain('运营风控');
+    expect(container.querySelector('[data-testid="smartops-tab-economics"]')?.textContent).toContain('经营测算');
+    expect(container.querySelector('[data-testid="smartops-tab-release"]')?.textContent).toContain('上架发布');
+    expect(container.querySelector('[data-testid="smartops-tab-growth-skills"]')?.textContent).toContain('增长技能');
+    expect(container.querySelector('[data-testid="smartops-fix-workspace-sku-2"]')?.textContent).toContain('批量任务');
 
     // Initially unaudited SKUs are counted as pending (2)
     expect(container.querySelector('[data-testid="smartops-compliance-pending"]')?.textContent).toBe(
@@ -368,9 +374,10 @@ describe('SmartOpsView', () => {
       '1'
     );
 
-    // Jump to Studio for sku-1 (which has task-1)
+    // Jump to Studio for sku-1 (which has task-1) -> workspace + studio sub-tab
     await clickSelector('[data-testid="smartops-fix-studio-sku-1"]');
-    expect(useWorkbenchStore.getState().activeView).toBe('studio');
+    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
+    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('studio');
     expect(useWorkbenchStore.getState().selectedTaskId).toBe('task-1');
 
     // Jump to Workspace for blocked sku-2
@@ -418,6 +425,10 @@ describe('SmartOpsView', () => {
       await new Promise((resolve) => setTimeout(resolve, 35));
     });
     await waitForText('健康盈利');
+    // De-fluffed economics view omits redundant disclaimers & assumption box
+    expect(container.textContent).not.toContain('仅测算草稿，不触发平台改价写入');
+    expect(container.textContent).not.toContain('测算口径');
+    expect(container.textContent).not.toContain('利润 ROI · 补货决策 · CSV/JSON 导出');
 
     // Export CSV & JSON
     await clickSelector('[data-testid="commerce-economics-export-csv"]');
@@ -485,7 +496,7 @@ describe('SmartOpsView', () => {
     expect(useWorkbenchStore.getState().assetHubTab).toBe('research');
   });
 
-  it('renders AssetLibraryView (调研与数据) KPI strip and research-to-batch / workflow handoffs', async () => {
+  it('renders AssetLibraryView (调研与数据) without redundant KPI wall and supports research-to-batch / workflow handoffs', async () => {
     useWorkbenchStore.setState({ activeView: 'research', assetHubTab: 'research' });
 
     await act(async () => {
@@ -493,12 +504,17 @@ describe('SmartOpsView', () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
 
-    await waitForText('调研与数据');
-    expect(container.querySelector('[data-testid="research-kpi-strip"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="research-tab-folders"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="research-tab-research"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="research-tab-library"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="research-tab-extractor"]')).toBeTruthy();
+    await waitForText('竞品情报');
+    // No redundant repeated location title/subtitle heading below TopBar
+    expect(container.querySelector('h1')).toBeNull();
+    expect(container.querySelector('[aria-label="调研与数据"]')).toBeTruthy();
+    expect(container.textContent).not.toContain('资产目录与选品调研');
+    expect(container.textContent).not.toContain('自动区分货源图与竞品参考');
+    expect(container.querySelector('[data-testid="research-kpi-strip"]')).toBeNull();
+    expect(container.querySelector('[data-testid="research-tab-folders"]')?.textContent).toContain('产品目录');
+    expect(container.querySelector('[data-testid="research-tab-research"]')?.textContent).toContain('竞品情报');
+    expect(container.querySelector('[data-testid="research-tab-library"]')?.textContent).toContain('素材库');
+    expect(container.querySelector('[data-testid="research-tab-extractor"]')?.textContent).toContain('链接提图');
 
     // Research -> 一键转批量任务
     await clickSelector('[data-testid="research-handoff-batch"]');
@@ -506,9 +522,10 @@ describe('SmartOpsView', () => {
     expect(useWorkbenchStore.getState().activeView).toBe('workspace');
     expect(useWorkbenchStore.getState().workspaceSubTab).toBe('batch');
 
-    // Research -> 一键建工作流
+    // Research -> 建工作流 -> workspace + workflow sub-tab
     await clickSelector('[data-testid="research-handoff-workflow"]');
     expect(requests.some((r) => r.url.includes('/workflow/blueprint'))).toBe(true);
-    expect(useWorkbenchStore.getState().activeView).toBe('workflow');
+    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
+    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('workflow');
   });
 });

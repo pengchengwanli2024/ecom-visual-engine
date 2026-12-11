@@ -20,21 +20,6 @@ const WorkspaceHubView = lazy(() =>
     default: module.WorkspaceHubView,
   }))
 );
-const NodeCanvasView = lazy(() =>
-  import('./components/NodeCanvasView').then((module) => ({
-    default: module.NodeCanvasView,
-  }))
-);
-const StudioComposerView = lazy(() =>
-  import('./components/StudioComposerView').then((module) => ({
-    default: module.StudioComposerView,
-  }))
-);
-const VideoDirectorView = lazy(() =>
-  import('./components/VideoDirectorView').then((module) => ({
-    default: module.VideoDirectorView,
-  }))
-);
 const MarketplaceView = lazy(() =>
   import('./components/MarketplaceView').then((module) => ({
     default: module.MarketplaceView,
@@ -244,9 +229,6 @@ export default function App() {
                 <SmartOpsView key={currentWorkspaceId ?? undefined} />
               )}
               {currentView === 'workspace' && <WorkspaceHubView />}
-              {currentView === 'workflow' && <NodeCanvasView />}
-              {currentView === 'studio' && <StudioComposerView />}
-              {currentView === 'video' && <VideoDirectorView />}
               {currentView === 'marketplace' && <MarketplaceView />}
               {currentView === 'research' && <AssetLibraryView />}
               {currentView === 'settings' && <SettingsAdminView />}

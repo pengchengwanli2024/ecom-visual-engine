@@ -102,34 +102,13 @@ type PlatformSafeGuide =
 const PLATFORM_SAFE_GUIDES: Array<{
   id: PlatformSafeGuide;
   label: string;
-  hint: string;
 }> = [
-  { id: 'off', label: '安全区: 关', hint: '关闭多平台避让参考线' },
-  {
-    id: 'ozon_3_4',
-    label: 'Ozon 3:4 规范框',
-    hint: '四边 8% 呼吸留白 · 主体居中防裁切',
-  },
-  {
-    id: 'xhs_social',
-    label: '小红书 / 社媒避让区',
-    hint: '避让底部 15% 栏位与右侧 14% 互动图标',
-  },
-  {
-    id: 'amazon_white',
-    label: 'Amazon 85% 占比框',
-    hint: '商品主体建议占满内框 85% 且四周净白',
-  },
-  {
-    id: 'tiktok_9_16',
-    label: 'TikTok 9:16 安全区',
-    hint: '避让底部 20% 字幕/操作栏与右侧 15% 互动按钮',
-  },
-  {
-    id: 'livestream_60',
-    label: '直播 ≥60% 透明中心',
-    hint: '中央 60% 区域严禁放贴片，仅放四周边框条幅',
-  },
+  { id: 'off', label: '安全区: 关' },
+  { id: 'ozon_3_4', label: 'Ozon 3:4' },
+  { id: 'xhs_social', label: '小红书' },
+  { id: 'amazon_white', label: 'Amazon 85%' },
+  { id: 'tiktok_9_16', label: 'TikTok 9:16' },
+  { id: 'livestream_60', label: '直播 60%' },
 ];
 
 type CopyExpansionLocale = 'de' | 'ja' | 'ru';
@@ -242,15 +221,15 @@ function evaluateCopyExpansion(
 
   const langTag =
     locale === 'de' ? 'DE 德语' : locale === 'ru' ? 'RU 俄语' : 'JP 日语';
-  let summary = `${langTag} +${expansionPct}% · 安全区内（预计 ${estimatedLines}/${maxLines} 行）`;
+  let summary = `${langTag} +${expansionPct}% · ${estimatedLines}/${maxLines}行`;
   if (longToken && longTokenPx > layer.width) {
-    summary = `${langTag}长复合词「${longToken.slice(0, 14)}…」可能超宽，建议加连字符或调宽文本框`;
+    summary = `${langTag} 长词超宽`;
   } else if (exceedsSafeWidth) {
-    summary = `当前文本框宽度 (${Math.round(layer.width)}px) 超出安全区 (${Math.round(safeBoxWidth)}px)`;
+    summary = `超安全区 (${Math.round(safeBoxWidth)}px)`;
   } else if (overflowRisk) {
-    summary = `${langTag} +${expansionPct}% 存在溢出风险（占用 ${utilizationPct}%），建议缩字号或拓宽`;
+    summary = `${langTag} 溢出风险 (${utilizationPct}%)`;
   } else if (warningRisk) {
-    summary = `${langTag} +${expansionPct}% 接近安全区边缘（占用 ${utilizationPct}%）`;
+    summary = `${langTag} 接近上限 (${utilizationPct}%)`;
   }
 
   return {
@@ -618,7 +597,7 @@ export function KonvaTextWorkbench({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [brushMode, setBrushMode] = useState<'inpaint' | 'replace-text'>('replace-text');
   const [inpaintInstruction, setInpaintInstruction] = useState(
-    '抹除原图文字并无缝补全背景纹理'
+    '擦除文字并补全背景'
   );
   const [strokes, setStrokes] = useState<BrushStroke[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -1046,7 +1025,7 @@ export function KonvaTextWorkbench({
       const nextLayer: EditableTextLayer = preset || {
         id,
         role: 'custom',
-        text: '双击直接编辑文字',
+        text: '双击编辑',
         x: Math.max(24, Math.min(artboardWidth - 220, box.x)),
         y: Math.max(36, Math.min(artboardHeight - 80, box.y + 84)),
         width: Math.max(180, Math.min(artboardWidth - 48, box.width)),
@@ -1470,7 +1449,7 @@ export function KonvaTextWorkbench({
     try {
       const result = await onDetectText();
       if (!result) {
-        const msg = '未获取到 OCR 识别结果，请稍后重试或手动添加文字层';
+        const msg = '未识别到文字';
         setOcrWarning(msg);
         return;
       }
@@ -1530,9 +1509,7 @@ export function KonvaTextWorkbench({
           };
         });
       if (recognized.length === 0) {
-        const warnMsg =
-          result.warning ||
-          '未识别到新的底图文字（可使用「文字样式」直接叠加新文字，或切到「擦除重绘」涂抹原图文字）';
+        const warnMsg = result.warning || '未识别到底图文字';
         setOcrWarning(warnMsg);
         if (result.warning) {
           onNotify?.({ type: 'info', text: result.warning });
@@ -1541,14 +1518,14 @@ export function KonvaTextWorkbench({
       }
       commitLayers([...layers, ...recognized]);
       setSelection({ kind: 'text', id: recognized[0].id });
-      const okMsg = `已识别 ${recognized.length} 行文字并自动采样底色遮盖原字，双击即可直接修改！${
+      const okMsg = `已识别 ${recognized.length} 行文字${
         result.warning ? ` · ${result.warning}` : ''
       }`;
       setOcrWarning(okMsg);
       onNotify?.({ type: 'info', text: okMsg });
     } catch (error) {
       const errMsg =
-        error instanceof Error ? error.message : '文字识别失败，请稍后重试';
+        error instanceof Error ? error.message : '文字识别失败';
       setOcrWarning(errMsg);
       onNotify?.({ type: 'error', text: errMsg });
     } finally {
@@ -1700,7 +1677,7 @@ export function KonvaTextWorkbench({
         : visibleTranslatableLayers;
 
     if (targetLayers.length === 0) {
-      const emptyMsg = '当前画布没有可翻译的可见文字层';
+      const emptyMsg = '无可翻译文字层';
       setTranslateFeedback({ type: 'warning', text: emptyMsg });
       onNotify?.({ type: 'error', text: emptyMsg });
       return;
@@ -1716,7 +1693,7 @@ export function KonvaTextWorkbench({
           lang
         );
         if (!result) {
-          const errMsg = `翻译至 ${langTag} 失败，请检查后端服务状态`;
+          const errMsg = `翻译 ${langTag} 失败`;
           setTranslateFeedback({ type: 'error', text: errMsg });
           return;
         }
@@ -1745,9 +1722,9 @@ export function KonvaTextWorkbench({
 
         const engineTag = result.engine || 'offline_lexicon';
         if (changedCount === 0 && !rtlUpdated) {
-          const noChangeMsg = `未检测到文字变动（目标 ${langTag} · ${engineTag}），原文可能已是目标语种或需接入在线 VLM`;
+          const noChangeMsg = `${langTag} 无文本变更（${engineTag}）`;
           setTranslateFeedback({ type: 'warning', text: noChangeMsg });
-          onNotify?.({ type: 'error', text: noChangeMsg });
+          onNotify?.({ type: 'info', text: noChangeMsg });
           return;
         }
 
@@ -1789,9 +1766,9 @@ export function KonvaTextWorkbench({
         return layer;
       });
       if (changedCount === 0 && !isRtl) {
-        const noChangeMsg = `未检测到文字变动（目标 ${langTag}）`;
+        const noChangeMsg = `${langTag} 无文本变更`;
         setTranslateFeedback({ type: 'warning', text: noChangeMsg });
-        onNotify?.({ type: 'error', text: noChangeMsg });
+        onNotify?.({ type: 'info', text: noChangeMsg });
         return;
       }
       commitLayers(next);
@@ -1882,10 +1859,10 @@ export function KonvaTextWorkbench({
     id: 'badge' | 'price_tag' | 'callout' | 'shape';
     title: string;
   }> = [
-    { id: 'badge', title: '电商促销角标' },
-    { id: 'price_tag', title: '价格标签卡' },
-    { id: 'callout', title: '卖点指引线' },
-    { id: 'shape', title: '装饰底条与图形' },
+    { id: 'badge', title: '促销角标' },
+    { id: 'price_tag', title: '价格卡' },
+    { id: 'callout', title: '卖点标注' },
+    { id: 'shape', title: '形状底条' },
   ];
 
   return (
@@ -2434,7 +2411,7 @@ export function KonvaTextWorkbench({
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ef-primary)] py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                     >
                       <Scissors className="h-3.5 w-3.5" />
-                      可拖线切分预览
+                      自定义切分
                     </button>
                   </div>
                 )}
@@ -2448,7 +2425,7 @@ export function KonvaTextWorkbench({
                     type="button"
                     onClick={() => {
                       setBrushMode('replace-text');
-                      setInpaintInstruction('抹除原图文字并无缝补全背景纹理');
+                      setInpaintInstruction('擦除文字并补全背景');
                     }}
                     className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
                       brushMode === 'replace-text'
@@ -2462,7 +2439,7 @@ export function KonvaTextWorkbench({
                     type="button"
                     onClick={() => {
                       setBrushMode('inpaint');
-                      setInpaintInstruction('移除背景杂物并增强产品金属高光');
+                      setInpaintInstruction('移除杂物并修复背景');
                     }}
                     className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
                       brushMode === 'inpaint'
@@ -2490,6 +2467,7 @@ export function KonvaTextWorkbench({
                     rows={3}
                     value={inpaintInstruction}
                     onChange={(event) => setInpaintInstruction(event.target.value)}
+                    placeholder="输入指令..."
                     className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </label>
@@ -3001,7 +2979,7 @@ export function KonvaTextWorkbench({
               data-testid="compare-original-banner"
               className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink)] backdrop-blur-md shadow-[var(--ef-shadow-sm)]"
             >
-              正在对比原图{originalImageElement ? '（去背/精修前）' : '（无叠加层）'}
+              对比原图
             </div>
           )}
           <div
@@ -3311,7 +3289,7 @@ export function KonvaTextWorkbench({
                 {platformSafeGuide === 'ozon_3_4' && (
                   <div className="absolute inset-[8%] rounded-xl border-2 border-dashed border-sky-400/90 bg-sky-400/5">
                     <span className="absolute left-2 top-2 rounded bg-sky-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      Ozon 3:4 核心安全区 (四边 8% 防裁切)
+                      Ozon 3:4 安全区
                     </span>
                   </div>
                 )}
@@ -3319,17 +3297,17 @@ export function KonvaTextWorkbench({
                   <>
                     <div className="absolute inset-x-0 bottom-0 h-[15%] border-t-2 border-dashed border-rose-400/90 bg-rose-500/15">
                       <span className="absolute left-2 top-1.5 rounded bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        底部 15% 平台文案 / 操作栏避让区
+                        底部 15% 避让
                       </span>
                     </div>
                     <div className="absolute bottom-[15%] right-0 top-[28%] w-[14%] border-l-2 border-dashed border-rose-400/90 bg-rose-500/15">
                       <span className="absolute right-1 top-2 rounded bg-rose-600/90 px-1 py-0.5 text-[9px] font-semibold text-white">
-                        右侧点赞栏
+                        右侧 14%
                       </span>
                     </div>
                     <div className="absolute left-[6%] right-[16%] top-[6%] bottom-[17%] rounded-lg border border-dashed border-emerald-400/80">
                       <span className="absolute left-2 top-1.5 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        社媒视觉安全区
+                        视觉安全区
                       </span>
                     </div>
                   </>
@@ -3337,7 +3315,7 @@ export function KonvaTextWorkbench({
                 {platformSafeGuide === 'amazon_white' && (
                   <div className="absolute inset-[7.5%] rounded-lg border-2 border-dashed border-[#2563EB]">
                     <span className="absolute left-2 top-2 rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      Amazon 主图 85% 占比框
+                      Amazon 85%
                     </span>
                   </div>
                 )}
@@ -3345,7 +3323,7 @@ export function KonvaTextWorkbench({
                   <>
                     <div className="absolute inset-x-0 bottom-0 h-[20%] border-t-2 border-dashed border-rose-400/90 bg-rose-500/15">
                       <span className="absolute left-2 top-1.5 rounded bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        TikTok 底部 20% 避让区
+                        底部 20% 避让
                       </span>
                     </div>
                     <div className="absolute bottom-[20%] right-0 top-[24%] w-[15%] border-l-2 border-dashed border-rose-400/90 bg-rose-500/15">
@@ -3359,15 +3337,15 @@ export function KonvaTextWorkbench({
                   <>
                     <div className="absolute inset-[11%] rounded-2xl border-2 border-dashed border-emerald-400/95 bg-emerald-400/5">
                       <span className="absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
-                        直播中央 ≥60% 透明展示窗
+                        中央 ≥60% 透明区
                       </span>
                     </div>
                     <div className="absolute left-2 top-2 rounded bg-slate-900/85 px-1.5 py-0.5 text-[9px] font-medium text-white">
-                      左上角安全贴片位
+                      左上贴片位
                     </div>
                     <div className="absolute bottom-2 left-2 right-2 flex justify-center">
                       <span className="rounded bg-slate-900/85 px-2 py-0.5 text-[9px] font-medium text-white">
-                        底部价格条幅安全位
+                        底部条幅位
                       </span>
                     </div>
                   </>
@@ -3529,7 +3507,7 @@ export function KonvaTextWorkbench({
             <button
               type="button"
               onClick={() => setManualZoom(null)}
-              title="点击自适应铺满画布"
+              title="自适应缩放"
               className="min-w-[40px] rounded-full px-1.5 py-0.5 text-center font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
             >
               {Math.round(stageZoom * 100)}%
@@ -4007,7 +3985,7 @@ export function KonvaTextWorkbench({
                       }
                     }
                   }}
-                  placeholder="快捷指令：放大、加粗、居中..."
+                  placeholder="输入指令..."
                   className="min-w-0 flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                 />
                 <button

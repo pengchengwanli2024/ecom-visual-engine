@@ -136,7 +136,7 @@ def _brand_palette_list(brand: BrandPreset | None) -> list[str]:
                 colors.append(normalize_hex_color(raw, "#16181D"))
         if colors:
             return list(dict.fromkeys(colors))
-    return ["#16181D", "#E5A93C", "#EAE4DC"]
+    return ["#111315", "#2563EB", "#F6F7F9"]
 
 
 def _build_default_ledger(sku: SkuProject, brand: BrandPreset | None) -> dict[str, Any]:
@@ -277,9 +277,9 @@ def _sanitize_ledger(
             if str(c or "").strip()
         ]
     else:
-        palette = list(fb_look.get("palette") or ["#16181D", "#E5A93C", "#EAE4DC"])
+        palette = list(fb_look.get("palette") or ["#111315", "#2563EB", "#F6F7F9"])
     if not palette:
-        palette = ["#16181D", "#E5A93C", "#EAE4DC"]
+        palette = ["#111315", "#2563EB", "#F6F7F9"]
 
     look_dev = {
         "lighting": str(
@@ -1482,7 +1482,7 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
       border-radius: 12px;
     }}
     .print-btn {{
-      background: #C88318;
+      background: #111315;
       color: #FFFFFF;
       border: none;
       padding: 8px 16px;
@@ -1508,7 +1508,7 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
       font-size: 12px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #C88318;
+      color: #2563EB;
       font-weight: 700;
       margin-bottom: 8px;
     }}
@@ -1539,10 +1539,10 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
     .kpi span {{ font-size: 12px; color: #5C5B57; }}
     .kpi strong {{ font-size: 22px; font-family: "JetBrains Mono", monospace; }}
     .ok {{ color: #15803D; }}
-    .warn {{ color: #C88318; }}
+    .warn {{ color: #2563EB; }}
     .bad, .badge-blocked {{ color: #BE123C; }}
     .badge-pass {{ color: #15803D; }}
-    .badge-warn {{ color: #C88318; }}
+    .badge-warn {{ color: #2563EB; }}
     .swatch {{
       display: inline-flex;
       align-items: center;
@@ -1566,7 +1566,7 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
       font-family: "JetBrains Mono", monospace;
     }}
     .pill-pass {{ background: rgba(21,128,61,0.10); color: #15803D; }}
-    .pill-warn {{ background: #FBF1DE; color: #6E4506; }}
+    .pill-warn {{ background: rgba(37, 99, 235, 0.10); color: #2563EB; }}
     .pill-blocked {{ background: rgba(190,18,60,0.10); color: #BE123C; }}
     .empty-box {{
       background: #F7F7F5;
@@ -1603,20 +1603,20 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
 <body>
   <div class="toolbar no-print">
     <div>
-      <strong>EcomFlow Studio 2.0</strong> · 16:9 跨境上新导演提案 · <code>{_esc(sku.sku_code)}</code>
+      <strong>EcomFlow Studio</strong> · 16:9 跨境上新导演提案 · <code>{_esc(sku.sku_code)}</code>
     </div>
     <button class="print-btn" type="button" onclick="window.print()">打印 / 导出 16:9 PDF</button>
   </div>
 
-  <!-- Slide 1: Cover & Product DNA -->
+  <!-- Slide 1: Cover & Product Spec -->
   <section class="slide">
     <div>
       <div class="slide-kicker">01 / LAUNCH PROPOSAL · 跨境商品上新视觉与短视频导演提案</div>
       <h1>{_esc(sku.product_name)}</h1>
-      <p class="muted">SKU 编码：<code>{_esc(sku.sku_code)}</code> ｜ 目标语种：<code>{_esc(target_lang)}</code> ｜ 渠道规格：<code>{_esc(marketplace_label)}</code> ｜ 品牌基因：{_esc(brand.name if brand else '未绑定品牌')}</p>
+      <p class="muted">SKU 编码：<code>{_esc(sku.sku_code)}</code> ｜ 目标语种：<code>{_esc(target_lang)}</code> ｜ 渠道规格：<code>{_esc(marketplace_label)}</code> ｜ 品牌套件：{_esc(brand.name if brand else '未绑定品牌')}</p>
       <div class="grid-2" style="margin-top: 24px;">
         <div class="card">
-          <h3>核心卖点 DNA</h3>
+          <h3>核心卖点</h3>
           <ul>{selling_points_html}</ul>
           {f'<p class="small">备注：{_esc(notes_text)}</p>' if notes_text else ''}
         </div>
@@ -1629,7 +1629,7 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
         </div>
       </div>
     </div>
-    <div class="footer"><span>EcomFlow Studio 2.0 · Atelier Launch Deck</span><span>Slide 1 / 6</span></div>
+    <div class="footer"><span>EcomFlow Studio · Atelier Launch Deck</span><span>Slide 1 / 6</span></div>
   </section>
 
   <!-- Slide 2: Compliance Redlines & Claim Evidence -->
@@ -1713,7 +1713,7 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
         <div class="card"><h4>生成时间</h4><p class="mono">{_esc(now_iso())}</p></div>
       </div>
     </div>
-    <div class="footer"><span>EcomFlow Studio 2.0 · Honest Readiness Report</span><span>Slide 6 / 6</span></div>
+    <div class="footer"><span>EcomFlow Studio · Honest Readiness Report</span><span>Slide 6 / 6</span></div>
   </section>
 </body>
 </html>

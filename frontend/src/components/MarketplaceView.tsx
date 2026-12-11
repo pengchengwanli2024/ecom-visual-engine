@@ -37,7 +37,6 @@ import {
   Button,
   EmptyState,
   Input,
-  MetricTile,
   ModalShell,
   PageShell,
   SectionHeader,
@@ -50,7 +49,7 @@ type SourceFilter = 'all' | MarketplaceSource;
 type KindFilter = 'all' | MarketplaceKind;
 
 const KIND_FILTER_OPTIONS: ReadonlyArray<{ id: KindFilter; label: string }> = [
-  { id: 'all', label: '全部类型' },
+  { id: 'all', label: '全部' },
   { id: 'skill', label: '技能' },
   { id: 'plugin', label: '插件' },
   { id: 'template', label: '模板' },
@@ -62,6 +61,7 @@ export function MarketplaceView() {
   const selectedSkuId = useWorkbenchStore((s) => s.selectedSkuId);
   const setActiveView = useWorkbenchStore((s) => s.setActiveView);
   const setWorkspaceSubTab = useWorkbenchStore((s) => s.setWorkspaceSubTab);
+  const openWorkspaceTab = useWorkbenchStore((s) => s.openWorkspaceTab);
   const setSmartOpsTab = useWorkbenchStore((s) => s.setSmartOpsTab);
   const setAssetHubTab = useWorkbenchStore((s) => s.setAssetHubTab);
   const openCanvasForSku = useWorkbenchStore((s) => s.openCanvasForSku);
@@ -78,7 +78,6 @@ export function MarketplaceView() {
     () => buildFallbackMarketplaceResponse().items
   );
   const [syncing, setSyncing] = useState(false);
-  const [apiSynced, setApiSynced] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(
     () => consumePendingMarketplaceSourceFilter() ?? 'all'
@@ -94,12 +93,10 @@ export function MarketplaceView() {
       const res = await listMarketplaceItems({}, signal);
       if (res && Array.isArray(res.items) && res.items.length > 0) {
         setItems(res.items);
-        setApiSynced(true);
       }
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') return;
       // Preserve local catalog fallback when offline
-      setApiSynced(false);
     } finally {
       setSyncing(false);
     }
@@ -133,6 +130,7 @@ export function MarketplaceView() {
       firstTaskIdForSku,
       setActiveView,
       setWorkspaceSubTab,
+      openWorkspaceTab,
       setSmartOpsTab,
       setAssetHubTab,
       openCanvasForSku,
@@ -149,6 +147,7 @@ export function MarketplaceView() {
       firstTaskIdForSku,
       setActiveView,
       setWorkspaceSubTab,
+      openWorkspaceTab,
       setSmartOpsTab,
       setAssetHubTab,
       openCanvasForSku,
@@ -168,25 +167,15 @@ export function MarketplaceView() {
       libtv: 0,
       ecommerce: 0,
     };
-    const byKind: Record<MarketplaceKind, number> = {
-      skill: 0,
-      plugin: 0,
-      template: 0,
-    };
     let enabled = 0;
     for (const item of items) {
       if (item.enabled) enabled += 1;
       bySource[item.source] = (bySource[item.source] ?? 0) + 1;
-      byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
     }
-    const threeHouseCount =
-      bySource.lovart + bySource.tapnow + bySource.libtv;
     return {
       total: items.length,
       enabled,
       bySource,
-      byKind,
-      threeHouseCount,
     };
   }, [items]);
 
@@ -266,7 +255,6 @@ export function MarketplaceView() {
           entry.id === item.id ? { ...entry, ...updated } : entry
         )
       );
-      setApiSynced(true);
       setNotice({
         type: 'info',
         text: `${nextEnabled ? '已启用' : '已停用'}「${item.title_zh}」`,
@@ -277,8 +265,8 @@ export function MarketplaceView() {
         type: 'error',
         text:
           error instanceof Error
-            ? `状态保存失败，已回滚：${error.message}`
-            : '更新技能启用状态失败，已回滚',
+            ? `保存失败，已回滚：${error.message}`
+            : '更新状态失败，已回滚',
       });
     } finally {
       setTogglingIds((prev) => {
@@ -346,92 +334,26 @@ export function MarketplaceView() {
   };
 
   return (
-    <PageShell
-      title="应用市场"
-      subtitle="三家融合技能、插件与跨境电商模板目录"
-      badge={
-        <Badge
-          variant="outline"
-          dot={apiSynced ? 'verified' : 'muted'}
-          mono
-        >
-          {stats.enabled}/{stats.total} 已启用
-        </Badge>
-      }
-      actions={
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={syncing}
-          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadItems()}
-        >
-          刷新目录
-        </Button>
-      }
-    >
-      {/* 1. Top 4-Tile KPI Strip */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <MetricTile
-          testId="marketplace-kpi-total"
-          label="全部能力"
-          value={stats.total}
-          dot="accent"
-          hint={`技能 ${stats.byKind.skill} · 插件 ${stats.byKind.plugin} · 模板 ${stats.byKind.template}`}
-        />
-        <MetricTile
-          testId="marketplace-kpi-enabled"
-          label="已启用"
-          value={stats.enabled}
-          delta={`/${stats.total}`}
-          dot="verified"
-          hint={apiSynced ? '已同步至工作区持久化状态' : '本地目录已就绪'}
-        />
-        <MetricTile
-          testId="marketplace-kpi-three-house"
-          label="三家融合技能"
-          value={stats.threeHouseCount}
-          dot="accent"
-          hint={`Lovart ${stats.bySource.lovart} · TapNow ${stats.bySource.tapnow} · LibTV ${stats.bySource.libtv}`}
-        />
-        <MetricTile
-          testId="marketplace-kpi-templates"
-          label="电商工作流模板"
-          value={stats.byKind.template}
-          dot="muted"
-          hint="支持一键套用至 DAG 工作流画布"
-          onClick={() => setKindFilter(kindFilter === 'template' ? 'all' : 'template')}
-        />
-      </div>
-
-      {/* 2. Search + Source Tabs + Kind Filter Pills */}
-      <SurfaceCard padding="sm" className="space-y-3">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    <PageShell ariaLabel="应用市场">
+      {/* 1. Unified Compact Filter Toolbar */}
+      <SurfaceCard
+        padding="sm"
+        data-testid="marketplace-toolbar"
+        className="flex flex-wrap items-center justify-between gap-2.5"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <SegmentedTabs
             ariaLabel="按能力来源筛选"
             items={sourceTabs}
             value={sourceFilter}
             onChange={setSourceFilter}
-            size="md"
+            size="sm"
           />
 
-          <div className="w-full lg:w-72">
-            <Input
-              data-testid="marketplace-search-input"
-              aria-label="搜索应用市场能力"
-              placeholder="搜索名称、能力特性、关键词…"
-              leftIcon={<Search className="h-3.5 w-3.5" />}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
           <div
             role="group"
             aria-label="按类型筛选"
-            className="flex flex-wrap items-center gap-1.5"
+            className="flex flex-wrap items-center gap-1"
           >
             {KIND_FILTER_OPTIONS.map((opt) => {
               const active = kindFilter === opt.id;
@@ -442,7 +364,7 @@ export function MarketplaceView() {
                   aria-pressed={active}
                   data-testid={`marketplace-kind-${opt.id}`}
                   onClick={() => setKindFilter(opt.id)}
-                  className={`ef-spring inline-flex h-7 items-center rounded-full border px-3 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] ${
+                  className={`ef-spring inline-flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] ${
                     active
                       ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
                       : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
@@ -453,29 +375,49 @@ export function MarketplaceView() {
               );
             })}
           </div>
+        </div>
 
-          <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-            当前展示 {filteredItems.length} / {stats.total}
-          </span>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="flex-1 sm:w-56 sm:flex-none">
+            <Input
+              data-testid="marketplace-search-input"
+              aria-label="搜索应用市场能力"
+              placeholder="搜索能力或关键词…"
+              leftIcon={<Search className="h-3.5 w-3.5" />}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-label="刷新目录"
+            title="刷新目录"
+            loading={syncing}
+            data-testid="marketplace-refresh-btn"
+            onClick={() => void loadItems()}
+          >
+            {!syncing && <RefreshCw className="h-3.5 w-3.5" />}
+          </Button>
         </div>
       </SurfaceCard>
 
-      {/* 3. High-Craft Monochrome Card Grid */}
+      {/* 2. High-Craft Monochrome Card Grid */}
       {filteredItems.length === 0 ? (
         <EmptyState
           icon={Store}
-          title="没有匹配的能力项"
-          description="尝试更换搜索词或切换来源与类型筛选条件。"
+          title="无匹配能力"
           actions={
             <Button variant="secondary" size="sm" onClick={resetFilters}>
-              重置全部筛选
+              重置筛选
             </Button>
           }
         />
       ) : (
         <div
           data-testid="marketplace-grid"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
         >
           {filteredItems.map((item) => {
             const sourceMeta = MARKETPLACE_SOURCE_META[item.source];
@@ -489,19 +431,16 @@ export function MarketplaceView() {
                 variant="interactive"
                 padding="md"
                 data-testid={`marketplace-card-${item.id}`}
-                className="flex flex-col justify-between gap-4"
+                className="flex flex-col justify-between gap-3"
               >
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {/* Card Meta Header + Persisted Toggle */}
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline">
                         {sourceMeta?.label ?? item.source}
                       </Badge>
                       <Badge variant="neutral">{kindLabel}</Badge>
-                      <Badge variant="outline" mono>
-                        v{item.version}
-                      </Badge>
                     </div>
 
                     <button
@@ -529,38 +468,31 @@ export function MarketplaceView() {
                     </button>
                   </div>
 
-                  {/* Title + Concise 1-Line Summary */}
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
+                  {/* Title + Single-Line Concise Spec */}
+                  <div className="min-w-0 space-y-1">
+                    <h2 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
                       {item.title_zh}
-                    </h3>
-                    <div className="font-mono-tabular mt-0.5 truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {item.slug}
-                    </div>
-                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
+                    </h2>
+                    <p className="line-clamp-1 text-xs text-[var(--ef-ink-secondary)]">
                       {item.summary}
                     </p>
                   </div>
 
-                  {/* Top 3 Capabilities */}
-                  <ul className="space-y-1 border-t border-[var(--ef-divider)] pt-2.5">
+                  {/* Compact Spec Chips */}
+                  <div className="flex flex-wrap gap-1.5">
                     {item.capabilities.slice(0, 3).map((cap) => (
-                      <li
+                      <span
                         key={cap}
-                        className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]"
+                        className="max-w-full truncate rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-muted)]"
                       >
-                        <Check
-                          className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{cap}</span>
-                      </li>
+                        {cap}
+                      </span>
                     ))}
-                  </ul>
+                  </div>
                 </div>
 
                 {/* Action Footer */}
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
                   <Button
                     variant="ghost"
                     size="xs"
@@ -600,7 +532,7 @@ export function MarketplaceView() {
         </div>
       )}
 
-      {/* 4. Skill / Plugin / Template Detail Drawer */}
+      {/* 3. Skill / Plugin / Template Detail Drawer */}
       <ModalShell
         open={Boolean(detailItem)}
         onClose={() => setDetailItemId(null)}
@@ -680,12 +612,12 @@ export function MarketplaceView() {
                   variant="neutral"
                   dot={detailItem.enabled ? 'verified' : 'muted'}
                 >
-                  {detailItem.enabled ? '工作区已启用' : '当前已停用'}
+                  {detailItem.enabled ? '已启用' : '已停用'}
                 </Badge>
                 {typeof detailItem.usage_count === 'number' &&
                   detailItem.usage_count > 0 && (
                     <Badge variant="outline" mono>
-                      已调用 {detailItem.usage_count} 次
+                      {detailItem.usage_count} 次调用
                     </Badge>
                   )}
               </div>
@@ -714,7 +646,7 @@ export function MarketplaceView() {
 
             <div className="space-y-2">
               <SectionHeader
-                title="工程契约与门禁"
+                title="工程契约"
                 icon={ShieldCheck}
                 borderBottom
               />
@@ -735,7 +667,7 @@ export function MarketplaceView() {
             </div>
 
             <div className="space-y-2">
-              <SectionHeader title="触发关键词" icon={Tag} borderBottom />
+              <SectionHeader title="关键词" icon={Tag} borderBottom />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {detailItem.trigger_keywords.map((kw) => (
                   <Badge key={kw} variant="neutral">
@@ -747,7 +679,7 @@ export function MarketplaceView() {
 
             <div className="space-y-2">
               <SectionHeader
-                title="推荐指令（点击立即唤起助手）"
+                title="推荐指令"
                 icon={Terminal}
                 borderBottom
               />

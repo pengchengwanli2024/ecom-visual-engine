@@ -1098,7 +1098,12 @@ def test_wave2_main_route_handlers_end_to_end(monkeypatch, tmp_path: Path) -> No
             assert r_html.status_code == 200
             assert "text/html" in r_html.headers.get("content-type", "")
             assert r_html.headers.get("cache-control") == "no-store"
-            assert "EcomFlow Studio 2.0" in r_html.body.decode("utf-8")
+            html_body = r_html.body.decode("utf-8")
+            style_block = html_body.split("<style>", 1)[1].split("</style>", 1)[0]
+            assert "EcomFlow Studio" in html_body
+            assert "EcomFlow Studio 2.0" not in html_body
+            assert "#C88318" not in style_block
+            assert "background: #111315;" in style_block
 
             assert {
                 "media_direct_polish",

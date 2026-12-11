@@ -2,9 +2,21 @@ import type {
   MarketplaceItem,
   MarketplaceKind,
   MarketplaceLaunchResponse,
+  MarketplaceLaunchTarget,
   MarketplaceListResponse,
   MarketplaceSource,
+  WorkbenchView,
 } from '../types/workbench';
+
+export type {
+  MarketplaceItem,
+  MarketplaceKind,
+  MarketplaceLaunchResponse,
+  MarketplaceLaunchTarget,
+  MarketplaceListResponse,
+  MarketplaceSource,
+  WorkbenchView,
+};
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 

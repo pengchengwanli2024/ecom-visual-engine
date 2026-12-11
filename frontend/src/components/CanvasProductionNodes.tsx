@@ -266,11 +266,20 @@ export function BrandNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
 
   if (!sku || !brand) return null;
 
+  const rawLabel = (data.label || '').trim();
+  const brandNodeLabel =
+    !rawLabel ||
+    rawLabel === '品牌基因' ||
+    rawLabel === '品牌基因库' ||
+    rawLabel === '品牌基因约束'
+      ? '品牌套件'
+      : rawLabel.replace(/品牌基因库?/g, '品牌套件');
+
   return (
     <div
       tabIndex={0}
       role="group"
-      aria-label={`${data.label || '品牌基因'}节点，按 Enter 打开属性面板`}
+      aria-label={`${brandNodeLabel}节点，按 Enter 打开属性面板`}
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
@@ -282,16 +291,16 @@ export function BrandNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
 
       <div className="flex items-center justify-between px-3.5 py-2.5">
         <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
-          {data.label || '品牌基因'}
+          {brandNodeLabel}
         </span>
         <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-          DNA
+          套件
         </span>
       </div>
 
       <div className="space-y-2 px-3 pb-3">
         <select
-          aria-label="节点品牌基因选择"
+          aria-label="节点品牌套件选择"
           value={brand.id}
           onChange={(e) => void bindSkuBrand(sku.id, e.target.value)}
           className="nodrag w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
@@ -328,7 +337,7 @@ export function BrandNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
         type="source"
         position={Position.Right}
         className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-ink-muted)]"
-        title="品牌基因输出端口 (brand-out)"
+        title="品牌套件输出端口 (brand-out)"
       />
     </div>
   );
@@ -393,7 +402,7 @@ export function PlannerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
         position={Position.Left}
         style={{ top: '70%' }}
         className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-ink-muted)]"
-        title="品牌基因输入端口 (brand-in)"
+        title="品牌套件输入端口 (brand-in)"
       />
 
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-3.5 py-2.5">

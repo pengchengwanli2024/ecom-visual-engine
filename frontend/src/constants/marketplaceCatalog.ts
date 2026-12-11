@@ -1,10 +1,11 @@
 import type {
-  CanonicalWorkbenchView,
   MarketplaceItem,
   MarketplaceKind,
   MarketplaceLaunchTarget,
   MarketplaceListResponse,
   MarketplaceSource,
+  WorkbenchView,
+  WorkspaceSubTab,
 } from '../types/workbench';
 
 export const MARKETPLACE_KIND_LABELS: Record<MarketplaceKind, string> = {
@@ -30,54 +31,38 @@ export const MARKETPLACE_SOURCE_META: Record<
   lovart: {
     id: 'lovart',
     label: 'Lovart',
-    title: 'Lovart 视觉精修体系',
+    title: 'Lovart 视觉精修',
     version: 'v2.2.0',
-    tagline: '商业品牌基因 · 17 项 2D 确定性直修 · 电商视觉证明',
+    tagline: '品牌套件 · 2D 直修 · 视觉证明',
     countHint: 7,
-    featuredCapabilities: [
-      '发丝级去背景与 RGBA 验真',
-      '品牌 VI 蒸馏与规则参考板',
-      'Amazon / Ozon 视觉合规隔离',
-    ],
+    featuredCapabilities: ['发丝去背景', '品牌 VI 锁', '平台合规隔离'],
   },
   tapnow: {
     id: 'tapnow',
     label: 'TapNow',
-    title: 'TapNow 节点与电影工业',
+    title: 'TapNow 节点光学',
     version: 'v1.1.0',
-    tagline: '双模态 DAG 画布 · 四轮电影机光学 · 3s 钩子实验室',
+    tagline: 'DAG 编排 · 电影光学 · 3s 钩子',
     countHint: 5,
-    featuredCapabilities: [
-      '四轮电影机焦段与 3D 球面布光',
-      '3×3 九宫格多景别一键切分',
-      '手动预演 0 扣费 DAG 编排',
-    ],
+    featuredCapabilities: ['四轮电影光学', '九宫格切分', '0 扣费预演'],
   },
   libtv: {
     id: 'libtv',
     label: 'LibTV',
-    title: 'LibTV 叙事与连续性导演',
+    title: 'LibTV 叙事导演',
     version: 'v1.1.0',
-    tagline: '剧本转分镜 · 四维连续性锁 · 局部重拍与四轨音画',
+    tagline: '剧本分镜 · 连续性锁 · 四轨时间轴',
     countHint: 6,
-    featuredCapabilities: [
-      '角色三视图与 @Image1 防串锁',
-      '前后帧剧情推演与单镜重拍',
-      '四轨音画 -60dB 守卫与 16:9 提案',
-    ],
+    featuredCapabilities: ['角色三视图锁', '无损单镜重拍', '四轨 -60dB 守卫'],
   },
   ecommerce: {
     id: 'ecommerce',
     label: '跨境电商',
-    title: '跨境电商专项引擎',
+    title: '跨境电商引擎',
     version: 'v3.0.0',
-    tagline: '多平台合规门禁 · 毛利 CFO · 7 语种本地化与 RTL',
+    tagline: '合规门禁 · 毛利测算 · 7 语种本地化',
     countHint: 6,
-    featuredCapabilities: [
-      'Amazon 纯白主图与 5 屏 A+ 套件',
-      'Ozon 3:4 合规拦截与俄语校验',
-      '毛利定价 CFO 与多语 RTL 排版',
-    ],
+    featuredCapabilities: ['Amazon A+ 套件', 'Ozon 3:4 合规', '毛利 CFO & RTL'],
   },
 };
 
@@ -98,25 +83,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'skill',
     version: '2.2.0',
-    summary: '7 态工作流总控，串联静图、视频与多平台视觉交付并执行验真门禁。',
-    capabilities: [
-      '7 态战役状态机与跨模块升级路由',
-      '零双倍扣费确认与 SHA-256 产物验真',
-      '统一 creative-manifest 资产血缘追踪',
-    ],
+    summary: '静图与视频全案编排及哈希验真',
+    capabilities: ['7 态战役状态机', '防重扣与哈希验真', '资产血缘清单'],
     contracts: [
       'creative-manifest.json 不可变产物清单',
-      '单次审批防重扣与占位事实显式声明',
-      '产出必须通过像素与哈希差异检查',
+      '单次审批防重扣，产出须通过像素哈希校验',
     ],
     trigger_keywords: ['战役总控', '全案导演', 'campaign', '多平台交付'],
     suggested_prompts: [
-      '为当前 SKU 规划从主图、A+ 详情到 15s 短视频的完整视觉战役方案',
-      '梳理当前商品在 Amazon 与 Ozon 双平台的视觉交付清单与验收门禁',
+      '为当前 SKU 规划主图、A+ 详情与 15s 短视频全案方案',
+      '梳理当前商品在 Amazon 与 Ozon 的交付清单与门禁',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       copilot_skill_id: 'ecommerce-strategy',
     },
   },
@@ -124,24 +105,20 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     id: 'lovart-brand-vi',
     slug: 'lovart-brand-vi',
     name: 'Lovart Brand VI',
-    title_zh: '品牌 VI 与视觉基因',
+    title_zh: '品牌 VI 与视觉套件',
     source: 'lovart',
     kind: 'skill',
     version: '2.2.0',
-    summary: '锁定 Logo 几何、品牌色板、字体层级与 3D 材质样机，确保跨渠道视觉统一。',
-    capabilities: [
-      'Logo 几何锁与 brand-vi-tokens 色板沉淀',
-      'WCAG ≥ 4.5:1 对比度与 CMYK 出血预检',
-      '纯徽标与延展双档包装样机规划',
-    ],
+    summary: '锁定 Logo、色板、字体与包装样机',
+    capabilities: ['Logo 与色板锁', 'WCAG 对比度预检', '包装材质样机'],
     contracts: [
       'brand-vi-tokens.json 色板与字体不可漂移',
-      '品牌正文对比度强制 ≥ 4.5:1',
+      '正文对比度强制 ≥ 4.5:1',
     ],
-    trigger_keywords: ['品牌 VI', '视觉基因', 'Logo', '包装样机', '色板'],
+    trigger_keywords: ['品牌', 'VI', '品牌套件', 'Logo', '包装样机', '色板'],
     suggested_prompts: [
-      '基于当前品牌基因整理主辅色板、字体规范与棚拍光影指南',
-      '为当前品牌输出包装盒与手提袋的材质打样建议',
+      '整理当前品牌套件的主辅色板、字体规范与棚拍光影指南',
+      '为当前品牌输出包装盒与手提袋材质打样建议',
     ],
     enabled: true,
     launch_target: {
@@ -158,24 +135,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'skill',
     version: '2.2.0',
-    summary: '先锁主视觉再批量延展小红书、Instagram、YouTube 与移动端安全区套图。',
-    capabilities: [
-      'Hero 主视觉锁定与多尺寸重构图延展',
-      '5–9 页连续叙事种草轮播视觉编排',
-      '直播贴片与移动端安全区边界守卫',
-    ],
+    summary: '锁定主视觉并延展多平台社媒套图',
+    capabilities: ['主视觉多尺寸延展', '5–9 页种草轮播', '移动端安全区'],
     contracts: [
-      '先审批 Hero 主视觉，再延展衍生尺寸',
-      'campaign-matrix.json 严格隔离各平台安全区',
+      '先锁 Hero 主视觉再延展衍生尺寸',
+      'campaign-matrix.json 隔离各平台安全区',
     ],
     trigger_keywords: ['社媒套图', '大促海报', '小红书', '多尺寸延展'],
     suggested_prompts: [
-      '为当前 SKU 设计 5 页小红书与 IG 连续叙事种草套图方案',
-      '锁定当前主视觉并延展为 1:1、3:4、9:16 与直播贴片多尺寸规格',
+      '为当前 SKU 设计 5 页小红书与 IG 连续叙事种草套图',
+      '锁定当前主视觉并延展 1:1、3:4、9:16 多尺寸规格',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       blueprint_id: 'bp_amazon_fast',
       copilot_skill_id: 'lovart-campaign-and-social',
     },
@@ -188,20 +162,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'skill',
     version: '2.2.0',
-    summary: '将商品卖点拆解为可验证的视觉证明格，严格隔离平台合规规则与证据状态。',
-    capabilities: [
-      '卖点转 10 格视觉证明与结构拆解',
-      'Verified / Pending / Blocked 卖点证据门禁',
-      '单品文字防串染与独立可换促销角标层',
-    ],
+    summary: '卖点拆解视觉证明格与合规门禁',
+    capabilities: ['10 格视觉证明', '卖点证据三级门禁', '可换促销角标'],
     contracts: [
       'sku-visual-contract.json 禁止无证据夸大卖点',
-      '底图严禁烘焙不可编辑乱码文字',
+      '底图禁止烘焙不可编辑乱码文字',
     ],
     trigger_keywords: ['电商策略', '卖点拆解', '视觉证明', '促销角标'],
     suggested_prompts: [
-      '将当前 SKU 的核心卖点映射为高转化首图与详情页视觉证明分镜',
-      '审核当前商品卖点证据状态，标出需隔离或替换的合规风险项',
+      '将当前 SKU 核心卖点映射为高转化首图与详情视觉证明',
+      '审核当前商品卖点证据状态并标出合规风险项',
     ],
     enabled: true,
     launch_target: {
@@ -218,20 +188,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'skill',
     version: '2.2.0',
-    summary: '规划 15s 单主题商业短视频，绑定产品物理 DNA 并提供同源静帧降级策略。',
-    capabilities: [
-      '15s 单一高转化主题分镜与运镜节奏',
-      '商品几何 DNA 锁定与防变形约束',
-      '主影片同源静帧抽帧做高保真详情动图',
-    ],
+    summary: '15s 商品短视频与同源静帧封面',
+    capabilities: ['15s 单主题运镜', '商品几何防变形锁', '同源抽帧封面'],
     contracts: [
       'tvc-manifest.json 锁定商品物理轮廓与材质',
-      '视频降级封面必须取自同源渲染帧',
+      '降级封面必须取自同源渲染帧',
     ],
     trigger_keywords: ['商业短视频', 'TVC', '同源抽帧', '15s 视频'],
     suggested_prompts: [
-      '为当前商品规划 15 秒高转化商业种草短视频与同源静帧降级方案',
-      '拆解商品核心材质高光镜头，确保 I2V 运镜零几何漂移',
+      '为当前商品规划 15s 商业种草短视频与同源静帧封面',
+      '拆解商品材质高光镜头，确保 I2V 零几何漂移',
     ],
     enabled: true,
     launch_target: {
@@ -248,24 +214,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'plugin',
     version: '2.2.0',
-    summary: '发丝级去背景、采色遮字、质感清洗、局部重绘与 4K 超分直操精修工具集。',
-    capabilities: [
-      '梯度感知精准去背景与 RGBA 透明导出',
-      '多语种图层翻译、OCR 识字与无损矢量排版',
-      '局部蒙版重绘与智能多比例扩图',
-    ],
+    summary: '去背景、去字清洗、重绘与 4K 超分',
+    capabilities: ['精准去背景 RGBA', 'OCR 与多语翻译', '局部重绘与扩图'],
     contracts: [
-      '直修优先于盲目整图重绘，蒙版外 ΔRGB < 5',
-      'SHA-256 差异校验防静默空跑，保留原图对比链路',
+      '直修优先于整图重绘，蒙版外 ΔRGB < 5',
+      'SHA-256 差异校验防空跑并保留原图对比',
     ],
     trigger_keywords: ['去背景', '抠图', '文字翻译', '精修', '4K', '质感清洗'],
     suggested_prompts: [
-      '对当前主图执行去背景抠图、清除原图残字并检查透明通道导出质量',
-      '保留主体质感，仅对底图背景执行瑕疵清洗并放大至 4K',
+      '对当前主图执行去背景抠图、清除残字并校验 RGBA 导出',
+      '保留主体质感，清洗底图瑕疵并放大至 4K',
     ],
     enabled: true,
     launch_target: {
-      view: 'studio',
+      view: 'workspace',
+      sub_tab: 'studio',
       copilot_skill_id: 'visual-polish',
     },
   },
@@ -277,20 +240,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'lovart',
     kind: 'plugin',
     version: '2.2.0',
-    summary: '把过审主视觉、参考规则板与改稿反馈沉淀为团队可复用的品牌 AI 技能。',
-    capabilities: [
-      '参考规则板 attach_when / never_use_for 提炼',
-      '品牌调性与违禁项一键封装为团队 Skill',
-      '审校反馈闭环迭代与版本演进记录',
-    ],
+    summary: '过审视觉与参考规则沉淀为品牌技能',
+    capabilities: ['参考规则板提炼', '调性与违禁项封装', '审校反馈迭代'],
     contracts: [
       'reference-board.json 明确绑定参考图用途边界',
-      '蒸馏技能必须附带触发关键词与正反例规则',
+      '蒸馏技能须附带触发关键词与正反例规则',
     ],
     trigger_keywords: ['技能蒸馏', '沉淀规范', '参考规则板', 'Arti'],
     suggested_prompts: [
-      '将当前过审 SKU 的构图、光影与参考规则板蒸馏为可复用品牌技能',
-      '总结最近改稿反馈并沉淀为团队持久化视觉记忆规则',
+      '将当前过审 SKU 构图与参考规则板蒸馏为品牌技能',
+      '总结改稿反馈并沉淀为团队视觉记忆规则',
     ],
     enabled: true,
     launch_target: {
@@ -309,20 +268,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'tapnow',
     kind: 'skill',
     version: '1.1.0',
-    summary: '电影机机身、焦段、光圈与 3D 球面色温布光控制，附带九宫格精准切分。',
-    capabilities: [
-      '机身 / 镜头焦段 / 光圈 / 影调四轮光学参数舱',
-      '2000K–8000K 3D 球面主辅光方位控制',
-      '2×2 / 3×3 / 4×4 多景别分镜一键确定性切分',
-    ],
+    summary: '四轮电影光学、3D 布光与九宫格切分',
+    capabilities: ['四轮电影机光学', '3D 球面布光', '3×3 九宫格切分'],
     contracts: [
-      'cinema-shot-spec.json 统一镜头物理焦段与景深',
-      '一镜到底尾接首无缝过渡与白模低成本预演',
+      'cinema-shot-spec.json 统一物理焦段与景深',
+      '尾接首无缝过渡与低成本预演',
     ],
     trigger_keywords: ['电影机', '3D 布光', '光学参数', '九宫格', '色温'],
     suggested_prompts: [
-      '为当前产品配置 ARRI 机身、85mm 定焦与 5200K 轮廓光光学参数',
-      '生成 3×3 九宫格一致多景别分镜提示词并自动切分归档',
+      '为当前产品配置 ARRI 机身、85mm 定焦与 5200K 轮廓光',
+      '生成 3×3 九宫格一致多景别分镜并自动切分归档',
     ],
     enabled: true,
     launch_target: {
@@ -339,20 +294,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'tapnow',
     kind: 'skill',
     version: '1.1.0',
-    summary: '铸造高一致品牌代言人三视图与主体资产包，严格执行肖像合规拦截。',
-    capabilities: [
-      'Master Anchor v1.0 角色三视图与服饰锁',
-      '风格隔离主体元素与跨镜头身份一致',
-      '未经授权名人肖像合规门禁校验',
-    ],
+    summary: '代言人三视图锁与肖像合规校验',
+    capabilities: ['三视图与服饰锁', '跨镜头身份一致', '肖像合规拦截'],
     contracts: [
       'character-manifest.json 锁定面部微特征与服装',
-      '严禁使用未授权真实名人肖像生成商业物料',
+      '严禁未授权真实名人肖像用于商业物料',
     ],
     trigger_keywords: ['角色工坊', '三视图', '代言人', '合规验证'],
     suggested_prompts: [
-      '为当前品牌打造一位欧美极简生活风格模特三视图与服饰锁定卡',
-      '校验当前角色资产包的一致性锚点与商业肖像合规边界',
+      '为当前品牌打造欧美极简模特三视图与服饰锁卡',
+      '校验当前角色资产包的一致性锚点与肖像合规边界',
     ],
     enabled: true,
     launch_target: {
@@ -369,20 +320,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'tapnow',
     kind: 'skill',
     version: '1.1.0',
-    summary: '锁定 3–22s 卖点证明中段，仅替换 0–3s 强反差钩子批量生成高 ROI 广告变体。',
-    capabilities: [
-      '痛点 / 微距 / 利益 3 组 0–3s 钩子 A/B 生成',
-      '中段核心演示镜头复用降低 60% 制作成本',
-      'DE(+25% 扩容) / JP 文化转创与归因命名',
-    ],
+    summary: '复用中段镜头，批量生成 3s 钩子 A/B',
+    capabilities: ['3 组 0–3s 钩子', '复用中段降本 60%', '德/日转创命名'],
     contracts: [
       'ad-matrix.json 保持中段卖点帧一致可归因',
-      '多语转创严格预留德语扩容与日语敬体断行',
+      '预留德语 +25% 扩容与日语敬体断行',
     ],
     trigger_keywords: ['3s 钩子', 'A/B 测试', '信息流广告', '增长实验'],
     suggested_prompts: [
-      '为当前 SKU 生成 3 组 0-3 秒钩子 A/B 变体并锁定中段演示镜头复用',
-      '规划美区与德区双语广告归因命名与完播率测投矩阵',
+      '为当前 SKU 生成 3 组 0-3s 钩子 A/B 并锁定中段复用',
+      '规划美区与德区双语广告归因命名与测投矩阵',
     ],
     enabled: true,
     launch_target: {
@@ -395,28 +342,25 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     id: 'tapnow-code-video-pipeline',
     slug: 'tapnow-code-video-pipeline',
     name: 'TapNow Code Video Pipeline',
-    title_zh: '数据驱动代码视频管线',
+    title_zh: '宫格切分与代码视频管线',
     source: 'tapnow',
     kind: 'plugin',
     version: '1.1.0',
-    summary: '用参数化模板批量注入价格、规格对比与卖点卡片，确定性渲染多 SKU 视频片头。',
-    capabilities: [
-      'video-config 参数卡驱动多 SKU 批量扫参',
-      '文字、参数表与价格签 100% 确定性清晰渲染',
-      '9:16 竖屏信息流模板与动态数据图层合成',
-    ],
+    summary: '参数化模板与 2×2~4×4 确定性切图',
+    capabilities: ['多 SKU 参数扫参', '宫格切分去黑边', '9:16 信息流数据卡'],
     contracts: [
       '文字、图表与价格动效走确定性参数模板',
-      '同一模板可跨全店 SKU 一键批量复刻',
+      '同一模板支持跨 SKU 一键批量复刻',
     ],
     trigger_keywords: ['代码视频', '参数化模板', '批量视频', 'Remotion'],
     suggested_prompts: [
-      '将当前 SKU 的规格参数与卖点映射为参数化 9:16 片头视频脚本',
+      '将当前 SKU 规格卖点映射为参数化 9:16 片头视频脚本',
       '批量生成 3 款竞品对比数据卡动效镜头配置',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       blueprint_id: 'bp_tiktok_video',
       copilot_skill_id: 'tapnow-code-video-pipeline',
     },
@@ -429,24 +373,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'tapnow',
     kind: 'template',
     version: '1.1.0',
-    summary: '在 Agent 故事板与经典 DAG 节点画布间无缝切换，支持 0 扣费手动预演与模板复用。',
-    capabilities: [
-      'Agent 故事板 ↔ 经典 DAG 节点连线双视图',
-      '手动预演 0 扣费拓扑检查与算力费用估算',
-      '子图存为模板、断点续跑与九宫格快切',
-    ],
+    summary: '故事板与 DAG 双视图及 0 扣费预演',
+    capabilities: ['故事板 ↔ DAG 双视图', '0 扣费拓扑预演', '模板与断点续跑'],
     contracts: [
       'workflow.json 显式端口依赖与缓存哈希',
       '支持人工 Selection Gate 卡点与幂等执行',
     ],
     trigger_keywords: ['节点画布', 'DAG', '工作流编排', '手动预演'],
     suggested_prompts: [
-      '构建“货源锁 → VLM 策划 → 多语翻译 → 4 图 1 视频 → 归档”完整 DAG 节点流',
-      '开启手动预演模式检查当前画布节点拓扑与预估渲染成本',
+      '构建货源锁 → 策划 → 多语翻译 → 4 图 1 视频 DAG 流',
+      '开启手动预演检查画布节点拓扑与预估渲染成本',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       blueprint_id: 'bp_full_publish',
       copilot_skill_id: 'tapnow-workflow-canvas',
     },
@@ -461,20 +402,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'libtv',
     kind: 'skill',
     version: '1.1.0',
-    summary: '将商品卖点或脚本拆解为编号分镜表，绑定景别、运镜、口播与跨镜伏笔校验。',
-    capabilities: [
-      '自动拆解 Hook / Proof / Demo / CTA 分镜节拍',
-      '4 维参考视频拉片（叙事/运镜/动作/音频）',
-      '跨镜头卖点伏笔联动扫描与九宫格编译',
-    ],
+    summary: '卖点拆解编号分镜与 4 维参考拉片',
+    capabilities: ['四拍结构化分镜', '4 维参考视频拉片', '跨镜卖点校验'],
     contracts: [
       'script_v2.json 编号镜位与时长精确闭合',
-      '修改卖点自动触发跨镜 Ripple 影响检查',
+      '卖点变更自动触发跨镜 Ripple 检查',
     ],
     trigger_keywords: ['剧本拆解', '分镜表', '拉片', '故事板'],
     suggested_prompts: [
-      '将当前 SKU 核心卖点拆解为 15 秒 5 镜结构化分镜表与口播文案',
-      '对标竞品爆款视频执行 4 维拉片并映射到当前商品分镜',
+      '将当前 SKU 卖点拆解为 15s 5 镜分镜表与口播文案',
+      '对标竞品视频执行 4 维拉片并映射到当前分镜',
     ],
     enabled: true,
     launch_target: {
@@ -491,20 +428,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'libtv',
     kind: 'skill',
     version: '1.1.0',
-    summary: '统一锁定角色三视图、空景双视角、@Image1 单品几何与影调色温，杜绝跨镜跳戏。',
-    capabilities: [
-      '角色三视图 + 微特征 + 专属音色绑定',
-      '空景 View1 → View2 空间连贯双视角生成',
-      '@Image1 单品防文字串染与色温基准锁',
-    ],
+    summary: '角色、空景、单品与色温四维连续性锁',
+    capabilities: ['角色三视图与音色', '空景双视角生成', '@Image1 防串锁'],
     contracts: [
       'continuity-ledger.json 四维资产全局共享',
-      '商业产品强制挂载防文字/Logo 串染背景条款',
+      '强制挂载防文字/Logo 串染背景条款',
     ],
     trigger_keywords: ['连续性', '资产账本', '防串锁', '空景双视角'],
     suggested_prompts: [
-      '配置当前 SKU 的四维连续性资产账本，锁定 @Image1 产品几何与 5200K 色温',
-      '生成厨房吧台空景 View1/View2 双视角并绑定模特角色设定',
+      '配置当前 SKU 四维连续性账本，锁定 @Image1 与 5200K',
+      '生成吧台空景 View1/View2 双视角并绑定模特角色',
     ],
     enabled: true,
     launch_target: {
@@ -521,20 +454,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'libtv',
     kind: 'skill',
     version: '1.1.0',
-    summary: '在任意分镜前后推演过渡桥接镜，并对问题镜头执行毫秒级局部重拍不破坏其余镜头。',
-    capabilities: [
-      '任意镜位向前 / 向后剧情推演自动补镜',
-      '非破坏性单镜重拍保持已过审兄弟镜不变',
-      '光学与运镜微调后幂等重跑防重复扣费',
-    ],
+    summary: '前后推演过渡桥接镜与无损单镜重拍',
+    capabilities: ['前后帧推演补镜', '无损单镜重拍', '幂等防重扣'],
     contracts: [
       'reshoot-patch.json 严格隔离重拍作用域',
       '单镜重拍保留全局 idempotency_key 防重扣',
     ],
     trigger_keywords: ['剧情推演', '单镜重拍', '补镜', '局部重拍'],
     suggested_prompts: [
-      '在第 2 镜与第 3 镜之间推演一条特写过渡桥接镜提升画面衔接',
-      '仅重拍第 1 镜的开头推镜头光学与色温，保持其余已过审镜头不变',
+      '在第 2 与第 3 镜间推演一条特写过渡桥接镜',
+      '仅重拍第 1 镜推镜头光学与色温，保留其余镜头',
     ],
     enabled: true,
     launch_target: {
@@ -551,20 +480,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'libtv',
     kind: 'plugin',
     version: '1.1.0',
-    summary: '4 轨视频/旁白/配乐/字幕可视化时间轴编排，内置原声 -60dB 静音守卫与安全区。',
-    capabilities: [
-      '视频、多语旁白、BGM Ducking 与字幕 4 轨同步',
-      '强制原声 decibel: -60 规避导出漏音缺陷',
-      'TikTok / Reels / Ozon 字幕安全区可视化校准',
-    ],
+    summary: '四轨音画时间轴与 -60dB 静音守卫',
+    capabilities: ['画面/配音/配乐/字幕', '-60dB 原声静音', '多平台字幕安全区'],
     contracts: [
-      '静音必须显式配置 decibel: -60 衰减',
-      '视频生成阶段禁 BGM，后期统一四轨装配',
+      '静音强制配置 decibel: -60 衰减防漏音',
+      '视频生成禁 BGM，后期统一四轨装配',
     ],
     trigger_keywords: ['时间轴', '配音', '静音守卫', '-60dB', '字幕安全区'],
     suggested_prompts: [
-      '为当前短视频装配四轨音画时间轴，启用 -60dB 原声静音守卫与 BGM 闪避',
-      '校准 TikTok 9:16 字幕安全区避开底部文案与右侧交互按钮遮挡',
+      '装配四轨音画时间轴，启用 -60dB 静音守卫与 BGM 闪避',
+      '校准 TikTok 9:16 字幕安全区避开 UI 遮挡',
     ],
     enabled: true,
     launch_target: {
@@ -581,20 +506,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'libtv',
     kind: 'plugin',
     version: '1.1.0',
-    summary: '一键汇总分镜表、连续性资产、光学色温与音频节拍，输出可打印 16:9 HTML 提案。',
-    capabilities: [
-      '16:9 宽屏商业导演提案自动排版与预览',
-      '内置分镜缩略图、光学参数与连续性锁定清单',
-      '一键导出独立 HTML 交付客户或团队评审',
-    ],
+    summary: '分镜与光学参数导出 16:9 HTML 提案',
+    capabilities: ['16:9 提案排版', '分镜与光学清单', '独立 HTML 导出'],
     contracts: [
-      '提案页必须同步当前最新分镜与连续性版本',
-      '支持离线浏览器直接审阅与打印 PDF',
+      '提案页同步当前最新分镜与连续性版本',
+      '支持离线浏览器审阅与打印 PDF',
     ],
     trigger_keywords: ['导演提案', '16:9 简报', '提案导出', 'Treatment'],
     suggested_prompts: [
-      '基于当前分镜与连续性资产生成 16:9 商业导演提案 HTML 审校包',
-      '梳理客户过稿汇报页结构，突出 3 组钩子 A/B 与光学预算说明',
+      '基于当前分镜与连续性资产生成 16:9 商业导演提案 HTML',
+      '梳理客户过稿汇报页，突出 3 组钩子 A/B 与预算',
     ],
     enabled: true,
     launch_target: {
@@ -607,24 +528,20 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     id: 'libtv-agent-open-skills',
     slug: 'libtv-agent-open-skills',
     name: 'LibTV Agent & Ripple Validator',
-    title_zh: '开放 MCP 与 Ripple 联动校验',
+    title_zh: '开放 MCP 与 Ripple 校验',
     source: 'libtv',
     kind: 'plugin',
     version: '1.1.0',
-    summary: '实时扫描卖点、色温与镜头跨镜漂移生成 Ripple 告警，并支持标准 Agent 编排调用。',
-    capabilities: [
-      '跨镜卖点漂移、色温冲突与产品锁自动扫描',
-      '每条告警附带一键自动修复动作（重拍/补镜/合规）',
-      '支持幂等键与 Dry-Run 预演的开放 Agent 协议',
-    ],
+    summary: '跨镜 Ripple 漂移扫描与开放 MCP 调用',
+    capabilities: ['卖点/色温漂移扫描', '告警一键修复', '开放 MCP 协议'],
     contracts: [
-      '变更 SKU 卖点或分镜后自动触发 Ripple 校验',
-      '外部调用强制 idempotency_key 防止重复执行',
+      '变更卖点或分镜后自动触发 Ripple 校验',
+      '外部调用强制 idempotency_key 防重复执行',
     ],
     trigger_keywords: ['Ripple', '一致性校验', 'MCP', '联动告警'],
     suggested_prompts: [
-      '立即执行跨镜头 Ripple 一致性扫描，定位卖点漂移与色温偏差',
-      '列出当前分镜所有高危一致性告警并给出最小改动修复动作',
+      '执行跨镜 Ripple 一致性扫描，定位卖点与色温偏差',
+      '列出高危一致性告警并给出最小改动修复动作',
     ],
     enabled: true,
     launch_target: {
@@ -643,24 +560,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'ecommerce',
     kind: 'template',
     version: '3.0.0',
-    summary: '一键生成符合美欧站规范的纯白合规主图、场景图与精密微距细节工作流。',
-    capabilities: [
-      '纯白首图 85% 主体占比与零文字合规守卫',
-      '1 主图 + 2 场景 + 1 微距细节标准出图流',
-      '英语直转化文案与常青 A+ 模块节奏匹配',
-    ],
+    summary: 'Amazon 纯白首图、场景与微距 A+ 套件',
+    capabilities: ['85% 纯白首图', '1 主+2 场景+1 细节', '英语 A+ 节奏'],
     contracts: [
       'Amazon 首图严禁水印、促销角标与背景杂物',
-      '绑定 bp_amazon_fast 确定性 7 节点模板',
+      '绑定 bp_amazon_fast 7 节点模板',
     ],
     trigger_keywords: ['Amazon', 'A+', '纯白主图', '美欧站'],
     suggested_prompts: [
-      '套用 Amazon 高点击精简出图流，规划 1 张纯白首图与 3 张高转化详情图',
-      '校验当前 SKU 主图是否满足 Amazon 首图纯白背景与留白规范',
+      '套用 Amazon 出图流，规划 1 张纯白首图与 3 张详情图',
+      '校验当前 SKU 首图是否符合纯白背景与留白规范',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       blueprint_id: 'bp_amazon_fast',
       copilot_skill_id: 'ecom-amazon-aplus-kit',
     },
@@ -673,20 +587,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'ecommerce',
     kind: 'template',
     version: '3.0.0',
-    summary: '针对 Ozon 俄区 3:4 竖图占比、单品锁真与俄语卖点长度进行全链路合规门禁拦截。',
-    capabilities: [
-      '3:4 竖图构图与单品主体面积占比自动校验',
-      '俄语西里尔文案翻译与字符溢出风险提示',
-      'PASS / WARN / BLOCKED 合规雷达一键巡检',
-    ],
+    summary: 'Ozon 3:4 竖图占比与俄语合规门禁',
+    capabilities: ['3:4 构图占比校验', '俄语溢出预警', '合规雷达拦截'],
     contracts: [
-      'Ozon 商品图强制 3:4 竖幅与单主体清晰识别',
-      'BLOCKED 违规项未修复前拦截上架发布',
+      'Ozon 商品图强制 3:4 竖幅与单主体识别',
+      'BLOCKED 违规项未修复前拦截上架',
     ],
     trigger_keywords: ['Ozon', '俄区', '3:4', '合规拦截'],
     suggested_prompts: [
-      '对当前 SKU 执行 Ozon 俄区 3:4 合规审计并输出阻塞项修复清单',
-      '生成一套符合 Ozon 审美的俄语精炼主图卖点与卢布促销角标方案',
+      '对当前 SKU 执行 Ozon 3:4 合规审计并输出修复清单',
+      '生成 Ozon 俄语精炼主图卖点与卢布角标方案',
     ],
     enabled: true,
     launch_target: {
@@ -703,24 +613,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'ecommerce',
     kind: 'template',
     version: '3.0.0',
-    summary: '自动搭建 2 张竖屏高张力首帧 + 2 条 9:16 运镜视频节点流，直出爆款测投素材。',
-    capabilities: [
-      '9:16 竖屏首帧自动串联 5s 环绕与微距视频',
-      '顶部与底部安全区自动避开 TikTok UI 遮挡',
-      '3 秒强反差开场文案与高完播口播脚本',
-    ],
+    summary: 'TikTok 9:16 首帧与运镜视频节点流',
+    capabilities: ['9:16 首帧转视频', 'TikTok UI 安全区', '3s 开场与口播'],
     contracts: [
       '绑定 bp_tiktok_video 8 节点竖屏短视频模板',
-      '保持主体居中偏下并预留顶部 20% 标题留白',
+      '主体居中偏下并预留顶部 20% 标题留白',
     ],
     trigger_keywords: ['TikTok', '9:16', '竖屏短视频', '带货钩子'],
     suggested_prompts: [
-      '为当前商品一键应用 TikTok 9:16 爆款短视频工作流并规划 3 秒开场钩子',
-      '生成 3 条适配 TikTok Shop 美区带货的 15 秒 UGC 口播脚本',
+      '套用 TikTok 9:16 短视频流并规划 3s 开场钩子',
+      '生成 3 条 TikTok Shop 美区带货 15s 口播脚本',
     ],
     enabled: true,
     launch_target: {
-      view: 'workflow',
+      view: 'workspace',
+      sub_tab: 'workflow',
       blueprint_id: 'bp_tiktok_video',
       copilot_skill_id: 'ecom-tiktok-hook-matrix',
     },
@@ -733,20 +640,16 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'ecommerce',
     kind: 'skill',
     version: '3.0.0',
-    summary: '精准测算多平台佣金、头程物流、汇损与广告盈亏线，同步补货安全天数并导出报表。',
-    capabilities: [
-      'Amazon / Ozon / TikTok / EU 多平台毛利测算',
-      '盈亏平衡 ACOS / ROAS 红线与补货周期推演',
-      '一键同步 SKU 成本档案并导出 CSV / JSON',
-    ],
+    summary: '多平台佣金物流毛利与补货天数测算',
+    capabilities: ['多平台毛利测算', '盈亏 ACOS 与补货', '成本同步与导出'],
     contracts: [
-      '全链路 Decimal 高精度财务计算零浮点误差',
+      '全链路 Decimal 高精度计算零浮点误差',
       '负毛利或高退货率 SKU 自动标红预警',
     ],
     trigger_keywords: ['毛利测算', '定价', 'ROI', '补货', 'CFO'],
     suggested_prompts: [
-      '核算当前 SKU 在 Amazon 美区与 Ozon 俄区的贡献毛利率与盈亏广告上限',
-      '结合当前库存与日销速度给出安全补货数量与备货节点建议',
+      '核算当前 SKU 在 Amazon 与 Ozon 的毛利率与盈亏广告上限',
+      '结合库存与日销给出安全补货数量与备货节点',
     ],
     enabled: true,
     launch_target: {
@@ -763,24 +666,21 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     source: 'ecommerce',
     kind: 'skill',
     version: '3.0.0',
-    summary: '覆盖英/德/日/法/俄/阿 7 语种卖点转译、字符膨胀校验与中东阿语 RTL 右侧留白。',
-    capabilities: [
-      '离线电商词典 + VLM 双引擎多图层实时翻译',
-      '德语 +30% 字符膨胀校验与日语断行美学',
-      '阿拉伯语 RTL 自动镜像对齐与右侧安全区',
-    ],
+    summary: '7 语种卖点转译、膨胀校验与阿语 RTL',
+    capabilities: ['双引擎多图层翻译', '德语扩容与日语断行', '阿语 RTL 安全区'],
     contracts: [
-      '绑定 bp_me_arabic_rtl 多语转译与同步模板',
-      '支持画布全文字层批量翻译并保留回译中文核对',
+      '绑定 bp_me_arabic_rtl 多语转译模板',
+      '支持全文字层批量翻译并保留中文回译核对',
     ],
     trigger_keywords: ['多语翻译', 'RTL', '德语', '日语', '阿拉伯语', '本地化'],
     suggested_prompts: [
-      '将当前 SKU 的全部主图卖点本地化至德语、日语与阿拉伯语并检查字符溢出',
-      '应用中东阿语 RTL 尊享全案工作流并自动锁定右侧安全区',
+      '将当前 SKU 主图卖点本地化至德/日/阿语并查字符溢出',
+      '套用中东阿语 RTL 工作流并锁定右侧安全区',
     ],
     enabled: true,
     launch_target: {
-      view: 'studio',
+      view: 'workspace',
+      sub_tab: 'studio',
       blueprint_id: 'bp_me_arabic_rtl',
       copilot_skill_id: 'ecom-de-jp-localization',
     },
@@ -789,24 +689,20 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     id: 'ecom-competitor-intel-to-batch',
     slug: 'ecom-competitor-intel-to-batch',
     name: 'Competitor Intel to Batch',
-    title_zh: '竞品情报转批量生产',
+    title_zh: '竞品情报转批量任务',
     source: 'ecommerce',
     kind: 'template',
     version: '3.0.0',
-    summary: '把关键词价格带分析、竞品差评痛点与网页提图一键转化为批量 SKU 任务与全案流。',
-    capabilities: [
-      '关键词实时检索竞品价格带、视觉趋势与差评痛点',
-      '网页链接批量提取货源图、竞品图与参考视频',
-      '洞察结论一键带入新建批量任务或全链路工作流',
-    ],
+    summary: '竞品调研与网页提图直转批量任务流',
+    capabilities: ['价格带与差评痛点', '网页批量提取参考图', '一键转批量任务'],
     contracts: [
-      '绑定 bp_full_publish 10 节点全链路闭环模板',
-      '严格区分货源锁真图与竞品构图参考角色',
+      '绑定 bp_full_publish 10 节点全链路模板',
+      '严格区分货源锁真图与竞品构图参考',
     ],
-    trigger_keywords: ['竞品情报', '关键词调研', '链接提图', '批量生产'],
+    trigger_keywords: ['竞品情报', '关键词调研', '链接提图', '批量生产', '批量任务'],
     suggested_prompts: [
-      '结合最新竞品调研差评痛点提炼 4 条差异化视觉卖点并准备建单',
-      '把调研提炼的参考图与卖点导入全链路多语出图工作流',
+      '结合竞品差评痛点提炼 4 条视觉卖点并准备建单',
+      '把调研参考图与卖点导入全链路多语出图流',
     ],
     enabled: true,
     launch_target: {
@@ -878,8 +774,9 @@ export interface MarketplaceNavigationDriver {
   selectedSkuId: string | null;
   firstSkuId: string | null;
   firstTaskIdForSku: string | null;
-  setActiveView: (view: CanonicalWorkbenchView) => void;
-  setWorkspaceSubTab: (tab: 'batch' | 'brands') => void;
+  setActiveView: (view: WorkbenchView) => void;
+  setWorkspaceSubTab: (tab: WorkspaceSubTab) => void;
+  openWorkspaceTab?: (tab: WorkspaceSubTab, skuId?: string | null) => void;
   setSmartOpsTab: (tab: 'ops' | 'economics' | 'release' | 'growth-skills') => void;
   setAssetHubTab: (tab: 'folders' | 'library' | 'research' | 'extractor') => void;
   openCanvasForSku: (skuId: string) => void;
@@ -899,6 +796,13 @@ export interface MarketplaceNavigationDriver {
   setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
 }
 
+const VALID_VIDEO_TABS = new Set([
+  'script',
+  'continuity',
+  'optics-reshoot',
+  'timeline-proposal',
+]);
+
 export async function navigateForMarketplaceTarget(
   target: MarketplaceLaunchTarget,
   driver: MarketplaceNavigationDriver,
@@ -906,11 +810,38 @@ export async function navigateForMarketplaceTarget(
 ): Promise<void> {
   const skuId = driver.selectedSkuId ?? driver.firstSkuId;
 
+  const routeWorkspaceTab = (tab: WorkspaceSubTab) => {
+    if (driver.openWorkspaceTab) {
+      driver.openWorkspaceTab(tab, skuId);
+      return;
+    }
+    driver.setWorkspaceSubTab(tab);
+    driver.setActiveView('workspace');
+  };
+
+  const launchWorkflowTarget = async () => {
+    if (skuId && target.blueprint_id) {
+      await driver.applyWorkflowBlueprint(
+        skuId,
+        target.blueprint_id,
+        'replace',
+        false
+      );
+      driver.openCanvasForSku(skuId);
+      return;
+    }
+    if (skuId) {
+      driver.openCanvasForSku(skuId);
+      return;
+    }
+    routeWorkspaceTab('workflow');
+  };
+
   if (options.applyBlueprint && target.blueprint_id) {
     if (!skuId) {
       driver.setNotice({
         type: 'info',
-        text: '请先新建 1 个商品 SKU，再一键套用工作流模板',
+        text: '请先新建 SKU 再套用模板',
       });
       driver.setNewSkuModalOpen(true);
       return;
@@ -933,14 +864,8 @@ export async function navigateForMarketplaceTarget(
 
   switch (target.view) {
     case 'video': {
-      const validTabs = new Set([
-        'script',
-        'continuity',
-        'optics-reshoot',
-        'timeline-proposal',
-      ]);
       const tab =
-        target.sub_tab && validTabs.has(target.sub_tab)
+        target.sub_tab && VALID_VIDEO_TABS.has(target.sub_tab)
           ? (target.sub_tab as
               | 'script'
               | 'continuity'
@@ -951,13 +876,53 @@ export async function navigateForMarketplaceTarget(
       return;
     }
     case 'workspace': {
+      if (target.sub_tab === 'video') {
+        driver.openVideoDirector('script', skuId);
+        return;
+      }
+      if (target.sub_tab === 'studio') {
+        if (driver.firstTaskIdForSku) {
+          driver.openStudioForTask(driver.firstTaskIdForSku);
+        } else {
+          routeWorkspaceTab('studio');
+        }
+        return;
+      }
+      if (target.sub_tab === 'workflow') {
+        await launchWorkflowTarget();
+        return;
+      }
       if (target.sub_tab === 'brands' || target.sub_tab === 'batch') {
-        driver.setWorkspaceSubTab(target.sub_tab);
+        routeWorkspaceTab(target.sub_tab);
+        return;
       }
       driver.setActiveView('workspace');
       return;
     }
-    case 'smart-ops': {
+    case 'matrix': {
+      routeWorkspaceTab('batch');
+      return;
+    }
+    case 'brands': {
+      routeWorkspaceTab('brands');
+      return;
+    }
+    case 'studio': {
+      if (driver.firstTaskIdForSku) {
+        driver.openStudioForTask(driver.firstTaskIdForSku);
+      } else {
+        routeWorkspaceTab('studio');
+      }
+      return;
+    }
+    case 'workflow':
+    case 'canvas': {
+      await launchWorkflowTarget();
+      return;
+    }
+    case 'smart-ops':
+    case 'commerce':
+    case 'intel': {
       if (
         target.sub_tab === 'ops' ||
         target.sub_tab === 'economics' ||
@@ -965,11 +930,16 @@ export async function navigateForMarketplaceTarget(
         target.sub_tab === 'growth-skills'
       ) {
         driver.setSmartOpsTab(target.sub_tab);
+      } else if (target.view === 'commerce') {
+        driver.setSmartOpsTab('economics');
+      } else if (target.view === 'intel') {
+        driver.setSmartOpsTab('ops');
       }
       driver.setActiveView('smart-ops');
       return;
     }
-    case 'research': {
+    case 'research':
+    case 'assets': {
       if (
         target.sub_tab === 'folders' ||
         target.sub_tab === 'library' ||
@@ -979,32 +949,6 @@ export async function navigateForMarketplaceTarget(
         driver.setAssetHubTab(target.sub_tab);
       }
       driver.setActiveView('research');
-      return;
-    }
-    case 'studio': {
-      if (driver.firstTaskIdForSku) {
-        driver.openStudioForTask(driver.firstTaskIdForSku);
-      } else {
-        driver.setActiveView('studio');
-      }
-      return;
-    }
-    case 'workflow': {
-      if (skuId && target.blueprint_id) {
-        await driver.applyWorkflowBlueprint(
-          skuId,
-          target.blueprint_id,
-          'replace',
-          false
-        );
-        driver.openCanvasForSku(skuId);
-        return;
-      }
-      if (skuId) {
-        driver.openCanvasForSku(skuId);
-      } else {
-        driver.setActiveView('workflow');
-      }
       return;
     }
     default: {

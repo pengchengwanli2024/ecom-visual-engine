@@ -34,7 +34,6 @@ import {
   EmptyState,
   Field,
   Input,
-  MetricTile,
   PageShell,
   SectionHeader,
   SegmentedTabs,
@@ -197,13 +196,6 @@ export function AssetLibraryView() {
     }
     return list;
   }, [extractedPages, mediaFilter]);
-
-  const kpiStats = useMemo(() => {
-    const totalLinks = researchReports.reduce((acc, r) => acc + r.links.length, 0);
-    const videoCount = assets.filter((a) => a.asset_type === 'video').length;
-    const extractedCount = extractedPages.reduce((acc, p) => acc + p.items.length, 0);
-    return { totalLinks, videoCount, imageCount: assets.length - videoCount, extractedCount };
-  }, [assets, extractedPages, researchReports]);
 
   const handleRunResearch = async () => {
     const kw = keyword.trim();
@@ -404,7 +396,7 @@ export function AssetLibraryView() {
   };
 
   const hubTabs: ReadonlyArray<SegmentedTabItem<AssetHubTab>> = [
-    { id: 'folders', label: '产品文件夹', count: skus.length, icon: FolderOpen, testId: 'research-tab-folders' },
+    { id: 'folders', label: '产品目录', count: skus.length, icon: FolderOpen, testId: 'research-tab-folders' },
     {
       id: 'research',
       label: '竞品情报',
@@ -412,14 +404,14 @@ export function AssetLibraryView() {
       icon: Globe,
       testId: 'research-tab-research',
     },
-    { id: 'library', label: '素材洞察', count: assets.length, icon: Layers, testId: 'research-tab-library' },
-    { id: 'extractor', label: '链接提图与视频', icon: Link2, testId: 'research-tab-extractor' },
+    { id: 'library', label: '素材库', count: assets.length, icon: Layers, testId: 'research-tab-library' },
+    { id: 'extractor', label: '链接提图', icon: Link2, testId: 'research-tab-extractor' },
   ];
 
   return (
     <PageShell
-      title="调研与数据"
-      subtitle="资产目录与选品调研"
+      compact
+      ariaLabel="调研与数据"
       tabs={
         <SegmentedTabs
           items={hubTabs}
@@ -437,7 +429,7 @@ export function AssetLibraryView() {
             leftIcon={<GitBranch className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => void handleLibraryToWorkflow()}
           >
-            一键建工作流
+            建工作流
           </Button>
           <Button
             variant="primary"
@@ -445,43 +437,11 @@ export function AssetLibraryView() {
             leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => setNewSkuModalOpen(true)}
           >
-            一键转批量任务
+            转批量任务
           </Button>
         </>
       }
     >
-      {/* 4-Tile KPI Strip */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="research-kpi-strip">
-        <MetricTile
-          label="产品文件夹 SKU"
-          dot="accent"
-          value={skus.length}
-          hint={`已关联 ${brands.length} 个品牌基因`}
-          onClick={() => setAssetHubTab('folders')}
-        />
-        <MetricTile
-          label="竞品情报报告"
-          dot="verified"
-          value={researchReports.length}
-          hint={`累计归档 ${kpiStats.totalLinks} 条参考链接`}
-          onClick={() => setAssetHubTab('research')}
-        />
-        <MetricTile
-          label="全局素材资产"
-          dot="muted"
-          value={assets.length}
-          hint={`图片 ${kpiStats.imageCount} · 视频 ${kpiStats.videoCount}`}
-          onClick={() => setAssetHubTab('library')}
-        />
-        <MetricTile
-          label="链接提图解析"
-          dot="accent"
-          value={kpiStats.extractedCount}
-          hint="自动区分货源图与竞品参考"
-          onClick={() => setAssetHubTab('extractor')}
-        />
-      </div>
-
       {/* SUB-TAB 0: PRODUCT FOLDERS */}
       {assetHubTab === 'folders' && <ProductFoldersPanel />}
 
@@ -495,7 +455,7 @@ export function AssetLibraryView() {
                 aria-label="搜索素材库"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="筛选 SKU、标签或素材名..."
+                placeholder="搜 SKU / 标签 / 素材..."
                 leftIcon={<Search className="h-3.5 w-3.5" />}
               />
             </div>
@@ -539,11 +499,10 @@ export function AssetLibraryView() {
           {filteredAssets.length === 0 ? (
             <EmptyState
               icon={Layers}
-              title="暂无匹配的素材资产"
-              description="尝试切换素材类型筛选，或前往「链接提图与视频」导入竞品与货源素材。"
+              title="暂无匹配素材"
               actions={
                 <Button variant="primary" size="sm" onClick={() => setAssetHubTab('extractor')}>
-                  去链接提图
+                  链接提图
                 </Button>
               }
             />
@@ -635,7 +594,7 @@ export function AssetLibraryView() {
               className="flex items-center justify-between text-[11px] text-[var(--ef-ink-muted)]"
             >
               <span className="font-mono-tabular">
-                已加载 {skus.length}/{statePagination.total} 个 SKU 的目录素材
+                已加载 {skus.length}/{statePagination.total} SKU
               </span>
               <Button
                 variant="secondary"
@@ -650,7 +609,7 @@ export function AssetLibraryView() {
                   }
                 }}
               >
-                加载更多目录素材
+                加载更多
               </Button>
             </SurfaceCard>
           )}
@@ -663,7 +622,7 @@ export function AssetLibraryView() {
           <SurfaceCard padding="sm">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
               <div className="md:col-span-5">
-                <Field id="research-keyword" label="产品关键词 / 品类词">
+                <Field id="research-keyword" label="关键词">
                   <Input
                     id="research-keyword"
                     value={keyword}
@@ -714,18 +673,14 @@ export function AssetLibraryView() {
                   leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => void handleRunResearch()}
                 >
-                  {researching ? '检索中...' : '检索公开页面'}
+                  {researching ? '检索中…' : '开始检索'}
                 </Button>
               </div>
             </div>
           </SurfaceCard>
 
           {researchReports.length === 0 ? (
-            <EmptyState
-              icon={Globe}
-              title="输入关键词，检索竞品与货源链接"
-              description="自动整理主流价位带、差评痛点、视觉趋势与可直连页面，并支持一键转批量任务或创建工作流。"
-            />
+            <EmptyState icon={Globe} title="输入关键词检索竞品与货源" />
           ) : (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               {/* Left History List */}
@@ -796,7 +751,7 @@ export function AssetLibraryView() {
                           leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                           onClick={() => void handleResearchToBatch(activeReport)}
                         >
-                          一键转批量任务
+                          转批量任务
                         </Button>
                         <Button
                           variant="primary"
@@ -807,7 +762,7 @@ export function AssetLibraryView() {
                           leftIcon={<GitBranch className="h-3.5 w-3.5" aria-hidden="true" />}
                           onClick={() => void handleResearchToWorkflow(activeReport)}
                         >
-                          一键建工作流
+                          建工作流
                         </Button>
                       </div>
                     </div>
@@ -893,7 +848,7 @@ export function AssetLibraryView() {
                               })
                             }
                           >
-                            批量提取图片/视频 ({checkedLinks.size})
+                            提取素材 ({checkedLinks.size})
                           </Button>
                         </>
                       }
@@ -901,11 +856,7 @@ export function AssetLibraryView() {
 
                     {activeReport.links.length === 0 ? (
                       <div className="mt-3">
-                        <EmptyState
-                          compact
-                          title="暂无可直连外部页面"
-                          description="可前往「链接提图与视频」手动粘贴链接。"
-                        />
+                        <EmptyState compact title="暂无参考链接" />
                       </div>
                     ) : (
                       <div className="mt-3 divide-y divide-[var(--ef-divider)]">
@@ -984,7 +935,7 @@ export function AssetLibraryView() {
           <SurfaceCard padding="sm">
             <Field
               id="extractor-urls"
-              label="商品详情页 / 货源页链接（每行 1 个，最多 8 个）"
+              label="商品 / 货源链接（每行 1 个，最多 8 个）"
             >
               <Textarea
                 id="extractor-urls"
@@ -1005,17 +956,13 @@ export function AssetLibraryView() {
                 leftIcon={<Link2 className="h-3.5 w-3.5" aria-hidden="true" />}
                 onClick={() => void handleRunExtract()}
               >
-                {extracting ? '正在提取...' : '批量提取图片与视频'}
+                {extracting ? '提取中…' : '提取图片与视频'}
               </Button>
             </div>
           </SurfaceCard>
 
           {extractedPages.length === 0 ? (
-            <EmptyState
-              icon={Link2}
-              title="粘贴公开商品或货源页面链接"
-              description="支持批量抓取高清商品图与视频，自动判定货源/竞品角色并一键转批量任务或建立工作流。"
-            />
+            <EmptyState icon={Link2} title="粘贴商品或货源链接提取素材" />
           ) : (
             <div className="space-y-4">
               <SurfaceCard
@@ -1250,17 +1197,11 @@ export function AssetLibraryView() {
                             )
                           }
                         >
-                          <option value="auto_roles">
-                            按已确认角色自动分货源/竞品并绑定指定 SKU
-                          </option>
-                          <option value="assets_only">仅下载入库至全局素材资产库</option>
-                          <option value="attach_competitor">
-                            下载并绑定为指定 SKU 的竞品参考图
-                          </option>
-                          <option value="attach_source">
-                            下载并绑定为指定 SKU 的货源底图
-                          </option>
-                          <option value="create_sku">一键新建 SKU 批次并直接打开工作流</option>
+                          <option value="auto_roles">按角色绑定至指定 SKU</option>
+                          <option value="assets_only">仅入库素材库</option>
+                          <option value="attach_competitor">绑定为 SKU 竞品参考</option>
+                          <option value="attach_source">绑定为 SKU 货源底图</option>
+                          <option value="create_sku">新建 SKU 并打开工作流</option>
                         </Select>
                       </Field>
                     </div>
@@ -1331,7 +1272,7 @@ export function AssetLibraryView() {
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-3">
                     {importMode === 'create_sku' ? (
                       <div className="flex items-center gap-2 text-[11px] text-[var(--ef-ink-muted)]">
-                        <span>绑定品牌基因：</span>
+                        <span>绑定品牌套件：</span>
                         <Select
                           inputSize="sm"
                           value={newBrandId}
@@ -1346,9 +1287,7 @@ export function AssetLibraryView() {
                         </Select>
                       </div>
                     ) : (
-                      <span className="text-[11px] text-[var(--ef-ink-muted)]">
-                        也可直接用已勾选素材生成新批次或装配节点工作流
-                      </span>
+                      <span />
                     )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -1359,7 +1298,7 @@ export function AssetLibraryView() {
                         leftIcon={<Plus className="h-3 w-3" />}
                         onClick={() => void handleImportSelected('batch')}
                       >
-                        一键转批量任务
+                        转批量任务
                       </Button>
                       <Button
                         variant="outline"
@@ -1369,7 +1308,7 @@ export function AssetLibraryView() {
                         leftIcon={<GitBranch className="h-3 w-3" />}
                         onClick={() => void handleImportSelected('workflow')}
                       >
-                        一键建工作流
+                        建工作流
                       </Button>
                     </div>
                   </div>

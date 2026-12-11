@@ -700,13 +700,27 @@ describe('workbench runtime', () => {
     });
 
     expect(container.textContent).toContain('EcomFlow Studio');
+    for (const navId of [
+      'topbar-nav-home',
+      'topbar-nav-smart-ops',
+      'topbar-nav-workspace',
+      'topbar-nav-marketplace',
+      'topbar-nav-research',
+    ]) {
+      expect(container.querySelector(`[data-testid="${navId}"]`)).toBeTruthy();
+    }
+    for (const removedNavId of [
+      'topbar-nav-workflow',
+      'topbar-nav-studio',
+      'topbar-nav-video',
+      'video-director-submenu',
+    ]) {
+      expect(container.querySelector(`[data-testid="${removedNavId}"]`)).toBeNull();
+    }
     for (const label of [
       '首页',
       '智能运营',
       '工作空间',
-      '工作流',
-      '图像精修',
-      '视频导演',
       '应用市场',
       '调研与数据',
     ]) {
@@ -724,7 +738,8 @@ describe('workbench runtime', () => {
     expect(container.textContent).toContain('运行态测试商品');
 
     await clickButton('工作空间');
-    await waitForText('批量任务工作台');
+    await waitForText('主图');
+    expect(container.textContent).not.toContain('工作空间-工作台');
     for (const header of ['主图', '场景 1', '场景 4', '细节 3', '视频 2']) {
       expect(container.textContent).toContain(header);
     }
@@ -741,7 +756,14 @@ describe('workbench runtime', () => {
     expect(accountButton?.textContent).toContain('U');
     expect(accountButton?.title).toBe('账号登录');
 
-    await clickButton('工作流');
+    const workflowTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-subtab-workflow"]'
+    );
+    expect(workflowTab).toBeTruthy();
+    await act(async () => {
+      workflowTab?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
     await waitForText('货源与竞品输入');
     expect(
       container.querySelector('button[aria-label="上传或替换货源底图"]')
@@ -764,7 +786,14 @@ describe('workbench runtime', () => {
     await clickButton('校验');
     await waitForText('工作流校验通过');
     expect(container.textContent).toContain('节点、端口、数据依赖和生成任务均已通过');
-    await clickButton('试运行工作流');
+    const runWorkflowBtn = container.querySelector<HTMLButtonElement>(
+      'button[title="运行工作流"]'
+    );
+    expect(runWorkflowBtn).toBeTruthy();
+    await act(async () => {
+      runWorkflowBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
     await waitForText('5/5 成功');
     expect(lastStartWorkflowBody?.background).toBe(true);
     expect(vi.mocked(fetch).mock.calls.some(([input]) =>
@@ -864,27 +893,48 @@ describe('workbench runtime', () => {
     await waitForText('Planner 字段映射');
     expect(container.textContent).toContain('提示词 positive_prompt');
 
-    await clickButton('图像精修');
-    await waitForText('一体化 Konva 精修台');
+    const studioTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-subtab-studio"]'
+    );
+    expect(studioTab).toBeTruthy();
+    await act(async () => {
+      studioTab?.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
+    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('studio');
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (
+        container.querySelector('select[aria-label="切换当前 Konva 精修任务"]') ||
+        container.querySelector('[data-testid="direct-polish-remove-bg-btn"]')
+      ) {
+        break;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
+    expect(
+      container.querySelector('select[aria-label="切换当前 Konva 精修任务"]') ||
+        container.querySelector('[data-testid="direct-polish-remove-bg-btn"]')
+    ).toBeTruthy();
 
-    await clickButton('工作空间');
-    await waitForText('工作空间-工作台');
-    const brandTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('品牌基因库')
+    const brandTabBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-subtab-brands"]'
     );
     expect(brandTabBtn).toBeTruthy();
     await act(async () => {
       brandTabBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 40));
     });
     await waitForText('运行时品牌');
 
     await clickButton('调研与数据');
-    await waitForText('资产目录与选品调研');
+    await waitForText('竞品情报');
 
     await clickButton('工作空间');
-    const batchTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('批量任务工作台')
+    const batchTabBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-subtab-batch"]'
     );
     expect(batchTabBtn).toBeTruthy();
     await act(async () => {
@@ -894,7 +944,7 @@ describe('workbench runtime', () => {
     await waitForText('RUNTIME-01');
 
     const settingsButton = container.querySelector(
-      'button[aria-label="设置与管理"]'
+      'button[aria-label="系统设置"]'
     ) as HTMLButtonElement | null;
     expect(settingsButton).toBeTruthy();
     await act(async () => {
@@ -910,7 +960,7 @@ describe('workbench runtime', () => {
       'input[aria-label="选择 RUNTIME-01 用于批量操作"]'
     ) as HTMLInputElement | null;
     const batchBrand = container.querySelector(
-      'select[aria-label="批量品牌基因"]'
+      'select[aria-label="批量品牌套件"], select[aria-label="批量品牌基因"]'
     ) as HTMLSelectElement | null;
     expect(batchCheckbox).toBeTruthy();
     expect(batchBrand).toBeTruthy();
@@ -923,7 +973,7 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await clickButton('批量应用');
-    await waitForText('已将品牌基因应用到 1 个 SKU');
+    await waitForText('应用到 1 个 SKU');
 
     const newSkuButton = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent?.includes('新建 SKU')
@@ -1011,12 +1061,19 @@ describe('workbench runtime', () => {
     });
     await waitForText('RUNTIME-01');
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workflow"]')?.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workspace"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="workspace-subitem-workflow"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
-    await waitForText('试运行工作流');
+    await waitForText('运行记录');
     await act(async () => {
-      findButton('试运行工作流')?.click();
+      (
+        container.querySelector<HTMLButtonElement>('button[title="运行工作流"]') ??
+        findButton('运行')
+      )?.click();
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
     await waitForText('取消运行');
@@ -1260,7 +1317,11 @@ describe('workbench runtime', () => {
     });
     await waitForText('RUNTIME-01');
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workflow"]')?.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workspace"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="workspace-subitem-workflow"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
     await act(async () => {
@@ -1326,7 +1387,7 @@ describe('workbench runtime', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
-    await waitForText('经营测算与补货');
+    await waitForText('经营测算');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-economics"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1447,7 +1508,7 @@ describe('workbench runtime', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    await waitForText('上架与价格发布');
+    await waitForText('上架发布');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-release"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1524,7 +1585,7 @@ describe('workbench runtime', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    await waitForText('上架与价格发布');
+    await waitForText('上架发布');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-release"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1740,16 +1801,28 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     await waitForText('RUNTIME-01');
-    const videoTab = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('header button')
-    ).find((button) => button.textContent?.trim() === '视频导演');
-    expect(videoTab).toBeTruthy();
+    const workspaceNav = container.querySelector<HTMLButtonElement>(
+      '[data-testid="topbar-nav-workspace"]'
+    );
+    expect(workspaceNav).toBeTruthy();
+    expect(container.querySelector('[data-testid="topbar-nav-video"]')).toBeNull();
+    expect(container.querySelector('[data-testid="video-director-submenu"]')).toBeNull();
+
     await act(async () => {
-      videoTab?.click();
+      workspaceNav?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    const videoSubItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-subitem-video"]'
+    );
+    expect(videoSubItem).toBeTruthy();
+    await act(async () => {
+      videoSubItem?.click();
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
     await waitForText('本地样片');
-    expect(useWorkbenchStore.getState().activeView).toBe('video');
+    expect(useWorkbenchStore.getState().activeView).toBe('workspace');
+    expect(useWorkbenchStore.getState().workspaceSubTab).toBe('video');
     expect(
       container.querySelector('select[aria-label="切换视频导演 SKU"]')
     ).toBeTruthy();
@@ -1761,72 +1834,107 @@ describe('workbench runtime', () => {
     ).toBeTruthy();
   });
 
-  it('opens the Video Director TopBar submenu and switches all 4 sub-views', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
-
+  it('opens the Workspace 5-item TopBar submenu and switches all 5 tools cleanly', async () => {
     await act(async () => {
       root.render(<App />);
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
-    await waitForText('RUNTIME-01');
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (container.textContent?.includes('RUNTIME-01')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
 
-    const videoNav = container.querySelector<HTMLButtonElement>(
-      '[data-testid="topbar-nav-video"]'
+    // Exactly 5 top-level module links; no top-level workflow/studio/video or video-director-submenu
+    expect(
+      container.querySelectorAll('header nav button[data-testid^="topbar-nav-"]')
+    ).toHaveLength(5);
+    expect(container.querySelector('[data-testid="topbar-nav-workflow"]')).toBeNull();
+    expect(container.querySelector('[data-testid="topbar-nav-studio"]')).toBeNull();
+    expect(container.querySelector('[data-testid="topbar-nav-video"]')).toBeNull();
+    expect(container.querySelector('[data-testid="video-director-submenu"]')).toBeNull();
+
+    const workspaceNav = container.querySelector<HTMLButtonElement>(
+      '[data-testid="topbar-nav-workspace"]'
     );
-    expect(videoNav).toBeTruthy();
+    expect(workspaceNav).toBeTruthy();
     await act(async () => {
-      videoNav?.click();
+      workspaceNav?.click();
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
 
-    const submenu = container.querySelector('[data-testid="video-director-submenu"]');
+    const submenu = container.querySelector('[data-testid="workspace-submenu"]');
     expect(submenu).toBeTruthy();
-    for (const label of [
-      '分镜拆解与剧本',
-      '连续性资产与角色',
-      '四轮电影机与重拍',
-      '多轨时间轴与提案',
-    ]) {
+    for (const label of ['批量任务', '品牌套件', '工作流', '图像精修', '视频导演']) {
       expect(submenu?.textContent).toContain(label);
     }
 
     const subCases: Array<{
-      tab: 'continuity' | 'optics-reshoot' | 'timeline-proposal' | 'script';
-      expectedText: string;
+      tab: 'batch' | 'brands' | 'workflow' | 'studio' | 'video';
+      checkReady: () => boolean;
     }> = [
-      { tab: 'continuity', expectedText: '连续性资产与角色' },
-      { tab: 'optics-reshoot', expectedText: '四轮电影机与重拍' },
-      { tab: 'timeline-proposal', expectedText: '多轨时间轴与提案' },
-      { tab: 'script', expectedText: '分镜拆解与剧本' },
+      {
+        tab: 'brands',
+        checkReady: () => Boolean(container.textContent?.includes('运行时品牌')),
+      },
+      {
+        tab: 'workflow',
+        checkReady: () => Boolean(container.textContent?.includes('货源与竞品输入')),
+      },
+      {
+        tab: 'studio',
+        checkReady: () =>
+          Boolean(
+            container.querySelector('select[aria-label="切换当前 Konva 精修任务"]') ||
+              container.querySelector('[data-testid="direct-polish-remove-bg-btn"]')
+          ),
+      },
+      {
+        tab: 'video',
+        checkReady: () =>
+          Boolean(container.querySelector('[data-testid="video-director-view"]')),
+      },
+      {
+        tab: 'batch',
+        checkReady: () => Boolean(container.textContent?.includes('RUNTIME-01')),
+      },
     ];
 
     for (const item of subCases) {
       await act(async () => {
-        videoNav?.click();
+        workspaceNav?.click();
         await new Promise((resolve) => setTimeout(resolve, 25));
       });
       const subBtn = container.querySelector<HTMLButtonElement>(
-        `[data-testid="video-director-subitem-${item.tab}"]`
+        `[data-testid="workspace-subitem-${item.tab}"]`
       );
       expect(subBtn).toBeTruthy();
       await act(async () => {
         subBtn?.click();
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      expect(useWorkbenchStore.getState().activeView).toBe('video');
-      expect(useWorkbenchStore.getState().videoDirectorTab).toBe(item.tab);
+      expect(useWorkbenchStore.getState().activeView).toBe('workspace');
+      expect(useWorkbenchStore.getState().workspaceSubTab).toBe(item.tab);
+      expect(container.querySelector('[data-testid="workspace-submenu"]')).toBeNull();
       expect(
-        container.querySelector('[data-testid="video-director-submenu"]')
-      ).toBeNull();
-      await waitForText(item.expectedText);
+        container
+          .querySelector('[data-testid="workspace-hub-view"]')
+          ?.getAttribute('data-workspace-tab')
+      ).toBe(item.tab);
+      expect(container.textContent).not.toContain('工作空间-工作台');
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        if (item.checkReady()) break;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+      }
+      expect(item.checkReady()).toBe(true);
+      if (item.tab === 'video') {
+        for (const modeLabel of ['分镜剧本', '连续性资产', '电影机重拍', '时间轴提案']) {
+          expect(container.textContent).toContain(modeLabel);
+        }
+      }
     }
   });
 
@@ -1846,7 +1954,7 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(useWorkbenchStore.getState().activeView).toBe('home');
-    await waitForText('三家融合能力体系');
+    await waitForText('RUNTIME-01');
 
     // Marketplace
     await act(async () => {
@@ -1854,8 +1962,7 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(useWorkbenchStore.getState().activeView).toBe('marketplace');
-    await waitForText('应用市场');
-    await waitForText('全部能力');
+    await waitForText('Lovart');
 
     // Research
     await act(async () => {
@@ -1863,13 +1970,16 @@ describe('workbench runtime', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(useWorkbenchStore.getState().activeView).toBe('research');
-    await waitForText('调研与数据');
+    await waitForText('竞品情报');
 
     // Legacy aliases normalize cleanly to canonical views + sub-tabs
     const aliasExpectations = [
       { alias: 'matrix' as const, view: 'workspace', workspaceSubTab: 'batch' },
       { alias: 'brands' as const, view: 'workspace', workspaceSubTab: 'brands' },
-      { alias: 'canvas' as const, view: 'workflow' },
+      { alias: 'canvas' as const, view: 'workspace', workspaceSubTab: 'workflow' },
+      { alias: 'workflow' as const, view: 'workspace', workspaceSubTab: 'workflow' },
+      { alias: 'studio' as const, view: 'workspace', workspaceSubTab: 'studio' },
+      { alias: 'video' as const, view: 'workspace', workspaceSubTab: 'video' },
       { alias: 'assets' as const, view: 'research' },
       { alias: 'commerce' as const, view: 'smart-ops', smartOpsTab: 'economics' },
       { alias: 'intel' as const, view: 'smart-ops', smartOpsTab: 'ops' },

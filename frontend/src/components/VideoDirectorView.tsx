@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import {
-  ArrowLeft,
   Camera,
   Clapperboard,
   Film,
@@ -22,25 +21,25 @@ const DIRECTOR_SUB_TABS: ReadonlyArray<{
 }> = [
   {
     id: 'script',
-    label: '分镜拆解与剧本',
+    label: '分镜剧本',
     icon: Clapperboard,
     testId: 'video-director-tab-script',
   },
   {
     id: 'continuity',
-    label: '连续性资产与角色',
+    label: '连续性资产',
     icon: Layers,
     testId: 'video-director-tab-continuity',
   },
   {
     id: 'optics-reshoot',
-    label: '四轮电影机与重拍',
+    label: '电影机重拍',
     icon: Camera,
     testId: 'video-director-tab-optics-reshoot',
   },
   {
     id: 'timeline-proposal',
-    label: '多轨时间轴与提案',
+    label: '时间轴提案',
     icon: Film,
     testId: 'video-director-tab-timeline-proposal',
   },
@@ -89,8 +88,7 @@ export function VideoDirectorView() {
       >
         <EmptyState
           icon={Clapperboard}
-          title="视频导演台"
-          description="请先创建 SKU 批次以生成分镜脚本、四维连续性资产锁、电影光学重拍与 4 轨时间轴提案。"
+          title="暂无 SKU"
           actions={
             <Button
               variant="primary"
@@ -117,45 +115,7 @@ export function VideoDirectorView() {
       data-director-tab={videoDirectorTab}
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ef-bg)]"
     >
-      {/* Slim Monochrome Video Director Sub-Navigation synced 1:1 with TopBar dropdown */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-label="返回工作空间"
-            title="返回工作空间"
-            onClick={() => setActiveView('workspace')}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          <Select
-            aria-label="切换视频导演 SKU"
-            inputSize="sm"
-            mono
-            value={activeSku.id}
-            onChange={(event) => setSelectedSkuId(event.target.value)}
-            className="w-auto min-w-[180px] max-w-[260px] font-semibold"
-          >
-            {skus.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.sku_code} · {item.product_name}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <SegmentedTabs
-          items={DIRECTOR_SUB_TABS}
-          value={videoDirectorTab}
-          onChange={setVideoDirectorTab}
-          ariaLabel="视频导演工作区切换"
-          size="sm"
-        />
-      </div>
-
-      {/* Dedicated Studio Stage */}
+      {/* Unified Single-Bar Studio Stage (Eliminates Double-Header inside WorkspaceHubView) */}
       <div className="min-h-0 flex-1 overflow-hidden">
         <VideoStoryboardPanel
           key={activeSku.id}
@@ -164,6 +124,31 @@ export function VideoDirectorView() {
           fullPage
           directorSection={videoDirectorTab}
           onDirectorSectionChange={setVideoDirectorTab}
+          headerLeftSlot={
+            <Select
+              aria-label="切换视频导演 SKU"
+              inputSize="sm"
+              mono
+              value={activeSku.id}
+              onChange={(event) => setSelectedSkuId(event.target.value)}
+              className="w-auto min-w-[140px] max-w-[200px] font-semibold"
+            >
+              {skus.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.sku_code} · {item.product_name}
+                </option>
+              ))}
+            </Select>
+          }
+          headerTabsSlot={
+            <SegmentedTabs
+              items={DIRECTOR_SUB_TABS}
+              value={videoDirectorTab}
+              onChange={setVideoDirectorTab}
+              ariaLabel="视频导演工作区切换"
+              size="sm"
+            />
+          }
           onNotice={setNotice}
           onStoryboardChange={() => void refreshSkus([activeSku.id])}
         />

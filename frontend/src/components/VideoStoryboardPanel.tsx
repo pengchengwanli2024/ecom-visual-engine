@@ -65,7 +65,8 @@ interface Props {
   compact?: boolean;
   fullPage?: boolean;
   headerLeftSlot?: ReactNode;
-  /** When set (e.g. from VideoDirectorView), renders the dedicated TopBar sub-view workspace */
+  headerTabsSlot?: ReactNode;
+  /** When set (e.g. from VideoDirectorView), renders the dedicated sub-view workspace */
   directorSection?: VideoDirectorTab;
   onDirectorSectionChange?: (tab: VideoDirectorTab) => void;
   onNotice?: (notice: { type: 'info' | 'error'; text: string }) => void;
@@ -174,6 +175,7 @@ export function VideoStoryboardPanel({
   compact = false,
   fullPage = false,
   headerLeftSlot,
+  headerTabsSlot,
   directorSection,
   onDirectorSectionChange,
   onNotice,
@@ -809,11 +811,11 @@ export function VideoStoryboardPanel({
     onNotice?.({
       type: 'info',
       text: activeOpticsShot
-        ? `已将电影机光学参数同步至镜 #${String(activeOpticsShot.shot_no).padStart(
+        ? `已同步光学参数至镜 #${String(activeOpticsShot.shot_no).padStart(
             2,
             '0'
-          )}，点击「执行单镜无损重拍」生效`
-        : `已同步电影机光学参数（${opticsSummary}）`,
+          )}`
+        : `已同步光学参数（${opticsSummary}）`,
     });
   };
 
@@ -941,8 +943,7 @@ export function VideoStoryboardPanel({
       return (
         <EmptyState
           icon={Video}
-          title="暂无分镜脚本"
-          description="点击下方按钮，基于 SKU 卖点与品牌光学定调自动生成 3s 钩子 A/B/C 与分镜表。"
+          title="暂无分镜"
           actions={
             <Button
               variant="primary"
@@ -1128,7 +1129,7 @@ export function VideoStoryboardPanel({
                       rows={2}
                       value={reshootNote}
                       onChange={(e) => setReshootNote(e.target.value)}
-                      placeholder="导演重拍指令..."
+                      placeholder="重拍指令..."
                       className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     />
                     <div className="flex justify-end gap-1.5">
@@ -1161,7 +1162,7 @@ export function VideoStoryboardPanel({
                 >
                   <button
                     type="button"
-                    title="在此镜前推演插入过渡镜"
+                    title="前推过渡镜"
                     disabled={Boolean(deducingKey) || Boolean(reshootingId)}
                     onClick={() => void handleDeduce(shot, 'before')}
                     className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
@@ -1173,7 +1174,7 @@ export function VideoStoryboardPanel({
                   </button>
                   <button
                     type="button"
-                    title="在此镜后推演插入承接镜"
+                    title="后推承接镜"
                     disabled={Boolean(deducingKey) || Boolean(reshootingId)}
                     onClick={() => void handleDeduce(shot, 'after')}
                     className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
@@ -1188,7 +1189,7 @@ export function VideoStoryboardPanel({
                   {onDirectorSectionChange ? (
                     <button
                       type="button"
-                      title="打开四轮电影机与单镜无损重拍工作区"
+                      title="光学重拍"
                       disabled={Boolean(deducingKey) || Boolean(reshootingId)}
                       onClick={() => {
                         setSelectedShotId(shot.id);
@@ -1238,7 +1239,7 @@ export function VideoStoryboardPanel({
             inputSize="sm"
             value={breakdownSourceRef}
             onChange={(e) => setBreakdownSourceRef(e.target.value)}
-            placeholder="竞品视频链接或素材路径..."
+            placeholder="参考链接或路径..."
           />
         </div>
         <div className="md:col-span-5">
@@ -1375,12 +1376,8 @@ export function VideoStoryboardPanel({
     >
       <SectionHeader
         icon={Radar}
-        title="跨镜一致性校验（Ripple Auditor）"
-        meta={
-          storyboard
-            ? `${storyboard.shots.length} 镜 · 校验卖点、色温与 @Image1 主体一致性`
-            : '生成分镜后可一键扫描跨镜漂移'
-        }
+        title="跨镜校验"
+        meta={storyboard ? `${storyboard.shots.length} 镜` : undefined}
         actions={
           <Button
             variant="primary"
@@ -1395,8 +1392,8 @@ export function VideoStoryboardPanel({
       />
 
       {!rippleResult ? (
-        <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-6 text-center text-xs text-[var(--ef-ink-muted)]">
-          点击「扫描」检查卖点、色温与 @Image1 一致性
+        <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-5 text-center text-xs text-[var(--ef-ink-muted)]">
+          尚未扫描
         </div>
       ) : rippleResult.alerts.length === 0 ? (
         <div className="flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs text-[var(--ef-ink)]">
@@ -1468,11 +1465,10 @@ export function VideoStoryboardPanel({
         <SurfaceCard padding="md" className="space-y-3">
           <SectionHeader
             icon={Lock}
-            title="分镜资产锁契约"
-            meta="自动注入所有镜头提示词，防止主体变形与文字串染"
+            title="资产锁契约"
             actions={
               <Badge mono variant="neutral">
-                {storyboard.asset_locks.length} 项契约
+                {storyboard.asset_locks.length} 项
               </Badge>
             }
           />
@@ -1484,18 +1480,18 @@ export function VideoStoryboardPanel({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    {lockItem.label}
+                    {(lockItem.label || '').replace(/品牌基因库?/g, '品牌套件')}
                   </span>
                   <Badge mono variant="outline">
                     {lockItem.role}
                   </Badge>
                 </div>
                 <p className="text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
-                  {lockItem.rule}
+                  {(lockItem.rule || '').replace(/品牌基因库?/g, '品牌套件')}
                 </p>
                 {lockItem.never_use_for && (
                   <p className="text-[10px] text-[var(--ef-ink-muted)]">
-                    禁止：{lockItem.never_use_for}
+                    禁止：{lockItem.never_use_for.replace(/品牌基因库?/g, '品牌套件')}
                   </p>
                 )}
               </div>
@@ -1534,8 +1530,7 @@ export function VideoStoryboardPanel({
         {!storyboard || !activeOpticsShot ? (
           <EmptyState
             icon={Aperture}
-            title="先生成分镜再进行单镜光学重拍"
-            description="生成分镜后，可在此对单个镜头独立调整电影机身、镜头焦段、光圈与 3D 球面布光，保持其余镜头零损耗。"
+            title="暂无分镜"
             actions={
               <Button
                 variant="primary"
@@ -1544,7 +1539,7 @@ export function VideoStoryboardPanel({
                 leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
                 onClick={() => void handleGenerate()}
               >
-                立即生成分镜
+                生成分镜
               </Button>
             }
           />
@@ -1554,8 +1549,7 @@ export function VideoStoryboardPanel({
             <SurfaceCard padding="sm" className="space-y-2.5">
               <SectionHeader
                 icon={Clapperboard}
-                title="选择目标重拍镜头"
-                meta="单镜无损重拍 · 其余镜头自动锁定保持一致"
+                title="重拍镜头"
                 actions={
                   <Badge mono variant="neutral">
                     {storyboard.shots.length} 镜
@@ -1629,7 +1623,7 @@ export function VideoStoryboardPanel({
                 title={`镜 #${String(activeOpticsShot.shot_no).padStart(
                   2,
                   '0'
-                )} · ${activeOpticsShot.shot_size}（单镜无损重拍）`}
+                )} · ${activeOpticsShot.shot_size}`}
                 meta={`${activeOpticsShot.duration_sec}s · ${activeOpticsShot.camera_movement}`}
                 borderBottom
                 actions={
@@ -1671,7 +1665,7 @@ export function VideoStoryboardPanel({
                 <div className="flex flex-col justify-between gap-2 sm:col-span-8">
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      当前分镜画面描述
+                      画面描述
                     </div>
                     <p className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                       {activeOpticsShot.visual_prompt}
@@ -1691,7 +1685,7 @@ export function VideoStoryboardPanel({
                   className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-xs text-[var(--ef-accent)]"
                 >
                   <span className="truncate font-medium">
-                    已从左侧四轮电影机同步：{syncedOpticsSummary}
+                    已同步：{syncedOpticsSummary}
                   </span>
                   <Badge mono variant="accent">
                     就绪
@@ -1701,7 +1695,7 @@ export function VideoStoryboardPanel({
 
               {/* Camera / Lens / Kelvin Fields */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label="电影机机身">
+                <Field label="机身">
                   <Input
                     inputSize="sm"
                     aria-label="重拍机身"
@@ -1709,7 +1703,7 @@ export function VideoStoryboardPanel({
                     onChange={(e) => setReshootCameraBody(e.target.value)}
                   />
                 </Field>
-                <Field label="电影镜头与焦段">
+                <Field label="镜头">
                   <Input
                     inputSize="sm"
                     aria-label="重拍镜头"
@@ -1717,7 +1711,7 @@ export function VideoStoryboardPanel({
                     onChange={(e) => setReshootLens(e.target.value)}
                   />
                 </Field>
-                <Field label="布光色温 (K)">
+                <Field label="色温 (K)">
                   <Input
                     inputSize="sm"
                     mono
@@ -1756,21 +1750,18 @@ export function VideoStoryboardPanel({
                     </button>
                   ))}
                 </div>
-                <Field label="导演重拍指令（含四轮电影机与 3D 球面布光编译参数）">
+                <Field label="重拍指令">
                   <Textarea
                     rows={3}
                     aria-label="导演重拍指令"
                     value={reshootNote}
                     onChange={(e) => setReshootNote(e.target.value)}
-                    placeholder="在左侧调节电影机/镜头/光圈/3D球面布光后点击「注入节点」，或直接输入重拍要求..."
+                    placeholder="输入重拍指令..."
                   />
                 </Field>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
-                <span className="text-[11px] text-[var(--ef-ink-muted)]">
-                  重拍后将自动触发跨镜 Ripple 一致性复检
-                </span>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--ef-divider)] pt-3">
                 <Button
                   variant="primary"
                   size="sm"
@@ -1779,7 +1770,7 @@ export function VideoStoryboardPanel({
                   leftIcon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => void handleConfirmReshoot(activeOpticsShot)}
                 >
-                  执行单镜无损重拍
+                  执行重拍
                 </Button>
               </div>
             </SurfaceCard>
@@ -1805,8 +1796,7 @@ export function VideoStoryboardPanel({
         {!storyboard ? (
           <EmptyState
             icon={Film}
-            title="暂无可编辑的多轨时间轴"
-            description="请先生成分镜脚本，系统将自动编排 V1 视频（-60dB 静音守卫）、A1 配音、A2 配乐与 T1 字幕安全区。"
+            title="暂无时间轴"
             actions={
               <Button
                 variant="primary"
@@ -1815,7 +1805,7 @@ export function VideoStoryboardPanel({
                 leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
                 onClick={() => void handleGenerate()}
               >
-                立即生成分镜与时间轴
+                生成分镜
               </Button>
             }
           />
@@ -1840,17 +1830,17 @@ export function VideoStoryboardPanel({
                     dot={muteEnforced ? 'blocked' : 'muted'}
                     variant="outline"
                   >
-                    原声守卫 {muteEnforced ? Math.min(-60, originalDb) : originalDb}dB
+                    {muteEnforced ? Math.min(-60, originalDb) : originalDb}dB
                   </Badge>
                   <Badge mono variant="neutral">
                     {safeZone}
                   </Badge>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
-                  {activeMonitorCaption ||
-                    activeHook?.on_screen_text ||
-                    '点击下方时间轴任意分镜或播放头进行精准校准与调音。'}
-                </p>
+                {(activeMonitorCaption || activeHook?.on_screen_text) && (
+                  <p className="text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
+                    {activeMonitorCaption || activeHook?.on_screen_text}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="primary"
@@ -1864,7 +1854,7 @@ export function VideoStoryboardPanel({
                     }
                     onClick={() => setIsPlaying((v) => !v)}
                   >
-                    {isPlaying ? '暂停预演' : '播放预演'}
+                    {isPlaying ? '暂停' : '播放'}
                   </Button>
                   {onDirectorSectionChange && (
                     <Button
@@ -1873,7 +1863,7 @@ export function VideoStoryboardPanel({
                       leftIcon={<Camera className="h-3 w-3" aria-hidden="true" />}
                       onClick={() => onDirectorSectionChange('optics-reshoot')}
                     >
-                      调整当前镜光学
+                      光学重拍
                     </Button>
                   )}
                 </div>
@@ -1916,15 +1906,14 @@ export function VideoStoryboardPanel({
         >
           <SectionHeader
             icon={ExternalLink}
-            title="16:9 导演提案（Director's Treatment HTML）"
-            meta="实时渲染 16:9 客户评审提案页，支持一键导出离线 HTML"
+            title="16:9 导演提案"
             borderBottom
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <SegmentedTabs
                   items={[
-                    { id: 'live' as const, label: '实时 HTML 预览' },
-                    { id: 'deck' as const, label: '提案结构摘要' },
+                    { id: 'live' as const, label: '实时预览' },
+                    { id: 'deck' as const, label: '摘要' },
                   ]}
                   value={proposalPreviewMode}
                   onChange={setProposalPreviewMode}
@@ -1994,7 +1983,7 @@ export function VideoStoryboardPanel({
                 {activeHook && (
                   <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3">
                     <div className="text-[10px] font-medium text-[var(--ef-ink-muted)]">
-                      主推 3s 黄金钩子
+                      3s 钩子
                     </div>
                     <div className="mt-1 text-xs font-semibold text-[var(--ef-ink)]">
                       {activeHook.label}
@@ -2061,9 +2050,9 @@ export function VideoStoryboardPanel({
                   })}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                  <span>原声静音守卫：{muteEnforced ? '-60dB LOCKED' : `${originalDb}dB`}</span>
-                  <span>@Image1 防串锁：ENFORCED</span>
-                  <span>安全区：{safeZone}</span>
+                  <span>原声 {muteEnforced ? '-60dB' : `${originalDb}dB`}</span>
+                  <span>@Image1 锁</span>
+                  <span>{safeZone}</span>
                 </div>
               </div>
             </div>
@@ -2082,13 +2071,13 @@ export function VideoStoryboardPanel({
           : 'space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4 text-[var(--ef-ink)]'
       }
     >
-      {/* Slim Monochrome Studio Controls Header */}
+      {/* Single Razor-Slim Monochrome Studio Controls Bar */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] ${
-          fullPage ? 'shrink-0 bg-[var(--ef-surface)] px-5 py-2' : 'pb-3'
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] ${
+          fullPage ? 'min-h-11 shrink-0 bg-[var(--ef-surface)] px-4 py-1.5 sm:px-5' : 'pb-3'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {headerLeftSlot}
           {!headerLeftSlot && !fullPage && (
             <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
@@ -2103,7 +2092,7 @@ export function VideoStoryboardPanel({
                   key={item.aspect}
                   type="button"
                   onClick={() => setPlatform(item.platform)}
-                  className={`rounded-lg px-2.5 py-1 font-mono-tabular text-[11px] font-medium transition-colors ${
+                  className={`rounded-lg px-2 py-1 font-mono-tabular text-[11px] font-medium transition-colors ${
                     selected
                       ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
                       : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
@@ -2118,7 +2107,7 @@ export function VideoStoryboardPanel({
             type="button"
             aria-expanded={configOpen}
             onClick={() => setConfigOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <SlidersHorizontal className="h-3 w-3" />
             {durationSec}s · 光学
@@ -2128,7 +2117,9 @@ export function VideoStoryboardPanel({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {headerTabsSlot}
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <Badge dot="accent" variant="neutral">
             {computeTierLabel}
           </Badge>

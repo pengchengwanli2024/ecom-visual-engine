@@ -1067,7 +1067,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
     setOzonLookupError('');
     setNotice?.({
       type: 'info',
-      text: '已将历史草稿载入创建表单，请核对修改后重新预检并冻结',
+      text: '已载入历史草稿',
     });
   };
 
@@ -1085,26 +1085,29 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
 
           <div role="status">
             {(data?.publisher_mode === 'ozon' || data?.publisher_mode === 'external') && (
-              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3 py-2.5 text-[11px] leading-5 text-[var(--ef-verified)]">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3 py-2 text-[11px] text-[var(--ef-verified)]">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  {data.publisher_mode === 'ozon' ? '已配置 Ozon 直连。' : '已配置上架网关。'}
+                  {data.publisher_mode === 'ozon' ? 'Ozon 直连' : '上架网关'} ·{' '}
                   {target
-                    ? `授权店铺 ${target.store_ref} · ${target.market}${target.currency ? ` · ${target.currency}` : ''}`
-                    : data.listing_writes_enabled === false ? '上架写入已暂停，仍可查看台账和核对回执。'
-                      : data.external_execution_allowed ? '提交前核对授权版本与独立批准。' : '当前工作区缺少可用的店铺提交配置。'}
+                    ? `${target.store_ref} · ${target.market}${target.currency ? ` · ${target.currency}` : ''}`
+                    : data.listing_writes_enabled === false
+                      ? '写入已暂停 · 仅查看台账'
+                      : data.external_execution_allowed
+                        ? '双人审批后提交'
+                        : '缺少店铺提交配置'}
                 </span>
               </div>
             )}
             {(data?.publisher_mode === 'simulated' || data?.publisher_mode === 'unavailable') && (
-              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
-                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
+              <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
                 <span>
                   {data.listing_writes_enabled === false
-                    ? '上架写入已暂停，仍可查看台账和核对回执。'
+                    ? '上架写入已暂停 · 仅查看台账'
                     : data.publisher_mode === 'unavailable'
-                    ? '生产提交网关未配置，当前只能准备和审批草稿。'
-                    : '当前为本地模拟，提交结果只记录在工作台。'}
+                      ? '未接入平台网关 · 仅本地草稿'
+                      : '未接入 Ozon API · 仅本地预检'}
                 </span>
               </div>
             )}
@@ -1239,7 +1242,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           setOzonQuery(event.target.value);
                           setOzonLookupError('');
                         }}
-                        placeholder="输入俄文或英文品类关键词，如 шарф / scarf"
+                        placeholder="俄文/英文关键词，如 шарф / scarf"
                         className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                       />
                       <button
@@ -1268,7 +1271,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   {ozonResults && (
                     <div className="mt-2 space-y-1">
                       {ozonResults.length === 0 ? (
-                        <p className="text-[11px] text-[var(--ef-ink-muted)]">未找到匹配类目，可更换关键词或手动填写 ID。</p>
+                        <p className="text-[11px] text-[var(--ef-ink-muted)]">无匹配类目</p>
                       ) : (
                         <div className="max-h-36 space-y-1 overflow-auto">
                           {ozonResults.map((match) => (
@@ -1307,7 +1310,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       setOzonCategoryId(event.target.value);
                       setPreflightResult(null);
                     }}
-                    placeholder="直连提交时必填"
+                    placeholder="类目 ID"
                     className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                   />
                 </label>
@@ -1323,7 +1326,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       setOzonTypeId(event.target.value);
                       setPreflightResult(null);
                     }}
-                    placeholder="直连提交时必填"
+                    placeholder="类型 ID"
                     className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                   />
                 </label>
@@ -1343,7 +1346,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   </label>
                   {imagesManual && (
                     <p className="mt-1 pl-6 text-[11px] text-[var(--ef-ink-muted)]">
-                      建卡后请在 Ozon Seller 后台上传图片并核对。
+                      建卡后在 Seller 后台补图
                     </p>
                   )}
                 </div>
@@ -1351,7 +1354,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">包装尺寸与重量</span>
                     <span className="text-[10px] text-[var(--ef-ink-muted)]">
-                      {target?.platform === 'ozon' ? '正式导入必填' : '模拟时可留空'}
+                      {target?.platform === 'ozon' ? '正式导入必填' : '选填'}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1379,7 +1382,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   </div>
                   <div className="mt-3 text-[11px] text-[var(--ef-ink-secondary)]">
                     <label htmlFor={vatId}>Ozon VAT 比例{target?.platform === 'ozon' ? '（必填）' : ''}</label>
-                    <p id={vatHelpId} className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">0 到 1 之间的小数</p>
+                    <p id={vatHelpId} className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">0–1 小数</p>
                     <input
                       id={vatId}
                       name="vat"
@@ -1634,13 +1637,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               {preflightResult.ok ? (
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>草稿已满足当前平台直连必填项。</span>
+                  <span>预检通过</span>
                 </div>
               ) : (
                 <div>
                   <div className="flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-blocked)]" aria-hidden="true" />
-                    <span>预检发现 {preflightResult.errors.length} 项待补齐或修正：</span>
+                    <span>预检未通过（{preflightResult.errors.length} 项）</span>
                   </div>
                   <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[var(--ef-ink-secondary)]">
                     {preflightResult.errors.map((code) => (
@@ -1707,12 +1710,12 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             </button>
           </div>
           {initialReleaseId && selectedId === initialReleaseId && !loading && !error && !selected && (
-            <p role="status" className="px-4 py-2 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
+            <p role="status" className="px-4 py-2 text-xs text-[var(--ef-ink-secondary)]">未找到原申请</p>
           )}
           <div className="max-h-64 overflow-auto p-2">
             {loading && !releases.length ? (
               <p className="px-2 py-6 text-center text-[11px] text-[var(--ef-ink-muted)]">
-                正在读取上架申请…
+                加载中…
               </p>
             ) : !releases.length ? (
               <p className="px-2 py-6 text-center text-[11px] text-[var(--ef-ink-muted)]">
@@ -1838,7 +1841,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   data-testid="listing-images-manual-badge"
                   className="mt-3 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-[11px] text-[var(--ef-accent)]"
                 >
-                  图片模式：Ozon Seller 后台手动上传（冻结时未附带图片链接）
+                  图片模式：Ozon Seller 后台手动上传
                 </p>
               )}
               <details className="mt-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2">
@@ -1883,9 +1886,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   className="mt-3 flex gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] leading-5 text-[var(--ef-blocked)]"
                 >
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    该申请的 24 小时批准有效期已过，直接提交会被拒绝；可点击下方「载入到创建表单」重新冻结并发起独立审批。
-                  </span>
+                  <span>24 小时批准有效期已过 · 请「载入到创建表单」重新审批</span>
                 </div>
               )}
               {showOzonReadback && (
@@ -1952,7 +1953,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               )}
               {selected.status === 'SUBMITTING' && (
                 <p role="status" className="mt-3 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)]">
-                  正在等待平台响应。可点击「只读复核」更新状态。
+                  正在等待平台响应 · 可点击「只读复核」
                 </p>
               )}
               {selected.status === 'UNKNOWN' && (
@@ -1961,14 +1962,14 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
                       {restoreReview
-                        ? '申请已从备份恢复。请先核对原店铺和货号，再记录平台结果。'
+                        ? '备份恢复申请 · 核对店铺与货号后记录结果'
                         : isOzonRelease && (submissionReceipt?.status === 'CONFIRMED' || submissionReceipt?.status === 'REJECTED')
-                        ? '已收到导入回执。系统已锁定重发，请先核对平台商品，再记录结论。'
-                        : '平台结果未知，系统已锁定重发。取得匹配的平台证据后，可在此记录核对结论。'}
+                        ? '已收导入回执 · 已锁重发，核对后记录结论'
+                        : '平台结果未知 · 已锁重发，核对后记录结论'}
                     </span>
                   </div>
                   {missingRestoredImportTask && latestIdentity?.status === 'NOT_FOUND' && (
-                    <p className="text-xs leading-5 text-[var(--ef-ink-secondary)]">请从来源台账或卖家后台查找原导入任务回执，再确认是否未创建。</p>
+                    <p className="text-xs leading-5 text-[var(--ef-ink-secondary)]">请先核对原导入任务回执</p>
                   )}
                   {canReview && <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -2033,7 +2034,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                             readOnly={isOzonRelease}
                             maxLength={200}
                             onChange={(event) => setResolveExternalRef(event.target.value)}
-                            placeholder="例如 Ozon product_id / 平台商品编号"
+                            placeholder="平台商品 ID"
                             className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                           />
                           {!confirmedProductId && (
@@ -2053,7 +2054,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                             maxLength={800}
                             value={resolveReason}
                             onChange={(event) => setResolveReason(event.target.value)}
-                            placeholder="例如平台返回库存同步失败，未创建商品"
+                            placeholder="填写未创建原因"
                             className="w-full resize-none rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                           />
                           {!resolveReason.trim() && (
@@ -2063,7 +2064,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           )}
                           {isOzonRelease && (
                             <span className="mt-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                              需要商品查询为空，且本次提交对应的 Ozon 导入任务有失败回执。
+                              需商品查询为空且导入任务失败
                             </span>
                           )}
                         </label>
@@ -2184,7 +2185,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     aria-label="驳回原因"
                     value={rejectReason}
                     onChange={(event) => setRejectReason(event.target.value)}
-                    placeholder="如需撤回/驳回该已批准申请，请填写原因"
+                    placeholder="填写驳回原因"
                     className="h-9 min-w-[200px] flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-blocked)]"
                   />
                   <button
@@ -2208,7 +2209,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             <div className="flex flex-wrap gap-2 border-t border-[var(--ef-border)] pt-4">
               {selected.status === 'APPROVED' && submissionBlocked && (
                 <p role="status" className="basis-full text-xs leading-5 text-[var(--ef-ink-secondary)]">
-                  该申请缺少可用的店铺写入授权。核对授权后，补齐准备包并重新冻结、审批。
+                  缺少店铺写入授权 · 请核对后重新审批
                 </p>
               )}
               {selected.status === 'APPROVED' && (

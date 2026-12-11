@@ -321,7 +321,7 @@ export function ContinuityLedgerPanel({
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
-              手部模特三视图
+              角色三视图
             </div>
             <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
               {primaryCharacter.voice_id || '未设音色'}
@@ -402,7 +402,7 @@ export function ContinuityLedgerPanel({
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
-                单品防串锁 {ledger.product_lock.primary_ref_token || '@Image1'}
+                单品锁 {ledger.product_lock.primary_ref_token || '@Image1'}
               </div>
               <div className="mt-0.5 flex items-center gap-1 text-[10px] text-[var(--ef-ink-muted)]">
                 <span
@@ -460,7 +460,7 @@ export function ContinuityLedgerPanel({
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
-              光学与材质定调
+              光学定调
             </div>
             <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
               {ledger.look_dev.kelvin}K · {ledger.look_dev.lens}
@@ -475,12 +475,12 @@ export function ContinuityLedgerPanel({
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--ef-ink)]">
               {activeAxis === 'character'
-                ? '手部模特三视图与音色'
+                ? '角色与音色'
                 : activeAxis === 'scene'
-                  ? '空景双视角（View 1 → View 2）'
+                  ? '空景双视角'
                   : activeAxis === 'product'
-                    ? '单品防串染契约（@Image1）'
-                    : '光学与材质 4 维定调'}
+                    ? '单品防串锁'
+                    : '光学与材质'}
             </span>
             <button
               type="button"
@@ -505,6 +505,7 @@ export function ContinuityLedgerPanel({
                   onChange={(e) =>
                     patchPrimaryCharacter({ voice_id: e.target.value })
                   }
+                  placeholder="音色 ID"
                   className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                 />
               </div>
@@ -523,6 +524,7 @@ export function ContinuityLedgerPanel({
                         .filter(Boolean),
                     })
                   }
+                  placeholder="逗号分隔特征"
                   className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                 />
               </div>
@@ -536,6 +538,7 @@ export function ContinuityLedgerPanel({
                   onChange={(e) =>
                     patchPrimaryCharacter({ wardrobe_lock: e.target.value })
                   }
+                  placeholder="服装 / 调性"
                   className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                 />
               </div>
@@ -642,6 +645,7 @@ export function ContinuityLedgerPanel({
                     },
                   }))
                 }
+                placeholder="防串染条款"
                 className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               />
             </div>

@@ -29,7 +29,6 @@ import {
 import {
   Activity,
   Aperture,
-  ArrowLeft,
   AtSign,
   Blocks,
   BookmarkPlus,
@@ -116,7 +115,6 @@ import {
   type NodeVariableBinding,
 } from './CanvasExtraNodes';
 import { CanvasInspectorPanel } from './CanvasInspectorPanel';
-import { InfoTip } from './InfoTip';
 import { NodeModuleEditorModal } from './NodeModuleEditorModal';
 import { SafeImage } from './SafeImage';
 import { StoryboardTableView } from './StoryboardTableView';
@@ -201,7 +199,7 @@ interface DryRunPreviewPlan {
 
 const NODE_TYPE_LABELS: Record<string, string> = {
   sourceNode: '货源底图',
-  brandNode: '品牌基因',
+  brandNode: '品牌套件',
   plannerNode: 'VLM 策划',
   renderNode: 'AI 渲染',
   promptNode: '创意指令',
@@ -317,7 +315,6 @@ function NodeCanvasInner() {
     selectedSkuId,
     currentWorkspaceId,
     setSelectedSkuId,
-    setActiveView,
     setEngineDrawerOpen,
     setCollabDrawerOpen,
     runVlmPlan,
@@ -1581,13 +1578,13 @@ function NodeCanvasInner() {
         setWorkflowValidationOpen(true);
         setNotice({
           type: 'error',
-          text: `手动预演发现 ${errorCount} 项拓扑错误，未触发扣费，请修复后再执行`,
+          text: `预演发现 ${errorCount} 项错误（0 扣费）`,
         });
       } else {
         setWorkflowValidationOpen(false);
         setNotice({
           type: 'info',
-          text: `手动预演模式已就绪：全图 ${currentNodes.length} 节点校验通过，未触发扣费，确认后切换自动执行或点击单节点运行`,
+          text: `预演通过：${currentNodes.length} 节点（0 扣费）`,
         });
       }
     } finally {
@@ -1766,7 +1763,7 @@ function NodeCanvasInner() {
         name: templateName,
         category: 'workflow',
         version: '1.0.0',
-        description: `封装自画布 ${activeSku.sku_code}（${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线），可在团队流程模板与技能库复用。`,
+        description: `${activeSku.sku_code}（${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线）`,
         instructions,
         trigger_keywords: [activeSku.sku_code, 'workflow-template', '流程模板'],
       });
@@ -2617,7 +2614,7 @@ function NodeCanvasInner() {
     setSelectedEdgeId(null);
     rfSetNodes([]);
     rfSetEdges([]);
-    setNotice({ type: 'info', text: '已清空画布（支持 Ctrl/Cmd + Z 撤销）' });
+    setNotice({ type: 'info', text: '已清空画布' });
   }, [getNodes, getEdges, takeSnapshot, rfSetNodes, rfSetEdges, setNotice]);
 
   const handleExportCanvasJson = useCallback(() => {
@@ -2747,7 +2744,7 @@ function NodeCanvasInner() {
   if (!activeSku) {
     return (
       <div className="flex h-full items-center justify-center bg-[var(--ef-bg)] text-sm text-[var(--ef-ink-muted)]">
-        暂无 SKU 工程，请先在批量矩阵新建 SKU。
+        暂无 SKU，请先在批量任务新建。
       </div>
     );
   }
@@ -2888,17 +2885,13 @@ function NodeCanvasInner() {
         >
           <div className="mx-auto max-w-[1360px] space-y-4">
             {/* Wire-Free Agent Storyboard Compact Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 shadow-[var(--ef-shadow-card)]">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 shadow-[var(--ef-shadow-card)]">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ef-ink)]">
-                  <Clapperboard className="h-4 w-4 text-[var(--ef-ink-secondary)]" />
-                  Agent 故事板
-                </span>
                 <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-ink)]">
                   {activeSku.sku_code}
                 </span>
                 <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-                  {storyboardOrderedNodes.length} 节点 · ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
+                  {storyboardOrderedNodes.length} 节点
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]">
                   <span
@@ -2924,7 +2917,7 @@ function NodeCanvasInner() {
                   className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
                 >
                   <Aperture className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                  镜头布光
+                  光学
                 </button>
                 <button
                   type="button"
@@ -2932,7 +2925,7 @@ function NodeCanvasInner() {
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                 >
                   <Workflow className="h-3.5 w-3.5" />
-                  返回 DAG
+                  DAG
                 </button>
               </div>
             </div>
@@ -3090,7 +3083,7 @@ function NodeCanvasInner() {
                             className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
                           >
                             <SlidersHorizontal className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
-                            切换节点精修
+                            编辑
                           </button>
                           {linkedTask?.output_url ? (
                             <>
@@ -3098,7 +3091,7 @@ function NodeCanvasInner() {
                                 <button
                                   type="button"
                                   data-testid={`storyboard-grid-slice-${linkedTask.id}`}
-                                  title="对该图执行九宫格切分"
+                                  title="九宫格切分"
                                   onClick={() => handleOpenGridSliceForTask(linkedTask.id)}
                                   className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
                                 >
@@ -3112,7 +3105,7 @@ function NodeCanvasInner() {
                                 className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                               >
                                 <Paintbrush className="h-3 w-3" />
-                                去精修台
+                                精修
                               </button>
                             </>
                           ) : linkedTask ? (
@@ -3122,7 +3115,7 @@ function NodeCanvasInner() {
                               className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                             >
                               <Play className="h-3 w-3" />
-                              单节点运行
+                              运行
                             </button>
                           ) : (
                             <button
@@ -3153,26 +3146,15 @@ function NodeCanvasInner() {
         />
       )}
 
-      {/* Monochrome Floating Canvas Header (2 crisp pills matching Lovart × TapNow) */}
-      <div className="no-scrollbar pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
-        {/* Left Floating Pill: Matrix Back + SKU Selector + Dual-Mode Segmented Control */}
+      {/* Monochrome Floating Canvas Header (2 crisp pills — no redundant back arrow inside WorkspaceHubView) */}
+      <div className="no-scrollbar pointer-events-none absolute inset-x-3 top-2.5 z-10 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
+        {/* Left Floating Pill: SKU Selector + Mode Segmented Control */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
-          <button
-            type="button"
-            onClick={() => setActiveView('workspace')}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            工作空间
-          </button>
-
-          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
-
           <select
             aria-label="切换画布 SKU 工程"
             value={activeSku.id}
             onChange={(e) => setSelectedSkuId(e.target.value)}
-            className="max-w-[104px] truncate bg-transparent px-1 text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none xl:max-w-[128px]"
+            className="max-w-[116px] truncate bg-transparent pl-2 pr-1 text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none xl:max-w-[144px]"
           >
             {skus.map((s) => (
               <option key={s.id} value={s.id}>
@@ -3192,7 +3174,7 @@ function NodeCanvasInner() {
               type="button"
               data-testid="mode-dag-btn"
               aria-pressed={canvasViewMode === 'canvas'}
-              title="经典 DAG 节点图"
+              title="DAG 节点图"
               onClick={() => setCanvasViewMode('canvas')}
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 canvasViewMode === 'canvas'
@@ -3201,7 +3183,7 @@ function NodeCanvasInner() {
               }`}
             >
               <Workflow className="h-3 w-3" />
-              经典 DAG
+              DAG
             </button>
             <button
               type="button"
@@ -3215,7 +3197,7 @@ function NodeCanvasInner() {
               }`}
             >
               <Clapperboard className="h-3 w-3" />
-              Agent 故事板
+              故事板
             </button>
             <button
               type="button"
@@ -3277,8 +3259,8 @@ function NodeCanvasInner() {
             aria-pressed={dryRunMode === 'manual_preview'}
             title={
               dryRunMode === 'manual_preview'
-                ? '已开启手动预演：仅校验拓扑与消耗，0 扣费'
-                : '自动执行模式，点击切换手动预演'
+                ? '手动预演（0 扣费）'
+                : '自动执行'
             }
             onClick={() => {
               const next: DryRunMode =
@@ -3295,7 +3277,7 @@ function NodeCanvasInner() {
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            {dryRunMode === 'manual_preview' ? '预演·0扣费' : '自动'}
+            {dryRunMode === 'manual_preview' ? '手动预演' : '自动'}
           </button>
 
           {canvasViewMode === 'canvas' && (
@@ -3526,12 +3508,6 @@ function NodeCanvasInner() {
                     ? 'ComfyUI 模版'
                     : 'SKU 工程'}
                 </span>
-                {leftDockTab === 'nodes' && (
-                  <InfoTip
-                    align="left"
-                    content="拖拽或点击「+」添加节点；点击连线编辑曲线与流向。"
-                  />
-                )}
               </div>
               <div className="flex items-center gap-1">
                 {leftDockTab === 'nodes' && (
@@ -3718,12 +3694,9 @@ function NodeCanvasInner() {
                             className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex min-w-0 items-center gap-1">
-                                <span className="truncate font-medium text-[var(--ef-ink)]">
-                                  {bp.name}
-                                </span>
-                                <InfoTip content={bp.description} />
-                              </div>
+                              <span className="truncate font-medium text-[var(--ef-ink)]">
+                                {bp.name}
+                              </span>
                               <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                                 {bp.badge}
                               </span>
@@ -4221,7 +4194,7 @@ function NodeCanvasInner() {
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ef-accent)]" />
                 <span className="font-semibold text-[var(--ef-ink)]">
-                  手动预演（0 扣费）
+                  手动预演
                 </span>
                 <span
                   data-testid="dry-run-compute-split"
@@ -4409,8 +4382,8 @@ function NodeCanvasInner() {
             onClick={() => void handleRunWorkflowGraph()}
             title={
               dryRunMode === 'manual_preview'
-                ? '手动预演：仅校验拓扑与消耗，0 扣费'
-                : '运行当前草稿工作流'
+                ? '手动预演'
+                : '运行工作流'
             }
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
               dryRunMode === 'manual_preview'
@@ -4425,7 +4398,7 @@ function NodeCanvasInner() {
             ) : (
               <Zap className="h-3.5 w-3.5" />
             )}
-            试运行工作流
+            {dryRunMode === 'manual_preview' ? '手动预演' : '运行'}
           </button>
 
           {activeSku.workflow_has_published_inputs && (

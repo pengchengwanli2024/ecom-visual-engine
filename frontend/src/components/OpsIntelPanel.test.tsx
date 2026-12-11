@@ -497,13 +497,13 @@ describe('OpsIntelPanel', () => {
     await render();
     await waitForText('今天没有需要处理的事');
     expect(metric('intel-metric-suggestions')).toBe('0');
-    expect(container.textContent).toContain('还没有生成过运营日报。');
+    expect(container.textContent).toContain('暂无运营日报');
   });
 
   it('shows the effect empty state when no suggestion has been applied', async () => {
     await render();
     await waitForText('执行效果（近 7 天）');
-    await waitForText('还没有执行记录，执行建议后这里会出现回收率');
+    await waitForText('暂无执行记录');
     expect(container.querySelector('[data-testid="intel-effect-empty"]')).toBeTruthy();
     expect(metric('intel-effect-tasks')).toBeUndefined();
   });
@@ -1050,6 +1050,7 @@ describe('OpsIntelPanel', () => {
     await render();
     await waitForText('待配置 3 项');
     expect(container.textContent).toContain('真实上架');
+    expect(container.textContent).not.toContain('Ozon 直连或网关');
     expect(container.textContent).not.toContain('LISTING_OZON_CLIENT_ID');
 
     const toggle = container.querySelector(
@@ -1505,5 +1506,26 @@ describe('OpsIntelPanel', () => {
     await waitForText('批准已过期');
 
     expect(container.textContent).toContain('批准已过期3');
+  });
+
+  it('condenses verbose commerce_not_connected suggestion detail into a crisp single line', async () => {
+    suggestionsResponder = () =>
+      makeSuggestionList([
+        {
+          id: 'commerce_not_connected',
+          rule: 'commerce_not_connected',
+          severity: 'low',
+          title: '经营数据未接入',
+          detail:
+            '尚未取得授权店铺的销售/库存快照（缺 sales_snapshot、inventory_snapshot），因此无法给出库存与覆盖天数建议。在「经营测算 / 采集」里发起一次采集后这里会出现库存建议。',
+          evidence: { missing: ['sales_snapshot', 'inventory_snapshot'] },
+          action: null,
+          impact: '没有快照就不要猜库存',
+          auto_applicable: false,
+        },
+      ]);
+    await render();
+    await waitForText('缺少店铺销售/库存快照');
+    expect(container.textContent).not.toContain('因此无法给出库存与覆盖天数建议');
   });
 });

@@ -271,9 +271,9 @@ export function BrandLibraryView({
   const [ruleRole, setRuleRole] =
     useState<ReferenceBoardRule['role']>('lighting_palette');
   const [ruleUrl, setRuleUrl] = useState('');
-  const [ruleAttachWhen, setRuleAttachWhen] = useState('全部场景图与视频首帧');
+  const [ruleAttachWhen, setRuleAttachWhen] = useState('场景图 / 视频首帧');
   const [ruleNeverUseFor, setRuleNeverUseFor] = useState(
-    '禁止替换 @Image1 商品本体结构与品牌标志'
+    '禁改 @Image1 主体'
   );
   const [savingRule, setSavingRule] = useState(false);
 
@@ -434,7 +434,7 @@ export function BrandLibraryView({
         name: `${brandName} · 视觉规范`,
         category: 'visual',
         version: '1.0.0',
-        description: `${brandName} 品牌基因视觉规范技能`,
+        description: `${brandName} 品牌套件规范`,
         instructions,
         trigger_keywords: [
           brandName,
@@ -457,7 +457,7 @@ export function BrandLibraryView({
 
   const handleCreateBlankBrand = async () => {
     const created = await createBrand({
-      name: `品牌基因 ${brands.length + 1}`,
+      name: `品牌套件 ${brands.length + 1}`,
       tagline: 'Precision Craft',
       target_audience: '北美与欧洲消费客群',
       voice_tone: ['克制', '精准', '极简'],
@@ -484,7 +484,7 @@ export function BrandLibraryView({
 
   const handleGenerateAiBrand = async () => {
     if (!aiBrief.trim()) {
-      setNotice({ type: 'error', text: '请输入品牌定位简述' });
+      setNotice({ type: 'error', text: '请输入品牌定位' });
       return;
     }
     setGeneratingAi(true);
@@ -559,7 +559,7 @@ export function BrandLibraryView({
     if (!continuitySku) return;
     const targetUrl = (ruleUrl || candidateRuleUrls[0] || '').trim();
     if (!targetUrl) {
-      setNotice({ type: 'error', text: '请先选择或填写参考图地址' });
+      setNotice({ type: 'error', text: '请选择参考图' });
       return;
     }
     setSavingRule(true);
@@ -570,9 +570,9 @@ export function BrandLibraryView({
         {
           url: targetUrl,
           role: ruleRole,
-          attach_when: ruleAttachWhen.trim() || '全部生图与分镜节点',
+          attach_when: ruleAttachWhen.trim() || '全部生图与分镜',
           never_use_for:
-            ruleNeverUseFor.trim() || '禁止更改 @Image1 主体结构与文字',
+            ruleNeverUseFor.trim() || '禁改 @Image1 主体',
         },
       ];
       const updated = await updateSkuProfile(continuitySku.id, {
@@ -581,7 +581,7 @@ export function BrandLibraryView({
       if (updated) {
         setNotice({
           type: 'info',
-          text: `已将参考规则写入「${continuitySku.sku_code}」参考规则板`,
+          text: `已写入 ${continuitySku.sku_code} 参考规则`,
         });
       }
     } finally {
@@ -624,13 +624,13 @@ export function BrandLibraryView({
       [
         {
           id: 'dna' as BrandSectionTab,
-          label: '品牌视觉基因',
+          label: '视觉套件',
           icon: Palette,
           testId: 'brand-subtab-dna',
         },
         {
           id: 'continuity' as BrandSectionTab,
-          label: '连续性资产与参考规则板',
+          label: '连续性资产',
           count: continuitySku?.reference_rules?.length ?? 0,
           icon: Layers,
           testId: 'brand-subtab-continuity',
@@ -648,12 +648,7 @@ export function BrandLibraryView({
       <SurfaceCard padding="md" className="space-y-4">
         <SectionHeader
           icon={Layers}
-          title="连续性资产与参考规则板"
-          meta={
-            continuitySku
-              ? `SKU ${continuitySku.sku_code} · 品牌色板与 @Image1 主体锁联动`
-              : '绑定 SKU 后可配置角色三视图、空景双视角与参考规则'
-          }
+          title="连续性资产"
           borderBottom
           actions={
             continuitySku ? (
@@ -679,7 +674,7 @@ export function BrandLibraryView({
                 </Select>
                 {activeBrand && continuitySku.brand_id === activeBrand.id && (
                   <Badge dot="verified" variant="neutral">
-                    已绑定当前品牌
+                    当前品牌
                   </Badge>
                 )}
                 <Button
@@ -690,7 +685,7 @@ export function BrandLibraryView({
                     openVideoDirector('continuity', continuitySku.id)
                   }
                 >
-                  视频导演连续性台
+                  视频导演
                 </Button>
               </div>
             ) : undefined
@@ -701,8 +696,7 @@ export function BrandLibraryView({
           <EmptyState
             compact
             icon={Layers}
-            title="暂无可绑定的 SKU 工程"
-            description="先创建一个 SKU 批次，即可在此统一管理四维连续性资产账本与参考图规则板。"
+            title="暂无 SKU"
             actions={
               <Button
                 variant="primary"
@@ -732,18 +726,17 @@ export function BrandLibraryView({
             >
               <SectionHeader
                 icon={Lock}
-                title="参考图角色规则板（Reference Board）"
-                meta="定义每张参考图的生效范围与禁止串染红线"
+                title="参考规则板"
                 actions={
                   <Badge mono variant="outline">
-                    {(continuitySku.reference_rules || []).length} 条规则
+                    {(continuitySku.reference_rules || []).length} 条
                   </Badge>
                 }
               />
 
               {(continuitySku.reference_rules || []).length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-4 text-center text-xs text-[var(--ef-ink-muted)]">
-                  尚未添加参考图规则。可在下方从品牌情绪板或 SKU 货源图中快速绑定参考角色。
+                <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-3 text-center text-xs text-[var(--ef-ink-muted)]">
+                  暂无参考规则
                 </p>
               ) : (
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -793,7 +786,7 @@ export function BrandLibraryView({
 
               <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 md:grid-cols-12">
                 <div className="md:col-span-3">
-                  <Field label="参考角色">
+                  <Field label="角色">
                     <Select
                       inputSize="sm"
                       aria-label="参考图角色"
@@ -811,7 +804,7 @@ export function BrandLibraryView({
                   </Field>
                 </div>
                 <div className="md:col-span-3">
-                  <Field label="参考图来源">
+                  <Field label="参考图">
                     {candidateRuleUrls.length > 0 ? (
                       <Select
                         inputSize="sm"
@@ -821,7 +814,7 @@ export function BrandLibraryView({
                       >
                         {candidateRuleUrls.map((url, idx) => (
                           <option key={url} value={url}>
-                            参考素材 #{idx + 1}
+                            参考图 #{idx + 1}
                           </option>
                         ))}
                       </Select>
@@ -830,28 +823,28 @@ export function BrandLibraryView({
                         inputSize="sm"
                         value={ruleUrl}
                         onChange={(e) => setRuleUrl(e.target.value)}
-                        placeholder="输入参考图 URL"
+                        placeholder="图片 URL"
                       />
                     )}
                   </Field>
                 </div>
                 <div className="md:col-span-3">
-                  <Field label="生效场景 (attach_when)">
+                  <Field label="适用范围">
                     <Input
                       inputSize="sm"
                       value={ruleAttachWhen}
                       onChange={(e) => setRuleAttachWhen(e.target.value)}
-                      placeholder="如：主图与场景图"
+                      placeholder="适用场景"
                     />
                   </Field>
                 </div>
                 <div className="flex items-end gap-2 md:col-span-3">
-                  <Field label="防串红线 (never_use_for)" className="min-w-0 flex-1">
+                  <Field label="禁改红线" className="min-w-0 flex-1">
                     <Input
                       inputSize="sm"
                       value={ruleNeverUseFor}
                       onChange={(e) => setRuleNeverUseFor(e.target.value)}
-                      placeholder="禁止篡改本体"
+                      placeholder="禁改范围"
                     />
                   </Field>
                   <Button
@@ -877,21 +870,17 @@ export function BrandLibraryView({
       className="flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--ef-bg)]"
     >
       {/* Slim Monochrome Left Brand Rail */}
-      <aside className="hidden w-[228px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex">
-        <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3">
-          {embedded ? (
-            <span className="text-xs font-semibold text-[var(--ef-ink)]">
-              品牌列表
-            </span>
-          ) : (
+      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex">
+        {!embedded && (
+          <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3">
             <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-              品牌基因库
+              品牌套件
             </h1>
-          )}
-          <Badge mono variant="neutral">
-            {brands.length}
-          </Badge>
-        </div>
+            <Badge mono variant="neutral">
+              {brands.length}
+            </Badge>
+          </div>
+        )}
 
         <div className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2.5">
           {brands.map((brand) => {
@@ -934,7 +923,7 @@ export function BrandLibraryView({
             onClick={() => void handleCreateBlankBrand()}
             className="w-full justify-start"
           >
-            新建品牌基因
+            新建品牌套件
           </Button>
         </div>
       </aside>
@@ -942,16 +931,16 @@ export function BrandLibraryView({
       {/* Right Gallery & Continuity Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Minimal Action & Sub-Tab Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 sm:px-6">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2 sm:px-6">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             {!embedded && (
               <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)] lg:hidden">
-                品牌基因库
+                品牌套件
               </h1>
             )}
             {brands.length > 0 && (
               <Select
-                aria-label="选择品牌基因"
+                aria-label="选择品牌套件"
                 inputSize="sm"
                 value={activeBrand?.id || ''}
                 onChange={(e) => setSelectedBrandId(e.target.value)}
@@ -981,7 +970,7 @@ export function BrandLibraryView({
               items={subTabs}
               value={sectionTab}
               onChange={setSectionTab}
-              ariaLabel="品牌基因与连续性视图切换"
+              ariaLabel="品牌套件视图切换"
               size="sm"
             />
           </div>
@@ -1077,7 +1066,7 @@ export function BrandLibraryView({
                     void handleGenerateAiBrand();
                   }
                 }}
-                placeholder="输入品牌定位或核心品类（如：极简德系不锈钢磨豆机）"
+                placeholder="输入品牌定位..."
                 className="min-w-[240px] flex-1"
               />
               <Input
@@ -1113,8 +1102,7 @@ export function BrandLibraryView({
           {!activeBrand || !draft ? (
             <EmptyState
               icon={Palette}
-              title="暂无品牌基因"
-              description="新建首个品牌基因，即可统一色板、字体、光学定调与参考图规则。"
+              title="暂无品牌套件"
               actions={
                 <Button
                   variant="primary"
@@ -1123,7 +1111,7 @@ export function BrandLibraryView({
                   leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => void handleCreateBlankBrand()}
                 >
-                  新建品牌
+                  新建品牌套件
                 </Button>
               }
               className="mx-auto mt-6 max-w-md"
@@ -1225,11 +1213,10 @@ export function BrandLibraryView({
               {/* Row 2: 4-Axis Reference Rules Photo Gallery */}
               <div className="space-y-3">
                 <SectionHeader
-                  title="4 维视觉情绪板"
-                  meta="光影 · 构图 · 主体锁 · 材质参考"
+                  title="视觉情绪板"
                   actions={
                     <Badge mono variant="neutral">
-                      {draft.moodboard_urls.length} 张参考图
+                      {draft.moodboard_urls.length}
                     </Badge>
                   }
                 />
@@ -1288,13 +1275,10 @@ export function BrandLibraryView({
                           <ImagePlus className="h-5 w-5 text-[var(--ef-ink-muted)] transition-colors group-hover:text-[var(--ef-ink)]" />
                         )}
                         <span className="text-xs font-medium text-[var(--ef-ink-secondary)] group-hover:text-[var(--ef-ink)]">
-                          {idx < 4 ? `上传${axis.tag}参考` : '添加参考图'}
-                        </span>
-                        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                          {axis.en}
+                          {idx < 4 ? axis.tag : '添加'}
                         </span>
                         <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
-                          {axis.tag}
+                          {axis.en}
                         </span>
                       </button>
                     );
@@ -1331,7 +1315,7 @@ export function BrandLibraryView({
                       品牌标识
                     </div>
                     <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {draft.logo_url ? '已上传 PNG' : '默认字母标'}
+                      {draft.logo_url ? 'PNG' : '字母标'}
                     </div>
                   </div>
                   <input
@@ -1419,7 +1403,7 @@ export function BrandLibraryView({
                       单品防串锁 @Image1
                     </div>
                     <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {specOpen ? '收起参数编辑' : '编辑字体、布光与禁词'}
+                      {specOpen ? '收起参数' : '编辑参数'}
                     </div>
                   </div>
                   <ChevronDown
@@ -1517,7 +1501,7 @@ export function BrandLibraryView({
                       }
                     />
                   </Field>
-                  <Field label="禁用词（Negative）">
+                  <Field label="禁用词">
                     <Input
                       mono
                       value={draft.negative_prompts}

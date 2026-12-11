@@ -257,7 +257,7 @@ export function CommerceOverviewPanel({
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       setNotice?.({
         type: 'info',
-        text: `${kind === 'sales' ? '销售' : '库存'}采集已入队，结果未知时不会自动重放`,
+        text: `${kind === 'sales' ? '销售' : '库存'}采集已入队`,
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '采集任务创建失败');
@@ -382,19 +382,12 @@ export function CommerceOverviewPanel({
           variant="subtle"
           padding="sm"
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs text-[var(--ef-ink-secondary)]"
+          className="flex items-center gap-2 py-2 text-xs text-[var(--ef-ink-secondary)]"
         >
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
-            <span>
-              {gatewayConfigured
-                ? '当前工作区还没有授权店铺。'
-                : '只读经营数据网关尚未完成配置，仍可使用离线毛利测算与补货试算。'}
-            </span>
-          </div>
-          <Badge variant="outline" mono className="text-[10px]">
-            READ-ONLY GATEWAY
-          </Badge>
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
+          <span>
+            {gatewayConfigured ? '暂无授权店铺' : '未接入经营数据网关 · 仅离线测算'}
+          </span>
         </SurfaceCard>
       )}
 
@@ -412,7 +405,7 @@ export function CommerceOverviewPanel({
           <SectionHeader title="经营概览" icon={BarChart3} />
           {loading ? (
             <div className="mt-4 flex min-h-60 items-center justify-center text-xs text-[var(--ef-ink-muted)]">
-              正在读取授权店铺快照…
+              加载快照…
             </div>
           ) : !overview || overview.status === 'HOLD' ? (
             <div className="mt-4">
@@ -421,12 +414,12 @@ export function CommerceOverviewPanel({
                 title="暂不生成经营结论"
                 description={
                   missingOverviewFields.length > 0
-                    ? `缺少${missingOverviewFields.join('、')}，请核对并重新采集。`
+                    ? `缺少 ${missingOverviewFields.join('、')}`
                     : overview?.stale
-                      ? '快照已过期，请重新采集。'
+                      ? '快照已过期'
                       : selectedStore
-                        ? '等待销售与库存快照。'
-                        : '取得店铺授权后可采集经营数据。'
+                        ? '等待销售与库存快照'
+                        : '需先授权店铺'
                 }
               />
             </div>
@@ -582,7 +575,7 @@ export function CommerceOverviewPanel({
           />
           <div className="mt-3 max-h-[500px] space-y-2 overflow-auto">
             {!jobs.length ? (
-              <EmptyState compact title="尚未采集销售或库存快照" />
+              <EmptyState compact title="暂无采集任务" />
             ) : (
               jobs.map((job) => (
                 <JobRow

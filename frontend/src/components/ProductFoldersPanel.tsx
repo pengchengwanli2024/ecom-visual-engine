@@ -850,7 +850,7 @@ export function ProductFoldersPanel() {
         <div className="max-h-[70vh] space-y-1 overflow-y-auto p-2">
           {filteredSkus.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-[var(--ef-ink-muted)]">
-              未匹配到产品目录
+              无匹配目录
             </div>
           ) : (
             filteredSkus.map((sku) => {
@@ -905,7 +905,6 @@ export function ProductFoldersPanel() {
           <EmptyState
             icon={FolderOpen}
             title="暂无产品目录"
-            description="新建 SKU 后自动生成货源图、竞品图、精修成品与视频目录。"
             actions={
               <Button variant="primary" size="sm" onClick={() => setNewSkuModalOpen(true)}>
                 新建 SKU
@@ -1418,7 +1417,7 @@ export function ProductFoldersPanel() {
             {/* Quiet Single-Line Pre-Listing Compliance Bar */}
             <SurfaceCard as="section" padding="sm" data-testid="sku-compliance-audit-section">
               <SectionHeader
-                title="上新合规体检"
+                title="合规体检"
                 icon={ShieldCheck}
                 meta={
                   complianceResult ? (

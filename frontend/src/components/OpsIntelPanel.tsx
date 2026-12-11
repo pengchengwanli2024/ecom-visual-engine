@@ -356,6 +356,19 @@ const SUGGESTION_RULE_LABELS: Record<string, string> = {
   missing_source_image: '缺少货源底图',
 };
 
+function formatSuggestionDetail(suggestion: Suggestion): string {
+  if (suggestion.rule === 'commerce_not_connected') return '缺少店铺销售/库存快照';
+  if (suggestion.rule === 'cost_not_configured') return '缺少 SKU 售价与成本档案';
+  if (suggestion.rule === 'commerce_snapshot_stale') return '销售/库存快照已过期';
+  return (suggestion.detail || '')
+    .replace(/sales_snapshot/g, '销售快照')
+    .replace(/inventory_snapshot/g, '库存快照');
+}
+
+function stripParenthetical(text: string): string {
+  return text.replace(/（[^）]*）|\([^)]*\)/g, '').trim() || text;
+}
+
 function SuggestionRow({
   suggestion,
   busy,
@@ -374,14 +387,15 @@ function SuggestionRow({
   const meta = severityMeta(suggestion.severity);
   const canApply = Boolean(suggestion.action);
   const impact = asText(suggestion.impact);
+  const detailText = formatSuggestionDetail(suggestion);
   const target = releaseTarget(suggestion.evidence);
   const jumpLabel =
     suggestion.rule === 'commerce_not_connected'
-      ? '去经营测算'
+      ? '经营测算'
       : suggestion.rule === 'cost_not_configured'
-        ? '去录成本'
+        ? '录成本'
         : suggestion.rule === 'missing_source_image'
-          ? '去批量工作台'
+          ? '批量任务'
           : null;
 
   return (
@@ -411,11 +425,9 @@ function SuggestionRow({
               {target.context}
             </p>
           )}
-          {suggestion.detail && (
+          {detailText && (
             <p className="mt-1 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
-              {suggestion.detail
-                .replace(/sales_snapshot/g, '销售快照')
-                .replace(/inventory_snapshot/g, '库存快照')}
+              {detailText}
             </p>
           )}
           {impact && (
@@ -457,7 +469,7 @@ function SuggestionRow({
             )}
             <Badge
               variant="outline"
-              title="该建议需要人工判断，系统不会自动执行"
+              title="需人工处理"
               className="h-7 rounded-lg px-2.5 text-[11px] text-[var(--ef-ink-muted)]"
             >
               需人工
@@ -492,11 +504,11 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
         </p>
       ) : effect == null ? (
         <div className="mt-3">
-          <EmptyState compact title="正在统计执行效果…" />
+          <EmptyState compact title="加载中…" />
         </div>
       ) : applies === 0 ? (
         <div data-testid="intel-effect-empty" className="mt-3">
-          <EmptyState compact title="还没有执行记录，执行建议后这里会出现回收率" />
+          <EmptyState compact title="暂无执行记录" />
         </div>
       ) : (
         <>
@@ -505,7 +517,7 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
               testId="intel-effect-tasks"
               label="任务重试次数"
               value={formatCount(totals?.tasks)}
-              hint={`近 ${effect.window_days ?? EFFECT_DAYS} 天共 ${applies} 次执行`}
+              hint={`${applies} 次执行`}
               dot="accent"
             />
             <OpsMetricTile
@@ -576,7 +588,7 @@ function ReadinessBar({
   if (readiness == null) {
     return (
       <SurfaceCard padding="sm" className="py-2 text-[11px] text-[var(--ef-ink-muted)]">
-        正在检查能力配置…
+        检查配置中…
       </SurfaceCard>
     );
   }
@@ -610,8 +622,8 @@ function ReadinessBar({
         <span className="min-w-0 flex-1 truncate text-[var(--ef-ink-muted)]">
           {blocked
             .slice(0, 3)
-            .map((item) => item.title)
-            .join('、')}
+            .map((item) => stripParenthetical(item.title))
+            .join(' · ')}
         </span>
         {expanded ? (
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
@@ -623,7 +635,9 @@ function ReadinessBar({
         <div className="space-y-2.5 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
           {blocked.map((item) => (
             <div key={item.id} data-testid={`intel-readiness-item-${item.id}`}>
-              <p className="text-[11px] font-medium text-[var(--ef-ink)]">{item.title}</p>
+              <p className="text-[11px] font-medium text-[var(--ef-ink)]">
+                {stripParenthetical(item.title)}
+              </p>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {(item.env ?? []).map((name) => (
                   <code
@@ -669,7 +683,7 @@ function AgentToolPlaneBar({
   if (tools == null) {
     return (
       <SurfaceCard padding="none" className="px-3.5 py-2 text-[11px] text-[var(--ef-ink-muted)]">
-        正在加载 MCP / Agent 只读工具目录…
+        加载工具目录…
       </SurfaceCard>
     );
   }
@@ -684,12 +698,12 @@ function AgentToolPlaneBar({
         className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-[11px] text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
       >
         <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink)]" aria-hidden="true" />
-        <span className="font-semibold text-[var(--ef-ink)]">MCP / Agent 工具面</span>
+        <span className="font-semibold text-[var(--ef-ink)]">MCP 工具</span>
         <Badge dot="accent" mono className="text-[10px]">
           {tools.length} 个只读工具
         </Badge>
         <span className="min-w-0 flex-1 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-          POST /api/mcp · GET /api/agent/tools
+          POST /api/mcp
         </span>
         {expanded ? (
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
@@ -822,28 +836,28 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
           {missingLabels.length > 0 && (
             <div
               data-testid="intel-commerce-hold"
-              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-[11px] text-[var(--ef-ink)]"
             >
-              <p className="font-semibold">经营数据未接入</p>
-              <p className="mt-1 text-[10px] text-[var(--ef-ink-muted)]">
-                缺少：{missingLabels.join('、')}
-              </p>
+              <span className="font-semibold">经营数据未接入</span>
+              <span className="ml-2 text-[var(--ef-ink-muted)]">
+                缺 {missingLabels.join('、')}
+              </span>
             </div>
           )}
           {commerce.stale && (
             <div
               data-testid="intel-commerce-stale"
-              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-[11px] text-[var(--ef-ink)]"
             >
-              销售/库存快照已过期，请先只读采集最新数据。
+              销售/库存快照已过期，请重新采集
             </div>
           )}
           {missingLabels.length === 0 && !commerce.stale && (
             <div
               data-testid="intel-commerce-hold"
-              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-[11px] font-semibold text-[var(--ef-ink)]"
             >
-              <p className="font-semibold">经营数据未接入</p>
+              经营数据未接入
             </div>
           )}
         </div>
@@ -1184,11 +1198,11 @@ function SkuCostSection({
         </p>
       ) : items == null ? (
         <div className="mt-3">
-          <EmptyState compact title="正在读取成本档案…" />
+          <EmptyState compact title="加载中…" />
         </div>
       ) : items.length === 0 ? (
         <div data-testid="intel-cost-empty" className="mt-3">
-          <EmptyState compact title="还没有 SKU 或成本档案。" />
+          <EmptyState compact title="暂无成本档案" />
         </div>
       ) : (
         <div className="mt-3 overflow-auto rounded-xl border border-[var(--ef-border)]">
@@ -1249,7 +1263,7 @@ function SkuCostSection({
                             )}
                           </div>
                           <span className="shrink-0 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
-                            {expanded ? '收起' : item.cost_profile ? '编辑成本' : '录入成本'}
+                            {expanded ? '收起' : item.cost_profile ? '编辑' : '录入'}
                           </span>
                         </div>
                       </td>
@@ -1302,7 +1316,7 @@ function SkuCostSection({
                                     aria-label={COST_FIELD_LABELS[key]}
                                     value={form[key] ?? ''}
                                     onChange={(event) => updateForm(key, event.target.value)}
-                                    placeholder="留空不填"
+                                    placeholder="—"
                                   />
                                 </label>
                               ))}
@@ -1777,22 +1791,24 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
 
   const headerActions = (
     <>
-      <Button
-        variant="outline"
-        size="sm"
-        leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--ef-accent)]" aria-hidden="true" />}
-        onClick={() =>
-          useWorkbenchStore.getState().openCopilot({
-            prompt: `帮我解读今日运营智能面板（近 ${WINDOW_HOURS} 小时完成 ${formatCount(
-              brief?.throughput?.completed
-            )}、质检通过率 ${formatPercent(brief?.throughput?.pass_rate)}、待处理建议 ${
-              suggestionCount ?? 0
-            } 条），列出最应优先落地的 3 项运营动作。`,
-          })
-        }
-      >
-        AI 经营诊断
-      </Button>
+      {!embedded && (
+        <Button
+          variant="outline"
+          size="sm"
+          leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--ef-accent)]" aria-hidden="true" />}
+          onClick={() =>
+            useWorkbenchStore.getState().openCopilot({
+              prompt: `帮我解读今日运营智能面板（近 ${WINDOW_HOURS} 小时完成 ${formatCount(
+                brief?.throughput?.completed
+              )}、质检通过率 ${formatPercent(brief?.throughput?.pass_rate)}、待处理建议 ${
+                suggestionCount ?? 0
+              } 条），列出最应优先落地的 3 项运营动作。`,
+            })
+          }
+        >
+          AI 经营诊断
+        </Button>
+      )}
       <Button
         variant="outline"
         size="sm"
@@ -1822,7 +1838,7 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
   return (
     <PageShell
       title="运营智能"
-      badge={<Badge mono>最近 {WINDOW_HOURS} 小时</Badge>}
+      badge={<Badge mono>近 {WINDOW_HOURS}h</Badge>}
       actions={headerActions}
       embedded={embedded}
       bodyClassName="space-y-5"
@@ -1831,9 +1847,9 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold tracking-tight text-[var(--ef-ink)]">
-              运行简报与建议队列
+              运行简报
             </h2>
-            <Badge mono>最近 {WINDOW_HOURS} 小时</Badge>
+            <Badge mono>近 {WINDOW_HOURS}h</Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
         </div>
@@ -1863,7 +1879,7 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
       {loading ? (
         <SurfaceCard className="flex min-h-60 items-center justify-center text-xs text-[var(--ef-ink-muted)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ef-ink)]" aria-hidden="true" />
-          正在读取运营简报…
+          加载中…
         </SurfaceCard>
       ) : brief ? (
         <>
@@ -1984,7 +2000,7 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
 
             <div className="mt-3 space-y-2.5">
               {suggestions == null ? (
-                <EmptyState compact title="建议数据暂不可用，请稍后刷新。" />
+                <EmptyState compact title="建议暂不可用" />
               ) : suggestions.length === 0 ? (
                 <EmptyState
                   compact
@@ -2053,9 +2069,9 @@ export function OpsIntelPanel({ embedded = false }: OpsIntelPanelProps = {}) {
             />
             <div className="mt-3 space-y-2">
               {reports == null ? (
-                <EmptyState compact title="日报列表暂不可用，请稍后刷新。" />
+                <EmptyState compact title="日报暂不可用" />
               ) : reports.length === 0 ? (
-                <EmptyState compact title="还没有生成过运营日报。" />
+                <EmptyState compact title="暂无运营日报" />
               ) : (
                 reports.map((report) => (
                   <ReportRow

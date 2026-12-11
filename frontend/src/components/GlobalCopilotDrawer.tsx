@@ -35,8 +35,10 @@ import {
   sliceGridImage,
 } from '../api/creative';
 import {
+  normalizeView,
   useWorkbenchStore,
   type WorkbenchView,
+  type WorkspaceSubTab,
 } from '../store/useWorkbenchStore';
 import type { DirectPolishOperation } from '../types/workbench';
 
@@ -125,7 +127,7 @@ const SLASH_SKILLS: SlashSkillDef[] = [
     label: '品牌 VI 与技能蒸馏',
     source: 'Lovart',
     desc: '把当前品牌色板、字体、布光与参考规则板沉淀为团队 AI 技能',
-    defaultPrompt: '请帮我把当前品牌基因与参考规则板蒸馏封装为可复用的团队 AI 技能',
+    defaultPrompt: '请帮我把当前品牌套件与参考规则板蒸馏封装为可复用的团队 AI 技能',
   },
   {
     id: 'lovart-campaign-and-social',
@@ -340,20 +342,28 @@ function renderFormattedLine(line: string, lineIndex: number) {
   );
 }
 
+const WORKSPACE_SUBTAB_LABELS: Record<WorkspaceSubTab, string> = {
+  batch: '工作空间 · 批量任务',
+  brands: '工作空间 · 品牌套件',
+  workflow: '工作空间 · 工作流',
+  studio: '工作空间 · 图像精修',
+  video: '工作空间 · 视频导演',
+};
+
 const VIEW_LABELS: Record<WorkbenchView, string> = {
-  home: '首页工作台',
+  home: '首页',
   'smart-ops': '智能运营',
   workspace: '工作空间',
-  workflow: '工作流',
-  studio: '图像精修',
-  video: '视频导演',
   marketplace: '应用市场',
   research: '调研与数据',
   settings: '系统设置',
   // Legacy aliases
   matrix: '工作空间 · 批量任务',
-  canvas: '工作流',
-  brands: '工作空间 · 品牌基因',
+  brands: '工作空间 · 品牌套件',
+  canvas: '工作空间 · 工作流',
+  workflow: '工作空间 · 工作流',
+  studio: '工作空间 · 图像精修',
+  video: '工作空间 · 视频导演',
   assets: '调研与数据',
   commerce: '智能运营 · 经营测算',
   intel: '智能运营 · 简报风控',
@@ -361,80 +371,76 @@ const VIEW_LABELS: Record<WorkbenchView, string> = {
 
 const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
   home: [
-    '帮我为当前 SKU 规划一套完整的高转化主图与短视频生产链路',
+    '规划当前 SKU 的主图与短视频生产链路',
     '/ecommerce-strategy 启动 3 步视觉策略向导',
-    '盘点当前工作区进度并推荐下一步最值得执行的操作',
+    '盘点当前进度并推荐下一步操作',
   ],
   'smart-ops': [
-    '运营简报里的异常重试、合规风控和复盘建议怎么看？',
-    '怎么用贡献毛利测算和补货模型判断是否值得上架？',
-    '/pricing-cfo 诊断当前 SKU 的毛利结构与广告盈亏上限',
+    '解读当前运营简报与合规风控项',
+    '测算贡献毛利与补货安全天数',
+    '/pricing-cfo 诊断毛利结构与广告上限',
   ],
   workspace: [
-    '盘点当前批次状态并告诉我下一步该做什么',
-    '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
-    '如何批量编辑、更换品牌基因或一键重跑失败任务？',
+    '盘点当前批次状态并推荐下一步',
+    '将当前品牌套件蒸馏为团队 AI 技能',
+    '批量更换品牌或重跑失败任务',
   ],
   workflow: [
-    '解释当前工作流节点的执行顺序和优化建议',
-    '节点直编、DAG 编排和九宫格切分分别怎么配合？',
-    '帮我重新规划当前 SKU 的 10 格分镜工作流',
+    '检查当前工作流节点顺序与优化点',
+    '如何配合节点直编与九宫格切分？',
+    '重新规划当前 SKU 的 10 格分镜流',
   ],
   studio: [
-    '点评当前精修画面，给出一键去背景、翻译与加角标方案',
-    '帮我加一套 Ozon 俄语热卖角标和卢布价格卡',
-    '底图自带的文字怎么快速 OCR 识别、遮盖或局部重绘？',
+    '点评当前画面并给出去背景、翻译与角标方案',
+    '添加一套 Ozon 俄语热卖角标与价格卡',
+    '快速 OCR 识别、遮盖或局部重绘底图文字',
   ],
   video: [
-    '/hook-ab-lab 生成 3 组 TikTok 0-3 秒反差钩子并锁定中段',
-    '/plot-deduction 在第 2 镜后推演一条微距材质衔接镜头',
-    '校验当前分镜的跨镜色温与 @Image1 单品防串锁',
+    '/hook-ab-lab 生成 3 组 0-3 秒反差钩子',
+    '/plot-deduction 在第 2 镜后推演微距衔接镜',
+    '校验跨镜色温与 @Image1 单品防串锁',
   ],
   marketplace: [
-    '推荐最适合 Ozon / Amazon 上新的 3 项融合技能',
-    'Lovart、TapNow、LibTV 三平台技能分别在哪个环节发挥作用？',
-    '/brand-vi-distill 把当前品牌风格封装成可复用技能',
+    '推荐适合 Ozon / Amazon 上新的 3 项技能',
+    '/brand-vi-distill 将当前品牌封装为复用技能',
   ],
   research: [
-    '如何给参考图配置「允许引用 / 严禁复制」规则板？',
-    '如何把竞品关键词报告和采集素材一键转为批量任务或工作流？',
+    '配置参考图「允许引用 / 严禁复制」规则板',
+    '把竞品报告与提图一键转入批量任务或工作流',
   ],
   settings: [
-    '诊断当前 AI 引擎配置和 .env 怎么填',
-    'Linux Docker 怎么连接宿主机的 Ollama 或 ComfyUI？',
+    '诊断当前 AI 引擎配置',
+    '配置本地 Ollama 或 ComfyUI 连接',
   ],
   // Legacy aliases
   matrix: [
-    '盘点当前批次状态并告诉我下一步该做什么',
-    '为什么现在是本地预览模式？怎么切到真实 AI 出图？',
-    '如何批量编辑、删除或统一更换品牌基因？',
+    '盘点当前批次状态并推荐下一步',
+    '如何切换真实 AI 渲染引擎？',
   ],
   canvas: [
-    '解释当前工作流节点的执行顺序和优化建议',
-    '节点直编和右侧高级属性分别怎么用？',
-    '帮我重新规划当前 SKU 的 10 格分镜',
+    '检查当前工作流节点顺序与优化点',
+    '重新规划当前 SKU 的 10 格分镜流',
   ],
   brands: [
-    '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
-    '品牌配色与布光规则怎样影响后续出图？',
+    '将当前品牌套件蒸馏为团队 AI 技能',
+    '品牌配色与布光规则如何作用于出图？',
   ],
   assets: [
-    '如何给参考图配置「允许引用 / 严禁复制」规则板？',
-    '如何把采集的竞品图和卖点导入当前 SKU？',
+    '配置参考图「允许引用 / 严禁复制」规则板',
+    '把采集的竞品图和卖点导入当前 SKU',
   ],
   commerce: [
-    '怎么用贡献毛利测算判断是否值得上架？',
-    '为什么经营概览提示「暂不生成经营结论」？',
+    '测算贡献毛利判断是否值得上架',
   ],
   intel: [
-    '运营智能里的异常重试和复盘建议怎么看？',
-    '毛利率偏低时应该先调价还是优化主图？',
+    '解读异常重试与复盘建议',
   ],
 };
 
 export function GlobalCopilotDrawer() {
   const {
     activeView,
+    workspaceSubTab,
     skus,
     tasks,
     brands,
@@ -446,6 +452,7 @@ export function GlobalCopilotDrawer() {
     setCopilotOpen,
     clearCopilotSeedPrompt,
     setActiveView,
+    openWorkspaceTab,
     openVideoDirector,
     fetchState,
     setNewSkuModalOpen,
@@ -458,6 +465,16 @@ export function GlobalCopilotDrawer() {
     createMemory,
     setNotice,
   } = useWorkbenchStore();
+
+  const canonicalView = normalizeView(activeView).view;
+  const isInWorkspace = canonicalView === 'workspace';
+  const isInStudio = isInWorkspace && workspaceSubTab === 'studio';
+  const isInWorkflow = isInWorkspace && workspaceSubTab === 'workflow';
+  const effectiveContextView: WorkbenchView = isInWorkspace
+    ? workspaceSubTab === 'batch'
+      ? 'workspace'
+      : workspaceSubTab
+    : canonicalView;
 
   const activeSku = useMemo(
     () => skus.find((item) => item.id === selectedSkuId) ?? skus[0] ?? null,
@@ -497,16 +514,13 @@ export function GlobalCopilotDrawer() {
         label: `${activeSku.sku_code} · ${activeSku.product_name.slice(0, 12)}`,
       });
     }
-    if (activeView === 'studio' && activeTask) {
+    if (isInStudio && activeTask) {
       list.push({
         kind: 'studio_task',
         id: activeTask.id,
         label: `精修层：${activeTask.title}`,
       });
-    } else if (
-      (activeView === 'workflow' || activeView === 'canvas') &&
-      copilotContextNodeId
-    ) {
+    } else if (isInWorkflow && copilotContextNodeId) {
       list.push({
         kind: 'canvas_node',
         id: copilotContextNodeId,
@@ -523,11 +537,11 @@ export function GlobalCopilotDrawer() {
       list.push({
         kind: 'continuity_ledger',
         id: activeSku.id,
-        label: `四轴连续性账本 (${activeSku.continuity_ledger.product_lock?.primary_ref_token || '@Image1'})`,
+        label: `连续性账本 (${activeSku.continuity_ledger.product_lock?.primary_ref_token || '@Image1'})`,
       });
     }
     return list;
-  }, [activeSku, activeTask, activeView, copilotContextNodeId]);
+  }, [activeSku, activeTask, copilotContextNodeId, isInStudio, isInWorkflow]);
 
   const mentionCandidates = useMemo<CopilotPinnedRef[]>(() => {
     const items: CopilotPinnedRef[] = [];
@@ -549,7 +563,7 @@ export function GlobalCopilotDrawer() {
       items.push({
         kind: 'brand',
         id: activeBrand.id,
-        label: `@品牌基因 · ${activeBrand.name}`,
+        label: `@品牌套件 · ${activeBrand.name}`,
       });
     }
     items.push({
@@ -599,20 +613,29 @@ export function GlobalCopilotDrawer() {
   }, [autoRefs, dismissedRefKeys, manualRefs]);
 
   const contextSummary = useMemo(() => {
-    const parts = [VIEW_LABELS[activeView] || activeView];
+    const viewLabel = isInWorkspace
+      ? WORKSPACE_SUBTAB_LABELS[workspaceSubTab]
+      : VIEW_LABELS[canonicalView] || canonicalView;
+    const parts = [viewLabel];
     if (activeSku) parts.push(`${activeSku.sku_code} · ${activeSku.product_name}`);
-    if (activeView === 'studio' && activeTask) {
+    if (isInStudio && activeTask) {
       const txtCount = activeTask.prompt_payload.text_layers?.length ?? 2;
       const elCount = activeTask.prompt_payload.design_elements?.length ?? 0;
       parts.push(`${activeTask.title} (${txtCount}字/${elCount}饰)`);
-    } else if (
-      (activeView === 'workflow' || activeView === 'canvas') &&
-      copilotContextNodeId
-    ) {
+    } else if (isInWorkflow && copilotContextNodeId) {
       parts.push(`节点 ${copilotContextNodeId}`);
     }
     return parts.join(' / ');
-  }, [activeView, activeSku, activeTask, copilotContextNodeId]);
+  }, [
+    activeSku,
+    activeTask,
+    canonicalView,
+    copilotContextNodeId,
+    isInStudio,
+    isInWorkflow,
+    isInWorkspace,
+    workspaceSubTab,
+  ]);
 
   const [messages, setMessages] = useState<ChatEntry[]>([
     {
@@ -672,7 +695,7 @@ export function GlobalCopilotDrawer() {
           pinned_refs: effectiveRefs,
           wizard_answers: options?.wizardAnswers ?? null,
           context: {
-            active_view: activeView,
+            active_view: effectiveContextView,
             sku_id: activeSku?.id ?? null,
             task_id: activeTask?.id ?? null,
             selected_node_id: copilotContextNodeId,
@@ -717,8 +740,8 @@ export function GlobalCopilotDrawer() {
       activeSkillId,
       activeSku?.id,
       activeTask?.id,
-      activeView,
       copilotContextNodeId,
+      effectiveContextView,
       effectiveRefs,
       input,
       messages,
@@ -783,7 +806,7 @@ export function GlobalCopilotDrawer() {
       name: `${brandName} · 视觉风格包`,
       category: 'visual',
       version: '1.0.0',
-      description: `从品牌基因与参考规则板自动蒸馏的可复用视觉规范（含色板、布光、留白与红线）。`,
+      description: `从品牌套件与参考规则板自动蒸馏的可复用视觉规范（含色板、布光、留白与红线）。`,
       instructions,
       trigger_keywords: [brandName, activeSku?.sku_code || '主图精修', '风格复现'],
     });
@@ -878,14 +901,14 @@ export function GlobalCopilotDrawer() {
         break;
       }
       case 'open_new_sku':
-        setActiveView('workspace');
+        openWorkspaceTab('batch');
         setNewSkuModalOpen(true);
         break;
       case 'open_edit_sku': {
         const targetSkuId =
           String(action.payload.sku_id || '') || activeSku?.id || null;
         if (targetSkuId) {
-          setActiveView('workspace');
+          openWorkspaceTab('batch', targetSkuId);
           setEditingSkuId(targetSkuId);
         }
         break;
@@ -897,36 +920,36 @@ export function GlobalCopilotDrawer() {
         openListingModal(String(action.payload.sku_id || '') || activeSku?.id || null);
         break;
       case 'open_video_storyboard':
-        if (activeView === 'studio') {
+        if (isInStudio) {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('ecomflow:open-video-storyboard'));
           }
           setNotice({
             type: 'info',
-            text: '已在精修台打开「短视频分镜台」抽屉',
+            text: '已打开「短视频分镜台」',
           });
         } else {
           openVideoDirector('script');
           setNotice({
             type: 'info',
-            text: '已进入「视频导演 → 分镜拆解与剧本」',
+            text: '已进入「工作空间 · 视频导演」',
           });
         }
         break;
       case 'open_continuity_ledger':
-        if (activeView === 'studio') {
+        if (isInStudio) {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('ecomflow:open-continuity-ledger'));
           }
           setNotice({
             type: 'info',
-            text: '已在精修台抽屉打开「四轴跨镜头连续性账本」',
+            text: '已打开「连续性资产账本」',
           });
         } else {
           openVideoDirector('continuity');
           setNotice({
             type: 'info',
-            text: '已进入「视频导演 → 连续性资产与角色」',
+            text: '已进入「视频导演 · 连续性资产」',
           });
         }
         break;
@@ -1023,10 +1046,10 @@ export function GlobalCopilotDrawer() {
             ? rawOp
             : 'clean_texture';
         if (!targetImageUrl) {
-          setActiveView('studio');
+          openWorkspaceTab('studio');
           setNotice({
             type: 'info',
-            text: '当前暂无可精修图片，请先在精修台载入商品图后再执行 2D 直操精修',
+            text: '请先在图像精修载入商品图后再执行精修',
           });
           break;
         }
@@ -1069,10 +1092,10 @@ export function GlobalCopilotDrawer() {
         const cols: 2 | 3 | 4 =
           rawCols === 2 ? 2 : rawCols === 4 ? 4 : 3;
         if (!targetImageUrl) {
-          setActiveView('studio');
+          openWorkspaceTab('studio');
           setNotice({
             type: 'info',
-            text: '当前暂无可切分图片，请先在精修台载入或生成九宫格/四宫格成图后再执行切分',
+            text: '请先在图像精修载入或生成宫格图后再切分',
           });
           break;
         }
@@ -1104,40 +1127,40 @@ export function GlobalCopilotDrawer() {
         await distillCurrentBrandSkill();
         break;
       case 'studio_add_element':
-        if (activeView !== 'studio') setActiveView('studio');
+        if (!isInStudio) openWorkspaceTab('studio');
         dispatchStudioAction({
           id: `${Date.now()}`,
           type: 'add_element',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: `已通过 AI 副驾驶添加：${action.label}` });
+        setNotice({ type: 'info', text: `已添加：${action.label}` });
         break;
       case 'studio_add_text':
-        if (activeView !== 'studio') setActiveView('studio');
+        if (!isInStudio) openWorkspaceTab('studio');
         dispatchStudioAction({
           id: `${Date.now()}`,
           type: 'add_text',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: '已通过 AI 副驾驶新增文字层' });
+        setNotice({ type: 'info', text: '已新增文字层' });
         break;
       case 'studio_update_title':
-        if (activeView !== 'studio') setActiveView('studio');
+        if (!isInStudio) openWorkspaceTab('studio');
         dispatchStudioAction({
           id: `${Date.now()}`,
           type: 'update_title',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: '已更新精修台主标题' });
+        setNotice({ type: 'info', text: '已更新主标题' });
         break;
       case 'studio_apply_preset':
-        if (activeView !== 'studio') setActiveView('studio');
+        if (!isInStudio) openWorkspaceTab('studio');
         dispatchStudioAction({
           id: `${Date.now()}`,
           type: 'apply_preset',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: '已套用高转化首图装饰套装到画布' });
+        setNotice({ type: 'info', text: '已套用装饰套装' });
         break;
       case 'plan_sku': {
         const targetSkuId =
@@ -1155,7 +1178,7 @@ export function GlobalCopilotDrawer() {
 
   const activeSkillMeta = SLASH_SKILLS.find((s) => s.id === activeSkillId) || null;
   const quickPrompts =
-    QUICK_PROMPTS_BY_VIEW[activeView] || QUICK_PROMPTS_BY_VIEW.home;
+    QUICK_PROMPTS_BY_VIEW[effectiveContextView] || QUICK_PROMPTS_BY_VIEW.home;
   const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : '';
   const visibleSlashSkills = useMemo(() => {
     if (!slashQuery) return SLASH_SKILLS;

@@ -1,7 +1,7 @@
 import type React from 'react';
 
 export interface PageShellProps {
-  title: string;
+  title?: string;
   subtitle?: string;
   badge?: React.ReactNode;
   tabs?: React.ReactNode;
@@ -13,6 +13,10 @@ export interface PageShellProps {
   fullHeight?: boolean;
   /** When true, omits the sticky top header (used when embedded inside WorkspaceHub/SmartOps) */
   embedded?: boolean;
+  /** Slimmer 44px single-row header bar for sub-navigation toolbars */
+  compact?: boolean;
+  /** Accessible label when omitting a visible heading */
+  ariaLabel?: string;
   className?: string;
   bodyClassName?: string;
 }
@@ -34,29 +38,46 @@ export function PageShell({
   maxWidth = '7xl',
   fullHeight = false,
   embedded = false,
+  compact = false,
+  ariaLabel,
   className = '',
   bodyClassName = '',
 }: PageShellProps) {
   const widthClass = MAX_WIDTH_MAP[maxWidth];
+  const hasTitleGroup = Boolean(title || badge || subtitle);
+  const showHeader = !embedded && Boolean(hasTitleGroup || tabs || actions);
 
   return (
     <div
+      aria-label={ariaLabel}
       className={`flex min-h-0 flex-col text-[var(--ef-ink)] ${
         embedded ? 'flex-1' : 'h-full bg-[var(--ef-bg)]'
       } ${className}`.trim()}
     >
-      {!embedded && (
-        <header className="shrink-0 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 sm:px-6">
+      {showHeader && (
+        <header
+          className={`shrink-0 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] ${
+            compact
+              ? 'flex min-h-[44px] items-center px-4 py-0.5 sm:px-5'
+              : 'px-4 py-2 sm:px-6'
+          }`}
+        >
           <div
-            className={`mx-auto flex min-h-[36px] w-full flex-wrap items-center justify-between gap-3 ${widthClass}`}
+            className={`mx-auto flex w-full flex-wrap items-center justify-between gap-2.5 ${
+              compact ? 'min-h-[36px]' : 'min-h-[36px]'
+            } ${widthClass}`}
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <h1 className="font-display truncate text-base font-semibold tracking-tight text-[var(--ef-ink)]">
-                  {title}
-                </h1>
-                {badge}
-              </div>
+              {(title || badge) && (
+                <div className="flex min-w-0 items-center gap-2">
+                  {title && (
+                    <h1 className="font-display truncate text-base font-semibold tracking-tight text-[var(--ef-ink)]">
+                      {title}
+                    </h1>
+                  )}
+                  {badge}
+                </div>
+              )}
               {subtitle && (
                 <span className="truncate text-xs text-[var(--ef-ink-muted)]">
                   {subtitle}

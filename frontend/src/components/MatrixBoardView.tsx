@@ -460,7 +460,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
       setEngineDrawerOpen(true, 'engine');
       setNotice({
         type: 'info',
-        text: '请由工作区管理员在引擎设置中切换全局路由策略。',
+        text: '需管理员在设置中切换路由',
       });
       return;
     }
@@ -626,7 +626,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
     if (images.length === 0) {
       setNotice({
         type: 'error',
-        text: '未找到图片，请拖入按 SKU 子目录整理的文件夹。',
+        text: '未找到图片，请拖入 SKU 文件夹',
       });
       return;
     }
@@ -669,7 +669,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
     if (selectedSkuIds.length === 0 || !batchBrandId) {
       setNotice({
         type: 'error',
-        text: '请先勾选 SKU 并选择要应用的品牌基因。',
+        text: '请先勾选 SKU 并选择品牌套件',
       });
       return;
     }
@@ -684,8 +684,8 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
         type: failed > 0 ? 'error' : 'info',
         text:
           failed > 0
-            ? `品牌应用完成：成功 ${applied} 个，失败 ${failed} 个`
-            : `已将品牌基因应用到 ${applied} 个 SKU`,
+            ? `品牌应用完成：成功 ${applied}，失败 ${failed}`
+            : `已将品牌套件应用到 ${applied} 个 SKU`,
       });
     } finally {
       setApplyingBatchBrand(false);
@@ -696,7 +696,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
     if (selectedSceneTaskIds.length === 0) {
       setNotice({
         type: 'error',
-        text: '请先勾选至少一张已达标场景图作为视频首帧。',
+        text: '请勾选已达标场景图',
       });
       return;
     }
@@ -784,7 +784,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
           const auditBadge = audit ? complianceMeta(audit.verdict) : null;
 
           return (
-            <div className="flex w-[284px] flex-col gap-2 py-0.5">
+            <div className="flex w-[312px] flex-col gap-2 py-0.5">
               <div>
                 <div className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                   <input
@@ -895,7 +895,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
               {configOpen && (
                 <div className="space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2">
                   <select
-                    aria-label={`为 ${sku.sku_code} 选择品牌基因`}
+                    aria-label={`为 ${sku.sku_code} 选择品牌套件`}
                     value={sku.brand_id}
                     onChange={(e) => void bindSkuBrand(sku.id, e.target.value)}
                     className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
@@ -986,12 +986,12 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
 
               <div
                 data-testid={`sku-row-actions-${sku.id}`}
-                className="flex flex-wrap items-center gap-1 pt-0.5"
+                className="flex flex-nowrap items-center gap-1 pt-0.5"
               >
                 <button
                   type="button"
                   onClick={() => openCanvasForSku(sku.id)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <GitBranch className="h-3 w-3" aria-hidden="true" />
                   画布
@@ -1000,14 +1000,14 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
                   type="button"
                   onClick={() => openProductFolder(sku.id)}
                   title={`素材目录：${sku.folder_path || sku.sku_code}`}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <FolderOpen className="h-3 w-3" aria-hidden="true" />
                   目录
                 </button>
                 <button
                   type="button"
-                  title="视频导演台"
+                  title="视频导演"
                   onClick={() => openVideoDirectorForSku(sku.id)}
                   className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-transparent px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
@@ -1027,7 +1027,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
                   type="button"
                   disabled={isPlanning}
                   onClick={() => void handlePlanAndRun(sku)}
-                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-primary)] px-2 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                 >
                   {isPlanning ? (
                     <Loader2
@@ -1463,14 +1463,14 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
 
       {/* Single Clean Monochrome Filter & Action Bar */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 ${
+        className={`flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 ${
           embedded
-            ? 'border-b border-[var(--ef-border)] bg-[var(--ef-surface)] py-2.5'
+            ? 'min-h-11 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] py-2'
             : 'pt-4 pb-2'
         }`}
       >
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <div className="relative w-full sm:w-56">
+          <div className="relative w-full sm:w-52">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ef-ink-muted)]"
               aria-hidden="true"
@@ -1479,7 +1479,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索 SKU 或产品名称..."
+              placeholder="搜索 SKU / 名称..."
               className="h-8 w-full rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] pl-8 pr-3 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
             />
           </div>
@@ -1521,12 +1521,12 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
               </span>
             )}
             <select
-              aria-label="批量品牌基因"
+              aria-label="批量品牌套件"
               value={batchBrandId}
               onChange={(event) => setBatchBrandId(event.target.value)}
               className="h-6 max-w-32 rounded-full bg-transparent px-2 text-[11px] text-[var(--ef-ink-secondary)] focus:outline-none"
             >
-              <option value="">批量品牌基因</option>
+              <option value="">批量品牌套件</option>
               {brands.map((brand) => (
                 <option key={brand.id} value={brand.id}>
                   {brand.name}
@@ -1753,11 +1753,8 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
 
               <div className="flex flex-col justify-center p-8 text-left md:col-span-6">
                 <h2 className="font-display text-lg font-semibold text-[var(--ef-ink)]">
-                  新建首个 SKU 批次
+                  新建首个 SKU
                 </h2>
-                <p className="mt-1.5 text-xs text-[var(--ef-ink-muted)]">
-                  上传货源实拍图或拖入 SKU 文件夹，自动规划 10 格分镜。
-                </p>
 
                 {(!currentUser ||
                   currentUser.role === 'admin' ||
@@ -1791,7 +1788,6 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
             <EmptyState
               icon={Search}
               title="暂无匹配批次"
-              description="当前筛选条件下未找到对应的 SKU 批次，可以清除关键词或切换状态。"
               actions={
                 <Button
                   variant="primary"

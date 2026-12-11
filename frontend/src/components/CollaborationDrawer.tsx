@@ -20,15 +20,23 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 const VIEW_LABEL: Record<string, string> = {
-  matrix: '批量矩阵',
-  canvas: '节点画布',
-  studio: '精修排版',
-  video: '视频导演',
-  brands: '品牌基因',
-  assets: '调研素材',
-  commerce: '经营测算',
-  intel: '运营智能',
+  home: '首页',
+  'smart-ops': '智能运营',
+  workspace: '工作空间',
+  marketplace: '应用市场',
+  research: '调研与数据',
   settings: '系统设置',
+  // Legacy & workspace sub-tool aliases
+  matrix: '批量任务',
+  batch: '批量任务',
+  brands: '品牌套件',
+  canvas: '工作流',
+  workflow: '工作流',
+  studio: '图像精修',
+  video: '视频导演',
+  assets: '调研与数据',
+  commerce: '智能运营',
+  intel: '智能运营',
 };
 
 export function CollaborationDrawer() {

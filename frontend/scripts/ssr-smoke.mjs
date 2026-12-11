@@ -94,6 +94,45 @@ try {
     if (typeof html !== "string") {
       throw new Error(`${name} did not render to a string`);
     }
+    if (name === "App") {
+      for (const navId of [
+        "topbar-nav-home",
+        "topbar-nav-smart-ops",
+        "topbar-nav-workspace",
+        "topbar-nav-marketplace",
+        "topbar-nav-research",
+      ]) {
+        if (!html.includes(`data-testid="${navId}"`)) {
+          throw new Error(`App SSR missing expected top-level nav ${navId}`);
+        }
+      }
+      for (const forbidden of [
+        "topbar-nav-workflow",
+        "topbar-nav-studio",
+        "topbar-nav-video",
+        "video-director-submenu",
+      ]) {
+        if (html.includes(forbidden)) {
+          throw new Error(`App SSR rendered removed TopBar item ${forbidden}`);
+        }
+      }
+    }
+    if (name === "WorkspaceHubView") {
+      if (html.includes("工作空间-工作台")) {
+        throw new Error("WorkspaceHubView SSR still contains redundant header text");
+      }
+      for (const tabId of [
+        "workspace-subtab-batch",
+        "workspace-subtab-brands",
+        "workspace-subtab-workflow",
+        "workspace-subtab-studio",
+        "workspace-subtab-video",
+      ]) {
+        if (!html.includes(`data-testid="${tabId}"`)) {
+          throw new Error(`WorkspaceHubView SSR missing sub-tab ${tabId}`);
+        }
+      }
+    }
     console.log(`SSR ${name}: OK (${html.length} chars)`);
   }
 } finally {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { ArrowLeft, Clapperboard, ExternalLink, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
+import { Clapperboard, ExternalLink, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { directPolishImage, sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -389,11 +389,8 @@ export function UnifiedKonvaWorkbench() {
             <ImagePlus className="h-5 w-5" />
           </div>
           <h2 className="mt-3 text-sm font-semibold text-[var(--ef-ink)]">
-            一体化 Konva 精修台
+            暂无精修图像
           </h2>
-          <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
-            上传商品图直接精修，或先创建 SKU 批次
-          </p>
           <input
             ref={scratchInputRef}
             type="file"
@@ -426,7 +423,7 @@ export function UnifiedKonvaWorkbench() {
               onClick={() => setActiveView('matrix')}
               className="h-8 rounded-xl border border-[var(--ef-border)] px-3 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
-              批量矩阵
+              批量任务
             </button>
           </div>
         </div>
@@ -442,17 +439,9 @@ export function UnifiedKonvaWorkbench() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
-      {/* Slim 48px Monochrome Studio Header (Match 03_studio_monochrome.png) */}
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-1.5 sm:px-5">
+      {/* Slim 44px Monochrome Studio Controls Bar (No redundant back arrow inside WorkspaceHubView) */}
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-1.5 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-label="返回批量矩阵"
-            onClick={() => setActiveView('matrix')}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
           {task ? (
             <select
               aria-label="切换当前 Konva 精修任务"
@@ -502,7 +491,6 @@ export function UnifiedKonvaWorkbench() {
               {aspectBadge}
             </span>
           )}
-          <span className="sr-only">一体化 Konva 精修台</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -592,7 +580,7 @@ export function UnifiedKonvaWorkbench() {
                   className="pointer-events-none absolute right-4 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink)] backdrop-blur-md shadow-[var(--ef-shadow-float)]"
                 >
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-accent)]" />
-                  正在更新画布图像…
+                  更新中…
                 </div>
               )}
               <KonvaTextWorkbench
@@ -607,7 +595,7 @@ export function UnifiedKonvaWorkbench() {
                 }
                 safeArea={task?.prompt_payload.safe_area || 'bottom'}
                 initialTitle={task?.prompt_payload.overlay_copy_title || sku?.product_name || '爆款旗舰新品'}
-                initialSub={task?.prompt_payload.overlay_copy_sub || sku?.selling_points?.[0] || '双击画布文字直接修改卖点'}
+                initialSub={task?.prompt_payload.overlay_copy_sub || sku?.selling_points?.[0] || '双击编辑文案'}
                 initialTextLayers={
                   task && (task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length)
                     ? task.prompt_payload.text_layers : undefined
@@ -625,7 +613,7 @@ export function UnifiedKonvaWorkbench() {
                 exportBlocked={Boolean(draft?.error)}
                 onSubmitInpaintMask={(mask, instruction) => {
                   if (!task) {
-                    setNotice({ type: 'info', text: '快速精修模式下可使用「采样底色遮盖原字」；保存为 SKU 任务后可使用 AI 局部重绘。' });
+                    setNotice({ type: 'info', text: '保存为 SKU 任务后可用 AI 局部重绘' });
                     return;
                   }
                   void inpaintTask(
@@ -738,11 +726,7 @@ export function UnifiedKonvaWorkbench() {
                           }
                           setNotice({
                             type: 'info',
-                            text: `宫格切分完成（${result.rows}×${result.cols}${
-                              result.auto_trim_borders ? ' · 已自动裁黑边' : ''
-                            }）：已生成 ${result.total} 张独立单图${
-                              targetSkuId ? '并归档至 SKU 产出目录' : ''
-                            }`,
+                            text: `已切分 ${result.rows}×${result.cols}（共 ${result.total} 张）`,
                           });
                         } catch (error) {
                           setNotice({
@@ -860,7 +844,7 @@ export function UnifiedKonvaWorkbench() {
                 }
                 onExportZip={() => {
                   if (!task) {
-                    setNotice({ type: 'info', text: '快速精修模式下请直接点右侧「导出 2x PNG」下载高清成图。' });
+                    setNotice({ type: 'info', text: '请点击「导出 2x PNG」下载' });
                     return;
                   }
                   void downloadSkuZip(
@@ -885,7 +869,7 @@ export function UnifiedKonvaWorkbench() {
           ) : (
             <div className="flex h-[420px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
               <ImageOff className="mb-2 h-5 w-5" />
-              成片加载失败，请检查媒体地址或重新生成。
+              图像加载失败
             </div>
           )}
         </div>
@@ -907,7 +891,7 @@ export function UnifiedKonvaWorkbench() {
               <div className="flex flex-wrap items-center gap-2.5">
                 <Clapperboard className="h-4 w-4 text-[var(--ef-ink)]" />
                 <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                  短视频分镜台 · {sku.sku_code}
+                  分镜台 · {sku.sku_code}
                 </span>
                 <div className="inline-flex rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5 text-[11px]">
                   <button
@@ -920,7 +904,7 @@ export function UnifiedKonvaWorkbench() {
                         : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
-                    分镜与时间线
+                    分镜
                   </button>
                   <button
                     type="button"
@@ -947,7 +931,7 @@ export function UnifiedKonvaWorkbench() {
                   className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <ExternalLink className="h-3 w-3" />
-                  全屏导演台
+                  视频导演
                 </button>
                 <button
                   type="button"

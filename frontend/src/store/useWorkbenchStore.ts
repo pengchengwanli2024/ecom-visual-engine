@@ -57,10 +57,12 @@ import type {
   TranslateLayersResult,
   UserRole,
   WorkbenchStatePayload,
+  WorkbenchView,
   WorkflowRun,
   WorkflowValidationResult,
   WorkflowArchitectTurnResponse,
   WorkflowKey,
+  WorkspaceSubTab,
   WorkspaceSummary,
   WorkspaceUser,
 } from '../types/workbench';
@@ -89,12 +91,13 @@ function mergeNodeModules(remote: NodeModuleDefinitionForMerge[]): NodeModuleDef
   return [...map.values()];
 }
 
-export type { CanonicalWorkbenchView, LegacyWorkbenchView };
+export type {
+  CanonicalWorkbenchView,
+  LegacyWorkbenchView,
+  WorkbenchView,
+  WorkspaceSubTab,
+};
 
-/** Keeps legacy callers & tests type-safe while runtime state always stores CanonicalWorkbenchView */
-export type WorkbenchView = CanonicalWorkbenchView | LegacyWorkbenchView;
-
-export type WorkspaceSubTab = 'batch' | 'brands';
 export type SmartOpsTab = 'ops' | 'economics' | 'release' | 'growth-skills';
 export type VideoDirectorTab =
   | 'script'
@@ -112,13 +115,25 @@ const CANONICAL_VIEWS = new Set<CanonicalWorkbenchView>([
   'home',
   'smart-ops',
   'workspace',
-  'workflow',
-  'studio',
-  'video',
   'marketplace',
   'research',
   'settings',
 ]);
+
+const WORKSPACE_SUB_TABS = new Set<WorkspaceSubTab>([
+  'batch',
+  'brands',
+  'workflow',
+  'studio',
+  'video',
+]);
+
+function isWorkspaceSubTab(value: unknown): value is WorkspaceSubTab {
+  return (
+    typeof value === 'string' &&
+    WORKSPACE_SUB_TABS.has(value as WorkspaceSubTab)
+  );
+}
 
 export function normalizeView(view?: string | null): NormalizedViewTarget {
   switch (view) {
@@ -127,7 +142,12 @@ export function normalizeView(view?: string | null): NormalizedViewTarget {
     case 'brands':
       return { view: 'workspace', workspaceSubTab: 'brands' };
     case 'canvas':
-      return { view: 'workflow' };
+    case 'workflow':
+      return { view: 'workspace', workspaceSubTab: 'workflow' };
+    case 'studio':
+      return { view: 'workspace', workspaceSubTab: 'studio' };
+    case 'video':
+      return { view: 'workspace', workspaceSubTab: 'video' };
     case 'assets':
       return { view: 'research' };
     case 'commerce':
@@ -259,6 +279,7 @@ interface WorkbenchStore {
 
   setActiveView: (view: WorkbenchView) => void;
   setWorkspaceSubTab: (tab: WorkspaceSubTab) => void;
+  openWorkspaceTab: (tab: WorkspaceSubTab, skuId?: string | null) => void;
   setSmartOpsTab: (tab: SmartOpsTab) => void;
   setVideoDirectorTab: (tab: VideoDirectorTab) => void;
   openCommerceRelease: (kind: CommerceReleaseKind, id: string) => void;
@@ -999,6 +1020,17 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     void get().reportPresence(normalized.view, get().selectedSkuId);
   },
   setWorkspaceSubTab: (tab) => set({ workspaceSubTab: tab }),
+  openWorkspaceTab: (tab, skuId) => {
+    const nextSkuId =
+      skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
+    set({
+      activeView: 'workspace',
+      workspaceSubTab: tab,
+      selectedSkuId: nextSkuId,
+      commerceReleaseTarget: null,
+    });
+    void get().reportPresence('workspace', nextSkuId);
+  },
   setSmartOpsTab: (tab) => set({ smartOpsTab: tab }),
   setVideoDirectorTab: (tab) => set({ videoDirectorTab: tab }),
   openCommerceRelease: (kind, id) => {
@@ -1023,8 +1055,13 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     void get().reportPresence(get().activeView, skuId);
   },
   openCanvasForSku: (skuId) => {
-    set({ selectedSkuId: skuId, activeView: 'workflow' });
-    void get().reportPresence('workflow', skuId);
+    set({
+      selectedSkuId: skuId,
+      activeView: 'workspace',
+      workspaceSubTab: 'workflow',
+      commerceReleaseTarget: null,
+    });
+    void get().reportPresence('workspace', skuId);
   },
   openStudioForTask: (taskId) => {
     const task = get().tasks.find((t) => t.id === taskId);
@@ -1032,18 +1069,22 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     set({
       selectedTaskId: taskId,
       selectedSkuId: nextSkuId,
-      activeView: 'studio',
+      activeView: 'workspace',
+      workspaceSubTab: 'studio',
+      commerceReleaseTarget: null,
     });
-    void get().reportPresence('studio', nextSkuId);
+    void get().reportPresence('workspace', nextSkuId);
   },
   openVideoDirector: (tab, skuId) => {
     const nextSkuId = skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
     set((state) => ({
       selectedSkuId: nextSkuId,
-      activeView: 'video',
+      activeView: 'workspace',
+      workspaceSubTab: 'video',
       videoDirectorTab: tab ?? state.videoDirectorTab,
+      commerceReleaseTarget: null,
     }));
-    void get().reportPresence('video', nextSkuId);
+    void get().reportPresence('workspace', nextSkuId);
   },
   openVideoDirectorForSku: (skuId) => {
     get().openVideoDirector(undefined, skuId);
@@ -1372,7 +1413,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     const workspaceId = get().currentWorkspaceId;
     const cid = get().clientId;
     const uid = get().currentUser?.id || '';
-    const view = get().activeView;
+    const view = normalizeView(get().activeView).view;
     const sku = get().selectedSkuId || '';
     const query = new URLSearchParams({ clientId: cid, userId: uid, view, skuId: sku });
     if (workspaceId) query.set('workspaceId', workspaceId);
@@ -1823,15 +1864,15 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ brand_id: brandId }),
       });
-      if (!res.ok) throw new Error(await responseError(res, '切换品牌基因失败'));
+      if (!res.ok) throw new Error(await responseError(res, '切换品牌套件失败'));
       const updated = (await res.json()) as SkuProject;
       set((state) => ({
         skus: state.skus.map((s) => (s.id === skuId ? updated : s)),
-        notice: { type: 'info', text: `已更新 ${updated.sku_code} 品牌基因` },
+        notice: { type: 'info', text: `已更新 ${updated.sku_code} 品牌套件` },
       }));
       return true;
     } catch (error) {
-      showError(set, error, '切换品牌基因失败');
+      showError(set, error, '切换品牌套件失败');
       return false;
     }
   },
@@ -1924,7 +1965,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       set({
         notice: {
           type: 'info',
-          text: 'VLM 视觉大脑正在拉片竞品并注入品牌基因...',
+          text: '正在分析竞品并注入品牌套件…',
         },
       });
       const res = await fetch(`/api/skus/${skuId}/plan`, {
@@ -2547,9 +2588,9 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         body: JSON.stringify(input),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '创建品牌基因失败');
+      if (!res.ok) throw new Error(data.error || '创建品牌套件失败');
       await get().fetchState();
-      set({ notice: { type: 'info', text: `已创建品牌基因「${data.name}」` } });
+      set({ notice: { type: 'info', text: `已创建品牌套件「${data.name}」` } });
       return data as BrandPreset;
     } catch (err) {
       set({
@@ -2570,9 +2611,9 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         body: JSON.stringify(patch),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '保存品牌基因失败');
+      if (!res.ok) throw new Error(data.error || '保存品牌套件失败');
       await get().fetchState();
-      set({ notice: { type: 'info', text: `已保存品牌「${data.name}」视觉基因` } });
+      set({ notice: { type: 'info', text: `已保存品牌套件「${data.name}」` } });
       return data as BrandPreset;
     } catch (err) {
       set({
@@ -2591,7 +2632,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '删除品牌失败');
       await get().fetchState();
-      set({ notice: { type: 'info', text: '已删除品牌基因包' } });
+      set({ notice: { type: 'info', text: '已删除品牌套件' } });
       return true;
     } catch (err) {
       set({
@@ -2607,7 +2648,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   generateAiBrand: async (brief, category) => {
     try {
       set({
-        notice: { type: 'info', text: '正在依据品牌理念生成完整 Brand Identity 基因包...' },
+        notice: { type: 'info', text: '正在生成品牌套件规范…' },
       });
       const res = await fetch('/api/brands/ai-generate', {
         method: 'POST',
@@ -2615,17 +2656,17 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         body: JSON.stringify({ brief, category }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'AI 生成品牌基因失败');
+      if (!res.ok) throw new Error(data.error || 'AI 生成品牌套件失败');
       await get().fetchState();
       set({
-        notice: { type: 'info', text: `已生成品牌「${data.name}」全套色彩、字体与布光规范` },
+        notice: { type: 'info', text: `已生成品牌套件「${data.name}」` },
       });
       return data as BrandPreset;
     } catch (err) {
       set({
         notice: {
           type: 'error',
-          text: err instanceof Error ? err.message : 'AI 生成品牌基因失败',
+          text: err instanceof Error ? err.message : 'AI 生成品牌套件失败',
         },
       });
       return null;
@@ -3809,7 +3850,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       queue: { activeJobs: 0, queuedJobs: 0, maxJobs: 2 },
       selectedSkuId: null,
       selectedTaskId: null,
-      activeView: 'matrix',
+      activeView: 'home',
+      workspaceSubTab: 'batch',
       isAuthModalOpen: true,
       notice: { type: 'info', text: '已退出当前登录会话' },
     });
@@ -4187,7 +4229,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     }),
     {
       name: 'jaaz-studio-workbench-v1',
-      version: 2,
+      version: 3,
       migrate: (persistedState: unknown) => {
         const raw =
           persistedState && typeof persistedState === 'object'
@@ -4196,9 +4238,11 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         const rawView =
           typeof raw.activeView === 'string' ? raw.activeView : undefined;
         const normalized = normalizeView(rawView);
-        const workspaceSubTab =
+        const workspaceSubTab: WorkspaceSubTab =
           normalized.workspaceSubTab ??
-          (raw.workspaceSubTab === 'brands' ? 'brands' : 'batch');
+          (isWorkspaceSubTab(raw.workspaceSubTab)
+            ? raw.workspaceSubTab
+            : 'batch');
         const smartOpsTab =
           normalized.smartOpsTab ??
           (raw.smartOpsTab === 'economics' ||
@@ -4227,15 +4271,20 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
             ? (persistedState as Partial<WorkbenchStore>)
             : {};
         const normalized = normalizeView(
-          typeof raw.activeView === 'string' ? raw.activeView : currentState.activeView
+          typeof raw.activeView === 'string'
+            ? raw.activeView
+            : currentState.activeView
         );
+        const persistedSubTab = isWorkspaceSubTab(raw.workspaceSubTab)
+          ? raw.workspaceSubTab
+          : undefined;
         return {
           ...currentState,
           ...raw,
           activeView: normalized.view,
           workspaceSubTab:
             normalized.workspaceSubTab ??
-            raw.workspaceSubTab ??
+            persistedSubTab ??
             currentState.workspaceSubTab,
           smartOpsTab:
             normalized.smartOpsTab ??

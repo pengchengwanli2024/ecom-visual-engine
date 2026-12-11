@@ -33,11 +33,12 @@ import {
   type EngineDrawerTab,
   type VideoDirectorTab,
   type WorkbenchView,
+  type WorkspaceSubTab,
 } from '../store/useWorkbenchStore';
 
 interface CommandItem {
   id: string;
-  group: '工作台视图' | '视频导演子视图' | '快捷指令' | 'SKU 工程' | '系统设置';
+  group: '主模块' | '工作空间' | '视频导演' | '快捷指令' | 'SKU 工程' | '系统设置';
   label: string;
   subtitle?: string;
   keywords: string;
@@ -57,6 +58,7 @@ export function CommandPaletteModal({
     skills,
     evolutionProposals,
     setActiveView,
+    openWorkspaceTab,
     openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
@@ -89,6 +91,10 @@ export function CommandPaletteModal({
       setActiveView(view);
       onClose();
     };
+    const workspaceGo = (tab: WorkspaceSubTab) => {
+      openWorkspaceTab(tab);
+      onClose();
+    };
     const videoGo = (tab: VideoDirectorTab) => {
       openVideoDirector(tab);
       onClose();
@@ -99,131 +105,138 @@ export function CommandPaletteModal({
     };
 
     const base: CommandItem[] = [
-      // 8 Canonical Top-Level Views + Settings
+      // 5 Top-Level Modules + Settings
       {
         id: 'view_home',
-        group: '工作台视图',
-        label: '首页工作台',
-        subtitle: '创意指令栏、快捷启动卡、三平台能力与近期项目',
-        keywords: 'home 首页 概览 工作台 启动 模板',
+        group: '主模块',
+        label: '首页',
+        subtitle: '创意入口与近期项目',
+        keywords: 'home 首页 概览 启动',
         icon: Home,
         run: () => navGo('home'),
       },
       {
         id: 'view_smart_ops',
-        group: '工作台视图',
-        label: '智能运营中心',
-        subtitle: '运营简报与风控、经营测算与补货、上架发布、跨境增长技能',
+        group: '主模块',
+        label: '智能运营',
+        subtitle: '简报风控、毛利测算与上架发布',
         keywords: 'smart-ops intel commerce profit margin restock 智能运营 简报 风控 毛利 补货 上架',
         icon: Activity,
         run: () => navGo('smart-ops'),
       },
       {
         id: 'view_workspace',
-        group: '工作台视图',
-        label: '工作空间 · 批量任务工作台',
-        subtitle: 'SKU 批次监控、队列调度与批量重跑',
-        keywords: 'workspace matrix 工作空间 工作台 批量 矩阵 看板 sku batch',
+        group: '主模块',
+        label: '工作空间',
+        subtitle: '批量任务、品牌套件、工作流、图像精修、视频导演',
+        keywords: 'workspace 工作空间 批量 品牌 工作流 精修 视频',
         icon: LayoutGrid,
         run: () => navGo('workspace'),
       },
       {
-        id: 'view_brands',
-        group: '工作台视图',
-        label: '工作空间 · 品牌基因库',
-        subtitle: '色板、镜头布光、字体、情绪板与参考规则板管理',
-        keywords: 'brand dna workspace 品牌 基因 情绪板 工作空间',
-        icon: Palette,
-        run: () => navGo('brands'),
-      },
-      {
-        id: 'view_workflow',
-        group: '工作台视图',
-        label: '工作流画布',
-        subtitle: 'DAG 节点编排、Agent 分镜模式、连线编辑与试运行',
-        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
-        icon: GitBranch,
-        run: () => navGo('workflow'),
-      },
-      {
-        id: 'view_studio',
-        group: '工作台视图',
-        label: '图像精修台',
-        subtitle: '去背景、多语文字翻译、Konva 矢量排版、局部重绘与扩图',
-        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
-        icon: Paintbrush,
-        run: () => navGo('studio'),
-      },
-      {
-        id: 'view_video',
-        group: '工作台视图',
-        label: '视频导演台',
-        subtitle: '分镜拆解、连续性资产、四轮电影机重拍与四轨时间轴',
-        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
-        icon: Clapperboard,
-        run: () => navGo('video'),
-      },
-      {
         id: 'view_marketplace',
-        group: '工作台视图',
+        group: '主模块',
         label: '应用市场',
-        subtitle: 'Lovart · TapNow · LibTV · 跨境电商 24 项技能、插件与模板',
+        subtitle: '24 项融合技能、插件与模板',
         keywords: 'marketplace skills plugins templates 应用市场 技能 插件 模板 lovart tapnow libtv',
         icon: Store,
         run: () => navGo('marketplace'),
       },
       {
         id: 'view_research',
-        group: '工作台视图',
-        label: '调研与数据中心',
-        subtitle: '产品文件夹、竞品情报、素材洞察与链接提图/视频',
+        group: '主模块',
+        label: '调研与数据',
+        subtitle: '产品文件夹、竞品情报与链接提图',
         keywords: 'research assets extractor 调研 数据 竞品 素材 提图 文件夹',
         icon: FolderOpen,
         run: () => navGo('research'),
       },
       {
         id: 'view_settings',
-        group: '工作台视图',
-        label: '设置与管理中心',
-        subtitle: '成员权限、节点库、技能、记忆进化与引擎',
+        group: '主模块',
+        label: '系统设置',
+        subtitle: '成员权限、节点库、技能、记忆与引擎',
         keywords: 'settings admin 设置 管理',
         icon: Settings,
         run: () => navGo('settings'),
       },
 
+      // 5 Workspace Sub-Tools
+      {
+        id: 'ws_batch',
+        group: '工作空间',
+        label: '工作空间 · 批量任务',
+        subtitle: 'SKU 批次看板与队列调度',
+        keywords: 'workspace matrix batch 批量 任务 矩阵 看板 sku',
+        icon: LayoutGrid,
+        run: () => workspaceGo('batch'),
+      },
+      {
+        id: 'ws_brands',
+        group: '工作空间',
+        label: '工作空间 · 品牌套件',
+        subtitle: '品牌色板、字体、布光与参考规则板',
+        keywords: 'brand dna kit workspace 品牌 套件 基因 情绪板',
+        icon: Palette,
+        run: () => workspaceGo('brands'),
+      },
+      {
+        id: 'ws_workflow',
+        group: '工作空间',
+        label: '工作空间 · 工作流',
+        subtitle: 'DAG 节点编排与分镜流',
+        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
+        icon: GitBranch,
+        run: () => workspaceGo('workflow'),
+      },
+      {
+        id: 'ws_studio',
+        group: '工作空间',
+        label: '工作空间 · 图像精修',
+        subtitle: '去背景、多语翻译与矢量排版',
+        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
+        icon: Paintbrush,
+        run: () => workspaceGo('studio'),
+      },
+      {
+        id: 'ws_video',
+        group: '工作空间',
+        label: '工作空间 · 视频导演',
+        subtitle: '分镜拆解、连续性资产、光学重拍与时间轴',
+        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
+        icon: Clapperboard,
+        run: () => workspaceGo('video'),
+      },
+
       // 4 Video Director Sub-Views
       {
         id: 'video_script',
-        group: '视频导演子视图',
+        group: '视频导演',
         label: '视频导演 · 分镜拆解与剧本',
-        subtitle: '剧本拆解 · 3s 钩子 A/B · 4 维拉片',
         keywords: 'video script storyboard hook breakdown 分镜 剧本 钩子 拉片',
         icon: Clapperboard,
         run: () => videoGo('script'),
       },
       {
         id: 'video_continuity',
-        group: '视频导演子视图',
+        group: '视频导演',
         label: '视频导演 · 连续性资产与角色',
-        subtitle: '角色三视图 · 空景双视角 · @Image1 防串锁',
         keywords: 'video continuity character ledger ripple 连续性 资产 角色 三视图 防串锁',
         icon: Layers,
         run: () => videoGo('continuity'),
       },
       {
         id: 'video_optics_reshoot',
-        group: '视频导演子视图',
+        group: '视频导演',
         label: '视频导演 · 四轮电影机与重拍',
-        subtitle: '机身/镜头/光圈/3D 布光 · 单镜无损重拍',
         keywords: 'video optics camera lens lighting reshoot 电影机 光学 镜头 布光 重拍',
         icon: Camera,
         run: () => videoGo('optics-reshoot'),
       },
       {
         id: 'video_timeline_proposal',
-        group: '视频导演子视图',
+        group: '视频导演',
         label: '视频导演 · 多轨时间轴与提案',
-        subtitle: '4 轨音画 -60dB 静音守卫 · 16:9 导演提案导出',
         keywords: 'video timeline audio proposal html pdf 时间轴 多轨 提案',
         icon: Film,
         run: () => videoGo('timeline-proposal'),
@@ -233,8 +246,8 @@ export function CommandPaletteModal({
       {
         id: 'act_new_sku',
         group: '快捷指令',
-        label: '新建 SKU 商品工程',
-        subtitle: '录入货源图、竞品参考与核心卖点',
+        label: '新建 SKU',
+        subtitle: '录入货源图与核心卖点',
         keywords: 'new create sku 新建 商品',
         icon: Plus,
         run: () => {
@@ -246,7 +259,7 @@ export function CommandPaletteModal({
         id: 'act_dream',
         group: '快捷指令',
         label: '整理团队 AI 记忆',
-        subtitle: '沉淀近期质检反馈与品牌偏好为长期规则',
+        subtitle: '沉淀质检反馈与品牌偏好',
         keywords: 'dream 记忆 做梦 consolidate memory',
         icon: Moon,
         run: () => {
@@ -259,7 +272,7 @@ export function CommandPaletteModal({
         id: 'act_hermes',
         group: '快捷指令',
         label: '技能复盘与优化',
-        subtitle: '基于质检与批注信号升级现有技能或生成新技能',
+        subtitle: '升级现有技能或生成新技能',
         keywords: 'hermes evolution 进化 技能 复盘',
         icon: Sparkles,
         run: () => {
@@ -271,8 +284,7 @@ export function CommandPaletteModal({
       {
         id: 'act_retry_failed',
         group: '快捷指令',
-        label: '一键重跑全部失败格',
-        subtitle: '重新派发所有质检拦截或渲染失败任务',
+        label: '重跑全部失败任务',
         keywords: 'retry failed 重跑 失败',
         icon: RotateCcw,
         run: () => {
@@ -283,8 +295,7 @@ export function CommandPaletteModal({
       {
         id: 'act_collab',
         group: '快捷指令',
-        label: '打开团队协作与批注抽屉',
-        subtitle: '查看在线成员、节点级评审批注与动态',
+        label: '团队协作与批注',
         keywords: 'collab comments 协作 批注 评论',
         icon: Users,
         run: () => {
@@ -295,8 +306,7 @@ export function CommandPaletteModal({
       {
         id: 'act_auth',
         group: '快捷指令',
-        label: '账号登录 / 切换成员角色',
-        subtitle: '认领管理员密码或切换编辑/审校账号',
+        label: '账号登录 / 切换角色',
         keywords: 'auth login account 账号 登录 切换 密码',
         icon: KeyRound,
         run: () => {
@@ -379,7 +389,7 @@ export function CommandPaletteModal({
       id: `sku_${sku.id}`,
       group: 'SKU 工程',
       label: `${sku.sku_code} · ${sku.product_name}`,
-      subtitle: `${sku.target_lang?.toUpperCase() || 'ZH'} · 在工作流画布中打开`,
+      subtitle: `${sku.target_lang?.toUpperCase() || 'ZH'} · 打开工作流`,
       keywords: `${sku.sku_code} ${sku.product_name} ${sku.selling_points.join(' ')}`,
       icon: GitBranch,
       run: () => {
@@ -394,6 +404,7 @@ export function CommandPaletteModal({
     skills.length,
     pendingProposals,
     setActiveView,
+    openWorkspaceTab,
     openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
@@ -447,8 +458,9 @@ export function CommandPaletteModal({
 
   const groups: Array<CommandItem['group']> = [
     '快捷指令',
-    '工作台视图',
-    '视频导演子视图',
+    '主模块',
+    '工作空间',
+    '视频导演',
     'SKU 工程',
     '系统设置',
   ];
@@ -473,7 +485,7 @@ export function CommandPaletteModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索 8 大模块、视频导演子视图、SKU、应用市场或设置..."
+            placeholder="搜索模块、工作空间工具、SKU 或设置..."
             className="flex-1 bg-transparent text-sm text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:outline-none"
           />
           <button

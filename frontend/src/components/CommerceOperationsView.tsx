@@ -10,7 +10,6 @@ import {
   FileJson,
   PackageSearch,
   Save,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -216,10 +215,10 @@ function StatusBanner({
     return (
       <div
         role="status"
-        className="flex items-center gap-2 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3.5 py-2.5 text-xs text-[var(--ef-verified)]"
+        className="flex items-center gap-2 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3.5 py-2 text-xs text-[var(--ef-verified)]"
       >
         <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <p className="font-semibold">测算已完成，等待经营人员复核</p>
+        <p className="font-semibold">测算完成</p>
       </div>
     );
   }
@@ -230,7 +229,7 @@ function StatusBanner({
     >
       <div className="flex items-center gap-2">
         <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--ef-ink-secondary)]" aria-hidden="true" />
-        <p className="font-semibold">暂不能计算，请补齐必要输入</p>
+        <p className="font-semibold">请补齐必要参数</p>
       </div>
       {missing.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5" aria-label="缺失字段">
@@ -242,25 +241,6 @@ function StatusBanner({
         </div>
       )}
     </div>
-  );
-}
-
-function AssumptionList({ items }: { items?: string[] }) {
-  if (!items?.length) return null;
-  return (
-    <SurfaceCard variant="subtle" padding="sm">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ef-ink-muted)]">
-        测算口径
-      </p>
-      <ul className="mt-2 space-y-1.5 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
-        {items.map((item) => (
-          <li key={item} className="flex gap-2">
-            <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-[var(--ef-ink-muted)]" />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-    </SurfaceCard>
   );
 }
 
@@ -506,56 +486,55 @@ function EconomicsPanel() {
             <MoneyField
               id="commerce-price"
               label="含税售价"
-              placeholder="如 29.90"
+              placeholder="29.90"
               value={fields.price}
               onChange={(value) => update('price', value)}
             />
             <MoneyField
               id="commerce-purchase"
               label="采购成本"
-              placeholder="如 7.80"
+              placeholder="7.80"
               value={fields.purchase_cost}
               onChange={(value) => update('purchase_cost', value)}
             />
             <MoneyField
               id="commerce-shipping"
               label="国内运费"
-              placeholder="如 1.40"
+              placeholder="1.40"
               value={fields.domestic_shipping}
               onChange={(value) => update('domestic_shipping', value)}
             />
             <MoneyField
               id="commerce-packaging"
               label="包装成本"
-              placeholder="如 0.80"
+              placeholder="0.80"
               value={fields.packaging}
               onChange={(value) => update('packaging', value)}
             />
             <MoneyField
               id="commerce-fulfillment"
               label="履约成本"
-              placeholder="如 3.20"
+              placeholder="3.20"
               value={fields.fulfillment_cost}
               onChange={(value) => update('fulfillment_cost', value)}
             />
             <MoneyField
               id="commerce-electronic"
               label="电子交易费"
-              placeholder="如 0.35"
+              placeholder="0.35"
               value={fields.electronic_fee}
               onChange={(value) => update('electronic_fee', value)}
             />
             {[
-              ['commission_rate', '平台佣金率', '如 0.15（即 15%）'],
-              ['payment_rate', '支付费率', '如 0.025（即 2.5%）'],
-              ['return_rate', '退货损耗率', '如 0.04（即 4%）'],
-              ['ad_rate', '广告费率', '如 0.08（即 8%）'],
+              ['commission_rate', '平台佣金率', '0.15'],
+              ['payment_rate', '支付费率', '0.025'],
+              ['return_rate', '退货损耗率', '0.04'],
+              ['ad_rate', '广告费率', '0.08'],
             ].map(([key, label, hint]) => (
               <MoneyField
                 key={key}
                 id={`commerce-${key}`}
                 label={label}
-                suffix="0–1 小数"
                 placeholder={hint}
                 step="any"
                 max="1"
@@ -565,11 +544,7 @@ function EconomicsPanel() {
             ))}
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ef-border)] pt-4">
-            <p className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--ef-verified)]" aria-hidden="true" />
-              仅测算草稿，不触发平台改价写入
-            </p>
+          <div className="mt-5 flex justify-end border-t border-[var(--ef-border)] pt-4">
             <Button
               type="submit"
               variant="primary"
@@ -635,8 +610,7 @@ function EconomicsPanel() {
           <EmptyState
             compact
             icon={Calculator}
-            title="填写成本与费率后开始测算"
-            description="可直接点击上方 Amazon US / Ozon RU / TikTok Shop / EU DE 模板一键试算。"
+            title="输入成本与费率开始测算"
             className="flex-1"
           />
         ) : (
@@ -885,12 +859,11 @@ function EconomicsPanel() {
                         })
                       }
                     >
-                      让 AI 副驾驶给出定价与降本建议
+                      AI 定价与降本建议
                     </Button>
                   </>
                 );
               })()}
-            <AssumptionList items={result.assumptions} />
           </>
         )}
       </SurfaceCard>
@@ -907,12 +880,12 @@ const RESTOCK_SOURCE_ERRORS: Record<string, string> = {
 };
 
 const RESTOCK_FIELDS = [
-  { key: 'available', suffix: '件', hint: '如 120' },
-  { key: 'sold_units', suffix: '件', hint: '如 90' },
-  { key: 'window_days', suffix: '天', max: '365', hint: '如 30' },
-  { key: 'lead_time_days', suffix: '天', max: '365', hint: '如 14' },
-  { key: 'safety_days', suffix: '天', max: '365', hint: '如 10' },
-  { key: 'pack_size', suffix: '件', max: '1000000000', hint: '如 20' },
+  { key: 'available', suffix: '件', hint: '120' },
+  { key: 'sold_units', suffix: '件', hint: '90' },
+  { key: 'window_days', suffix: '天', max: '365', hint: '30' },
+  { key: 'lead_time_days', suffix: '天', max: '365', hint: '14' },
+  { key: 'safety_days', suffix: '天', max: '365', hint: '10' },
+  { key: 'pack_size', suffix: '件', max: '1000000000', hint: '20' },
 ] as const;
 
 const snapshotTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -1147,11 +1120,7 @@ function RestockPanel({
               />
             ))}
           </fieldset>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ef-border)] pt-4">
-            <p className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--ef-verified)]" aria-hidden="true" />
-              仅测算建议，不自动创建采购单
-            </p>
+          <div className="mt-5 flex justify-end border-t border-[var(--ef-border)] pt-4">
             <Button
               type="submit"
               variant="primary"
@@ -1207,7 +1176,7 @@ function RestockPanel({
           <EmptyState
             compact
             icon={PackageSearch}
-            title="填写库存与交期参数后计算补货量"
+            title="输入库存与交期参数"
             className="flex-1"
           />
         ) : (
@@ -1252,7 +1221,6 @@ function RestockPanel({
                 </div>
               </>
             )}
-            <AssumptionList items={result.assumptions} />
           </>
         )}
       </SurfaceCard>
@@ -1354,23 +1322,13 @@ export function CommerceOperationsView({
 
   return (
     <PageShell
-      title="经营测算"
+      compact
+      ariaLabel="经营测算"
       tabs={tabSwitcher}
       embedded={embedded}
       bodyClassName="space-y-4"
     >
-      {embedded && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {tabSwitcher}
-          <Badge variant="neutral" mono className="text-[10px]">
-            {mode === 'economics'
-              ? '利润 ROI · 补货决策 · CSV/JSON 导出'
-              : mode === 'release'
-                ? '只读采集 · 上架 / 改价 / FBS 双人审批'
-                : '经营测算与发布'}
-          </Badge>
-        </div>
-      )}
+      {embedded && <div className="flex flex-wrap items-center gap-2">{tabSwitcher}</div>}
 
       {tab === 'overview' && (
         <CommerceOverviewPanel
