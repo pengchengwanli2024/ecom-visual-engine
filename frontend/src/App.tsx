@@ -98,11 +98,15 @@ export default function App() {
     isNewSkuModalOpen,
     isCollabDrawerOpen,
     isAuthModalOpen,
+    isListingModalOpen,
+    listingModalSkuId,
     isCopilotOpen,
     setActiveView,
     setNewSkuModalOpen,
     setCollabDrawerOpen,
     setAuthModalOpen,
+    setListingModalOpen,
+    openListingModal,
     setCopilotOpen,
     fetchAuthMe,
     authToken,
@@ -112,7 +116,6 @@ export default function App() {
   } = useWorkbenchStore();
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [listingModalOpen, setListingModalOpen] = useState(false);
   const [theme, setTheme] = useState<StudioTheme>(() => getInitialTheme());
 
   useEffect(() => {
@@ -173,7 +176,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        onOpenListingModal={() => setListingModalOpen(true)}
+        onOpenListingModal={() => openListingModal()}
       />
 
       {notice && (
@@ -234,7 +237,7 @@ export default function App() {
       </main>
 
       <ViewErrorBoundary
-        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}-${isCopilotOpen}-${listingModalOpen}`}
+        key={`overlay-${isNewSkuModalOpen}-${isCollabDrawerOpen}-${isAuthModalOpen}-${commandPaletteOpen}-${isCopilotOpen}-${isListingModalOpen}`}
         onReturnHome={() => {
           setCommandPaletteOpen(false);
           setListingModalOpen(false);
@@ -250,8 +253,11 @@ export default function App() {
           {isCollabDrawerOpen && <CollaborationDrawer />}
           {isAuthModalOpen && <AuthAccountModal />}
           {isCopilotOpen && <GlobalCopilotDrawer />}
-          {listingModalOpen && (
-            <ListingReleaseModal onClose={() => setListingModalOpen(false)} />
+          {isListingModalOpen && (
+            <ListingReleaseModal
+              initialSkuId={listingModalSkuId}
+              onClose={() => setListingModalOpen(false)}
+            />
           )}
           {commandPaletteOpen && (
             <CommandPaletteModal

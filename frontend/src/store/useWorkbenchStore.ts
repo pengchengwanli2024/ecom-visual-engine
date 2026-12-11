@@ -190,6 +190,8 @@ interface WorkbenchStore {
   isCollabDrawerOpen: boolean;
   collabTargetNodeId: string | null;
   isAuthModalOpen: boolean;
+  isListingModalOpen: boolean;
+  listingModalSkuId: string | null;
   isCopilotOpen: boolean;
   copilotSeedPrompt: string | null;
   copilotContextNodeId: string | null;
@@ -220,6 +222,8 @@ interface WorkbenchStore {
   setEngineDrawerTab: (tab: EngineDrawerTab) => void;
   setCollabDrawerOpen: (open: boolean, nodeId?: string | null) => void;
   setAuthModalOpen: (open: boolean) => void;
+  setListingModalOpen: (open: boolean) => void;
+  openListingModal: (skuId?: string | null) => void;
   setCopilotOpen: (open: boolean) => void;
   openCopilot: (options?: { prompt?: string; nodeId?: string | null }) => void;
   clearCopilotSeedPrompt: () => void;
@@ -899,6 +903,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   isCollabDrawerOpen: false,
   collabTargetNodeId: null,
   isAuthModalOpen: false,
+  isListingModalOpen: false,
+  listingModalSkuId: null,
   isCopilotOpen: false,
   copilotSeedPrompt: null,
   copilotContextNodeId: null,
@@ -969,6 +975,16 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       collabTargetNodeId: open ? nodeId ?? null : null,
     }),
   setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
+  setListingModalOpen: (open) =>
+    set((state) => ({
+      isListingModalOpen: open,
+      listingModalSkuId: open ? state.listingModalSkuId : null,
+    })),
+  openListingModal: (skuId) =>
+    set((state) => ({
+      isListingModalOpen: true,
+      listingModalSkuId: skuId ?? state.selectedSkuId ?? null,
+    })),
   setCopilotOpen: (open) =>
     set((state) => ({
       isCopilotOpen: open,

@@ -64,7 +64,13 @@ export function ListingReleaseButton({ onOpen }: { onOpen?: () => void } = {}) {
   );
 }
 
-export function ListingReleaseModal({ onClose }: { onClose: () => void }) {
+export function ListingReleaseModal({
+  initialSkuId,
+  onClose,
+}: {
+  initialSkuId?: string | null;
+  onClose: () => void;
+}) {
   const skus = useWorkbenchStore((s) => s.skus);
   const selectedSkuId = useWorkbenchStore((s) => s.selectedSkuId);
   const tasks = useWorkbenchStore((s) => s.tasks);
@@ -76,7 +82,9 @@ export function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [warning, setWarning] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [skuId, setSkuId] = useState(() => selectedSkuId || skus[0]?.id || "");
+  const [skuId, setSkuId] = useState(
+    () => initialSkuId || selectedSkuId || skus[0]?.id || ""
+  );
   const [offerId, setOfferId] = useState("");
   const [price, setPrice] = useState("19.90");
   const [currency, setCurrency] = useState("CNY");
@@ -87,10 +95,14 @@ export function ListingReleaseModal({ onClose }: { onClose: () => void }) {
   const [typeId, setTypeId] = useState("");
 
   useEffect(() => {
+    if (initialSkuId && skus.some((s) => s.id === initialSkuId)) {
+      setSkuId(initialSkuId);
+      return;
+    }
     if (!skuId && skus.length > 0) {
       setSkuId(selectedSkuId && skus.some((s) => s.id === selectedSkuId) ? selectedSkuId : skus[0].id);
     }
-  }, [selectedSkuId, skuId, skus]);
+  }, [initialSkuId, selectedSkuId, skuId, skus]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

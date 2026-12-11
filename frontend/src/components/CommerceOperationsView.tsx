@@ -8,7 +8,9 @@ import {
   FileCheck2,
   Loader2,
   PackageSearch,
+  Save,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
   calculateRestockPlan,
@@ -18,6 +20,7 @@ import {
   type RestockSnapshotBasis,
   type UnitEconomicsResult,
 } from '../api/client';
+import { saveSkuCost } from '../api/commerce';
 import { ListingReleasePanel } from './ListingReleasePanel';
 import { CommerceOverviewPanel } from './CommerceOverviewPanel';
 import { OzonPriceReleasePanel } from './OzonPriceReleasePanel';
@@ -165,6 +168,9 @@ function MoneyField({
 }
 
 function EconomicsPanel() {
+  const skus = useWorkbenchStore((s) => s.skus);
+  const selectedSkuId = useWorkbenchStore((s) => s.selectedSkuId);
+  const openCopilot = useWorkbenchStore((s) => s.openCopilot);
   const [fields, setFields] = useState({
     currency: 'EUR',
     price: '',
@@ -181,6 +187,15 @@ function EconomicsPanel() {
   const [result, setResult] = useState<UnitEconomicsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [syncSkuId, setSyncSkuId] = useState(() => selectedSkuId || skus[0]?.id || '');
+  const [syncingCost, setSyncingCost] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!syncSkuId && skus.length > 0) {
+      setSyncSkuId(selectedSkuId && skus.some((s) => s.id === selectedSkuId) ? selectedSkuId : skus[0].id);
+    }
+  }, [selectedSkuId, skus, syncSkuId]);
 
   const update = (key: keyof typeof fields, value: string) => {
     setFields((current) => ({ ...current, [key]: value }));
@@ -351,9 +366,26 @@ function EconomicsPanel() {
       </form>
 
       <section className="flex min-h-72 flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
-        <div className="flex items-center gap-2">
-          <CircleDollarSign className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">决策结果</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CircleDollarSign className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-[#F3F4F6]">决策结果</h2>
+          </div>
+          {result?.status === 'CALCULATED' && (() => {
+            const rate = (result.contribution_rate ?? 0) * 100;
+            const tone =
+              rate >= 20
+                ? 'border-[#22C55E]/35 bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
+                : rate >= 8
+                ? 'border-[#F59E0B]/35 bg-[#F59E0B]/12 text-[#B45309] dark:text-[#FCD34D]'
+                : 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#B91C1C] dark:text-[#FCA5A5]';
+            const label = rate >= 20 ? '健康盈利' : rate >= 8 ? '利润偏薄' : '亏损风险';
+            return (
+              <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${tone}`}>
+                {label} · {rate.toFixed(1)}%
+              </span>
+            );
+          })()}
         </div>
         {!result ? (
           <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-white/[0.08] px-5 text-center text-[11px] leading-5 text-[#596273]">
@@ -362,37 +394,179 @@ function EconomicsPanel() {
         ) : (
           <>
             <StatusBanner status={result.status} missing={result.missing} />
-            {result.status === 'CALCULATED' && (
-              <>
-                <div className="grid grid-cols-2 gap-2.5">
+            {result.status === 'CALCULATED' && (() => {
+              const priceVal = numberValue(fields.price) ?? 0;
+              const supplyCost = (numberValue(fields.purchase_cost) ?? 0) + (numberValue(fields.domestic_shipping) ?? 0);
+              const fulfillCost = (numberValue(fields.packaging) ?? 0) + (numberValue(fields.fulfillment_cost) ?? 0) + (numberValue(fields.electronic_fee) ?? 0);
+              const platformCost = priceVal * ((numberValue(fields.commission_rate) ?? 0) + (numberValue(fields.payment_rate) ?? 0));
+              const marketingLoss = priceVal * ((numberValue(fields.ad_rate) ?? 0) + (numberValue(fields.return_rate) ?? 0));
+              const profitVal = Math.max(0, result.contribution ?? 0);
+              const denom = Math.max(0.01, supplyCost + fulfillCost + platformCost + marketingLoss + profitVal);
+              const breakEvenAcos = Math.max(0, (result.contribution_rate ?? 0) + (numberValue(fields.ad_rate) ?? 0));
+              const segments = [
+                { label: '采购物流', value: supplyCost, pct: (supplyCost / denom) * 100, color: '#3B82F6' },
+                { label: '履约包装', value: fulfillCost, pct: (fulfillCost / denom) * 100, color: '#8B5CF6' },
+                { label: '佣金支付', value: platformCost, pct: (platformCost / denom) * 100, color: '#F59E0B' },
+                { label: '广告退货', value: marketingLoss, pct: (marketingLoss / denom) * 100, color: '#EF4444' },
+                { label: '贡献毛利', value: profitVal, pct: (profitVal / denom) * 100, color: '#22C55E' },
+              ].filter((seg) => seg.value > 0);
+              const handleSyncToSku = async () => {
+                if (!syncSkuId) return;
+                setSyncingCost(true);
+                setSyncNotice(null);
+                try {
+                  const saved = await saveSkuCost(syncSkuId, {
+                    currency: fields.currency.trim() || 'EUR',
+                    price: numberValue(fields.price) ?? null,
+                    purchase_cost: numberValue(fields.purchase_cost) ?? null,
+                    domestic_shipping: numberValue(fields.domestic_shipping) ?? null,
+                    packaging: numberValue(fields.packaging) ?? null,
+                    fulfillment_cost: numberValue(fields.fulfillment_cost) ?? null,
+                    electronic_fee: numberValue(fields.electronic_fee) ?? null,
+                    commission_rate: numberValue(fields.commission_rate) ?? null,
+                    payment_rate: numberValue(fields.payment_rate) ?? null,
+                    return_rate: numberValue(fields.return_rate) ?? null,
+                    ad_rate: numberValue(fields.ad_rate) ?? null,
+                  });
+                  setSyncNotice({
+                    type: 'ok',
+                    text: `已同步写入 ${saved.sku_code} 成本档案，运营智能将自动追踪毛利健康度。`,
+                  });
+                } catch (syncErr) {
+                  setSyncNotice({
+                    type: 'err',
+                    text: syncErr instanceof Error ? syncErr.message : '写入成本档案失败',
+                  });
+                } finally {
+                  setSyncingCost(false);
+                }
+              };
+              return (
+                <>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
+                      <p className="text-[10px] text-[#6B7280]">总成本</p>
+                      <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#E5E7EB]">
+                        {result.currency} {result.total_cost?.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E5A93C]/20 bg-[#E5A93C]/[0.06] p-3">
+                      <p className="text-[10px] text-[#A78B53]">贡献毛利</p>
+                      <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#FCD34D]">
+                        {result.contribution != null && result.contribution < 0 ? '−' : ''}
+                        {result.currency} {Math.abs(result.contribution || 0).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-white/[0.035] px-3 py-2">
+                      <span className="text-[#6B7280]">贡献毛利率</span>
+                      <strong className="float-right font-mono-tabular text-[#E5E7EB]">
+                        {((result.contribution_rate || 0) * 100).toFixed(2)}%
+                      </strong>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.035] px-3 py-2" title="广告费率超过此上限即开始亏损">
+                      <span className="text-[#6B7280]">盈亏广告上限</span>
+                      <strong className="float-right font-mono-tabular text-[#E5E7EB]">
+                        {(breakEvenAcos * 100).toFixed(1)}%
+                      </strong>
+                    </div>
+                  </div>
+
+                  {/* Cost & Profit Structure Visual Bar */}
                   <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                    <p className="text-[10px] text-[#6B7280]">总成本</p>
-                    <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#E5E7EB]">
-                      {result.currency} {result.total_cost?.toFixed(2)}
-                    </p>
+                    <div className="mb-2 flex items-center justify-between text-[10px] text-[#7C8496]">
+                      <span className="font-medium text-[#AEB5C2]">售价成本结构拆解</span>
+                      <span>按售价 {result.currency} {priceVal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                      {segments.map((seg) => (
+                        <div
+                          key={seg.label}
+                          title={`${seg.label}: ${result.currency} ${seg.value.toFixed(2)} (${seg.pct.toFixed(1)}%)`}
+                          style={{ width: `${seg.pct}%`, backgroundColor: seg.color }}
+                          className="h-full transition-all"
+                        />
+                      ))}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#9CA3AF]">
+                      {segments.map((seg) => (
+                        <span key={seg.label} className="inline-flex items-center gap-1">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: seg.color }}
+                            aria-hidden="true"
+                          />
+                          {seg.label}
+                          <strong className="font-mono-tabular text-[#E5E7EB]">
+                            {seg.pct.toFixed(1)}%
+                          </strong>
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                  <div className="rounded-xl border border-[#E5A93C]/20 bg-[#E5A93C]/[0.06] p-3">
-                    <p className="text-[10px] text-[#A78B53]">贡献毛利</p>
-                    <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#FCD34D]">
-                      {result.contribution != null && result.contribution < 0 ? '−' : ''}
-                      {result.currency} {Math.abs(result.contribution || 0).toFixed(2)}
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="rounded-lg bg-white/[0.035] px-3 py-2">
-                    <span className="text-[#6B7280]">贡献率</span>
-                    <strong className="float-right font-mono-tabular text-[#E5E7EB]">
-                      {((result.contribution_rate || 0) * 100).toFixed(2)}%
-                    </strong>
-                  </div>
-                  <div className="rounded-lg bg-white/[0.035] px-3 py-2">
-                    <span className="text-[#6B7280]">数据源</span>
-                    <strong className="float-right text-[#9CA3AF]">经营人员输入</strong>
-                  </div>
-                </div>
-              </>
-            )}
+
+                  {/* Sync to SKU Cost Profile & AI Advice */}
+                  {skus.length > 0 && (
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="选择要写入成本档案的 SKU"
+                          value={syncSkuId}
+                          onChange={(e) => {
+                            setSyncSkuId(e.target.value);
+                            setSyncNotice(null);
+                          }}
+                          className="h-8 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#11141B] px-2.5 text-xs text-[#E5E7EB] focus:border-[#E5A93C] focus:outline-none"
+                        >
+                          {skus.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.sku_code} · {item.product_name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!syncSkuId || syncingCost}
+                          onClick={() => void handleSyncToSku()}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/12 px-3 text-[11px] font-semibold text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/20 disabled:opacity-50"
+                        >
+                          {syncingCost ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          写入 SKU 成本档案
+                        </button>
+                      </div>
+                      {syncNotice && (
+                        <p
+                          role="status"
+                          className={`text-[11px] ${
+                            syncNotice.type === 'ok' ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'
+                          }`}
+                        >
+                          {syncNotice.text}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openCopilot({
+                        prompt: `当前测算售价 ${result.currency} ${priceVal.toFixed(2)}，总成本 ${result.total_cost?.toFixed(2)}，贡献毛利 ${result.contribution?.toFixed(2)}（${((result.contribution_rate || 0) * 100).toFixed(1)}%），盈亏广告上限 ${(breakEvenAcos * 100).toFixed(1)}%。请结合跨境电商定价策略给出提毛利与投放建议。`,
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-xs font-semibold text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    让 AI 副驾驶给出定价与降本建议
+                  </button>
+                </>
+              );
+            })()}
             <AssumptionList items={result.assumptions} />
           </>
         )}

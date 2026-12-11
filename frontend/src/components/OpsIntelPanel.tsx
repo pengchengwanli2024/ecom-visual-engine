@@ -1787,6 +1787,18 @@ export function OpsIntelPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() =>
+                useWorkbenchStore.getState().openCopilot({
+                  prompt: `帮我解读今日运营智能面板（近 ${WINDOW_HOURS} 小时完成 ${formatCount(brief?.throughput?.completed)}、质检通过率 ${formatPercent(brief?.throughput?.pass_rate)}、待处理建议 ${suggestionCount ?? 0} 条），列出最应优先落地的 3 项运营动作。`,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 text-xs font-medium text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              AI 经营诊断
+            </button>
+            <button
+              type="button"
               onClick={() => void load()}
               disabled={loading}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"

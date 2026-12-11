@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { ArrowLeft, Download, ImageOff, ImagePlus, Loader2, Plus, Sparkles } from 'lucide-react';
+import { ArrowLeft, Download, ImageOff, ImagePlus, Loader2, PackageCheck, Plus, Sparkles } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
@@ -42,6 +42,7 @@ export function UnifiedKonvaWorkbench() {
     translateCopy,
     uploadMediaFile,
     openCopilot,
+    openListingModal,
     pendingStudioAction,
     clearPendingStudioAction,
     currentWorkspaceId,
@@ -368,6 +369,16 @@ export function UnifiedKonvaWorkbench() {
             <span className="hidden rounded-md border border-[#22C55E]/25 bg-[#22C55E]/10 px-2 py-1 text-[10px] font-medium text-[#15803D] dark:text-[#86EFAC] sm:inline-block">
               无损图层
             </span>
+          )}
+          {task && (
+            <button
+              type="button"
+              onClick={() => openListingModal(task.sku_id)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]"
+            >
+              <PackageCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+              发起上架
+            </button>
           )}
           {task && (
             <button

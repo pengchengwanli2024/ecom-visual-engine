@@ -9,6 +9,7 @@ import {
   GitBranch,
   Image as ImageIcon,
   Loader2,
+  PackageCheck,
   Plus,
   Save,
   Search,
@@ -101,6 +102,7 @@ export function ProductFoldersPanel() {
     setSelectedSkuId,
     openCanvasForSku,
     openStudioForTask,
+    openListingModal,
     setNewSkuModalOpen,
     updateSkuProfile,
     uploadSkuFolderMedia,
@@ -235,7 +237,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `src_${idx}_${url}`,
         folder: 'sources',
-        folderLabel: 'sources/',
+        folderLabel: '货源原图',
         url,
         label: `货源原图 #${idx + 1}`,
         isVideo: isVideoUrl(url),
@@ -247,7 +249,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `comp_${idx}_${url}`,
         folder: 'competitors',
-        folderLabel: 'competitors/',
+        folderLabel: '竞品参考',
         url,
         label: `竞品参考 #${idx + 1}`,
         isVideo: isVideoUrl(url),
@@ -259,7 +261,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `logo_${idx}_${url}`,
         folder: 'logos',
-        folderLabel: 'logos/',
+        folderLabel: 'Logo 贴图',
         url,
         label: `Logo / 贴图 #${idx + 1}`,
         isVideo: false,
@@ -271,7 +273,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `extvid_${idx}_${url}`,
         folder: 'videos',
-        folderLabel: 'videos/',
+        folderLabel: '产品视频',
         url,
         label: `产品实拍视频 #${idx + 1}`,
         isVideo: true,
@@ -285,7 +287,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `task_${t.id}`,
         folder: vid ? 'videos' : 'outputs',
-        folderLabel: vid ? 'videos/' : 'outputs/',
+        folderLabel: vid ? '视频成片' : 'AI 产出',
         url: t.output_url,
         label: `${t.title} (${t.video_check?.provider
           ? EXTERNAL_MEDIA_PROVIDER_LABEL[t.video_check.provider]
@@ -654,6 +656,14 @@ export function ProductFoldersPanel() {
                 >
                   <GitBranch className="h-3.5 w-3.5" />
                   打开节点画布
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openListingModal(activeSku.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white"
+                >
+                  <PackageCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+                  发起上架
                 </button>
                 <button
                   type="button"

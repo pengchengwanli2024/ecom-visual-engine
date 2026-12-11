@@ -131,17 +131,17 @@ export function TopBar({
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93C] sm:py-3.5 ${
+                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93C] sm:py-3.5 ${
                     isActive
-                      ? 'text-[var(--ef-ink)]'
-                      : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                      ? 'font-semibold text-[var(--ef-ink)]'
+                      : 'font-medium text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                   }`}
                 >
                   {item.label}
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-[#E5A93C]"
+                      className="absolute inset-x-2.5 bottom-0 h-[2.5px] rounded-full bg-[#E5A93C]"
                     />
                   )}
                 </button>

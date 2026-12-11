@@ -445,7 +445,7 @@ export function PlannerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
     <div
       tabIndex={0}
       role="group"
-      aria-label={`${data.label || 'VLM 视觉策划'}节点，按 Enter 打开属性面板`}
+      aria-label={`${data.label || 'AI 视觉策划'}节点，按 Enter 打开属性面板`}
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
@@ -473,7 +473,7 @@ export function PlannerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
 
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-4 py-2.5">
         <span className="text-xs font-semibold text-[#E5A93C]">
-          VLM 视觉与多语文案大脑
+          AI 视觉与多语文案大脑
         </span>
         <span className="font-mono-tabular text-[11px] text-[#7C8496]">
           {langCfg.code.toUpperCase()} · {langCfg.direction.toUpperCase()}
@@ -558,7 +558,7 @@ export function PlannerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
           <div className="text-[#7C8496]">竞品拉片拆解</div>
           <p className="mt-1 line-clamp-2">
             {sku.competitor_layout_analysis ||
-              '点击下方规划分镜，VLM 将拆解竞品网格与光源并生成 10 格生产清单。'}
+              '点击下方规划分镜，AI 将拆解竞品网格与光源并生成 10 格生产清单。'}
           </p>
         </div>
 
@@ -694,7 +694,7 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
             <span className="text-[11px]">
               {isBusy
                 ? task.status === 'QA_CHECK'
-                  ? 'VLM 质检中'
+                  ? 'AI 质检中'
                   : '渲染生成中'
                 : isVideoGate
                 ? '等待场景图审批后触发'
@@ -889,7 +889,7 @@ export function PromptNode({ id, data, selected }: NodeProps<Node<CustomNodeData
           className="w-full resize-none rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5 text-[11px] leading-relaxed text-[#E5E7EB] placeholder-[#6B7280] focus:border-[#A78BFA] focus:outline-none"
         />
         <div className="flex items-center justify-between text-[10px] text-[#7C8496]">
-          <span>可连至 VLM 策划或任意生成节点</span>
+          <span>可连至 AI 策划或任意生成节点</span>
           <span className="font-mono-tabular">{text.length} 字</span>
         </div>
       </div>
