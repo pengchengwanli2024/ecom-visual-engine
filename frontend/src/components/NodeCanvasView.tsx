@@ -46,6 +46,7 @@ import {
   FileText,
   Film,
   FolderKanban,
+  Grid3X3,
   GripVertical,
   History,
   Languages,
@@ -98,6 +99,9 @@ import type {
 import { AutoLinkPromptInput } from './Canvas/AutoLinkPromptInput';
 import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { CanvasAgentPanel } from './CanvasAgentPanel';
+import { sliceGridImage } from '../api/creative';
+import { GridSliceModal } from './DetailEditor/GridSliceModal';
+import { FloatingToolDock, type FloatingToolItem } from './ui';
 import {
   CodeNode,
   ConditionNode,
@@ -338,6 +342,8 @@ function NodeCanvasInner() {
     openStudioForTask,
     openCopilot,
     createSkill,
+    refreshSkus,
+    invalidateMediaReviews,
     setNotice,
   } = useWorkbenchStore();
 
@@ -388,6 +394,12 @@ function NodeCanvasInner() {
   const [autoLinkDraft, setAutoLinkDraft] = useState('');
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
+  const [gridSliceTarget, setGridSliceTarget] = useState<{
+    taskId: string;
+    imageUrl: string;
+    title: string;
+  } | null>(null);
+  const [slicingGrid, setSlicingGrid] = useState(false);
 
   // Unified Lovart / TapNow selection state: inline node quick-edit by default, right inspector strictly on demand
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -1829,30 +1841,71 @@ function NodeCanvasInner() {
   }, [skuId, getNodes, getEdges, setNotice, dryRunMode, handleDryRunPreview, saveCanvasJson,
     serializeCanvasSnapshot, startWorkflowRun, cancelWorkflowRun, applyWorkflowRun]);
 
+  const handleOpenGridSliceForTask = useCallback(
+    (taskId: string) => {
+      const targetTask = tasks.find(
+        (task) => task.id === taskId || task.node_id === taskId
+      );
+      if (!targetTask?.output_url) {
+        setNotice({ type: 'error', text: '该渲染节点尚未产出图像，无法执行九宫格切分' });
+        return;
+      }
+      if (
+        targetTask.task_type === 'video' &&
+        /\.(mp4|webm|mov|m4v)(\?|$)/i.test(targetTask.output_url)
+      ) {
+        setNotice({ type: 'error', text: '仅支持对图像输出执行九宫格切分' });
+        return;
+      }
+      setGridSliceTarget({
+        taskId: targetTask.id,
+        imageUrl: targetTask.output_url,
+        title: targetTask.title || targetTask.id,
+      });
+    },
+    [tasks, setNotice]
+  );
+
   const attachNodeCallbacks = useCallback(
-    (node: Node<CustomNodeData>): Node<CustomNodeData> => ({
-      ...node,
-      data: {
-        ...node.data,
-        nodeType: node.type,
-        inspectorOpen: inspectorOpen || opticsPanelOpen || autoLinkComposerOpen,
-        isSelected: !opticsPanelOpen && !autoLinkComposerOpen && node.id === selectedNodeId,
-        commentCount: commentCountByNode[node.id] || 0,
-        onSelectNode: selectNodeHandler,
-        onOpenInspector: openInspectorHandler,
-        onAskCopilot: askCopilotFromNode,
-        onPersistCanvas: () => void persistCurrentCanvas(true),
-        onSelectTask: selectTaskHandler,
-        onUpdateNodeData: updateNodeDataHandler,
-        onDuplicateNode: (nid) => void handleDuplicateNode(nid),
-        onDeleteNode: (nid) => void handleDeleteNode(nid),
-        onCommentNode: handleCommentNode,
-        onEnqueueTask: (tid) => void enqueueTask(tid),
-        onExecuteNode: (nid) => void handleExecuteSingleNode(nid),
-        onOpenStudio: openStudioForTask,
-      },
-    }),
+    (node: Node<CustomNodeData>): Node<CustomNodeData> => {
+      const linkedRenderTask =
+        node.type === 'renderNode' && node.data.taskId
+          ? skuTaskMap.get(node.data.taskId)
+          : undefined;
+      const canSliceGrid = Boolean(
+        linkedRenderTask?.output_url &&
+          !(
+            linkedRenderTask.task_type === 'video' &&
+            /\.(mp4|webm|mov|m4v)(\?|$)/i.test(linkedRenderTask.output_url)
+          )
+      );
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          nodeType: node.type,
+          inspectorOpen: inspectorOpen || opticsPanelOpen || autoLinkComposerOpen,
+          isSelected: !opticsPanelOpen && !autoLinkComposerOpen && node.id === selectedNodeId,
+          commentCount: commentCountByNode[node.id] || 0,
+          canSliceGrid,
+          onSelectNode: selectNodeHandler,
+          onOpenInspector: openInspectorHandler,
+          onAskCopilot: askCopilotFromNode,
+          onPersistCanvas: () => void persistCurrentCanvas(true),
+          onSelectTask: selectTaskHandler,
+          onUpdateNodeData: updateNodeDataHandler,
+          onDuplicateNode: (nid) => void handleDuplicateNode(nid),
+          onDeleteNode: (nid) => void handleDeleteNode(nid),
+          onCommentNode: handleCommentNode,
+          onEnqueueTask: (tid) => void enqueueTask(tid),
+          onExecuteNode: (nid) => void handleExecuteSingleNode(nid),
+          onOpenStudio: openStudioForTask,
+          onSliceGrid: handleOpenGridSliceForTask,
+        },
+      };
+    },
     [
+      skuTaskMap,
       inspectorOpen,
       opticsPanelOpen,
       autoLinkComposerOpen,
@@ -1870,6 +1923,7 @@ function NodeCanvasInner() {
       enqueueTask,
       handleExecuteSingleNode,
       openStudioForTask,
+      handleOpenGridSliceForTask,
     ]
   );
 
@@ -3039,14 +3093,28 @@ function NodeCanvasInner() {
                             切换节点精修
                           </button>
                           {linkedTask?.output_url ? (
-                            <button
-                              type="button"
-                              onClick={() => openStudioForTask(linkedTask.id)}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
-                            >
-                              <Paintbrush className="h-3 w-3" />
-                              去精修台
-                            </button>
+                            <>
+                              {linkedTask.task_type !== 'video' && (
+                                <button
+                                  type="button"
+                                  data-testid={`storyboard-grid-slice-${linkedTask.id}`}
+                                  title="对该图执行九宫格切分"
+                                  onClick={() => handleOpenGridSliceForTask(linkedTask.id)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                                >
+                                  <Grid3X3 className="h-3 w-3" />
+                                  切分
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openStudioForTask(linkedTask.id)}
+                                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
+                              >
+                                <Paintbrush className="h-3 w-3" />
+                                去精修台
+                              </button>
+                            </>
                           ) : linkedTask ? (
                             <button
                               type="button"
@@ -3091,11 +3159,11 @@ function NodeCanvasInner() {
         <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
           <button
             type="button"
-            onClick={() => setActiveView('matrix')}
+            onClick={() => setActiveView('workspace')}
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            矩阵
+            工作空间
           </button>
 
           <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
@@ -3402,40 +3470,51 @@ function NodeCanvasInner() {
         </div>
       )}
 
-      {/* Left Floating Rail + Modular Node Library Drawer */}
+      {/* TapNow Centered Vertical Left Floating Tool Dock + Contextual Drawer */}
       {canvasViewMode === 'canvas' && (
-      <div className="pointer-events-none absolute inset-x-2 top-14 z-30 flex items-start gap-2.5 md:inset-x-auto md:left-4 md:top-[4.5rem] md:z-20">
-        <div className="pointer-events-auto hidden flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)] md:flex">
-          {(
-            [
-              { id: 'nodes', icon: Blocks, label: '节点模块库' },
-              { id: 'assets', icon: Layers, label: '资产与情绪板' },
-              { id: 'workflows', icon: Workflow, label: 'ComfyUI 模版' },
-              { id: 'skus', icon: FolderKanban, label: 'SKU 工程' },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = leftDockTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                onClick={() => setLeftDockTab(active ? null : item.id)}
-                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
-                  active
-                    ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                    : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                }`}
+        <>
+          <FloatingToolDock
+            floating
+            ariaLabel="工作流左侧工具栏"
+            items={
+              [
+                {
+                  id: 'nodes',
+                  icon: Blocks,
+                  label: '节点模块库',
+                  testId: 'workflow-dock-nodes',
+                },
+                {
+                  id: 'assets',
+                  icon: Layers,
+                  label: '资产与情绪板',
+                  testId: 'workflow-dock-assets',
+                },
+                {
+                  id: 'workflows',
+                  icon: Workflow,
+                  label: 'ComfyUI 模版',
+                  testId: 'workflow-dock-workflows',
+                },
+                {
+                  id: 'skus',
+                  icon: FolderKanban,
+                  label: 'SKU 工程',
+                  testId: 'workflow-dock-skus',
+                },
+              ] as ReadonlyArray<
+                FloatingToolItem<'nodes' | 'assets' | 'workflows' | 'skus'>
               >
-                <Icon className="h-4 w-4" />
-              </button>
-            );
-          })}
-        </div>
+            }
+            activeId={leftDockTab}
+            onSelect={(id) =>
+              setLeftDockTab((current) => (current === id ? null : id))
+            }
+            className="pointer-events-auto absolute left-3 top-[4.25rem] z-30 lg:left-4 lg:top-1/2"
+          />
 
-        {leftDockTab && (
-          <aside className="pointer-events-auto flex max-h-[calc(100vh-190px)] w-[288px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]">
+          {leftDockTab && (
+            <aside className="pointer-events-auto absolute left-3 top-[7.5rem] z-30 flex max-h-[calc(100vh-204px)] w-[292px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] lg:left-[74px] lg:top-[4.5rem] lg:max-h-[calc(100vh-176px)]">
             <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-3.5 py-2.5">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-semibold text-[var(--ef-ink)]">
@@ -3799,9 +3878,9 @@ function NodeCanvasInner() {
                   </button>
                 ))}
             </div>
-          </aside>
-        )}
-      </div>
+            </aside>
+          )}
+        </>
       )}
 
       {/* Bottom Floating Panels + Monochrome Command Dock */}
@@ -4447,6 +4526,27 @@ function NodeCanvasInner() {
             <Save className="h-3.5 w-3.5" />
             保存
           </button>
+
+          {selectedNode?.type === 'renderNode' &&
+            inspectorTask?.output_url &&
+            !(
+              inspectorTask.task_type === 'video' &&
+              /\.(mp4|webm|mov|m4v)(\?|$)/i.test(inspectorTask.output_url)
+            ) && (
+              <>
+                <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+                <button
+                  type="button"
+                  data-testid="dock-render-grid-slice-btn"
+                  onClick={() => handleOpenGridSliceForTask(inspectorTask.id)}
+                  title="对当前选中渲染节点图像执行九宫格切分"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-2.5 py-1 text-xs font-medium text-[var(--ef-accent)] whitespace-nowrap shrink-0 transition-colors hover:opacity-90"
+                >
+                  <Grid3X3 className="h-3.5 w-3.5" />
+                  九宫格切分
+                </button>
+              </>
+            )}
         </div>
         )}
       </div>
@@ -4571,6 +4671,48 @@ function NodeCanvasInner() {
           sku={activeSku}
           onSelectTask={selectTaskHandler}
           onClose={() => setIsAgentPanelOpen(false)}
+        />
+      )}
+
+      {/* RenderNode Quick Grid-Slice Modal (2x2 / 3x3 / 4x4) */}
+      {gridSliceTarget && (
+        <GridSliceModal
+          open={Boolean(gridSliceTarget)}
+          imageUrl={gridSliceTarget.imageUrl}
+          busy={slicingGrid}
+          onClose={() => {
+            if (!slicingGrid) setGridSliceTarget(null);
+          }}
+          onConfirmSlice={async (rows, cols, rowSplits, colSplits, autoTrim) => {
+            setSlicingGrid(true);
+            try {
+              const result = await sliceGridImage({
+                image_url: gridSliceTarget.imageUrl,
+                rows,
+                cols,
+                sku_id: activeSku.id,
+                save_to_folder: 'output',
+                row_splits: rowSplits,
+                col_splits: colSplits,
+                auto_trim_borders: autoTrim,
+              });
+              await refreshSkus([activeSku.id]);
+              invalidateMediaReviews([activeSku.id]);
+              setNotice({
+                type: 'info',
+                text: `「${gridSliceTarget.title}」宫格切分完成（${result.rows}×${result.cols}${
+                  result.auto_trim_borders ? ' · 已自动裁黑边' : ''
+                }）：已生成 ${result.total} 张独立单图并回写 SKU 目录`,
+              });
+            } catch (error) {
+              setNotice({
+                type: 'error',
+                text: error instanceof Error ? error.message : '九宫格切分失败',
+              });
+            } finally {
+              setSlicingGrid(false);
+            }
+          }}
         />
       )}
 

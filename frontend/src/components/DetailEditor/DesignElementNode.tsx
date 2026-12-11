@@ -142,7 +142,7 @@ export function DesignElementNode({
         <Rect
           width={width}
           height={height}
-          fill={element.fill || '#E5A93C'}
+          fill={element.fill || '#111315'}
           stroke={element.stroke && element.stroke !== 'transparent' ? element.stroke : undefined}
           strokeWidth={element.stroke_width || 0}
           cornerRadius={element.corner_radius ?? 18}
@@ -159,7 +159,7 @@ export function DesignElementNode({
           fontSize={fontSize}
           fontFamily={element.font_family || '"PingFang SC", "Inter", sans-serif'}
           fontStyle={(element.font_weight ?? 700) >= 600 ? 'bold' : 'normal'}
-          fill={element.text_color || '#111827'}
+          fill={element.text_color || (element.fill ? '#111315' : '#FFFFFF')}
           align="center"
           verticalAlign="middle"
         />
@@ -201,7 +201,7 @@ export function DesignElementNode({
           y={8}
           width={Math.max(56, width - 20)}
           height={20}
-          fill={element.fill_secondary || '#FEF08A'}
+          fill={element.fill_secondary || '#EFF6FF'}
           cornerRadius={6}
         />
         <Text
@@ -251,7 +251,7 @@ export function DesignElementNode({
 
   if (element.kind === 'callout') {
     const dir = element.callout_direction || 'right';
-    const accent = element.stroke || '#E5A93C';
+    const accent = element.stroke || '#2563EB';
     const pillWidth = Math.max(90, width - 48);
     const pillHeight = Math.max(28, height - 8);
     const midY = height / 2;
@@ -343,7 +343,7 @@ export function DesignElementNode({
           numPoints={12}
           innerRadius={outerRadius * 0.72}
           outerRadius={outerRadius}
-          fill={element.fill || '#F59E0B'}
+          fill={element.fill || '#2563EB'}
           stroke={element.stroke && element.stroke !== 'transparent' ? element.stroke : undefined}
           strokeWidth={element.stroke_width || 1.5}
           shadowColor="rgba(0,0,0,0.32)"
@@ -358,7 +358,7 @@ export function DesignElementNode({
             text={element.text}
             fontSize={element.font_size || 16}
             fontStyle="bold"
-            fill={element.text_color || '#111827'}
+            fill={element.text_color || '#FFFFFF'}
             align="center"
             verticalAlign="middle"
           />

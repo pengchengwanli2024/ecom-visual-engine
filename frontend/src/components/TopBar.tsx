@@ -1,4 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
+  ChevronDown,
+  Clapperboard,
+  Film,
+  Layers,
   Moon,
   PackageCheck,
   Plus,
@@ -11,26 +17,66 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {
+  normalizeView,
   useWorkbenchStore,
-  type WorkbenchView,
+  type CanonicalWorkbenchView,
+  type VideoDirectorTab,
 } from '../store/useWorkbenchStore';
 import type { StudioTheme } from '../utils/theme';
 
-const NAV_GROUPS: Array<Array<{ id: WorkbenchView; label: string }>> = [
+interface TopNavItem {
+  id: CanonicalWorkbenchView;
+  label: string;
+  hasVideoSubmenu?: boolean;
+}
+
+const NAV_GROUPS: ReadonlyArray<ReadonlyArray<TopNavItem>> = [
+  [{ id: 'home', label: '首页' }],
   [
-    { id: 'matrix', label: '批量矩阵' },
-    { id: 'canvas', label: '节点画布' },
-    { id: 'studio', label: '精修排版' },
-    { id: 'video', label: '视频导演' },
+    { id: 'smart-ops', label: '智能运营' },
+    { id: 'workspace', label: '工作空间' },
   ],
   [
-    { id: 'brands', label: '品牌基因' },
-    { id: 'assets', label: '调研素材' },
+    { id: 'workflow', label: '工作流' },
+    { id: 'studio', label: '图像精修' },
+    { id: 'video', label: '视频导演', hasVideoSubmenu: true },
   ],
   [
-    { id: 'commerce', label: '经营测算' },
-    { id: 'intel', label: '运营智能' },
+    { id: 'marketplace', label: '应用市场' },
+    { id: 'research', label: '调研与数据' },
   ],
+];
+
+const VIDEO_DIRECTOR_SUBMENU: ReadonlyArray<{
+  id: VideoDirectorTab;
+  label: string;
+  desc: string;
+  icon: typeof Clapperboard;
+}> = [
+  {
+    id: 'script',
+    label: '分镜拆解与剧本',
+    desc: '剧本拆解 · 3s 钩子 A/B · 4 维拉片',
+    icon: Clapperboard,
+  },
+  {
+    id: 'continuity',
+    label: '连续性资产与角色',
+    desc: '角色三视图 · 空景双视角 · @Image1 防串锁',
+    icon: Layers,
+  },
+  {
+    id: 'optics-reshoot',
+    label: '四轮电影机与重拍',
+    desc: '机身/镜头/光圈/3D 布光 · 单镜无损重拍',
+    icon: Camera,
+  },
+  {
+    id: 'timeline-proposal',
+    label: '多轨时间轴与提案',
+    desc: '4 轨音画 -60dB 静音守卫 · 16:9 提案',
+    icon: Film,
+  },
 ];
 
 export function TopBar({
@@ -45,7 +91,9 @@ export function TopBar({
   onOpenListingModal?: () => void;
 }) {
   const activeView = useWorkbenchStore((s) => s.activeView);
+  const videoDirectorTab = useWorkbenchStore((s) => s.videoDirectorTab);
   const setActiveView = useWorkbenchStore((s) => s.setActiveView);
+  const openVideoDirector = useWorkbenchStore((s) => s.openVideoDirector);
   const setNewSkuModalOpen = useWorkbenchStore((s) => s.setNewSkuModalOpen);
   const setCollabDrawerOpen = useWorkbenchStore((s) => s.setCollabDrawerOpen);
   const setAuthModalOpen = useWorkbenchStore((s) => s.setAuthModalOpen);
@@ -62,6 +110,60 @@ export function TopBar({
   const sseConnected = useWorkbenchStore((s) => s.sseConnected);
   const queue = useWorkbenchStore((s) => s.queue);
   const engineConfig = useWorkbenchStore((s) => s.engineConfig);
+
+  const [videoMenuOpen, setVideoMenuOpen] = useState(false);
+  const videoMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const currentView = normalizeView(activeView).view;
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const openVideoMenu = () => {
+    clearCloseTimer();
+    setVideoMenuOpen(true);
+  };
+
+  const scheduleCloseVideoMenu = () => {
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setVideoMenuOpen(false);
+    }, 140);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearCloseTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!videoMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        videoMenuRef.current &&
+        !videoMenuRef.current.contains(event.target as Node)
+      ) {
+        setVideoMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setVideoMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [videoMenuOpen]);
 
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
   const pendingEvolutionCount = evolutionProposals.filter(
@@ -108,12 +210,12 @@ export function TopBar({
       };
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--ef-border)] bg-[var(--ef-glass)] px-3 py-1 backdrop-blur-md transition-colors lg:h-[52px] lg:flex-nowrap lg:gap-x-3 lg:px-5 lg:py-0">
+    <header className="sticky top-0 z-30 flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--ef-border)] bg-[var(--ef-glass)] px-3 py-1 backdrop-blur-md transition-colors lg:h-[52px] lg:flex-nowrap lg:gap-x-2.5 lg:px-4 lg:py-0 xl:px-5">
       {/* Zone 1: Monochrome Brand Mark & Workspace Scope */}
       <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
-          onClick={() => setActiveView('matrix')}
+          onClick={() => setActiveView('home')}
           className="font-display inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-[14px] font-semibold tracking-[-0.02em] text-[var(--ef-ink)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
         >
           <span
@@ -149,7 +251,7 @@ export function TopBar({
               aria-label="切换工作区"
               value={currentWorkspaceId || workspaces[0]?.id || ''}
               onChange={(event) => void setCurrentWorkspace(event.target.value)}
-              className="max-w-[92px] appearance-none truncate rounded-lg border border-transparent bg-transparent py-1 pl-1.5 pr-4 text-xs font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus:border-[var(--ef-accent)] 2xl:max-w-[108px]"
+              className="max-w-[84px] appearance-none truncate rounded-lg border border-transparent bg-transparent py-1 pl-1.5 pr-4 text-xs font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus:border-[var(--ef-accent)] 2xl:max-w-[108px]"
             >
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
@@ -167,10 +269,10 @@ export function TopBar({
         )}
       </div>
 
-      {/* Zone 2: Minimal Navigation Tabs with Crisp 2px Ink Underline */}
+      {/* Zone 2: 8-Module Navigation Tabs (overflow-visible on lg+ so Video Director submenu never clips) */}
       <nav
         aria-label="主工作台视图"
-        className="no-scrollbar order-3 flex w-full min-w-0 items-center overflow-x-auto border-t border-[var(--ef-divider)] lg:order-none lg:h-full lg:w-auto lg:flex-1 lg:border-0"
+        className="no-scrollbar order-3 flex w-full min-w-0 items-center overflow-x-auto border-t border-[var(--ef-divider)] lg:order-none lg:h-full lg:w-auto lg:flex-1 lg:overflow-visible lg:border-0"
       >
         <div className="flex h-full shrink-0 items-center gap-0.5 lg:mx-auto">
           {currentUser && workspaces.length > 0 && (
@@ -192,15 +294,124 @@ export function TopBar({
               {groupIndex > 0 && (
                 <span
                   aria-hidden="true"
-                  className="mx-1 hidden h-3 w-px bg-[var(--ef-border-strong)] xl:inline-block"
+                  className="mx-1 hidden h-3 w-px bg-[var(--ef-border-strong)] 2xl:inline-block"
                 />
               )}
               {group.map((item) => {
-                const isActive = activeView === item.id;
+                const isActive = currentView === item.id;
+
+                if (item.hasVideoSubmenu) {
+                  return (
+                    <div
+                      key={item.id}
+                      ref={videoMenuRef}
+                      className="relative flex h-full shrink-0 items-center"
+                      onMouseEnter={openVideoMenu}
+                      onMouseLeave={scheduleCloseVideoMenu}
+                    >
+                      <button
+                        type="button"
+                        data-testid={`topbar-nav-${item.id}`}
+                        aria-haspopup="menu"
+                        aria-expanded={videoMenuOpen}
+                        onClick={() => {
+                          setActiveView('video');
+                          openVideoMenu();
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            openVideoMenu();
+                          } else if (event.key === 'Escape') {
+                            setVideoMenuOpen(false);
+                          }
+                        }}
+                        className={`ef-spring relative inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-2 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] lg:h-full lg:rounded-none lg:px-1.5 lg:py-0 xl:px-2 xl:text-[12.5px] 2xl:px-2.5 2xl:text-[13px] ${
+                          isActive
+                            ? 'font-semibold text-[var(--ef-ink)]'
+                            : 'font-medium text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                            videoMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--ef-ink)] xl:inset-x-2"
+                          />
+                        )}
+                      </button>
+
+                      {videoMenuOpen && (
+                        <div className="absolute left-1/2 top-full z-50 -translate-x-1/2 pt-1.5">
+                          <div
+                            role="menu"
+                            aria-label="视频导演子视图"
+                            data-testid="video-director-submenu"
+                            className="min-w-[248px] rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
+                          >
+                            {VIDEO_DIRECTOR_SUBMENU.map((sub) => {
+                              const SubIcon = sub.icon;
+                              const subActive =
+                                isActive && videoDirectorTab === sub.id;
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid={`video-director-subitem-${sub.id}`}
+                                  onClick={() => {
+                                    openVideoDirector(sub.id);
+                                    setVideoMenuOpen(false);
+                                  }}
+                                  className={`flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] ${
+                                    subActive
+                                      ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                                      : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                                  }`}
+                                >
+                                  <SubIcon
+                                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                      subActive
+                                        ? 'text-[var(--ef-accent)]'
+                                        : 'text-[var(--ef-ink-muted)]'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ef-ink)]">
+                                      <span className="truncate">{sub.label}</span>
+                                      {subActive && (
+                                        <span
+                                          aria-hidden="true"
+                                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ef-accent)]"
+                                        />
+                                      )}
+                                    </div>
+                                    <p className="mt-0.5 text-[10px] leading-snug text-[var(--ef-ink-muted)]">
+                                      {sub.desc}
+                                    </p>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    data-testid={`topbar-nav-${item.id}`}
                     onClick={() => setActiveView(item.id)}
                     className={`ef-spring relative inline-flex shrink-0 items-center whitespace-nowrap rounded-lg px-1.5 py-2 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] lg:h-full lg:rounded-none lg:px-1.5 lg:py-0 xl:px-2 xl:text-[12.5px] 2xl:px-2.5 2xl:text-[13px] ${
                       isActive
@@ -311,7 +522,7 @@ export function TopBar({
           onClick={() => setCollabDrawerOpen(true)}
           title={`协作 · ${onlineCount} 在线`}
           aria-label="团队协作"
-          className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
+          className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] xl:inline-flex"
         >
           <Users className="h-3.5 w-3.5" aria-hidden="true" />
           {(onlineCount > 1 || openCommentsCount > 0) && (
@@ -332,7 +543,7 @@ export function TopBar({
           }
           aria-label="设置与管理"
           className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-0.5 rounded-lg transition-colors ${
-            activeView === 'settings'
+            currentView === 'settings'
               ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
               : 'text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
           }`}
@@ -351,10 +562,10 @@ export function TopBar({
             onClick={onOpenListingModal}
             title="上架发布"
             aria-label="上架发布"
-            className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
+            className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] xl:inline-flex"
           >
             <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden xl:inline">上架</span>
+            <span className="hidden 2xl:inline">上架</span>
           </button>
         )}
 
@@ -377,7 +588,7 @@ export function TopBar({
             }
             setNewSkuModalOpen(true);
           }}
-          className="ef-spring ml-1 inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--ef-primary)] px-3 text-xs font-medium text-[var(--ef-primary-ink)] shadow-[var(--ef-shadow-sm)] hover:bg-[var(--ef-primary-hover)] active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
+          className="ef-spring ml-1 inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--ef-primary)] px-2.5 text-xs font-medium text-[var(--ef-primary-ink)] shadow-[var(--ef-shadow-sm)] hover:bg-[var(--ef-primary-hover)] active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] xl:px-3"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           新建 SKU

@@ -17,17 +17,27 @@ from app.config import get_settings
 from app.models import BrandPreset, RenderTask, SkuProject
 from app.workbench.dialog import complete_json, provider_ready
 from app.workbench.extras import load
+from app.workbench.marketplace import MARKETPLACE_CATALOG
 from app.workbench.workspaces import current_workspace_id
 
 VIEW_LABELS: dict[str, str] = {
+    # EcomFlow 3.0 canonical 8 modules + settings
+    "home": "首页",
+    "smart-ops": "智能运营",
+    "workspace": "工作空间",
+    "workflow": "工作流",
+    "studio": "图像精修",
+    "video": "视频导演",
+    "marketplace": "应用市场",
+    "research": "调研与数据",
+    "settings": "系统设置",
+    # Legacy aliases (backward compatible)
     "matrix": "批量矩阵",
     "canvas": "节点画布",
-    "studio": "精修排版台",
     "brands": "品牌基因库",
     "assets": "调研素材库",
     "commerce": "经营测算",
     "intel": "运营智能",
-    "settings": "系统设置",
 }
 
 _ALLOWED_ACTION_KINDS = {
@@ -116,6 +126,30 @@ LOVART_SKILL_CATALOG: dict[str, dict[str, str]] = {
 }
 
 UNIFIED_SKILL_CATALOG = LOVART_SKILL_CATALOG
+
+_SOURCE_DISPLAY: dict[str, str] = {
+    "lovart": "Lovart",
+    "tapnow": "TapNow",
+    "libtv": "LibTV",
+    "ecommerce": "跨境电商",
+}
+
+MARKETPLACE_SKILL_CATALOG: dict[str, dict[str, str]] = {
+    item["id"]: {
+        "label": f"{_SOURCE_DISPLAY.get(item['source'], item['source'])} · {item['title_zh']}",
+        "summary": str(item["summary"]),
+        "source": _SOURCE_DISPLAY.get(item["source"], str(item["source"])),
+        "handler_skill_id": str(
+            (item.get("launch_target") or {}).get("copilot_skill_id") or ""
+        ),
+    }
+    for item in MARKETPLACE_CATALOG
+}
+
+ALL_SKILL_CATALOG: dict[str, dict[str, str]] = {
+    **LOVART_SKILL_CATALOG,
+    **MARKETPLACE_SKILL_CATALOG,
+}
 
 
 def _runtime_summary(engine_config: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -409,8 +443,8 @@ def _build_trace_and_placeholders(
         }
     ]
     skill_used: dict[str, str] | None = None
-    if skill_id and skill_id in LOVART_SKILL_CATALOG:
-        meta = LOVART_SKILL_CATALOG[skill_id]
+    if skill_id and skill_id in ALL_SKILL_CATALOG:
+        meta = ALL_SKILL_CATALOG[skill_id]
         skill_used = {"id": skill_id, "label": meta["label"]}
         trace_steps.append(
             {
@@ -529,6 +563,11 @@ def _build_local_advisor_response(
     wizard = ctx.get("wizard_answers")
 
     if not skill_id:
+        for market_id in MARKETPLACE_SKILL_CATALOG:
+            if lowered.startswith(f"/{market_id}"):
+                skill_id = market_id
+                break
+    if not skill_id:
         if lowered.startswith("/cinema-lens") or any(k in lowered for k in ("电影机", "3d 布光", "3d布光", "色温", "光圈", "arricam", "cooke", "光学导演")):
             skill_id = "cinema-lens"
         elif lowered.startswith("/grid-storyboard") or any(k in lowered for k in ("九宫格", "四宫格", "宫格切分", "切分分镜", "contact sheet", "slice")):
@@ -555,6 +594,11 @@ def _build_local_advisor_response(
             skill_id = "pricing-cfo"
 
     trace_steps, placeholders, skill_used = _build_trace_and_placeholders(ctx, skill_id)
+    handler_skill = (
+        MARKETPLACE_SKILL_CATALOG[skill_id].get("handler_skill_id") or skill_id
+        if skill_id and skill_id in MARKETPLACE_SKILL_CATALOG
+        else skill_id
+    )
 
     def _finalize(
         reply_text: str,
@@ -615,7 +659,7 @@ def _build_local_advisor_response(
         )
 
     # TapNow Skill Intent F: Cinema Lens & 3D Spherical Lighting Director
-    if skill_id == "cinema-lens":
+    if handler_skill == "cinema-lens":
         product_name = (sku or {}).get("product_name") or "当前商品"
         sb = (sku or {}).get("video_storyboard") or {}
         brand_info = ctx.get("brand") or {}
@@ -668,7 +712,7 @@ def _build_local_advisor_response(
         )
 
     # TapNow Skill Intent G: Multi-Grid Storyboard & Deterministic Grid Slicing
-    if skill_id == "grid-storyboard":
+    if handler_skill == "grid-storyboard":
         product_name = (sku or {}).get("product_name") or "当前商品"
         reply = (
             f"已启用 TapNow「九宫格多景别与切分」工作流，用 1 张一致合图高效产出「{product_name}」多角度素材：\n"
@@ -719,7 +763,7 @@ def _build_local_advisor_response(
         )
 
     # TapNow Skill Intent H: 3-Second Hook A/B Lab
-    if skill_id == "hook-ab-lab":
+    if handler_skill == "hook-ab-lab":
         product_name = (sku or {}).get("product_name") or "当前商品"
         sp_list = (sku or {}).get("selling_points") or ["核心材质升级", "高频痛点解决", "细节体验优势"]
         sb = (sku or {}).get("video_storyboard")
@@ -764,7 +808,7 @@ def _build_local_advisor_response(
         )
 
     # LibTV Skill Intent I: Script-to-Shot Structured Storyboard & Asset Locks
-    if skill_id == "script-to-shot":
+    if handler_skill == "script-to-shot":
         product_name = (sku or {}).get("product_name") or "当前商品"
         sb = (sku or {}).get("video_storyboard")
         ref_count = len((sku or {}).get("reference_rules") or [])
@@ -825,7 +869,7 @@ def _build_local_advisor_response(
         )
 
     # LibTV Skill Intent J: Plot Deduction & Non-Destructive Single-Shot Reshoot
-    if skill_id == "plot-deduction":
+    if handler_skill == "plot-deduction":
         product_name = (sku or {}).get("product_name") or "当前商品"
         sb = (sku or {}).get("video_storyboard")
         reply = (
@@ -881,7 +925,7 @@ def _build_local_advisor_response(
         )
 
     # Lovart Skill Intent A: E-Commerce Visual Strategy / 3-Step Clarification Wizard
-    if skill_id == "ecommerce-strategy" or wizard:
+    if handler_skill == "ecommerce-strategy" or wizard:
         channel = str((wizard or {}).get("channel") or (sku or {}).get("marketplace_profile") or "Ozon 俄区")
         visual_mode = str((wizard or {}).get("visual_mode") or "电商转化带可替换角标")
         delivery_mode = str((wizard or {}).get("delivery_mode") or "完整可编辑套图（底图零文字+独立矢量层）")
@@ -949,7 +993,7 @@ def _build_local_advisor_response(
         )
 
     # Lovart Skill Intent B: Direct Visual Polish (17-Tool Atomic Sequence)
-    if skill_id == "visual-polish":
+    if handler_skill == "visual-polish":
         reply = (
             "遵循 Lovart「直接操作优先，拒绝整图盲重绘」原则，建议按以下确定性精修顺序处理瑕疵：\n"
             "1. **改字 / 去原图残字**：在精修台选中文字后点「采色遮盖原字」或「AI 抹字」，再用独立矢量文字重新排版（绝不靠整图重绘改中文字）；\n"
@@ -966,6 +1010,7 @@ def _build_local_advisor_response(
                     "operation": "clean_texture",
                     "sku_id": sku["id"] if sku else None,
                     "task_id": task["id"] if task else None,
+                    "replace_task_output": True,
                 },
             }
         )
@@ -988,7 +1033,7 @@ def _build_local_advisor_response(
         )
 
     # Lovart Skill Intent C: Multi-Size Safe Area Extension
-    if skill_id == "multi-size-safe-area":
+    if handler_skill == "multi-size-safe-area":
         reply = (
             "多平台尺寸延展建议遵循「先锁 1 张主视觉 Hero → 再按渠道安全区重组」：\n"
             "• **Ozon 俄区主图**：`3:4` 竖图，商品主体占比 55%–65%，俄语核心卖点置入安全留白区；\n"
@@ -1015,7 +1060,7 @@ def _build_local_advisor_response(
         )
 
     # Lovart Skill Intent D: Commercial Video & Same-Source Frame Fallback
-    if skill_id == "video-commercial":
+    if handler_skill == "video-commercial":
         reply = (
             "商业短视频建议按 Lovart「单主题分镜 + 不变主体 DNA + 同源抽帧降级 + 原声 -60dB 静音保护」执行：\n"
             "1. **先锁静帧再动**：先在批量矩阵确认达标场景图并勾选为视频首帧，再放行视频生成，避免纯文生视频导致商品变形；\n"
@@ -1050,7 +1095,7 @@ def _build_local_advisor_response(
         )
 
     # Lovart Skill Intent E: Brand Style Skill Distiller
-    if skill_id == "brand-vi-distill":
+    if handler_skill == "brand-vi-distill":
         brand_name = (ctx.get("brand") or {}).get("name") or "当前品牌"
         reply = (
             f"可以把「{brand_name}」的五色色板、字体搭配、布光镜头与当前 SKU 的参考规则板一键蒸馏沉淀为团队共享 AI 技能（Lovart Skill Distiller 闭环）：\n"
@@ -1222,7 +1267,7 @@ def _build_local_advisor_response(
         return _finalize(reply, rationale, actions, follow_ups)
 
     # Intent 3: Node Canvas workflow explanation & node optimization
-    if view == "canvas" or any(
+    if view in {"canvas", "workflow"} or any(
         k in lowered for k in ("节点", "工作流", "画布", "连线", "prompt", "提示词", "分镜")
     ):
         if node:
@@ -1260,13 +1305,13 @@ def _build_local_advisor_response(
                     "payload": {"sku_id": sku["id"]},
                 }
             )
-        if view != "canvas":
+        if view not in {"canvas", "workflow"}:
             actions.append(
                 {
                     "id": "goto_canvas",
-                    "label": "前往节点画布",
+                    "label": "前往工作流画布",
                     "kind": "navigate",
-                    "payload": {"view": "canvas"},
+                    "payload": {"view": "workflow"},
                 }
             )
         follow_ups = [
@@ -1276,7 +1321,7 @@ def _build_local_advisor_response(
         return _finalize(reply, rationale, actions, follow_ups)
 
     # Intent 4: Commerce & Ops Intel decision support
-    if view in {"commerce", "intel"} or any(
+    if handler_skill == "pricing-cfo" or view in {"commerce", "intel", "smart-ops"} or any(
         k in lowered for k in ("毛利", "利润", "定价", "补货", "上架", "经营", "ozon", "库存", "roi")
     ):
         reply = (
@@ -1387,7 +1432,7 @@ def _context_label(ctx: dict[str, Any]) -> str:
         parts.append(
             f"{ctx['task']['title']} ({ctx['task']['text_layer_count']}字/{ctx['task']['design_element_count']}饰)"
         )
-    elif ctx["active_view"] == "canvas" and ctx["selected_node"]:
+    elif ctx["active_view"] in {"canvas", "workflow"} and ctx["selected_node"]:
         parts.append(f"节点: {ctx['selected_node']['label']}")
     return " · ".join(parts)
 

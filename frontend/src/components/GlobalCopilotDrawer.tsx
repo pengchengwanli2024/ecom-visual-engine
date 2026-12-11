@@ -55,7 +55,7 @@ interface ChatEntry {
   contextLabel?: string;
 }
 
-type SkillSourceTag = 'Lovart' | 'TapNow' | 'LibTV';
+type SkillSourceTag = 'Lovart' | 'TapNow' | 'LibTV' | '跨境电商';
 
 interface SlashSkillDef {
   id: string;
@@ -73,9 +73,12 @@ const SOURCE_TAG_STYLES: Record<SkillSourceTag, string> = {
     'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
   LibTV:
     'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
+  跨境电商:
+    'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
 };
 
 const SLASH_SKILLS: SlashSkillDef[] = [
+  // Lovart (7)
   {
     id: 'ecommerce-strategy',
     command: '/ecommerce-strategy',
@@ -97,7 +100,7 @@ const SLASH_SKILLS: SlashSkillDef[] = [
     command: '/visual-polish',
     label: '质感清洗与直操精修',
     source: 'Lovart',
-    desc: '直操优先：采色遮盖/抹字 → 调色清洗 → 2x 导出',
+    desc: '直操优先：去背景 / 采色遮盖 / 抹字 / 调色清洗 → 2x 透明导出',
     defaultPrompt: '底图有瑕疵或原图残字，请给出不盲目重绘的确定性直操精修步骤',
   },
   {
@@ -119,19 +122,20 @@ const SLASH_SKILLS: SlashSkillDef[] = [
   {
     id: 'brand-vi-distill',
     command: '/brand-vi-distill',
-    label: '品牌风格技能蒸馏',
+    label: '品牌 VI 与技能蒸馏',
     source: 'Lovart',
     desc: '把当前品牌色板、字体、布光与参考规则板沉淀为团队 AI 技能',
     defaultPrompt: '请帮我把当前品牌基因与参考规则板蒸馏封装为可复用的团队 AI 技能',
   },
   {
-    id: 'pricing-cfo',
-    command: '/pricing-cfo',
-    label: '定价与毛利诊断',
+    id: 'lovart-campaign-and-social',
+    command: '/lovart-campaign-and-social',
+    label: '社媒种草与大促套图',
     source: 'Lovart',
-    desc: '贡献毛利率、盈亏广告上限与平台扣点优化建议',
-    defaultPrompt: '请结合经营测算给出当前商品的定价与降本增毛利建议',
+    desc: '小红书 / IG / 独立站连续叙事封面与活动视觉延展',
+    defaultPrompt: '请为当前 SKU 设计一套 5 页社媒种草与大促转化连续叙事视觉方案',
   },
+  // TapNow (5)
   {
     id: 'cinema-lens',
     command: '/cinema-lens',
@@ -143,9 +147,9 @@ const SLASH_SKILLS: SlashSkillDef[] = [
   {
     id: 'grid-storyboard',
     command: '/grid-storyboard',
-    label: '九宫格多景别与切分',
+    label: '九宫格多景别与角色铸造',
     source: 'TapNow',
-    desc: '单图 3×3 九宫格一致多景别 + 确定性一键切分归档',
+    desc: '单图 3×3 九宫格一致多景别 + 角色三视图 + 确定性一键切分归档',
     defaultPrompt: '请规划当前 SKU 的 3×3 九宫格多景别一致性提示词，并给出九宫格一键切分方案',
   },
   {
@@ -157,6 +161,23 @@ const SLASH_SKILLS: SlashSkillDef[] = [
     defaultPrompt: '请为当前 SKU 设计 3 组 0-3 秒高完播钩子 A/B 方案，锁定中段卖点复用',
   },
   {
+    id: 'tapnow-code-video-pipeline',
+    command: '/tapnow-code-video-pipeline',
+    label: '数据驱动代码视频管线',
+    source: 'TapNow',
+    desc: '参数化价格/卖点卡片批量合成短视频片头与数据可视化镜头',
+    defaultPrompt: '请为当前 SKU 规划数据驱动的参数化短视频模板，自动注入核心卖点与规格对比',
+  },
+  {
+    id: 'tapnow-workflow-canvas',
+    command: '/tapnow-workflow-canvas',
+    label: '工作流画布 DAG 编排',
+    source: 'TapNow',
+    desc: '多节点串联编排（参考锁 → 规划 → 多语翻译 → 批量渲染 → 切分导出）',
+    defaultPrompt: '请为当前 SKU 设计一条端到端工作流画布 DAG 节点链路并说明每个节点的输入输出',
+  },
+  // LibTV (6)
+  {
     id: 'script-to-shot',
     command: '/script-to-shot',
     label: '剧本转结构化分镜表',
@@ -165,12 +186,93 @@ const SLASH_SKILLS: SlashSkillDef[] = [
     defaultPrompt: '请把当前 SKU 核心卖点拆解为 15 秒结构化分镜表，并绑定参考规则板主体一致锁',
   },
   {
+    id: 'libtv-continuity-foundry',
+    command: '/libtv-continuity-foundry',
+    label: '连续性资产与角色铸造',
+    source: 'LibTV',
+    desc: '角色三视图、空景双视角与 @Image1 产品几何/防文字泄露锁定',
+    defaultPrompt: '请帮我配置当前 SKU 的四维连续性资产账本（角色、空景双视角、@Image1 产品锁与色温）',
+  },
+  {
     id: 'plot-deduction',
     command: '/plot-deduction',
     label: '剧情推演与单镜重拍',
     source: 'LibTV',
     desc: '任意镜位向前/向后推演过渡镜 + 局部单镜重拍不破坏已过审镜头',
     defaultPrompt: '请说明如何对当前短视频分镜执行向前/向后剧情推演补镜与无损单镜重拍',
+  },
+  {
+    id: 'libtv-audio-timeline-edit',
+    command: '/libtv-audio-timeline-edit',
+    label: '多轨音画时间轴剪辑',
+    source: 'LibTV',
+    desc: '4 轨视频/旁白/音乐/字幕编排 + 原声 -60dB 静音守卫与字幕安全区',
+    defaultPrompt: '请规划当前短视频的四轨音画时间轴（旁白节奏、BGM Ducking、-60dB 原声静音与安全区）',
+  },
+  {
+    id: 'libtv-director-treatment',
+    command: '/libtv-director-treatment',
+    label: '16:9 导演提案简报',
+    source: 'LibTV',
+    desc: '一键生成可审校打印的 16:9 商业导演提案 HTML / PDF',
+    defaultPrompt: '请基于当前分镜与连续性资产梳理一份 16:9 商业导演提案结构并导出 HTML',
+  },
+  {
+    id: 'libtv-agent-open-skills',
+    command: '/libtv-agent-open-skills',
+    label: '跨镜 Ripple 校验与自动修复',
+    source: 'LibTV',
+    desc: '联动检测卖点、色温、镜头漂移并生成一键修复动作',
+    defaultPrompt: '请执行跨镜头 Ripple 一致性校验，排查卖点漂移与色温冲突并给出修复方案',
+  },
+  // Cross-Border E-Commerce (6)
+  {
+    id: 'pricing-cfo',
+    command: '/pricing-cfo',
+    label: '定价与毛利 CFO',
+    source: '跨境电商',
+    desc: '贡献毛利率、盈亏广告上限、平台扣点与智能补货测算',
+    defaultPrompt: '请结合经营测算给出当前商品的定价、降本增毛利与补货安全天数建议',
+  },
+  {
+    id: 'ecom-amazon-aplus-kit',
+    command: '/ecom-amazon-aplus-kit',
+    label: 'Amazon 纯白首图与 A+ 套件',
+    source: '跨境电商',
+    desc: '主图纯白合规占位 + 5 屏常青 A+ 模块卖点视觉证明',
+    defaultPrompt: '请按 Amazon 美欧站规范规划 1 张纯白合规主图与 5 屏常青 A+ 详情图视觉方案',
+  },
+  {
+    id: 'ecom-ozon-34-compliance',
+    command: '/ecom-ozon-34-compliance',
+    label: 'Ozon 俄区 3:4 合规套图',
+    source: '跨境电商',
+    desc: '3:4 竖图单品占比守卫 + 俄语字符长度与合规红线拦截',
+    defaultPrompt: '请检查当前 SKU 是否符合 Ozon 俄区 3:4 主图规范与俄语合规要求，并给出优化方案',
+  },
+  {
+    id: 'ecom-tiktok-hook-matrix',
+    command: '/ecom-tiktok-hook-matrix',
+    label: 'TikTok 爆款钩子矩阵',
+    source: '跨境电商',
+    desc: '9:16 竖屏强反差 3 秒开场 + UGC 真实体验转化脚本文案',
+    defaultPrompt: '请为当前 SKU 设计 TikTok Shop 9:16 爆款带货短视频钩子矩阵与口播脚本',
+  },
+  {
+    id: 'ecom-de-jp-localization',
+    command: '/ecom-de-jp-localization',
+    label: 'DE/JP/RU/AR 多语本地化',
+    source: '跨境电商',
+    desc: '德/日/俄/阿多语卖点翻译、膨胀字符防溢出校验与 RTL 排版适配',
+    defaultPrompt: '请将当前 SKU 的主图卖点本地化适配至 DE/JP/RU/AR，并核对字符长度与 RTL 安全区',
+  },
+  {
+    id: 'ecom-competitor-intel-to-batch',
+    command: '/ecom-competitor-intel-to-batch',
+    label: '竞品情报转批量生产',
+    source: '跨境电商',
+    desc: '关键词价格带与痛点洞察 → 一键提图并转入批量任务与工作流',
+    defaultPrompt: '请结合竞品调研提炼差异化视觉卖点，规划从调研提图到批量生产的最短链路',
   },
 ];
 
@@ -239,18 +341,69 @@ function renderFormattedLine(line: string, lineIndex: number) {
 }
 
 const VIEW_LABELS: Record<WorkbenchView, string> = {
-  matrix: '批量矩阵',
-  canvas: '节点画布',
-  studio: '精修排版台',
-  video: '视频导演台',
-  brands: '品牌基因',
-  assets: '调研素材',
-  commerce: '经营测算',
-  intel: '运营智能',
+  home: '首页工作台',
+  'smart-ops': '智能运营',
+  workspace: '工作空间',
+  workflow: '工作流',
+  studio: '图像精修',
+  video: '视频导演',
+  marketplace: '应用市场',
+  research: '调研与数据',
   settings: '系统设置',
+  // Legacy aliases
+  matrix: '工作空间 · 批量任务',
+  canvas: '工作流',
+  brands: '工作空间 · 品牌基因',
+  assets: '调研与数据',
+  commerce: '智能运营 · 经营测算',
+  intel: '智能运营 · 简报风控',
 };
 
 const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
+  home: [
+    '帮我为当前 SKU 规划一套完整的高转化主图与短视频生产链路',
+    '/ecommerce-strategy 启动 3 步视觉策略向导',
+    '盘点当前工作区进度并推荐下一步最值得执行的操作',
+  ],
+  'smart-ops': [
+    '运营简报里的异常重试、合规风控和复盘建议怎么看？',
+    '怎么用贡献毛利测算和补货模型判断是否值得上架？',
+    '/pricing-cfo 诊断当前 SKU 的毛利结构与广告盈亏上限',
+  ],
+  workspace: [
+    '盘点当前批次状态并告诉我下一步该做什么',
+    '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
+    '如何批量编辑、更换品牌基因或一键重跑失败任务？',
+  ],
+  workflow: [
+    '解释当前工作流节点的执行顺序和优化建议',
+    '节点直编、DAG 编排和九宫格切分分别怎么配合？',
+    '帮我重新规划当前 SKU 的 10 格分镜工作流',
+  ],
+  studio: [
+    '点评当前精修画面，给出一键去背景、翻译与加角标方案',
+    '帮我加一套 Ozon 俄语热卖角标和卢布价格卡',
+    '底图自带的文字怎么快速 OCR 识别、遮盖或局部重绘？',
+  ],
+  video: [
+    '/hook-ab-lab 生成 3 组 TikTok 0-3 秒反差钩子并锁定中段',
+    '/plot-deduction 在第 2 镜后推演一条微距材质衔接镜头',
+    '校验当前分镜的跨镜色温与 @Image1 单品防串锁',
+  ],
+  marketplace: [
+    '推荐最适合 Ozon / Amazon 上新的 3 项融合技能',
+    'Lovart、TapNow、LibTV 三平台技能分别在哪个环节发挥作用？',
+    '/brand-vi-distill 把当前品牌风格封装成可复用技能',
+  ],
+  research: [
+    '如何给参考图配置「允许引用 / 严禁复制」规则板？',
+    '如何把竞品关键词报告和采集素材一键转为批量任务或工作流？',
+  ],
+  settings: [
+    '诊断当前 AI 引擎配置和 .env 怎么填',
+    'Linux Docker 怎么连接宿主机的 Ollama 或 ComfyUI？',
+  ],
+  // Legacy aliases
   matrix: [
     '盘点当前批次状态并告诉我下一步该做什么',
     '为什么现在是本地预览模式？怎么切到真实 AI 出图？',
@@ -260,16 +413,6 @@ const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
     '解释当前工作流节点的执行顺序和优化建议',
     '节点直编和右侧高级属性分别怎么用？',
     '帮我重新规划当前 SKU 的 10 格分镜',
-  ],
-  studio: [
-    '点评当前精修画面，给出一键加角标和底条方案',
-    '帮我加一套 Ozon 俄语热卖角标和卢布价格卡',
-    '底图自带的文字怎么快速遮盖或擦除替换？',
-  ],
-  video: [
-    '/hook-ab-lab 生成 3 组 TikTok 0-3 秒反差钩子并锁定中段',
-    '/plot-deduction 在第 2 镜后推演一条微距材质衔接镜头',
-    '校验当前分镜的跨镜色温与 @Image1 单品防串锁',
   ],
   brands: [
     '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
@@ -287,10 +430,6 @@ const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
     '运营智能里的异常重试和复盘建议怎么看？',
     '毛利率偏低时应该先调价还是优化主图？',
   ],
-  settings: [
-    '诊断当前 AI 引擎配置和 .env 怎么填',
-    'Linux Docker 怎么连接宿主机的 Ollama 或 ComfyUI？',
-  ],
 };
 
 export function GlobalCopilotDrawer() {
@@ -307,7 +446,7 @@ export function GlobalCopilotDrawer() {
     setCopilotOpen,
     clearCopilotSeedPrompt,
     setActiveView,
-    setAssetHubTab,
+    openVideoDirector,
     fetchState,
     setNewSkuModalOpen,
     setEditingSkuId,
@@ -364,7 +503,10 @@ export function GlobalCopilotDrawer() {
         id: activeTask.id,
         label: `精修层：${activeTask.title}`,
       });
-    } else if (activeView === 'canvas' && copilotContextNodeId) {
+    } else if (
+      (activeView === 'workflow' || activeView === 'canvas') &&
+      copilotContextNodeId
+    ) {
       list.push({
         kind: 'canvas_node',
         id: copilotContextNodeId,
@@ -463,7 +605,10 @@ export function GlobalCopilotDrawer() {
       const txtCount = activeTask.prompt_payload.text_layers?.length ?? 2;
       const elCount = activeTask.prompt_payload.design_elements?.length ?? 0;
       parts.push(`${activeTask.title} (${txtCount}字/${elCount}饰)`);
-    } else if (activeView === 'canvas' && copilotContextNodeId) {
+    } else if (
+      (activeView === 'workflow' || activeView === 'canvas') &&
+      copilotContextNodeId
+    ) {
       parts.push(`节点 ${copilotContextNodeId}`);
     }
     return parts.join(' / ');
@@ -473,7 +618,7 @@ export function GlobalCopilotDrawer() {
     {
       id: 'copilot_welcome',
       role: 'assistant',
-      content: '输入 `/` 调用 12 项技能，`@` 引用资产，或直接提问。',
+      content: '输入 `/` 调用 24 项融合技能，`@` 引用资产，或直接提问。',
     },
   ]);
   const [input, setInput] = useState('');
@@ -733,14 +878,14 @@ export function GlobalCopilotDrawer() {
         break;
       }
       case 'open_new_sku':
-        setActiveView('matrix');
+        setActiveView('workspace');
         setNewSkuModalOpen(true);
         break;
       case 'open_edit_sku': {
         const targetSkuId =
           String(action.payload.sku_id || '') || activeSku?.id || null;
         if (targetSkuId) {
-          setActiveView('matrix');
+          setActiveView('workspace');
           setEditingSkuId(targetSkuId);
         }
         break;
@@ -761,10 +906,10 @@ export function GlobalCopilotDrawer() {
             text: '已在精修台打开「短视频分镜台」抽屉',
           });
         } else {
-          setActiveView('video');
+          openVideoDirector('script');
           setNotice({
             type: 'info',
-            text: '已进入「视频导演台」',
+            text: '已进入「视频导演 → 分镜拆解与剧本」',
           });
         }
         break;
@@ -778,22 +923,11 @@ export function GlobalCopilotDrawer() {
             text: '已在精修台抽屉打开「四轴跨镜头连续性账本」',
           });
         } else {
-          setActiveView('assets');
-          setAssetHubTab('folders');
+          openVideoDirector('continuity');
           setNotice({
             type: 'info',
-            text: '已跳转至「调研素材 → LibTV 四轴跨镜头连续性账本」',
+            text: '已进入「视频导演 → 连续性资产与角色」',
           });
-          if (typeof window !== 'undefined') {
-            window.setTimeout(() => {
-              const section = document.querySelector(
-                '[data-testid="product-continuity-ledger-section"]'
-              );
-              if (section && typeof section.scrollIntoView === 'function') {
-                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }, 150);
-          }
         }
         break;
       case 'run_compliance_audit': {
@@ -902,6 +1036,7 @@ export function GlobalCopilotDrawer() {
             image_url: targetImageUrl,
             sku_id: activeSku?.id ?? null,
             task_id: activeTask?.id ?? null,
+            replace_task_output: true,
           });
           await fetchState();
           setNotice({
@@ -1020,7 +1155,18 @@ export function GlobalCopilotDrawer() {
 
   const activeSkillMeta = SLASH_SKILLS.find((s) => s.id === activeSkillId) || null;
   const quickPrompts =
-    QUICK_PROMPTS_BY_VIEW[activeView] || QUICK_PROMPTS_BY_VIEW.matrix;
+    QUICK_PROMPTS_BY_VIEW[activeView] || QUICK_PROMPTS_BY_VIEW.home;
+  const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : '';
+  const visibleSlashSkills = useMemo(() => {
+    if (!slashQuery) return SLASH_SKILLS;
+    return SLASH_SKILLS.filter(
+      (s) =>
+        s.id.toLowerCase().includes(slashQuery) ||
+        s.label.toLowerCase().includes(slashQuery) ||
+        s.source.toLowerCase().includes(slashQuery) ||
+        s.desc.toLowerCase().includes(slashQuery)
+    );
+  }, [slashQuery]);
 
   const completeWizard = () => {
     const answers = { ...wizardDraft };
@@ -1037,7 +1183,7 @@ export function GlobalCopilotDrawer() {
     <aside
       role="complementary"
       aria-label="EcomFlow AI 副驾驶"
-      className="fixed bottom-0 right-0 top-13 z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.22)] sm:w-[420px]"
+      className="fixed bottom-0 right-0 top-[52px] z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.22)] sm:w-[420px]"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
@@ -1079,7 +1225,7 @@ export function GlobalCopilotDrawer() {
                 {
                   id: 'copilot_welcome',
                   role: 'assistant',
-                  content: '输入 `/` 调用 12 项技能，`@` 引用资产，或直接提问。',
+                  content: '输入 `/` 调用 24 项融合技能，`@` 引用资产，或直接提问。',
                 },
               ]);
               setExecutedIds({});
@@ -1466,50 +1612,56 @@ export function GlobalCopilotDrawer() {
           <div
             role="listbox"
             data-testid="slash-skill-menu"
-            aria-label="调用 Lovart · TapNow · LibTV 12 大融合技能"
+            aria-label="调用 Lovart · TapNow · LibTV · 跨境电商 24 项融合技能"
             className="absolute bottom-full left-3 right-3 z-20 mb-2 max-h-80 overflow-y-auto rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
           >
             <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-              <span>12 项专项技能</span>
+              <span>24 项融合技能（{visibleSlashSkills.length}）</span>
               <button type="button" onClick={() => setPickerMode(null)}>
                 <X className="h-3 w-3" />
               </button>
             </div>
-            {SLASH_SKILLS.map((skill) => (
-              <button
-                key={skill.id}
-                type="button"
-                data-testid={`slash-skill-item-${skill.id}`}
-                onClick={() => {
-                  setActiveSkillId(skill.id);
-                  setPickerMode(null);
-                  if (skill.id === 'ecommerce-strategy') {
-                    setWizardOpen(true);
-                    setWizardStep(0);
-                    setInput('');
-                  } else if (!input.trim() || input.trim().startsWith('/')) {
-                    setInput(skill.defaultPrompt);
-                  }
-                }}
-                className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--ef-surface-subtle)]"
-              >
-                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-ink)]">
-                    <span>{skill.label}</span>
-                    <span
-                      className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium leading-none ${SOURCE_TAG_STYLES[skill.source]}`}
-                    >
-                      {skill.source}
-                    </span>
-                    <span className="font-mono-tabular text-[9px] font-normal text-[var(--ef-ink-muted)]">
-                      {skill.command}
-                    </span>
+            {visibleSlashSkills.length === 0 ? (
+              <div className="px-2.5 py-4 text-center text-[10px] text-[var(--ef-ink-muted)]">
+                未找到匹配的技能，可清空筛选查看全部 24 项
+              </div>
+            ) : (
+              visibleSlashSkills.map((skill) => (
+                <button
+                  key={skill.id}
+                  type="button"
+                  data-testid={`slash-skill-item-${skill.id}`}
+                  onClick={() => {
+                    setActiveSkillId(skill.id);
+                    setPickerMode(null);
+                    if (skill.id === 'ecommerce-strategy') {
+                      setWizardOpen(true);
+                      setWizardStep(0);
+                      setInput('');
+                    } else if (!input.trim() || input.trim().startsWith('/')) {
+                      setInput(skill.defaultPrompt);
+                    }
+                  }}
+                  className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-ink)]">
+                      <span>{skill.label}</span>
+                      <span
+                        className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium leading-none ${SOURCE_TAG_STYLES[skill.source]}`}
+                      >
+                        {skill.source}
+                      </span>
+                      <span className="font-mono-tabular text-[9px] font-normal text-[var(--ef-ink-muted)]">
+                        {skill.command}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[var(--ef-ink-muted)]">{skill.desc}</p>
                   </div>
-                  <p className="text-[10px] text-[var(--ef-ink-muted)]">{skill.desc}</p>
-                </div>
-              </button>
-            ))}
+                </button>
+              ))
+            )}
           </div>
         )}
 
@@ -1604,7 +1756,7 @@ export function GlobalCopilotDrawer() {
             onChange={(event) => {
               const nextVal = event.target.value;
               setInput(nextVal);
-              if (nextVal === '/') setPickerMode('slash');
+              if (nextVal.startsWith('/')) setPickerMode('slash');
               else if (nextVal.endsWith('@')) setPickerMode('at');
               else if (pickerMode && !nextVal.includes('/') && !nextVal.includes('@')) {
                 setPickerMode(null);
@@ -1623,7 +1775,7 @@ export function GlobalCopilotDrawer() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                title="调用 12 项技能 (/)"
+                title="调用 24 项融合技能 (/)"
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'slash' ? null : 'slash'))
                 }

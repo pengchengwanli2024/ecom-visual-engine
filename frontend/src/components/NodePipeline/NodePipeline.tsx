@@ -104,7 +104,7 @@ export function NodePipeline() {
     return (
       <div className="rounded-2xl border border-white/10 p-10 text-sm text-slate-400">
         先在矩阵里打开一个 SKU。
-        <button type="button" className="ml-3 text-amber-300" onClick={() => setActiveView("matrix")}>
+        <button type="button" className="ml-3 font-medium text-[var(--ef-accent)] hover:underline" onClick={() => setActiveView("matrix")}>
           返回矩阵
         </button>
       </div>

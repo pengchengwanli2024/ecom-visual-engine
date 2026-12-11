@@ -349,7 +349,7 @@ export function GridSliceModal({
           <div
             ref={stageBoxRef}
             data-testid="grid-slice-stage"
-            className="relative max-h-[340px] w-full max-w-[400px] select-none overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)]"
+            className="ef-checkerboard relative max-h-[340px] w-full max-w-[400px] select-none overflow-hidden rounded-xl border border-[var(--ef-border)] shadow-[var(--ef-shadow-card)]"
             style={{ aspectRatio: String(aspectRatio) }}
           >
             <img

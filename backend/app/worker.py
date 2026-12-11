@@ -158,8 +158,24 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     shutdown_telemetry()
 
 
+async def _upload_staged_bytes(
+    comfy: RenderExecutor,
+    content: bytes,
+    filename: str,
+    *,
+    is_auxiliary: bool = False,
+) -> str:
+    if isinstance(comfy, LocalPreviewExecutor):
+        return await comfy.upload_image(content, filename, is_auxiliary=is_auxiliary)
+    return await comfy.upload_image(content, filename)
+
+
 async def _stage_image(
-    comfy: RenderExecutor, source: str, *, fit_dimensions: tuple[int, int] | None = None,
+    comfy: RenderExecutor,
+    source: str,
+    *,
+    fit_dimensions: tuple[int, int] | None = None,
+    is_auxiliary: bool = False,
 ) -> str:
     if fit_dimensions:
         original = await load_binary_ref(source)
@@ -169,12 +185,14 @@ async def _stage_image(
             if fitted is not None:
                 filename = f"fitted-{hashlib.sha256(fitted).hexdigest()[:20]}.png"
                 content = fitted
-            return await comfy.upload_image(content, filename)
+            return await _upload_staged_bytes(comfy, content, filename, is_auxiliary=is_auxiliary)
     if source.startswith("/media/"):
         content = await load_media_bytes(source)
         if content is None:
             return source
-        return await comfy.upload_image(content, source.rsplit("/", 1)[-1])
+        return await _upload_staged_bytes(
+            comfy, content, source.rsplit("/", 1)[-1], is_auxiliary=is_auxiliary
+        )
     if not source.startswith(("http://", "https://", "data:")):
         return source
     loaded = await load_binary_ref(source)
@@ -182,7 +200,7 @@ async def _stage_image(
         return source
     content, _mime, filename = loaded
     try:
-        return await comfy.upload_image(content, filename)
+        return await _upload_staged_bytes(comfy, content, filename, is_auxiliary=is_auxiliary)
     except Exception as exc:
         logger.info("source upload skipped: %s", exc)
         return source
@@ -519,7 +537,7 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
             moodboard = ""
             moodboard_urls = (render_brand or {}).get("moodboard_urls") or []
             if task.task_type != "video" and moodboard_urls:
-                moodboard = await _stage_image(comfy, moodboard_urls[0])
+                moodboard = await _stage_image(comfy, moodboard_urls[0], is_auxiliary=True)
             outpaint_bounds = payload.get("outpaint_bounds")
             if task.task_type == "video":
                 outpaint_bounds = None
@@ -538,6 +556,7 @@ async def execute_render_task(ctx: dict[str, Any], task_id: str) -> None:
                 mask_staged = await _stage_image(
                     comfy,
                     str(payload["mask_path"]),
+                    is_auxiliary=True,
                 )
             workflow_key = (
                 "wf_inpaint"

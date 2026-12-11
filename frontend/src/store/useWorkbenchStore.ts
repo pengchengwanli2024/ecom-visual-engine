@@ -8,6 +8,7 @@ import type {
   AIPatchEvent,
   Asset,
   BrandPreset,
+  CanonicalWorkbenchView,
   CanvasCheckupIssue,
   CanvasJson,
   CollabComment,
@@ -27,6 +28,7 @@ import type {
   GeneratedWorkflowSpec,
   ImageTransform,
   LayoutTemplate,
+  LegacyWorkbenchView,
   MarketplaceProfile,
   MemoryItem,
   MemoryScope,
@@ -50,6 +52,9 @@ import type {
   StatePagination,
   SupportedLanguageCode,
   TaskType,
+  TranslatedLayerItem,
+  TranslateLayerInput,
+  TranslateLayersResult,
   UserRole,
   WorkbenchStatePayload,
   WorkflowRun,
@@ -84,16 +89,59 @@ function mergeNodeModules(remote: NodeModuleDefinitionForMerge[]): NodeModuleDef
   return [...map.values()];
 }
 
-export type WorkbenchView =
-  | 'matrix'
-  | 'canvas'
-  | 'studio'
-  | 'video'
-  | 'brands'
-  | 'assets'
-  | 'commerce'
-  | 'intel'
-  | 'settings';
+export type { CanonicalWorkbenchView, LegacyWorkbenchView };
+
+/** Keeps legacy callers & tests type-safe while runtime state always stores CanonicalWorkbenchView */
+export type WorkbenchView = CanonicalWorkbenchView | LegacyWorkbenchView;
+
+export type WorkspaceSubTab = 'batch' | 'brands';
+export type SmartOpsTab = 'ops' | 'economics' | 'release' | 'growth-skills';
+export type VideoDirectorTab =
+  | 'script'
+  | 'continuity'
+  | 'optics-reshoot'
+  | 'timeline-proposal';
+
+export interface NormalizedViewTarget {
+  view: CanonicalWorkbenchView;
+  workspaceSubTab?: WorkspaceSubTab;
+  smartOpsTab?: SmartOpsTab;
+}
+
+const CANONICAL_VIEWS = new Set<CanonicalWorkbenchView>([
+  'home',
+  'smart-ops',
+  'workspace',
+  'workflow',
+  'studio',
+  'video',
+  'marketplace',
+  'research',
+  'settings',
+]);
+
+export function normalizeView(view?: string | null): NormalizedViewTarget {
+  switch (view) {
+    case 'matrix':
+      return { view: 'workspace', workspaceSubTab: 'batch' };
+    case 'brands':
+      return { view: 'workspace', workspaceSubTab: 'brands' };
+    case 'canvas':
+      return { view: 'workflow' };
+    case 'assets':
+      return { view: 'research' };
+    case 'commerce':
+      return { view: 'smart-ops', smartOpsTab: 'economics' };
+    case 'intel':
+      return { view: 'smart-ops', smartOpsTab: 'ops' };
+    default:
+      if (view && CANONICAL_VIEWS.has(view as CanonicalWorkbenchView)) {
+        return { view: view as CanonicalWorkbenchView };
+      }
+      return { view: 'home' };
+  }
+}
+
 export type AssetHubTab = 'folders' | 'library' | 'research' | 'extractor';
 export type CommerceReleaseKind = 'listing' | 'ozon_price' | 'ozon_fbs';
 export type EngineDrawerTab =
@@ -176,6 +224,9 @@ interface WorkbenchStore {
   statePagination: StatePagination | null;
 
   activeView: WorkbenchView;
+  workspaceSubTab: WorkspaceSubTab;
+  smartOpsTab: SmartOpsTab;
+  videoDirectorTab: VideoDirectorTab;
   commerceReleaseTarget: { kind: CommerceReleaseKind; id: string; workspaceId: string | null } | null;
   assetHubTab: AssetHubTab;
   pendingExtractUrls: string[];
@@ -207,6 +258,9 @@ interface WorkbenchStore {
   notice: { type: 'info' | 'error'; text: string } | null;
 
   setActiveView: (view: WorkbenchView) => void;
+  setWorkspaceSubTab: (tab: WorkspaceSubTab) => void;
+  setSmartOpsTab: (tab: SmartOpsTab) => void;
+  setVideoDirectorTab: (tab: VideoDirectorTab) => void;
   openCommerceRelease: (kind: CommerceReleaseKind, id: string) => void;
   setAssetHubTab: (tab: AssetHubTab) => void;
   openExtractorWithUrls: (
@@ -217,6 +271,7 @@ interface WorkbenchStore {
   setSelectedSkuId: (skuId: string | null) => void;
   openCanvasForSku: (skuId: string) => void;
   openStudioForTask: (taskId: string) => void;
+  openVideoDirector: (tab?: VideoDirectorTab, skuId?: string | null) => void;
   openVideoDirectorForSku: (skuId?: string | null) => void;
   openProductFolder: (skuId: string) => void;
   setNewSkuModalOpen: (open: boolean) => void;
@@ -538,7 +593,16 @@ interface WorkbenchStore {
     direction: 'ltr' | 'rtl';
     back_translation_zh: string;
     layout_check: string;
+    layers?: TranslatedLayerItem[];
+    translated?: boolean;
+    engine?: string;
   } | null>;
+  translateLayers: (
+    layers: TranslateLayerInput[],
+    targetLang: SupportedLanguageCode,
+    copyStyle?: CopyStyleKey,
+    productContext?: string
+  ) => Promise<TranslateLayersResult | null>;
   createBrand: (input: Omit<BrandPreset, 'id'>) => Promise<BrandPreset | null>;
   updateBrand: (
     id: string,
@@ -893,7 +957,10 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   workspaces: [],
   statePagination: null,
 
-  activeView: 'matrix',
+  activeView: 'home',
+  workspaceSubTab: 'batch',
+  smartOpsTab: 'ops',
+  videoDirectorTab: 'script',
   commerceReleaseTarget: null,
   assetHubTab: 'folders',
   pendingExtractUrls: [],
@@ -922,17 +989,30 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   notice: null,
 
   setActiveView: (view) => {
-    set({ activeView: view, commerceReleaseTarget: null });
-    void get().reportPresence(view, get().selectedSkuId);
+    const normalized = normalizeView(view);
+    set((state) => ({
+      activeView: normalized.view,
+      workspaceSubTab: normalized.workspaceSubTab ?? state.workspaceSubTab,
+      smartOpsTab: normalized.smartOpsTab ?? state.smartOpsTab,
+      commerceReleaseTarget: null,
+    }));
+    void get().reportPresence(normalized.view, get().selectedSkuId);
   },
+  setWorkspaceSubTab: (tab) => set({ workspaceSubTab: tab }),
+  setSmartOpsTab: (tab) => set({ smartOpsTab: tab }),
+  setVideoDirectorTab: (tab) => set({ videoDirectorTab: tab }),
   openCommerceRelease: (kind, id) => {
-    set({ activeView: 'commerce', commerceReleaseTarget: { kind, id, workspaceId: get().currentWorkspaceId } });
-    void get().reportPresence('commerce', get().selectedSkuId);
+    set({
+      activeView: 'smart-ops',
+      smartOpsTab: 'release',
+      commerceReleaseTarget: { kind, id, workspaceId: get().currentWorkspaceId },
+    });
+    void get().reportPresence('smart-ops', get().selectedSkuId);
   },
   setAssetHubTab: (tab) => set({ assetHubTab: tab }),
   openExtractorWithUrls: (urls, context) =>
     set({
-      activeView: 'assets',
+      activeView: 'research',
       assetHubTab: 'extractor',
       pendingExtractUrls: urls,
       pendingResearchContext: context || null,
@@ -943,8 +1023,8 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     void get().reportPresence(get().activeView, skuId);
   },
   openCanvasForSku: (skuId) => {
-    set({ selectedSkuId: skuId, activeView: 'canvas' });
-    void get().reportPresence('canvas', skuId);
+    set({ selectedSkuId: skuId, activeView: 'workflow' });
+    void get().reportPresence('workflow', skuId);
   },
   openStudioForTask: (taskId) => {
     const task = get().tasks.find((t) => t.id === taskId);
@@ -956,21 +1036,25 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     });
     void get().reportPresence('studio', nextSkuId);
   },
-  openVideoDirectorForSku: (skuId) => {
+  openVideoDirector: (tab, skuId) => {
     const nextSkuId = skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
-    set({
+    set((state) => ({
       selectedSkuId: nextSkuId,
       activeView: 'video',
-    });
+      videoDirectorTab: tab ?? state.videoDirectorTab,
+    }));
     void get().reportPresence('video', nextSkuId);
+  },
+  openVideoDirectorForSku: (skuId) => {
+    get().openVideoDirector(undefined, skuId);
   },
   openProductFolder: (skuId) => {
     set({
       selectedSkuId: skuId,
-      activeView: 'assets',
+      activeView: 'research',
       assetHubTab: 'folders',
     });
-    void get().reportPresence('assets', skuId);
+    void get().reportPresence('research', skuId);
   },
   setNewSkuModalOpen: (open) => set({ isNewSkuModalOpen: open }),
   setEditingSkuId: (skuId) => set({ editingSkuId: skuId }),
@@ -2347,6 +2431,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         body: JSON.stringify({
           title,
           sub,
+          lang: targetLang,
           targetLang,
           copyStyle,
           productContext,
@@ -2362,12 +2447,92 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         direction: 'ltr' | 'rtl';
         back_translation_zh: string;
         layout_check: string;
+        layers?: TranslatedLayerItem[];
+        translated?: boolean;
+        engine?: string;
       };
     } catch (err) {
       set({
         notice: {
           type: 'error',
           text: err instanceof Error ? err.message : '翻译请求失败',
+        },
+      });
+      return null;
+    }
+  },
+
+  translateLayers: async (
+    layers,
+    targetLang,
+    copyStyle = 'luxury_minimal',
+    productContext
+  ) => {
+    try {
+      const titleInput = layers[0]?.text ?? '';
+      const subInput = layers[1]?.text ?? '';
+      const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: titleInput,
+          sub: subInput,
+          layers,
+          lang: targetLang,
+          targetLang,
+          copyStyle,
+          productContext,
+        }),
+      });
+      const data = (await res.json()) as Partial<TranslateLayersResult> & {
+        error?: string;
+        detail?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || data.detail || '多图层翻译失败');
+      }
+
+      const fallbackLayers: TranslatedLayerItem[] = layers.map((layer, idx) => {
+        const nextText =
+          idx === 0
+            ? (data.title ?? layer.text)
+            : idx === 1
+              ? (data.sub ?? layer.text)
+              : layer.text;
+        return {
+          id: layer.id,
+          original: layer.text,
+          text: nextText,
+          translated: nextText.trim() !== layer.text.trim(),
+        };
+      });
+
+      const resolvedLayers =
+        Array.isArray(data.layers) && data.layers.length > 0
+          ? data.layers
+          : fallbackLayers;
+      const anyTranslated =
+        typeof data.translated === 'boolean'
+          ? data.translated
+          : resolvedLayers.some((item) => item.translated);
+
+      return {
+        title: data.title ?? resolvedLayers[0]?.text ?? titleInput,
+        sub: data.sub ?? resolvedLayers[1]?.text ?? subInput,
+        lang: (data.lang ?? targetLang) as SupportedLanguageCode,
+        style: (data.style ?? copyStyle) as CopyStyleKey,
+        direction: data.direction ?? (targetLang === 'ar' ? 'rtl' : 'ltr'),
+        back_translation_zh: data.back_translation_zh ?? '',
+        layout_check: data.layout_check ?? '',
+        layers: resolvedLayers,
+        translated: anyTranslated,
+        engine: data.engine ?? 'offline_lexicon',
+      };
+    } catch (err) {
+      set({
+        notice: {
+          type: 'error',
+          text: err instanceof Error ? err.message : '多图层翻译失败',
         },
       });
       return null;
@@ -3727,7 +3892,7 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
         headers: { ...workspaceReadHeaders(state.authToken, state.currentWorkspaceId), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: state.clientId,
-          activeView: viewOverride ?? state.activeView,
+          activeView: normalizeView(viewOverride ?? state.activeView).view,
           skuId: skuOverride !== undefined ? skuOverride : state.selectedSkuId,
         }),
       });
@@ -4022,11 +4187,71 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
     }),
     {
       name: 'jaaz-studio-workbench-v1',
-      version: 1,
+      version: 2,
+      migrate: (persistedState: unknown) => {
+        const raw =
+          persistedState && typeof persistedState === 'object'
+            ? (persistedState as Record<string, unknown>)
+            : {};
+        const rawView =
+          typeof raw.activeView === 'string' ? raw.activeView : undefined;
+        const normalized = normalizeView(rawView);
+        const workspaceSubTab =
+          normalized.workspaceSubTab ??
+          (raw.workspaceSubTab === 'brands' ? 'brands' : 'batch');
+        const smartOpsTab =
+          normalized.smartOpsTab ??
+          (raw.smartOpsTab === 'economics' ||
+          raw.smartOpsTab === 'release' ||
+          raw.smartOpsTab === 'growth-skills'
+            ? raw.smartOpsTab
+            : 'ops');
+        const videoDirectorTab =
+          raw.videoDirectorTab === 'continuity' ||
+          raw.videoDirectorTab === 'optics-reshoot' ||
+          raw.videoDirectorTab === 'timeline-proposal'
+            ? raw.videoDirectorTab
+            : 'script';
+
+        return {
+          ...raw,
+          activeView: normalized.view,
+          workspaceSubTab,
+          smartOpsTab,
+          videoDirectorTab,
+        };
+      },
+      merge: (persistedState, currentState) => {
+        const raw =
+          persistedState && typeof persistedState === 'object'
+            ? (persistedState as Partial<WorkbenchStore>)
+            : {};
+        const normalized = normalizeView(
+          typeof raw.activeView === 'string' ? raw.activeView : currentState.activeView
+        );
+        return {
+          ...currentState,
+          ...raw,
+          activeView: normalized.view,
+          workspaceSubTab:
+            normalized.workspaceSubTab ??
+            raw.workspaceSubTab ??
+            currentState.workspaceSubTab,
+          smartOpsTab:
+            normalized.smartOpsTab ??
+            raw.smartOpsTab ??
+            currentState.smartOpsTab,
+          videoDirectorTab:
+            raw.videoDirectorTab ?? currentState.videoDirectorTab,
+        };
+      },
       partialize: (state) => ({
         // 不把原始会话令牌写入 localStorage（防 XSS 窃取），认证依靠服务端 HttpOnly Cookie 与内存态令牌。
         currentWorkspaceId: state.currentWorkspaceId,
-        activeView: state.activeView,
+        activeView: normalizeView(state.activeView).view,
+        workspaceSubTab: state.workspaceSubTab,
+        smartOpsTab: state.smartOpsTab,
+        videoDirectorTab: state.videoDirectorTab,
         assetHubTab: state.assetHubTab,
         engineDrawerTab: state.engineDrawerTab,
         selectedSkuId: state.selectedSkuId,

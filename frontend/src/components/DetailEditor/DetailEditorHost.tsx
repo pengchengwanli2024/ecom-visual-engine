@@ -73,23 +73,23 @@ export function DetailEditorHost() {
     layouts.find((item) => item.konva_schema.safe_area.side === task.prompt_payload.safe_area) ?? null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-slate-950/80 p-6">
-      <div className="w-fit rounded-3xl border border-white/10 bg-slate-900 p-4">
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-black/55 p-6 backdrop-blur-sm">
+      <div className="w-fit rounded-3xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]">
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <div className="text-sm font-medium">{task.prompt_payload.title || "精修台"}</div>
-            <div className="text-[11px] text-slate-400">{sku?.sku_code}</div>
+            <div className="text-sm font-semibold text-[var(--ef-ink)]">{task.prompt_payload.title || "精修台"}</div>
+            <div className="text-[11px] text-[var(--ef-ink-muted)]">{sku?.sku_code}</div>
           </div>
-          <button type="button" className="rounded bg-slate-800 px-3 py-1 text-xs" onClick={() => openDetailEditor(null)}>
+          <button type="button" className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-1 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]" onClick={() => openDetailEditor(null)}>
             关闭
           </button>
         </div>
         {artifacts.length > 0 && (
-          <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2">
-            <span className="text-xs text-slate-400">精修版本</span>
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2">
+            <span className="text-xs text-[var(--ef-ink-muted)]">精修版本</span>
             <select
               aria-label="选择精修版本"
-              className="min-w-56 rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+              className="min-w-56 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               value={selectedArtifactId}
               onChange={(event) => setSelectedArtifactId(event.target.value)}
             >
@@ -101,7 +101,7 @@ export function DetailEditorHost() {
             </select>
             <button
               type="button"
-              className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-medium text-slate-950 disabled:opacity-40"
+              className="rounded-lg bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
               disabled={!selectedArtifactId}
               onClick={() => restoreArtifact(selectedArtifactId)}
             >
@@ -115,8 +115,8 @@ export function DetailEditorHost() {
             safeArea={task.prompt_payload.safe_area}
             initialTitle={task.prompt_payload.overlay_copy_title}
             initialSub={task.prompt_payload.overlay_copy_sub}
-            primaryColor={brand?.color_palette.primary ?? "#F8FAFC"}
-            accentColor={brand?.color_palette.accent ?? "#F59E0B"}
+            primaryColor={brand?.color_palette.primary ?? "#111315"}
+            accentColor={brand?.color_palette.accent ?? "#2563EB"}
             layoutSchema={layout?.konva_schema}
             onSubmitInpaintMask={(mask) => {
               void submitInpaint(task.id, mask)

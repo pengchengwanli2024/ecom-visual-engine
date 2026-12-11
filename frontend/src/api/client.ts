@@ -1,5 +1,12 @@
 import type { Locale, SkuRow } from "../types/domain";
-import type { MediaReview, RenderTask, SkuArtifact } from "../types/workbench";
+import type {
+  CopyStyleKey,
+  MediaReview,
+  RenderTask,
+  SkuArtifact,
+  TranslatedLayerItem,
+  TranslateLayerInput,
+} from "../types/workbench";
 
 const base = import.meta.env.VITE_API_BASE ?? "";
 
@@ -193,11 +200,41 @@ export function saveOverlayCopy(taskId: string, title: string, sub: string) {
   });
 }
 
-export function translateCopy(title: string, sub: string, lang: Locale) {
-  return request<{ title: string; sub: string }>("/api/translate", {
+export interface TranslateCopyResponse {
+  title: string;
+  sub: string;
+  lang?: Locale;
+  style?: CopyStyleKey;
+  direction?: "ltr" | "rtl";
+  back_translation_zh?: string;
+  layout_check?: string;
+  layers?: TranslatedLayerItem[];
+  translated?: boolean;
+  engine?: string;
+}
+
+export function translateCopy(
+  title: string,
+  sub: string,
+  lang: Locale,
+  options?: {
+    layers?: TranslateLayerInput[];
+    copyStyle?: CopyStyleKey;
+    productContext?: string;
+  },
+) {
+  return request<TranslateCopyResponse>("/api/translate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, sub, lang }),
+    body: JSON.stringify({
+      title,
+      sub,
+      lang,
+      targetLang: lang,
+      ...(options?.copyStyle ? { copyStyle: options.copyStyle } : {}),
+      ...(options?.productContext ? { productContext: options.productContext } : {}),
+      ...(options?.layers ? { layers: options.layers } : {}),
+    }),
   });
 }
 

@@ -9,6 +9,8 @@ import type {
   DirectPolishSummary,
   RenderTask,
   SliceGridCustomOptions,
+  SupportedLanguageCode,
+  TranslateLayerInput,
 } from '../types/workbench';
 import { normalizedSafeAreaBox } from '../utils/artboard';
 import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
@@ -50,6 +52,7 @@ export function UnifiedKonvaWorkbench() {
     outpaintTask,
     ocrTask,
     translateCopy,
+    translateLayers,
     uploadMediaFile,
     openCopilot,
     openListingModal,
@@ -120,12 +123,21 @@ export function UnifiedKonvaWorkbench() {
     templates[0] ||
     null;
 
-  const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
+  const [loadedImage, setLoadedImage] = useState<{
+    targetKey: string;
+    url: string;
+    element: HTMLImageElement;
+  } | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [originalImageElement, setOriginalImageElement] =
+    useState<HTMLImageElement | null>(null);
   const [scratchPhoto, setScratchPhoto] = useState<{ url: string; name: string } | null>(null);
   const [polishedOverride, setPolishedOverride] = useState<{
-    baseKey: string;
+    targetKey: string;
+    sourceBaseUrl: string;
     url: string;
+    originalUrl: string | null;
   } | null>(null);
   const [storyboardDrawerOpen, setStoryboardDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'storyboard' | 'continuity'>('storyboard');
@@ -163,16 +175,46 @@ export function UnifiedKonvaWorkbench() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [storyboardDrawerOpen]);
 
+  const currentTargetKey = task?.id || scratchPhoto?.name || 'scratch';
   const fallbackSkuPhotoUrl =
     !task
       ? sku?.source_images?.[0] || sku?.cutout_image_url || skus[0]?.source_images?.[0] || ''
       : '';
-  const baseImageUrl = task?.output_url || scratchPhoto?.url || fallbackSkuPhotoUrl;
-  const baseImageKey = `${task?.id || 'scratch'}:${baseImageUrl}`;
-  const activeImageUrl =
-    polishedOverride && polishedOverride.baseKey === baseImageKey
-      ? polishedOverride.url
-      : baseImageUrl;
+  const persistedPolish = task?.prompt_payload.last_direct_polish ?? null;
+  const persistedOriginalUrl = task?.prompt_payload.original_output_url || null;
+  const baseImageUrl =
+    task?.output_url ||
+    persistedPolish?.url ||
+    scratchPhoto?.url ||
+    fallbackSkuPhotoUrl;
+  const activeOverride =
+    polishedOverride &&
+    polishedOverride.targetKey === currentTargetKey &&
+    polishedOverride.sourceBaseUrl === baseImageUrl
+      ? polishedOverride
+      : null;
+  const activeImageUrl = activeOverride?.url || baseImageUrl;
+  const originalImageUrl =
+    persistedOriginalUrl ||
+    (activeOverride?.originalUrl && activeOverride.originalUrl !== activeImageUrl
+      ? activeOverride.originalUrl
+      : null);
+  const imageElement =
+    loadedImage && loadedImage.targetKey === currentTargetKey
+      ? loadedImage.element
+      : null;
+
+  const initialPolishVerification = useMemo(() => {
+    if (!persistedPolish?.url) return null;
+    if (activeImageUrl && persistedPolish.url !== activeImageUrl) return null;
+    return {
+      operation: (persistedPolish.operation || 'remove_bg') as DirectPolishOperation,
+      changed: true,
+      has_alpha: Boolean(persistedPolish.has_alpha),
+      sha256: persistedPolish.sha256 || '',
+      engine_used: persistedPolish.engine_used || 'pillow_local',
+    };
+  }, [persistedPolish, activeImageUrl]);
 
   const handleScratchPhotoUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -187,26 +229,70 @@ export function UnifiedKonvaWorkbench() {
 
   useEffect(() => {
     if (!activeImageUrl) {
-      setImageElement(null);
+      setLoadedImage(null);
+      setImageLoading(false);
+      setImageLoadFailed(false);
       return;
     }
+    let cancelled = false;
     setImageLoading(true);
+    setImageLoadFailed(false);
     const image = new window.Image();
     image.crossOrigin = 'anonymous';
     image.onload = () => {
-      setImageElement(image);
+      if (cancelled) return;
+      setLoadedImage({
+        targetKey: currentTargetKey,
+        url: activeImageUrl,
+        element: image,
+      });
       setImageLoading(false);
+      setImageLoadFailed(false);
     };
     image.onerror = () => {
-      setImageElement(null);
+      if (cancelled) return;
       setImageLoading(false);
+      setLoadedImage((prev) => {
+        if (prev && prev.targetKey === currentTargetKey) {
+          setNotice({
+            type: 'error',
+            text: '刷新精修底图失败，已保留当前画布内容',
+          });
+          return prev;
+        }
+        setImageLoadFailed(true);
+        return null;
+      });
     };
     image.src = activeImageUrl;
     return () => {
+      cancelled = true;
       image.onload = null;
       image.onerror = null;
     };
-  }, [task?.id, activeImageUrl]);
+  }, [currentTargetKey, activeImageUrl, setNotice]);
+
+  useEffect(() => {
+    if (!originalImageUrl || originalImageUrl === activeImageUrl) {
+      setOriginalImageElement(null);
+      return;
+    }
+    let cancelled = false;
+    const image = new window.Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (!cancelled) setOriginalImageElement(image);
+    };
+    image.onerror = () => {
+      if (!cancelled) setOriginalImageElement(null);
+    };
+    image.src = originalImageUrl;
+    return () => {
+      cancelled = true;
+      image.onload = null;
+      image.onerror = null;
+    };
+  }, [originalImageUrl, activeImageUrl]);
 
   const layoutSchema = useMemo<KonvaSchema | null>(() => {
     if (!template || !task) return null;
@@ -497,228 +583,305 @@ export function UnifiedKonvaWorkbench() {
             </div>
           )}
 
-          {imageLoading ? (
+          {imageElement ? (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {imageLoading && (
+                <div
+                  role="status"
+                  data-testid="studio-image-reloading-pill"
+                  className="pointer-events-none absolute right-4 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink)] backdrop-blur-md shadow-[var(--ef-shadow-float)]"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-accent)]" />
+                  正在更新画布图像…
+                </div>
+              )}
+              <KonvaTextWorkbench
+                key={`${task?.id || scratchPhoto?.name || 'scratch'}:${task ? editorResets[task.id] ?? 0 : 0}`}
+                imageElement={imageElement}
+                originalImageElement={originalImageElement}
+                initialPolishVerification={initialPolishVerification}
+                imageUrl={activeImageUrl}
+                aspectRatio={
+                  task?.prompt_payload.aspect_ratio ??
+                  (task?.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
+                }
+                safeArea={task?.prompt_payload.safe_area || 'bottom'}
+                initialTitle={task?.prompt_payload.overlay_copy_title || sku?.product_name || '爆款旗舰新品'}
+                initialSub={task?.prompt_payload.overlay_copy_sub || sku?.selling_points?.[0] || '双击画布文字直接修改卖点'}
+                initialTextLayers={
+                  task && (task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length)
+                    ? task.prompt_payload.text_layers : undefined
+                }
+                initialDesignElements={task?.prompt_payload.design_elements}
+                initialImageTransform={task?.prompt_payload.image_transform}
+                primaryColor={brand?.color_palette.text || '#111315'}
+                accentColor={brand?.color_palette.accent || '#2563EB'}
+                brandLogoUrl={brand?.logo_url || sku?.logo_urls?.[0]}
+                layoutSchema={layoutSchema}
+                onDraftChange={() => {
+                  if (task) startEditing(task);
+                }}
+                onNotify={setNotice}
+                exportBlocked={Boolean(draft?.error)}
+                onSubmitInpaintMask={(mask, instruction) => {
+                  if (!task) {
+                    setNotice({ type: 'info', text: '快速精修模式下可使用「采样底色遮盖原字」；保存为 SKU 任务后可使用 AI 局部重绘。' });
+                    return;
+                  }
+                  void inpaintTask(
+                    task.id,
+                    activeImageUrl || task.output_url || '',
+                    mask,
+                    instruction ||
+                      '精修涂抹区域，保持产品几何与材质一致'
+                  );
+                }}
+                onTranslate={async (lang: Locale, title, sub) => {
+                  const result = await translateCopy(title, sub, lang);
+                  return result
+                    ? { title: result.title, sub: result.sub }
+                    : { title, sub };
+                }}
+                onTranslateLayers={async (
+                  layerInputs: TranslateLayerInput[],
+                  lang: SupportedLanguageCode
+                ) => {
+                  const productContext = [
+                    sku?.product_name,
+                    ...(sku?.selling_points || []).slice(0, 3),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return translateLayers(
+                    layerInputs,
+                    lang,
+                    task?.prompt_payload.copy_style ||
+                      sku?.copy_style ||
+                      'luxury_minimal',
+                    productContext || undefined
+                  );
+                }}
+                onCopyCommit={(title, sub) => {
+                  if (!task) return;
+                  void saveLayout(task, {
+                    overlay_copy_title: title,
+                    overlay_copy_sub: sub,
+                  });
+                }}
+                onTextLayersCommit={(textLayers) => {
+                  if (!task) return;
+                  const titleLayer = textLayers.find((layer) => layer.role === 'title');
+                  const subLayer = textLayers.find((layer) => layer.role === 'subtitle');
+                  void saveLayout(task, {
+                    text_layers: textLayers,
+                    ...(titleLayer ? { overlay_copy_title: titleLayer.text } : {}),
+                    ...(subLayer ? { overlay_copy_sub: subLayer.text } : {}),
+                  });
+                }}
+                onDesignElementsCommit={(designElements) => {
+                  if (!task) return;
+                  void saveLayout(task, {
+                    design_elements: designElements,
+                  });
+                }}
+                onImageTransformCommit={(imageTransform) => {
+                  if (!task) return;
+                  void saveLayout(task, {
+                    image_transform: imageTransform,
+                  });
+                }}
+                onUploadSticker={(dataUrl) => uploadMediaFile(dataUrl, 'sticker')}
+                onOutpaint={
+                  task
+                    ? (aspectRatio) => {
+                        void outpaintTask(
+                          task.id,
+                          activeImageUrl || task.output_url || '',
+                          aspectRatio
+                        );
+                      }
+                    : undefined
+                }
+                onDetectText={
+                  task
+                    ? () => ocrTask(task.id, activeImageUrl || task.output_url || '', 'auto')
+                    : undefined
+                }
+                onSliceGrid={
+                  activeImageUrl
+                    ? async (
+                        rows: 2 | 3 | 4,
+                        cols: 2 | 3 | 4,
+                        options?: SliceGridCustomOptions
+                      ) => {
+                        const targetSkuId = task?.sku_id || sku?.id || null;
+                        try {
+                          const result = await sliceGridImage({
+                            image_url: activeImageUrl,
+                            rows,
+                            cols,
+                            sku_id: targetSkuId,
+                            save_to_folder:
+                              options?.save_to_folder !== undefined
+                                ? options.save_to_folder
+                                : targetSkuId
+                                  ? 'output'
+                                  : null,
+                            padding_px: options?.padding_px,
+                            row_splits: options?.row_splits,
+                            col_splits: options?.col_splits,
+                            auto_trim_borders: options?.auto_trim_borders,
+                          });
+                          if (targetSkuId) {
+                            await refreshSkus([targetSkuId]);
+                            invalidateMediaReviews([targetSkuId]);
+                          }
+                          setNotice({
+                            type: 'info',
+                            text: `宫格切分完成（${result.rows}×${result.cols}${
+                              result.auto_trim_borders ? ' · 已自动裁黑边' : ''
+                            }）：已生成 ${result.total} 张独立单图${
+                              targetSkuId ? '并归档至 SKU 产出目录' : ''
+                            }`,
+                          });
+                        } catch (error) {
+                          setNotice({
+                            type: 'error',
+                            text:
+                              error instanceof Error
+                                ? error.message
+                                : '宫格切分失败',
+                          });
+                        }
+                      }
+                    : undefined
+                }
+                onDirectPolish={
+                  activeImageUrl
+                    ? async (
+                        operation: DirectPolishOperation
+                      ): Promise<DirectPolishSummary | null> => {
+                        const targetSkuId = task?.sku_id || sku?.id || null;
+                        const opLabels: Record<DirectPolishOperation, string> = {
+                          clean_texture: '质感清洗',
+                          remove_bg: '发丝去背',
+                          upscale_4k: '4K 超分',
+                        };
+                        const priorOriginalUrl =
+                          originalImageUrl || baseImageUrl || activeImageUrl;
+                        try {
+                          const result = await directPolishImage({
+                            operation,
+                            image_url: activeImageUrl,
+                            sku_id: targetSkuId,
+                            task_id: task?.id ?? null,
+                            prefer_cloud:
+                              engineConfig?.routing_policy === 'cloud_flagship',
+                            replace_task_output: true,
+                          });
+                          if (result.url) {
+                            setPolishedOverride({
+                              targetKey: currentTargetKey,
+                              sourceBaseUrl: baseImageUrl,
+                              url: result.url,
+                              originalUrl:
+                                result.original_output_url ||
+                                priorOriginalUrl ||
+                                null,
+                            });
+                          }
+                          if (targetSkuId) {
+                            await refreshSkus([targetSkuId]);
+                            invalidateMediaReviews([targetSkuId]);
+                            if (task) {
+                              const activeDraft = drafts.current.get(task.id);
+                              const freshTask = useWorkbenchStore
+                                .getState()
+                                .tasks.find((item) => item.id === task.id);
+                              if (activeDraft && freshTask) {
+                                activeDraft.task = {
+                                  ...activeDraft.task,
+                                  output_url: freshTask.output_url,
+                                  prompt_payload: {
+                                    ...activeDraft.task.prompt_payload,
+                                    original_output_url:
+                                      freshTask.prompt_payload.original_output_url,
+                                    last_direct_polish:
+                                      freshTask.prompt_payload.last_direct_polish,
+                                  },
+                                };
+                                if (!activeDraft.saving) {
+                                  activeDraft.version = freshTask.updated_at;
+                                }
+                                refreshDraftView();
+                              }
+                            }
+                          }
+                          const ratioTag =
+                            typeof result.transparent_ratio === 'number'
+                              ? ` · 透明占比 ${Math.round(result.transparent_ratio * 100)}%`
+                              : '';
+                          const engineTag =
+                            result.engine_used === 'nano_banana'
+                              ? 'Nano Banana'
+                              : '本地 ¥0';
+                          setNotice({
+                            type: 'info',
+                            text: `${opLabels[operation]}完成（${engineTag} · SHA-256 #${result.sha256.slice(0, 8)}${
+                              result.has_alpha ? ' · RGBA 透明通道通过' : ''
+                            }${ratioTag}）`,
+                          });
+                          return result;
+                        } catch (error) {
+                          setNotice({
+                            type: 'error',
+                            text:
+                              error instanceof Error
+                                ? error.message
+                                : `${opLabels[operation]}失败`,
+                          });
+                          return null;
+                        }
+                      }
+                    : undefined
+                }
+                onPersistPng={
+                  task
+                    ? async (dataUrl, fileName) => {
+                        const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
+                          taskId: task.id,
+                          taskType: task.task_type,
+                          safeArea: task.prompt_payload.safe_area,
+                          pixelRatio: 2,
+                        }, task.updated_at);
+                        return Boolean(stored);
+                      }
+                    : undefined
+                }
+                onExportZip={() => {
+                  if (!task) {
+                    setNotice({ type: 'info', text: '快速精修模式下请直接点右侧「导出 2x PNG」下载高清成图。' });
+                    return;
+                  }
+                  void downloadSkuZip(
+                    task.sku_id,
+                    `${sku?.sku_code || task.sku_id}.zip`
+                  ).catch((error: Error) =>
+                    setNotice({ type: 'error', text: error.message })
+                  );
+                }}
+                onAskCopilot={(seedPrompt) =>
+                  openCopilot({ prompt: seedPrompt })
+                }
+                externalAction={pendingStudioAction}
+                onExternalActionHandled={clearPendingStudioAction}
+              />
+            </div>
+          ) : imageLoading && !imageLoadFailed ? (
             <div className="flex h-[520px] w-full items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ef-ink)]" />
               加载中...
             </div>
-          ) : imageElement ? (
-            <KonvaTextWorkbench
-              key={`${task?.id || scratchPhoto?.name || 'scratch'}:${task ? editorResets[task.id] ?? 0 : 0}`}
-              imageElement={imageElement}
-              imageUrl={activeImageUrl}
-              aspectRatio={
-                task?.prompt_payload.aspect_ratio ??
-                (task?.prompt_payload.marketplace_profile === 'ozon_product_image' ? '3:4' : undefined)
-              }
-              safeArea={task?.prompt_payload.safe_area || 'bottom'}
-              initialTitle={task?.prompt_payload.overlay_copy_title || sku?.product_name || '爆款旗舰新品'}
-              initialSub={task?.prompt_payload.overlay_copy_sub || sku?.selling_points?.[0] || '双击画布文字直接修改卖点'}
-              initialTextLayers={
-                task && (task.prompt_payload.text_layers_edited || task.prompt_payload.text_layers?.length)
-                  ? task.prompt_payload.text_layers : undefined
-              }
-              initialDesignElements={task?.prompt_payload.design_elements}
-              initialImageTransform={task?.prompt_payload.image_transform}
-              primaryColor={brand?.color_palette.text || '#111315'}
-              accentColor={brand?.color_palette.accent || '#2563EB'}
-              brandLogoUrl={brand?.logo_url || sku?.logo_urls?.[0]}
-              layoutSchema={layoutSchema}
-              onDraftChange={() => {
-                if (task) startEditing(task);
-              }}
-              exportBlocked={Boolean(draft?.error)}
-              onSubmitInpaintMask={(mask, instruction) => {
-                if (!task) {
-                  setNotice({ type: 'info', text: '快速精修模式下可使用「采样底色遮盖原字」；保存为 SKU 任务后可使用 AI 局部重绘。' });
-                  return;
-                }
-                void inpaintTask(
-                  task.id,
-                  task.output_url || '',
-                  mask,
-                  instruction ||
-                    '精修涂抹区域，保持产品几何与材质一致'
-                );
-              }}
-              onTranslate={async (lang: Locale, title, sub) => {
-                const result = await translateCopy(title, sub, lang);
-                return result
-                  ? { title: result.title, sub: result.sub }
-                  : { title, sub };
-              }}
-              onCopyCommit={(title, sub) => {
-                if (!task) return;
-                void saveLayout(task, {
-                  overlay_copy_title: title,
-                  overlay_copy_sub: sub,
-                });
-              }}
-              onTextLayersCommit={(textLayers) => {
-                if (!task) return;
-                void saveLayout(task, {
-                  text_layers: textLayers,
-                });
-              }}
-              onDesignElementsCommit={(designElements) => {
-                if (!task) return;
-                void saveLayout(task, {
-                  design_elements: designElements,
-                });
-              }}
-              onImageTransformCommit={(imageTransform) => {
-                if (!task) return;
-                void saveLayout(task, {
-                  image_transform: imageTransform,
-                });
-              }}
-              onUploadSticker={(dataUrl) => uploadMediaFile(dataUrl, 'sticker')}
-              onOutpaint={
-                task
-                  ? (aspectRatio) => {
-                      void outpaintTask(
-                        task.id,
-                        task.output_url || '',
-                        aspectRatio
-                      );
-                    }
-                  : undefined
-              }
-              onDetectText={
-                task
-                  ? () => ocrTask(task.id, task.output_url || '', 'auto')
-                  : undefined
-              }
-              onSliceGrid={
-                activeImageUrl
-                  ? async (
-                      rows: 2 | 3 | 4,
-                      cols: 2 | 3 | 4,
-                      options?: SliceGridCustomOptions
-                    ) => {
-                      const targetSkuId = task?.sku_id || sku?.id || null;
-                      try {
-                        const result = await sliceGridImage({
-                          image_url: activeImageUrl,
-                          rows,
-                          cols,
-                          sku_id: targetSkuId,
-                          save_to_folder:
-                            options?.save_to_folder !== undefined
-                              ? options.save_to_folder
-                              : targetSkuId
-                                ? 'output'
-                                : null,
-                          padding_px: options?.padding_px,
-                          row_splits: options?.row_splits,
-                          col_splits: options?.col_splits,
-                          auto_trim_borders: options?.auto_trim_borders,
-                        });
-                        if (targetSkuId) {
-                          await refreshSkus([targetSkuId]);
-                          invalidateMediaReviews([targetSkuId]);
-                        }
-                        setNotice({
-                          type: 'info',
-                          text: `宫格切分完成（${result.rows}×${result.cols}${
-                            result.auto_trim_borders ? ' · 已自动裁黑边' : ''
-                          }）：已生成 ${result.total} 张独立单图${
-                            targetSkuId ? '并归档至 SKU 产出目录' : ''
-                          }`,
-                        });
-                      } catch (error) {
-                        setNotice({
-                          type: 'error',
-                          text:
-                            error instanceof Error
-                              ? error.message
-                              : '宫格切分失败',
-                        });
-                      }
-                    }
-                  : undefined
-              }
-              onDirectPolish={
-                activeImageUrl
-                  ? async (
-                      operation: DirectPolishOperation
-                    ): Promise<DirectPolishSummary | null> => {
-                      const targetSkuId = task?.sku_id || sku?.id || null;
-                      const opLabels: Record<DirectPolishOperation, string> = {
-                        clean_texture: '质感清洗',
-                        remove_bg: '发丝去背',
-                        upscale_4k: '4K 超分',
-                      };
-                      try {
-                        const result = await directPolishImage({
-                          operation,
-                          image_url: activeImageUrl,
-                          sku_id: targetSkuId,
-                          task_id: task?.id ?? null,
-                          prefer_cloud:
-                            engineConfig?.routing_policy === 'cloud_flagship',
-                        });
-                        if (result.url) {
-                          setPolishedOverride({
-                            baseKey: baseImageKey,
-                            url: result.url,
-                          });
-                        }
-                        if (targetSkuId) {
-                          await refreshSkus([targetSkuId]);
-                          invalidateMediaReviews([targetSkuId]);
-                        }
-                        setNotice({
-                          type: 'info',
-                          text: `${opLabels[operation]}完成（${result.engine_used} · SHA-256 已校验${
-                            result.has_alpha ? ' · RGBA 透明通道通过' : ''
-                          }）`,
-                        });
-                        return result;
-                      } catch (error) {
-                        setNotice({
-                          type: 'error',
-                          text:
-                            error instanceof Error
-                              ? error.message
-                              : `${opLabels[operation]}失败`,
-                        });
-                        return null;
-                      }
-                    }
-                  : undefined
-              }
-              onPersistPng={
-                task
-                  ? async (dataUrl, fileName) => {
-                      const stored = await saveRefinedArtifact(task.sku_id, dataUrl, fileName, {
-                        taskId: task.id,
-                        taskType: task.task_type,
-                        safeArea: task.prompt_payload.safe_area,
-                        pixelRatio: 2,
-                      }, task.updated_at);
-                      return Boolean(stored);
-                    }
-                  : undefined
-              }
-              onExportZip={() => {
-                if (!task) {
-                  setNotice({ type: 'info', text: '快速精修模式下请直接点右侧「导出 2x PNG」下载高清成图。' });
-                  return;
-                }
-                void downloadSkuZip(
-                  task.sku_id,
-                  `${sku?.sku_code || task.sku_id}.zip`
-                ).catch((error: Error) =>
-                  setNotice({ type: 'error', text: error.message })
-                );
-              }}
-              onAskCopilot={(seedPrompt) =>
-                openCopilot({ prompt: seedPrompt })
-              }
-              externalAction={pendingStudioAction}
-              onExternalActionHandled={clearPendingStudioAction}
-            />
           ) : (
             <div className="flex h-[420px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
               <ImageOff className="mb-2 h-5 w-5" />

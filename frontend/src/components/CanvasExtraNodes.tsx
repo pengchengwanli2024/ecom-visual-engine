@@ -11,6 +11,7 @@ import {
   GitBranch,
   GitMerge,
   Globe,
+  Grid3X3,
   Loader2,
   MessageSquareText,
   Paintbrush,
@@ -106,8 +107,10 @@ export type CustomNodeData = {
   onEnqueueTask?: (taskId: string) => void;
   onExecuteNode?: (nodeId: string) => void;
   onOpenStudio?: (taskId: string) => void;
+  onSliceGrid?: (taskId: string) => void;
   canRun?: boolean;
   hasOutput?: boolean;
+  canSliceGrid?: boolean;
 };
 
 export function NodeExecutionFooter({ runState }: { runState?: NodeRunState }) {
@@ -255,6 +258,24 @@ export function LovartNodeToolbar({
               精修
             </button>
           )}
+          {data.taskId &&
+            data.hasOutput &&
+            data.onSliceGrid &&
+            data.canSliceGrid !== false && (
+              <button
+                type="button"
+                data-testid="render-node-grid-slice-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onSliceGrid?.(data.taskId!);
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                title="对该生成图执行 2×2 / 3×3 / 4×4 九宫格切分"
+              >
+                <Grid3X3 className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
+                九宫格切分
+              </button>
+            )}
           <span className="mx-0.5 h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
           <button
             type="button"

@@ -7,14 +7,12 @@ import {
   type ChangeEvent,
 } from 'react';
 import {
-  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
   ArrowDown,
   ArrowUp,
   Bold,
-  CheckCircle2,
   Copy,
   Download,
   Eraser,
@@ -47,6 +45,7 @@ import {
   Undo2,
   Unlock,
   WandSparkles,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -75,9 +74,13 @@ import type {
   EditableTextLayer,
   ImageTransform,
   SliceGridCustomOptions,
+  SupportedLanguageCode,
+  TranslateLayerInput,
+  TranslateLayersResult,
 } from '../../types/workbench';
 import { fitArtboardSize, requestedArtboardSize } from '../../utils/artboard';
 import { applyQuickTextCommand } from '../../utils/textEditRules';
+import { FloatingToolDock, type FloatingToolItem } from '../ui';
 import { DesignElementNode } from './DesignElementNode';
 import { GridSliceModal } from './GridSliceModal';
 
@@ -131,12 +134,39 @@ const PLATFORM_SAFE_GUIDES: Array<{
 
 type CopyExpansionLocale = 'de' | 'ja' | 'ru';
 
-interface PolishVerificationBadge {
+export interface PolishVerificationBadge {
   operation: DirectPolishOperation;
   changed: boolean;
   has_alpha: boolean;
   sha256: string;
   engine_used: string;
+  transparent_ratio?: number;
+}
+
+function measureImageTransparency(img: HTMLImageElement): number | null {
+  try {
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (!nw || !nh) return null;
+    const sampleW = Math.min(128, nw);
+    const sampleH = Math.min(128, nh);
+    const canvas = document.createElement('canvas');
+    canvas.width = sampleW;
+    canvas.height = sampleH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, sampleW, sampleH);
+    ctx.drawImage(img, 0, 0, sampleW, sampleH);
+    const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
+    let transparent = 0;
+    const total = sampleW * sampleH;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 24) transparent += 1;
+    }
+    return total > 0 ? transparent / total : 0;
+  } catch {
+    return null;
+  }
 }
 
 function estimateTextLinePx(
@@ -260,6 +290,8 @@ interface InlineEditState {
 
 interface Props {
   imageElement: HTMLImageElement;
+  originalImageElement?: HTMLImageElement | null;
+  initialPolishVerification?: PolishVerificationBadge | null;
   imageUrl?: string;
   aspectRatio?: string;
   safeArea: SafeAreaSide;
@@ -273,6 +305,7 @@ interface Props {
   brandLogoUrl?: string;
   layoutSchema?: KonvaSchema | null;
   onDraftChange?: () => void;
+  onNotify?: (notice: { type: 'info' | 'error'; text: string }) => void;
   exportBlocked?: boolean;
   onSubmitInpaintMask: (maskDataUrl: string, instruction?: string) => void;
   onTranslate: (
@@ -280,6 +313,10 @@ interface Props {
     title: string,
     sub: string
   ) => Promise<{ title: string; sub: string }>;
+  onTranslateLayers?: (
+    layers: TranslateLayerInput[],
+    lang: SupportedLanguageCode
+  ) => Promise<TranslateLayersResult | null>;
   onCopyCommit: (title: string, sub: string) => void;
   onTextLayersCommit?: (layers: EditableTextLayer[]) => void;
   onDesignElementsCommit?: (elements: DesignElement[]) => void;
@@ -304,6 +341,7 @@ interface Props {
         engine_used: string;
         url?: string;
         operation?: DirectPolishOperation;
+        transparent_ratio?: number;
       }
     | null
   >;
@@ -528,6 +566,8 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 export function KonvaTextWorkbench({
   imageElement,
+  originalImageElement,
+  initialPolishVerification,
   imageUrl,
   aspectRatio,
   safeArea,
@@ -541,9 +581,11 @@ export function KonvaTextWorkbench({
   brandLogoUrl,
   layoutSchema,
   onDraftChange,
+  onNotify,
   exportBlocked,
   onSubmitInpaintMask,
   onTranslate,
+  onTranslateLayers,
   onCopyCommit,
   onTextLayersCommit,
   onDesignElementsCommit,
@@ -603,6 +645,13 @@ export function KonvaTextWorkbench({
 
   const [quickCommand, setQuickCommand] = useState('');
   const [translating, setTranslating] = useState(false);
+  const [translateScope, setTranslateScope] = useState<'all' | 'selected'>('all');
+  const [translateFeedback, setTranslateFeedback] = useState<{
+    type: 'info' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const [solidCanvasBg, setSolidCanvasBg] = useState(false);
+  const [canvasBgColor, setCanvasBgColor] = useState('#FFFFFF');
   const [exporting, setExporting] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrWarning, setOcrWarning] = useState('');
@@ -611,9 +660,31 @@ export function KonvaTextWorkbench({
   const [gridSliceModalOpen, setGridSliceModalOpen] = useState(false);
   const [polishingOp, setPolishingOp] = useState<DirectPolishOperation | null>(null);
   const [polishVerification, setPolishVerification] =
-    useState<PolishVerificationBadge | null>(null);
+    useState<PolishVerificationBadge | null>(initialPolishVerification ?? null);
   const [copyCheckLocale, setCopyCheckLocale] =
     useState<CopyExpansionLocale>('de');
+
+  useEffect(() => {
+    if (!initialPolishVerification) return;
+    setPolishVerification((current) => {
+      if (current && current.sha256 && current.sha256 === initialPolishVerification.sha256) {
+        return current;
+      }
+      return current ?? initialPolishVerification;
+    });
+  }, [initialPolishVerification]);
+
+  const measuredAlphaRatio = useMemo(() => {
+    if (!polishVerification?.has_alpha) return null;
+    if (typeof polishVerification.transparent_ratio === 'number') {
+      return polishVerification.transparent_ratio;
+    }
+    return measureImageTransparency(imageElement);
+  }, [
+    imageElement,
+    polishVerification?.has_alpha,
+    polishVerification?.transparent_ratio,
+  ]);
 
   const resolvedSliceImageUrl =
     imageUrl || imageElement.currentSrc || imageElement.src || '';
@@ -648,6 +719,10 @@ export function KonvaTextWorkbench({
           has_alpha: result.has_alpha,
           sha256: result.sha256,
           engine_used: result.engine_used,
+          transparent_ratio:
+            typeof result.transparent_ratio === 'number'
+              ? result.transparent_ratio
+              : undefined,
         });
       }
     } finally {
@@ -670,11 +745,19 @@ export function KonvaTextWorkbench({
   const artboardWidth = artboardSize.width;
   const artboardHeight = artboardSize.height;
   const imageScale = Math.min(
-    artboardWidth / imageElement.naturalWidth,
-    artboardHeight / imageElement.naturalHeight
+    artboardWidth / Math.max(1, imageElement.naturalWidth),
+    artboardHeight / Math.max(1, imageElement.naturalHeight)
   );
   const imageWidth = imageElement.naturalWidth * imageScale;
   const imageHeight = imageElement.naturalHeight * imageScale;
+  const displayImage =
+    compareOriginal && originalImageElement ? originalImageElement : imageElement;
+  const displayImageScale = Math.min(
+    artboardWidth / Math.max(1, displayImage.naturalWidth),
+    artboardHeight / Math.max(1, displayImage.naturalHeight)
+  );
+  const displayImageWidth = displayImage.naturalWidth * displayImageScale;
+  const displayImageHeight = displayImage.naturalHeight * displayImageScale;
   const scaleX = artboardWidth / 640;
   const scaleY = artboardHeight / 640;
 
@@ -682,7 +765,8 @@ export function KonvaTextWorkbench({
     const well = stageWellRef.current;
     if (!well || artboardWidth <= 0 || artboardHeight <= 0) return;
     const recompute = () => {
-      const availW = Math.max(200, well.clientWidth - 40);
+      const horizontalMargin = well.clientWidth >= 760 ? 136 : 40;
+      const availW = Math.max(200, well.clientWidth - horizontalMargin);
       const availH = Math.max(200, well.clientHeight - 32);
       const nextFit = Math.min(1, availW / artboardWidth, availH / artboardHeight);
       setFitZoom(Math.max(0.45, Number(nextFit.toFixed(3))));
@@ -766,9 +850,27 @@ export function KonvaTextWorkbench({
   useEffect(() => {
     const image = imageRef.current;
     if (!image) return;
-    image.cache();
+    image.clearCache();
+    if (
+      displayImageWidth > 0 &&
+      displayImageHeight > 0 &&
+      displayImage.naturalWidth > 0 &&
+      displayImage.naturalHeight > 0
+    ) {
+      try {
+        image.cache();
+      } catch {
+        // Ignore cache failures in non-browser or tainted contexts
+      }
+    }
     image.getLayer()?.batchDraw();
-  }, [imageElement, imageTransform, imageWidth, imageHeight, compareOriginal]);
+  }, [
+    displayImage,
+    imageTransform,
+    displayImageWidth,
+    displayImageHeight,
+    compareOriginal,
+  ]);
 
   const selectedText =
     selection?.kind === 'text'
@@ -1367,12 +1469,23 @@ export function KonvaTextWorkbench({
     setOcrWarning('');
     try {
       const result = await onDetectText();
-      if (!result) return;
+      if (!result) {
+        const msg = '未获取到 OCR 识别结果，请稍后重试或手动添加文字层';
+        setOcrWarning(msg);
+        return;
+      }
+      const rawLines = Array.isArray(result.lines) ? result.lines : [];
       const existing = new Set(
         layers.map((layer) => layer.text.trim()).filter(Boolean)
       );
-      const recognized = result.lines
-        .filter((line) => line.text.trim() && !existing.has(line.text.trim()))
+      const recognized = rawLines
+        .filter(
+          (line) =>
+            line &&
+            typeof line.text === 'string' &&
+            line.text.trim() &&
+            !existing.has(line.text.trim())
+        )
         .map<EditableTextLayer>((line, index) => {
           const lx = Math.max(0, Math.round(line.x * artboardWidth));
           const ly = Math.max(0, Math.round(line.y * artboardHeight));
@@ -1417,19 +1530,27 @@ export function KonvaTextWorkbench({
           };
         });
       if (recognized.length === 0) {
-        setOcrWarning(
+        const warnMsg =
           result.warning ||
-            '未识别到新的底图文字（可使用「文字样式」直接叠加新文字，或切到「擦除重绘」涂抹原图文字）'
-        );
+          '未识别到新的底图文字（可使用「文字样式」直接叠加新文字，或切到「擦除重绘」涂抹原图文字）';
+        setOcrWarning(warnMsg);
+        if (result.warning) {
+          onNotify?.({ type: 'info', text: result.warning });
+        }
         return;
       }
       commitLayers([...layers, ...recognized]);
       setSelection({ kind: 'text', id: recognized[0].id });
-      setOcrWarning(
-        `已识别 ${recognized.length} 行文字并自动采样底色遮盖原字，双击即可直接修改！${
-          result.warning ? ` · ${result.warning}` : ''
-        }`
-      );
+      const okMsg = `已识别 ${recognized.length} 行文字并自动采样底色遮盖原字，双击即可直接修改！${
+        result.warning ? ` · ${result.warning}` : ''
+      }`;
+      setOcrWarning(okMsg);
+      onNotify?.({ type: 'info', text: okMsg });
+    } catch (error) {
+      const errMsg =
+        error instanceof Error ? error.message : '文字识别失败，请稍后重试';
+      setOcrWarning(errMsg);
+      onNotify?.({ type: 'error', text: errMsg });
     } finally {
       setOcrBusy(false);
     }
@@ -1554,23 +1675,134 @@ export function KonvaTextWorkbench({
     }
   };
 
-  const translateTextLayers = async (lang: Locale) => {
+  const visibleTranslatableLayers = useMemo(
+    () =>
+      layers.filter(
+        (layer) => layer.visible !== false && layer.text.trim().length > 0
+      ),
+    [layers]
+  );
+
+  const translateTextLayers = async (
+    lang: Locale,
+    scopeOverride?: 'all' | 'selected'
+  ) => {
     if (lang === 'de' || lang === 'ja' || lang === 'ru') {
       setCopyCheckLocale(lang);
     }
-    const title = layers.find((layer) => layer.role === 'title')?.text || '';
-    const sub = layers.find((layer) => layer.role === 'subtitle')?.text || '';
+    const effectiveScope =
+      scopeOverride ?? (selectedText ? translateScope : 'all');
+    const targetLayers =
+      effectiveScope === 'selected' && selectedText
+        ? selectedText.text.trim()
+          ? [selectedText]
+          : []
+        : visibleTranslatableLayers;
+
+    if (targetLayers.length === 0) {
+      const emptyMsg = '当前画布没有可翻译的可见文字层';
+      setTranslateFeedback({ type: 'warning', text: emptyMsg });
+      onNotify?.({ type: 'error', text: emptyMsg });
+      return;
+    }
+
     setTranslating(true);
+    setTranslateFeedback(null);
+    const langTag = lang.toUpperCase();
     try {
+      if (onTranslateLayers) {
+        const result = await onTranslateLayers(
+          targetLayers.map((layer) => ({ id: layer.id, text: layer.text })),
+          lang
+        );
+        if (!result) {
+          const errMsg = `翻译至 ${langTag} 失败，请检查后端服务状态`;
+          setTranslateFeedback({ type: 'error', text: errMsg });
+          return;
+        }
+        const byId = new Map(result.layers.map((item) => [item.id, item]));
+        const isRtl = lang === 'ar' || result.direction === 'rtl';
+        let changedCount = 0;
+        let rtlUpdated = false;
+        const next = layers.map((layer) => {
+          const hit = byId.get(layer.id);
+          if (!hit) return layer;
+          const nextText =
+            typeof hit.text === 'string' && hit.text.trim().length > 0
+              ? hit.text
+              : layer.text;
+          const didChange =
+            Boolean(hit.translated) || nextText.trim() !== layer.text.trim();
+          if (didChange) changedCount += 1;
+          const nextAlign = isRtl ? 'right' : layer.align;
+          if (nextAlign !== layer.align) rtlUpdated = true;
+          return {
+            ...layer,
+            text: nextText,
+            align: nextAlign,
+          };
+        });
+
+        const engineTag = result.engine || 'offline_lexicon';
+        if (changedCount === 0 && !rtlUpdated) {
+          const noChangeMsg = `未检测到文字变动（目标 ${langTag} · ${engineTag}），原文可能已是目标语种或需接入在线 VLM`;
+          setTranslateFeedback({ type: 'warning', text: noChangeMsg });
+          onNotify?.({ type: 'error', text: noChangeMsg });
+          return;
+        }
+
+        commitLayers(next);
+        const countLabel =
+          effectiveScope === 'selected'
+            ? '已翻译选中文字层'
+            : `已翻译 ${changedCount || targetLayers.length} 个文字层`;
+        const rtlSuffix = isRtl ? ' · RTL 右对齐' : '';
+        const okMsg = `${countLabel}至 ${langTag} · ${engineTag}${rtlSuffix}`;
+        setTranslateFeedback({ type: 'info', text: okMsg });
+        onNotify?.({ type: 'info', text: okMsg });
+        return;
+      }
+
+      // Legacy fallback when only onTranslate is provided
+      const title = layers.find((layer) => layer.role === 'title')?.text || '';
+      const sub = layers.find((layer) => layer.role === 'subtitle')?.text || '';
       const result = await onTranslate(lang, title, sub);
-      const next = layers.map((layer) =>
-        layer.role === 'title'
-          ? { ...layer, text: result.title }
-          : layer.role === 'subtitle'
-          ? { ...layer, text: result.sub }
-          : layer
-      );
+      const isRtl = lang === 'ar';
+      let changedCount = 0;
+      const next = layers.map((layer) => {
+        if (layer.role === 'title') {
+          if (result.title.trim() !== layer.text.trim()) changedCount += 1;
+          return {
+            ...layer,
+            text: result.title,
+            align: isRtl ? 'right' : layer.align,
+          };
+        }
+        if (layer.role === 'subtitle') {
+          if (result.sub.trim() !== layer.text.trim()) changedCount += 1;
+          return {
+            ...layer,
+            text: result.sub,
+            align: isRtl ? 'right' : layer.align,
+          };
+        }
+        return layer;
+      });
+      if (changedCount === 0 && !isRtl) {
+        const noChangeMsg = `未检测到文字变动（目标 ${langTag}）`;
+        setTranslateFeedback({ type: 'warning', text: noChangeMsg });
+        onNotify?.({ type: 'error', text: noChangeMsg });
+        return;
+      }
       commitLayers(next);
+      const okMsg = `已翻译 ${changedCount} 个文字层至 ${langTag}`;
+      setTranslateFeedback({ type: 'info', text: okMsg });
+      onNotify?.({ type: 'info', text: okMsg });
+    } catch (error) {
+      const errMsg =
+        error instanceof Error ? error.message : `翻译至 ${langTag} 失败`;
+      setTranslateFeedback({ type: 'error', text: errMsg });
+      onNotify?.({ type: 'error', text: errMsg });
     } finally {
       setTranslating(false);
     }
@@ -1603,16 +1835,38 @@ export function KonvaTextWorkbench({
     right: AlignRight,
   };
 
-  const leftTools: Array<{
-    id: LeftPanelTab;
-    label: string;
-    icon: typeof Shapes;
-  }> = [
-    { id: 'elements', label: '元素装饰', icon: Shapes },
-    { id: 'text', label: '文字样式', icon: Type },
-    { id: 'layers', label: '图层', icon: Layers },
-    { id: 'image', label: '底图调色', icon: Move },
-    { id: 'inpaint', label: '擦除重绘', icon: Eraser },
+  const leftTools: ReadonlyArray<FloatingToolItem<LeftPanelTab>> = [
+    {
+      id: 'elements',
+      label: '元素装饰',
+      icon: Shapes,
+      testId: 'studio-dock-elements',
+    },
+    {
+      id: 'text',
+      label: '文字样式',
+      icon: Type,
+      testId: 'studio-dock-text',
+    },
+    {
+      id: 'layers',
+      label: '图层',
+      icon: Layers,
+      testId: 'studio-dock-layers',
+    },
+    {
+      id: 'image',
+      label: '底图调色',
+      icon: Move,
+      testId: 'studio-dock-image',
+    },
+    {
+      id: 'inpaint',
+      label: '擦除重绘',
+      icon: Eraser,
+      badge: strokes.length > 0 ? strokes.length : undefined,
+      testId: 'studio-dock-inpaint',
+    },
   ];
 
   const handleSelectLeftTool = (tab: LeftPanelTab) => {
@@ -1635,43 +1889,64 @@ export function KonvaTextWorkbench({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
-      {/* Zone 1: Slim Monochrome Floating Tool Rail + Collapsible Drawer (Collapsed by default for gallery focus) */}
-      <div className="flex shrink-0 flex-col gap-2 lg:flex-row lg:items-start">
-        {/* Slim Icon Rail */}
-        <div className="flex flex-row gap-1 overflow-x-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)] lg:w-12 lg:flex-col">
-          {leftTools.map((tool) => {
-            const Icon = tool.icon;
-            const active = leftTab === tool.id && libraryOpen;
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                title={tool.label}
-                aria-label={tool.label}
-                onClick={() => handleSelectLeftTool(tool.id)}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                  active
-                    ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                    : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                }`}
-              >
-                <Icon className="h-4 w-4" aria-hidden="true" />
-              </button>
-            );
-          })}
-        </div>
+    <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
+      {/* Zone 1: TapNow Vertically Centered Left Floating Tool Dock (Zero Scrollbar) */}
+      <FloatingToolDock
+        floating
+        items={leftTools}
+        activeId={libraryOpen ? leftTab : null}
+        onSelect={handleSelectLeftTool}
+        ariaLabel="精修工具栏"
+      />
 
-        {/* Contextual Left Asset / Tool Drawer */}
-        {libraryOpen && (
-          <div className="flex max-h-[340px] flex-col gap-3 overflow-y-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 shadow-[var(--ef-shadow-float)] lg:max-h-[calc(100vh-146px)] lg:w-[232px]">
-            {leftTab === 'elements' && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    元素装饰
-                  </span>
-                </div>
+      {/* Contextual Left Asset / Tool Drawer (Floats Beside Centered Rail — Zero Canvas Shift) */}
+      {libraryOpen && (
+        <div
+          data-testid="studio-left-tool-drawer"
+          className="flex max-h-[340px] flex-col gap-3 overflow-y-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-3 backdrop-blur-md shadow-[var(--ef-shadow-float)] lg:absolute lg:bottom-4 lg:left-[72px] lg:top-4 lg:z-30 lg:max-h-none lg:w-[252px]"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2">
+            <span className="text-xs font-semibold text-[var(--ef-ink)]">
+              {leftTab === 'layers'
+                ? `图层 (${layers.length + elements.length})`
+                : leftTools.find((item) => item.id === leftTab)?.label || '工具面板'}
+            </span>
+            <div className="flex items-center gap-1">
+              {leftTab === 'layers' && (
+                <button
+                  type="button"
+                  onClick={() => setShowSafeGuide((v) => !v)}
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                    showSafeGuide
+                      ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                      : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                  }`}
+                >
+                  安全区线
+                </button>
+              )}
+              {leftTab === 'image' && (
+                <button
+                  type="button"
+                  onClick={() => patchImageTransform(DEFAULT_IMAGE_TRANSFORM, true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  复位
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="收起工具面板"
+                onClick={() => setLibraryOpen(false)}
+                className="rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          {leftTab === 'elements' && (
+            <>
 
                 {/* Brand Logo & Custom Sticker Upload */}
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1748,11 +2023,6 @@ export function KonvaTextWorkbench({
 
             {leftTab === 'text' && (
               <>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    文字样式
-                  </span>
-                </div>
                 <div className="grid grid-cols-1 gap-1.5">
                   <button
                     type="button"
@@ -1814,23 +2084,6 @@ export function KonvaTextWorkbench({
 
             {leftTab === 'layers' && (
               <>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    图层 ({layers.length + elements.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowSafeGuide((v) => !v)}
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                      showSafeGuide
-                        ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
-                        : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
-                    }`}
-                  >
-                    安全区线
-                  </button>
-                </div>
-
                 {/* Text Layers */}
                 <div className="space-y-1">
                   <div className="text-[10px] font-semibold text-[var(--ef-ink-muted)]">
@@ -2005,19 +2258,6 @@ export function KonvaTextWorkbench({
 
             {leftTab === 'image' && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    底图调色
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => patchImageTransform(DEFAULT_IMAGE_TRANSFORM, true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    复位
-                  </button>
-                </div>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
@@ -2074,6 +2314,67 @@ export function KonvaTextWorkbench({
                     />
                   </label>
                 ))}
+                <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    <span>画布背景</span>
+                    <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      {solidCanvasBg ? canvasBgColor : '透明 RGBA'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="canvas-bg-transparent-btn"
+                      aria-pressed={!solidCanvasBg}
+                      onClick={() => setSolidCanvasBg(false)}
+                      className={`rounded-lg border py-1 text-[11px] font-medium transition-colors ${
+                        !solidCanvasBg
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      透明底
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="canvas-bg-solid-btn"
+                      aria-pressed={solidCanvasBg}
+                      onClick={() => setSolidCanvasBg(true)}
+                      className={`rounded-lg border py-1 text-[11px] font-medium transition-colors ${
+                        solidCanvasBg
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      实色填充
+                    </button>
+                  </div>
+                  {solidCanvasBg && (
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {(['#FFFFFF', '#F6F7F9', '#0B0C0E'] as const).map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          title={`填充 ${hex}`}
+                          onClick={() => setCanvasBgColor(hex)}
+                          className={`h-6 w-6 rounded-md border transition-all ${
+                            canvasBgColor.toUpperCase() === hex
+                              ? 'border-[var(--ef-accent)] ring-2 ring-[var(--ef-accent-border)]'
+                              : 'border-[var(--ef-border-strong)]'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="自定义画布底色"
+                        value={canvasBgColor}
+                        onChange={(event) => setCanvasBgColor(event.target.value)}
+                        className="h-6 flex-1 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
+                      />
+                    </div>
+                  )}
+                </div>
                 {onOutpaint && (
                   <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
                     <div className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
@@ -2142,9 +2443,6 @@ export function KonvaTextWorkbench({
 
             {leftTab === 'inpaint' && (
               <div className="space-y-3">
-                <div className="text-xs font-semibold text-[var(--ef-ink)]">
-                  擦除重绘
-                </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -2220,8 +2518,7 @@ export function KonvaTextWorkbench({
               </div>
             )}
           </div>
-        )}
-      </div>
+      )}
 
       {/* Zone 2: Center Gallery Canvas + Lovart Floating Polish Pill + Bottom Mode Pill */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
@@ -2321,7 +2618,7 @@ export function KonvaTextWorkbench({
               {floatingMoreOpen && (
                 <div
                   data-testid="lovart-floating-more-menu"
-                  className="absolute right-0 top-full z-30 mt-2 w-48 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
+                  className="absolute right-0 top-full z-40 mt-2 w-48 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
                 >
                   {selectedText ? (
                     <>
@@ -2405,13 +2702,13 @@ export function KonvaTextWorkbench({
                         type="button"
                         disabled={translating}
                         onClick={() => {
-                          void translateTextLayers('de');
+                          void translateTextLayers('de', 'all');
                           setFloatingMoreOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
                       >
                         <Languages className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                        转译德语
+                        全图层转译德语
                       </button>
                       <button
                         type="button"
@@ -2540,7 +2837,68 @@ export function KonvaTextWorkbench({
                     </>
                   )}
 
-                  {onOutpaint && (
+                  <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    <span>画布背景</span>
+                    <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      {solidCanvasBg ? canvasBgColor : '透明 RGBA'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="canvas-bg-transparent-btn"
+                      aria-pressed={!solidCanvasBg}
+                      onClick={() => setSolidCanvasBg(false)}
+                      className={`rounded-lg border py-1 text-[11px] font-medium transition-colors ${
+                        !solidCanvasBg
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      透明底
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="canvas-bg-solid-btn"
+                      aria-pressed={solidCanvasBg}
+                      onClick={() => setSolidCanvasBg(true)}
+                      className={`rounded-lg border py-1 text-[11px] font-medium transition-colors ${
+                        solidCanvasBg
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      实色填充
+                    </button>
+                  </div>
+                  {solidCanvasBg && (
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {(['#FFFFFF', '#F6F7F9', '#0B0C0E'] as const).map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          title={`填充 ${hex}`}
+                          onClick={() => setCanvasBgColor(hex)}
+                          className={`h-6 w-6 rounded-md border transition-all ${
+                            canvasBgColor.toUpperCase() === hex
+                              ? 'border-[var(--ef-accent)] ring-2 ring-[var(--ef-accent-border)]'
+                              : 'border-[var(--ef-border-strong)]'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="自定义画布底色"
+                        value={canvasBgColor}
+                        onChange={(event) => setCanvasBgColor(event.target.value)}
+                        className="h-6 flex-1 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
+                      />
+                    </div>
+                  )}
+                </div>
+                {onOutpaint && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2617,10 +2975,14 @@ export function KonvaTextWorkbench({
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A34A]" />
               <span>
                 SHA-256 已校验
-                {polishVerification.has_alpha ? ' · RGBA 通过' : ' · 已落盘'}
+                {polishVerification.has_alpha
+                  ? measuredAlphaRatio !== null && measuredAlphaRatio > 0.01
+                    ? ` · RGBA 透明 ${Math.round(measuredAlphaRatio * 100)}%`
+                    : ' · RGBA 通过'
+                  : ' · 已落盘'}
               </span>
               <span className="text-[var(--ef-ink-muted)]">
-                #{polishVerification.sha256.slice(0, 8)} ·{' '}
+                {polishVerification.sha256 ? `#${polishVerification.sha256.slice(0, 8)} · ` : ''}
                 {polishVerification.engine_used === 'nano_banana'
                   ? 'Nano Banana'
                   : '本地 ¥0'}
@@ -2634,20 +2996,30 @@ export function KonvaTextWorkbench({
           ref={stageWellRef}
           className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4"
         >
+          {compareOriginal && (
+            <div
+              data-testid="compare-original-banner"
+              className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink)] backdrop-blur-md shadow-[var(--ef-shadow-sm)]"
+            >
+              正在对比原图{originalImageElement ? '（去背/精修前）' : '（无叠加层）'}
+            </div>
+          )}
           <div
-            className="relative shrink-0 shadow-[0_14px_40px_rgba(17,19,21,0.16)]"
+            className="relative shrink-0 overflow-hidden rounded-sm shadow-[0_14px_40px_rgba(17,19,21,0.16)]"
             style={{
               width: Math.round(artboardWidth * stageZoom),
               height: Math.round(artboardHeight * stageZoom),
             }}
           >
             <div
-              className="relative"
+              data-testid="studio-stage-backdrop"
+              className={`relative ${solidCanvasBg ? '' : 'ef-checkerboard'}`}
               style={{
                 width: artboardWidth,
                 height: artboardHeight,
                 transform: `scale(${stageZoom})`,
                 transformOrigin: 'top left',
+                ...(solidCanvasBg ? { backgroundColor: canvasBgColor } : {}),
               }}
             >
             <Stage
@@ -2669,17 +3041,19 @@ export function KonvaTextWorkbench({
               }
             >
               <Layer>
-                <Rect
-                  width={artboardWidth}
-                  height={artboardHeight}
-                  fill="#0B0D13"
-                  listening={false}
-                />
+                {solidCanvasBg && (
+                  <Rect
+                    width={artboardWidth}
+                    height={artboardHeight}
+                    fill={canvasBgColor}
+                    listening={false}
+                  />
+                )}
                 <KonvaImage
                   ref={imageRef}
-                  image={imageElement}
-                  width={imageWidth}
-                  height={imageHeight}
+                  image={displayImage}
+                  width={displayImageWidth}
+                  height={displayImageHeight}
                   x={
                     compareOriginal
                       ? artboardWidth / 2
@@ -2690,8 +3064,8 @@ export function KonvaTextWorkbench({
                       ? artboardHeight / 2
                       : artboardHeight / 2 + imageTransform.offset_y
                   }
-                  offsetX={imageWidth / 2}
-                  offsetY={imageHeight / 2}
+                  offsetX={displayImageWidth / 2}
+                  offsetY={displayImageHeight / 2}
                   scaleX={
                     compareOriginal
                       ? 1
@@ -3653,27 +4027,6 @@ export function KonvaTextWorkbench({
                   应用
                 </button>
               </div>
-
-              {/* 1-Click Multi-Language Translation */}
-              <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                  <Languages className="h-3.5 w-3.5" />
-                  多语转译
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {LOCALES.map((item) => (
-                    <button
-                      key={item.lang}
-                      type="button"
-                      disabled={translating}
-                      onClick={() => void translateTextLayers(item.lang)}
-                      className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-50"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
             </div>
           )}
 
@@ -3955,6 +4308,98 @@ export function KonvaTextWorkbench({
                   装饰库
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Always-Accessible Multi-Layer & Selected-Layer Translation Card */}
+          {layers.length > 0 && (
+            <div
+              data-testid="studio-translation-panel"
+              className="space-y-2 border-t border-[var(--ef-border)] pt-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                  <Languages className="h-3.5 w-3.5" />
+                  文字翻译
+                </span>
+                {selectedText ? (
+                  <div
+                    role="group"
+                    aria-label="翻译范围"
+                    className="inline-flex items-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5 text-[10px]"
+                  >
+                    <button
+                      type="button"
+                      data-testid="translate-scope-all"
+                      aria-pressed={translateScope === 'all'}
+                      onClick={() => setTranslateScope('all')}
+                      className={`rounded-md px-1.5 py-0.5 font-medium transition-colors ${
+                        translateScope === 'all'
+                          ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      全部 ({visibleTranslatableLayers.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="translate-scope-selected"
+                      aria-pressed={translateScope === 'selected'}
+                      onClick={() => setTranslateScope('selected')}
+                      className={`rounded-md px-1.5 py-0.5 font-medium transition-colors ${
+                        translateScope === 'selected'
+                          ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      仅当前层
+                    </button>
+                  </div>
+                ) : (
+                  <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                    全部 {visibleTranslatableLayers.length} 层
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {LOCALES.map((item) => (
+                  <button
+                    key={item.lang}
+                    type="button"
+                    data-testid={`studio-translate-${item.lang}-btn`}
+                    disabled={translating || visibleTranslatableLayers.length === 0}
+                    onClick={() => void translateTextLayers(item.lang)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-45"
+                  >
+                    {translating ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : null}
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {translateFeedback && (
+                <div
+                  role="status"
+                  data-testid="studio-translate-feedback"
+                  className="flex items-start gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]"
+                >
+                  <span
+                    className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor:
+                        translateFeedback.type === 'info'
+                          ? 'var(--ef-verified)'
+                          : translateFeedback.type === 'warning'
+                            ? 'var(--ef-accent)'
+                            : 'var(--ef-blocked)',
+                    }}
+                  />
+                  <span>{translateFeedback.text}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -3,9 +3,9 @@ import io
 import re
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
-from app.services.storage import store_bytes
+from app.services.storage import load_media_bytes, store_bytes
 
 PREVIEW_NOTE = "本地预览：当前未连接 ComfyUI，画面基于上传的真实商品图合成，仅用于排版与审批流程。"
 
@@ -54,6 +54,220 @@ def _extract_loaded_image_ref(workflow: dict[str, Any]) -> str | None:
             if isinstance(ref, str) and ref.strip():
                 return ref.strip()
     return None
+
+
+def _extract_loaded_mask_ref(workflow: dict[str, Any]) -> str | None:
+    for node in workflow.values():
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") == "LoadImageMask":
+            ref = (node.get("inputs") or {}).get("image")
+            if isinstance(ref, str) and ref.strip():
+                return ref.strip()
+    return None
+
+
+def _extract_outpaint_pad(workflow: dict[str, Any]) -> dict[str, int] | None:
+    for node in workflow.values():
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") == "ImagePadForOutpaint":
+            inputs = node.get("inputs") or {}
+            return {
+                "left": max(0, int(inputs.get("left") or 0)),
+                "top": max(0, int(inputs.get("top") or 0)),
+                "right": max(0, int(inputs.get("right") or 0)),
+                "bottom": max(0, int(inputs.get("bottom") or 0)),
+                "feathering": max(0, int(inputs.get("feathering") or 32)),
+            }
+    return None
+
+
+def _extract_scale_size(workflow: dict[str, Any]) -> tuple[int, int] | None:
+    for node in workflow.values():
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") == "ImageScale":
+            inputs = node.get("inputs") or {}
+            w = inputs.get("width")
+            h = inputs.get("height")
+            if isinstance(w, int) and isinstance(h, int) and 16 <= w <= 4096 and 16 <= h <= 4096:
+                return (w, h)
+    return None
+
+
+def _decode_binary_inpaint_mask(mask_bytes: bytes, target_size: tuple[int, int]) -> Image.Image:
+    """将白色涂抹蒙版（支持黑底白字 RGB/L 或透明底彩色/白色 RGBA）统一规范为目标尺寸的二值 L 掩码。"""
+    raw = Image.open(io.BytesIO(mask_bytes))
+    if "A" in raw.getbands():
+        rgba = raw.convert("RGBA")
+        black_bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
+        comp_l = Image.alpha_composite(black_bg, rgba).convert("L")
+        if comp_l.getextrema()[1] < 24:
+            alpha_ch = rgba.getchannel("A")
+            if alpha_ch.getextrema()[1] > 128:
+                comp_l = alpha_ch
+        mask_l = comp_l
+    else:
+        mask_l = raw.convert("L")
+    if mask_l.size != target_size:
+        mask_l = mask_l.resize(target_size, Image.Resampling.BILINEAR)
+    return mask_l.point(lambda p: 255 if p > 24 else 0)
+
+
+def render_inpaint_preview_png(
+    source_bytes: bytes,
+    mask_bytes: bytes,
+    prompt: str = "",
+) -> bytes:
+    """离线 Pillow 掩码局部修复：仅在白色蒙版内用周边环带采样 + 多尺度方向扩散填补，非蒙版像素逐字节保持原样。"""
+    del prompt
+    with Image.open(io.BytesIO(source_bytes)) as opened:
+        has_alpha = "A" in opened.getbands()
+        source_rgba = opened.convert("RGBA")
+    orig_rgb = source_rgba.convert("RGB")
+    hard_mask = _decode_binary_inpaint_mask(mask_bytes, orig_rgb.size)
+
+    if hard_mask.getbbox() is None:
+        buf = io.BytesIO()
+        (source_rgba if has_alpha else orig_rgb).save(buf, format="PNG")
+        return buf.getvalue()
+
+    # 采样紧邻蒙版外环像素的均值作为洞内初值，防止原文字/瑕疵色渗回修补区域
+    dilated = hard_mask.filter(ImageFilter.MaxFilter(9))
+    ring = ImageChops.subtract(dilated, hard_mask)
+    ring_bytes = ring.tobytes()
+    rgb_bytes = orig_rgb.tobytes()
+    r_sum = g_sum = b_sum = cnt = 0
+    for idx, flag in enumerate(ring_bytes):
+        if flag:
+            off = idx * 3
+            r_sum += rgb_bytes[off]
+            g_sum += rgb_bytes[off + 1]
+            b_sum += rgb_bytes[off + 2]
+            cnt += 1
+    if cnt > 0:
+        ring_rgb = (r_sum // cnt, g_sum // cnt, b_sum // cnt)
+    else:
+        ring_rgb = _sample_corner_rgb(orig_rgb)
+
+    inv_mask = ImageChops.invert(hard_mask)
+    seed_fill = Image.new("RGB", orig_rgb.size, ring_rgb)
+    working = Image.composite(seed_fill, orig_rgb, hard_mask)
+
+    # 多尺度由粗到细迭代扩散，使周边纹理和梯度平滑延展入蒙版区域
+    for radius in (18, 13, 9, 6, 4, 2):
+        blurred = working.filter(ImageFilter.GaussianBlur(radius=radius))
+        working = Image.composite(orig_rgb, blurred, inv_mask)
+
+    # 严格仅向蒙版像素回写，确保所有未涂抹区域与原图逐像素完全一致
+    result_rgb = Image.composite(working, orig_rgb, hard_mask)
+    buf = io.BytesIO()
+    if has_alpha:
+        out_rgba = result_rgb.convert("RGBA")
+        out_rgba.putalpha(source_rgba.getchannel("A"))
+        out_rgba.save(buf, format="PNG")
+    else:
+        result_rgb.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_outpaint_preview_png(
+    source_bytes: bytes,
+    *,
+    left: int = 0,
+    top: int = 0,
+    right: int = 0,
+    bottom: int = 0,
+    base_width: int | None = None,
+    base_height: int | None = None,
+    feathering: int = 32,
+) -> bytes:
+    """离线 Pillow 无缝扩图：按 (left, top, right, bottom) 扩展画布，居中放置原图并用镜像 + 高斯羽化延展四边背景。"""
+    source = Image.open(io.BytesIO(source_bytes)).convert("RGB")
+    if (
+        isinstance(base_width, int)
+        and isinstance(base_height, int)
+        and base_width >= 16
+        and base_height >= 16
+        and (source.width != base_width or source.height != base_height)
+    ):
+        source = source.resize((base_width, base_height), Image.Resampling.LANCZOS)
+
+    left = max(0, int(left))
+    top = max(0, int(top))
+    right = max(0, int(right))
+    bottom = max(0, int(bottom))
+    src_w, src_h = source.size
+
+    if left == 0 and top == 0 and right == 0 and bottom == 0:
+        buf = io.BytesIO()
+        source.save(buf, format="PNG")
+        return buf.getvalue()
+
+    out_w = src_w + left + right
+    out_h = src_h + top + bottom
+    canvas = Image.new("RGB", (out_w, out_h), _sample_corner_rgb(source))
+    canvas.paste(source, (left, top))
+
+    if left > 0:
+        strip_w = max(8, min(src_w // 10, 48, src_w))
+        left_strip = ImageOps.mirror(source.crop((0, 0, strip_w, src_h)))
+        if left_strip.width != left:
+            left_strip = left_strip.resize((left, src_h), Image.Resampling.BICUBIC)
+        canvas.paste(left_strip, (0, top))
+
+    if right > 0:
+        strip_w = max(8, min(src_w // 10, 48, src_w))
+        right_strip = ImageOps.mirror(source.crop((src_w - strip_w, 0, src_w, src_h)))
+        if right_strip.width != right:
+            right_strip = right_strip.resize((right, src_h), Image.Resampling.BICUBIC)
+        canvas.paste(right_strip, (left + src_w, top))
+
+    if top > 0:
+        strip_h = max(8, min(src_h // 10, 48, src_h))
+        top_strip = ImageOps.flip(canvas.crop((0, top, out_w, top + strip_h)))
+        if top_strip.height != top:
+            top_strip = top_strip.resize((out_w, top), Image.Resampling.BICUBIC)
+        canvas.paste(top_strip, (0, 0))
+
+    if bottom > 0:
+        strip_h = max(8, min(src_h // 10, 48, src_h))
+        bot_strip = ImageOps.flip(
+            canvas.crop((0, top + src_h - strip_h, out_w, top + src_h))
+        )
+        if bot_strip.height != bottom:
+            bot_strip = bot_strip.resize((out_w, bottom), Image.Resampling.BICUBIC)
+        canvas.paste(bot_strip, (0, top + src_h))
+
+    blur_radius = max(10, min(32, int(feathering or 24)))
+    blurred_bg = canvas.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+
+    # 仅在发生扩展的边界做轻微羽化，保证原图主体清晰锐利且接缝自然
+    edge_feather = min(10, max(4, blur_radius // 3))
+    paste_mask = Image.new("L", (src_w, src_h), 255)
+    mask_draw = ImageDraw.Draw(paste_mask)
+    if left > 0:
+        for i in range(min(edge_feather, src_w)):
+            val = int(255 * (i + 1) / (edge_feather + 1))
+            mask_draw.line([(i, 0), (i, src_h - 1)], fill=val)
+    if right > 0:
+        for i in range(min(edge_feather, src_w)):
+            val = int(255 * (i + 1) / (edge_feather + 1))
+            mask_draw.line([(src_w - 1 - i, 0), (src_w - 1 - i, src_h - 1)], fill=val)
+    if top > 0:
+        for i in range(min(edge_feather, src_h)):
+            val = int(255 * (i + 1) / (edge_feather + 1))
+            mask_draw.line([(0, i), (src_w - 1, i)], fill=val)
+    if bottom > 0:
+        for i in range(min(edge_feather, src_h)):
+            val = int(255 * (i + 1) / (edge_feather + 1))
+            mask_draw.line([(0, src_h - 1 - i), (src_w - 1, src_h - 1 - i)], fill=val)
+
+    blurred_bg.paste(source, (left, top), paste_mask)
+    buf = io.BytesIO()
+    blurred_bg.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def extract_cutout_png(content: bytes) -> bytes:
@@ -278,17 +492,38 @@ def render_preview_png(prompt: str) -> bytes:
 
 
 class LocalPreviewExecutor:
-    """没有 ComfyUI 时的本地出图器：优先使用已上传的真实商品图合成影棚预览，不画任何画面文字。"""
+    """没有 ComfyUI 时的本地出图器：支持常规影棚合成、真实 Pillow 局部修复（inpaint）与无缝扩图（outpaint）。"""
 
     def __init__(self) -> None:
         self._staged_images: dict[str, bytes] = {}
         self._last_uploaded: bytes | None = None
 
-    async def upload_image(self, content: bytes, filename: str) -> str:
+    async def upload_image(
+        self,
+        content: bytes,
+        filename: str,
+        *,
+        is_auxiliary: bool = False,
+    ) -> str:
         ref = await store_bytes(filename, content, "image/png")
         self._staged_images[ref] = content
-        self._last_uploaded = content
+        if filename:
+            self._staged_images[filename] = content
+        # 蒙版或情绪板等辅助图按 ref 单独缓存，绝不覆盖主源图 _last_uploaded
+        is_mask_name = "mask" in str(filename or "").lower()
+        if not is_auxiliary and not is_mask_name:
+            self._last_uploaded = content
         return ref
+
+    async def _resolve_staged_bytes(self, ref: str | None) -> bytes | None:
+        if not ref:
+            return None
+        cached = self._staged_images.get(ref)
+        if cached is not None:
+            return cached
+        if ref.startswith("/media/"):
+            return await load_media_bytes(ref)
+        return None
 
     async def submit_and_wait(
         self,
@@ -301,9 +536,31 @@ class LocalPreviewExecutor:
         prompt = _extract_prompt(workflow_payload)
         width, height = _extract_workflow_size(workflow_payload)
         image_ref = _extract_loaded_image_ref(workflow_payload)
-        source_bytes = (
-            self._staged_images.get(image_ref) if image_ref else None
-        ) or self._last_uploaded
+        mask_ref = _extract_loaded_mask_ref(workflow_payload)
+        outpaint_pad = _extract_outpaint_pad(workflow_payload)
+
+        source_bytes = await self._resolve_staged_bytes(image_ref) or self._last_uploaded
+
+        if mask_ref and source_bytes:
+            mask_bytes = await self._resolve_staged_bytes(mask_ref)
+            if mask_bytes:
+                png = render_inpaint_preview_png(source_bytes, mask_bytes, prompt)
+                return await store_bytes("inpaint-preview.png", png, "image/png")
+
+        if outpaint_pad and source_bytes:
+            scale_size = _extract_scale_size(workflow_payload)
+            png = render_outpaint_preview_png(
+                source_bytes,
+                left=outpaint_pad["left"],
+                top=outpaint_pad["top"],
+                right=outpaint_pad["right"],
+                bottom=outpaint_pad["bottom"],
+                base_width=scale_size[0] if scale_size else None,
+                base_height=scale_size[1] if scale_size else None,
+                feathering=outpaint_pad["feathering"],
+            )
+            return await store_bytes("outpaint-preview.png", png, "image/png")
+
         if source_bytes:
             png = render_product_preview_png(source_bytes, prompt, width=width, height=height)
         else:

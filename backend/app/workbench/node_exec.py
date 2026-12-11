@@ -14,7 +14,12 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.services.translator import offline_translate, translate_overlay
+from app.services.translator import (
+    offline_translate,
+    offline_translate_with_meta,
+    translate_overlay,
+    translate_overlay_with_meta,
+)
 from app.workbench.http_dispatch import HTTP_WRITE_TIMEOUT, finish_http_write, reserve_http_write
 from app.workbench.sandbox import CodeRejected, run_return_expression
 from app.workbench.shape import assert_public_http_url, now_iso
@@ -369,14 +374,27 @@ def _translate_parts(
     return title, sub, lang, style
 
 
-def _translation_output(title: str, sub: str, lang: str, style: str) -> dict:
-    return {
+def _translation_output(
+    title: str,
+    sub: str,
+    lang: str,
+    style: str,
+    *,
+    translated: bool | None = None,
+    engine: str | None = None,
+) -> dict:
+    out: dict[str, Any] = {
         "title": title,
         "sub": sub,
         "lang": lang,
         "style": style,
         "direction": "rtl" if lang == "ar" else "ltr",
     }
+    if translated is not None:
+        out["translated"] = translated
+    if engine is not None:
+        out["engine"] = engine
+    return out
 
 
 def prepare_http(body: dict, context: dict | None, started: float) -> dict | PublicFetch:
@@ -712,10 +730,20 @@ def execute_node(body: dict, context: dict | None = None) -> dict:
 
     if node_type == "translateNode":
         title, sub, lang, style = _translate_parts(body, context, resolved)
+        did_translate = False
         if lang in _KNOWN_LANGS:
-            title = offline_translate(title, lang)  # type: ignore[arg-type]
-            sub = offline_translate(sub, lang)  # type: ignore[arg-type]
-        return _finish(node_type, "ok", f"{lang.upper()} · {title[:28]}", _translation_output(title, sub, lang, style), started)
+            title, t_did = offline_translate_with_meta(title, lang)  # type: ignore[arg-type]
+            sub, s_did = offline_translate_with_meta(sub, lang)  # type: ignore[arg-type]
+            did_translate = t_did or s_did
+        return _finish(
+            node_type,
+            "ok",
+            f"{lang.upper()} · {title[:28]}",
+            _translation_output(
+                title, sub, lang, style, translated=did_translate, engine="offline_lexicon"
+            ),
+            started,
+        )
 
     if node_type == "exportNode":
         missing = _require_sku(node_type, context, started)
@@ -778,7 +806,23 @@ async def run_canvas_node(
         if binding_errors:
             return _error(node_type, "；".join(binding_errors), started)
         title, sub, lang, style = _translate_parts(body, context, resolved)
+        did_translate = False
+        engine = "offline_lexicon"
         if lang in _KNOWN_LANGS:
-            title, sub = await translate_overlay(title, sub, lang)  # type: ignore[arg-type]
-        return _finish(node_type, "ok", f"{lang.upper()} · {title[:28]}", _translation_output(title, sub, lang, style), started)
+            res = await translate_overlay_with_meta(
+                title, sub, lang, copy_style=style  # type: ignore[arg-type]
+            )
+            title = str(res["title"])
+            sub = str(res["sub"])
+            did_translate = bool(res["translated"])
+            engine = str(res["engine"])
+        return _finish(
+            node_type,
+            "ok",
+            f"{lang.upper()} · {title[:28]}",
+            _translation_output(
+                title, sub, lang, style, translated=did_translate, engine=engine
+            ),
+            started,
+        )
     return execute_node(body, context)

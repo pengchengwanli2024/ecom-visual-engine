@@ -72,6 +72,12 @@ import { BatchFolderImportModal } from './BatchFolderImportModal';
 import { EditSkuModal } from './EditSkuModal';
 import { taskStatusLabel } from '../utils/statusLabel';
 import { calculateVirtualWindow } from '../utils/virtualWindow';
+import { Badge, Button, EmptyState, SurfaceCard } from './ui';
+
+export interface MatrixBoardViewProps {
+  /** When embedded inside WorkspaceHubView, renders a slim toolbar without duplicating page title chrome */
+  embedded?: boolean;
+}
 
 interface MatrixRow {
   sku: SkuProject;
@@ -222,7 +228,7 @@ function complianceMeta(verdict: ComplianceAuditResult['verdict']): {
   return { label: '待证', dotClass: 'bg-[var(--ef-accent)]' };
 }
 
-export function MatrixBoardView() {
+export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {}) {
   const {
     skus,
     brands,
@@ -978,11 +984,14 @@ export function MatrixBoardView() {
                 </div>
               )}
 
-              <div className="flex flex-nowrap items-center gap-1 pt-0.5">
+              <div
+                data-testid={`sku-row-actions-${sku.id}`}
+                className="flex flex-wrap items-center gap-1 pt-0.5"
+              >
                 <button
                   type="button"
                   onClick={() => openCanvasForSku(sku.id)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <GitBranch className="h-3 w-3" aria-hidden="true" />
                   画布
@@ -991,7 +1000,7 @@ export function MatrixBoardView() {
                   type="button"
                   onClick={() => openProductFolder(sku.id)}
                   title={`素材目录：${sku.folder_path || sku.sku_code}`}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <FolderOpen className="h-3 w-3" aria-hidden="true" />
                   目录
@@ -1000,7 +1009,7 @@ export function MatrixBoardView() {
                   type="button"
                   title="视频导演台"
                   onClick={() => openVideoDirectorForSku(sku.id)}
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-transparent px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <Film className="h-3 w-3" aria-hidden="true" />
                   导演
@@ -1009,7 +1018,7 @@ export function MatrixBoardView() {
                   type="button"
                   title="上架发布"
                   onClick={() => openListingModal(sku.id)}
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-transparent px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <PackageCheck className="h-3 w-3" aria-hidden="true" />
                   上架
@@ -1018,7 +1027,7 @@ export function MatrixBoardView() {
                   type="button"
                   disabled={isPlanning}
                   onClick={() => void handlePlanAndRun(sku)}
-                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-primary)] px-2 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                 >
                   {isPlanning ? (
                     <Loader2
@@ -1452,8 +1461,14 @@ export function MatrixBoardView() {
         }}
       />
 
-      {/* Single Clean Monochrome Filter & Action Bar (Lovart 01_matrix_monochrome.png) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 pt-4 pb-2 sm:px-6">
+      {/* Single Clean Monochrome Filter & Action Bar */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 ${
+          embedded
+            ? 'border-b border-[var(--ef-border)] bg-[var(--ef-surface)] py-2.5'
+            : 'pt-4 pb-2'
+        }`}
+      >
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative w-full sm:w-56">
             <Search
@@ -1472,7 +1487,7 @@ export function MatrixBoardView() {
           <div
             role="group"
             aria-label="矩阵状态筛选"
-            className="flex items-center gap-1"
+            className="flex flex-wrap items-center gap-1"
           >
             {(
               [
@@ -1499,7 +1514,7 @@ export function MatrixBoardView() {
           </div>
 
           {/* Quiet Inline Batch Brand Selector */}
-          <div className="flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5">
             {selectedSkuIds.length > 0 && (
               <span className="pl-1.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-ink)]">
                 {selectedSkuIds.length}
@@ -1720,11 +1735,14 @@ export function MatrixBoardView() {
       {/* Main Gallery-First Matrix Table or Minimalist Empty Studio */}
       <div
         ref={matrixScrollRef}
-        className="flex-1 overflow-auto px-4 pb-5 pt-2 sm:px-6"
+        className="flex-1 overflow-auto px-4 pb-5 pt-3 sm:px-6"
       >
         {rows.length === 0 ? (
           skus.length === 0 ? (
-            <div className="ef-card mx-auto mt-4 grid max-w-4xl grid-cols-1 overflow-hidden md:grid-cols-12">
+            <SurfaceCard
+              padding="none"
+              className="mx-auto mt-4 grid max-w-4xl grid-cols-1 overflow-hidden md:grid-cols-12"
+            >
               <div className="relative min-h-[220px] bg-[var(--ef-surface-subtle)] md:col-span-6 md:min-h-[300px]">
                 <img
                   src="/studio-assets/ecomflow-empty-studio.png"
@@ -1745,47 +1763,53 @@ export function MatrixBoardView() {
                   currentUser.role === 'admin' ||
                   currentUser.role === 'editor') && (
                   <div className="mt-6 flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
+                      size="md"
+                      pill
                       disabled={!currentUser}
                       title={!currentUser ? '请先登录' : undefined}
                       onClick={() => setNewSkuModalOpen(true)}
-                      className="ef-spring rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       新建 SKU
-                    </button>
+                    </Button>
                     {currentUser && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="md"
+                        pill
                         onClick={() => folderInputRef.current?.click()}
-                        className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
                         导入文件夹
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )}
               </div>
-            </div>
+            </SurfaceCard>
           ) : (
-            <div className="ef-card flex min-h-[240px] flex-col items-center justify-center px-6 py-8 text-center">
-              <p className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                暂无匹配批次
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('all');
-                  setSearchQuery('');
-                }}
-                className="mt-4 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
-              >
-                重置筛选 ({skus.length})
-              </button>
-            </div>
+            <EmptyState
+              icon={Search}
+              title="暂无匹配批次"
+              description="当前筛选条件下未找到对应的 SKU 批次，可以清除关键词或切换状态。"
+              actions={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  pill
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setSearchQuery('');
+                  }}
+                >
+                  重置筛选 ({skus.length})
+                </Button>
+              }
+              className="mx-auto mt-4 max-w-xl"
+            />
           )
         ) : (
-          <div className="ef-card overflow-x-auto">
+          <SurfaceCard padding="none" className="overflow-x-auto">
             <table
               className="w-max min-w-full border-collapse text-left"
               aria-rowcount={tableRows.length}
@@ -1863,19 +1887,20 @@ export function MatrixBoardView() {
             </table>
             {statePagination?.has_more && (
               <div className="flex items-center justify-between border-t border-[var(--ef-border)] px-4 py-3 text-[11px] text-[var(--ef-ink-muted)]">
-                <span className="font-mono-tabular">
+                <Badge mono variant="neutral">
                   {skus.length} / {statePagination.total}
-                </span>
-                <button
-                  type="button"
+                </Badge>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  pill
                   onClick={() => void loadMoreSkus()}
-                  className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1 font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   加载更多
-                </button>
+                </Button>
               </div>
             )}
-          </div>
+          </SurfaceCard>
         )}
       </div>
 

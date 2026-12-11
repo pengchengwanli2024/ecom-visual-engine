@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -38,6 +39,45 @@ ALLOWED_GRID_MIN = 2
 ALLOWED_GRID_MAX = 4
 MAX_PADDING_PX = 256
 GRID_SLICE_ARTIFACT_TYPE = "grid_slice"
+STUDIO_ASSETS_PREFIX = "/studio-assets/"
+STUDIO_ASSETS_ROOT = (
+    Path(__file__).resolve().parents[3] / "frontend" / "public" / "studio-assets"
+)
+_STUDIO_ASSET_FILENAME_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(png|jpg|jpeg|webp)$",
+    re.IGNORECASE,
+)
+
+
+def _resolve_safe_studio_asset_path(url_path: str) -> Path:
+    """严格将 `/studio-assets/<filename>` 解析为前端公开只读演示素材目录内的单级图片文件，杜绝路径穿越与符号链接逃逸。"""
+    stripped = url_path.split("?", 1)[0].split("#", 1)[0]
+    if not stripped.startswith(STUDIO_ASSETS_PREFIX):
+        raise WorkbenchError(400, "非法内置素材路径")
+
+    raw_rel = stripped[len(STUDIO_ASSETS_PREFIX):]
+    decoded_once = unquote(raw_rel)
+    decoded_twice = unquote(decoded_once)
+
+    for variant in (raw_rel, decoded_once, decoded_twice):
+        if (
+            not variant
+            or "\x00" in variant
+            or "/" in variant
+            or "\\" in variant
+            or ".." in variant
+            or variant.startswith(".")
+            or not _STUDIO_ASSET_FILENAME_RE.match(variant)
+        ):
+            raise WorkbenchError(400, "非法内置素材文件名，禁止路径穿越或子目录访问")
+
+    root = STUDIO_ASSETS_ROOT.resolve()
+    candidate = (root / decoded_once).resolve()
+    if candidate == root or not candidate.is_relative_to(root):
+        raise WorkbenchError(400, "非法内置素材路径，禁止越权访问受控目录外文件")
+    if not candidate.is_file():
+        raise WorkbenchError(404, "内置素材文件不存在")
+    return candidate
 
 
 def _parse_int_field(
@@ -173,6 +213,18 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
         except OSError as exc:
             raise WorkbenchError(404, "无法读取本地源图文件") from exc
 
+    # 2b. Safe read-only built-in demo studio assets (/studio-assets/<filename>)
+    if cleaned.startswith(STUDIO_ASSETS_PREFIX):
+        path = _resolve_safe_studio_asset_path(cleaned)
+        try:
+            if path.stat().st_size > MAX_GRID_IMAGE_BYTES:
+                raise WorkbenchError(413, "源图体积超过 25MB 上限")
+            return path.read_bytes()
+        except WorkbenchError:
+            raise
+        except OSError as exc:
+            raise WorkbenchError(404, "无法读取内置素材文件") from exc
+
     # 3. Managed object proxy (/api/media/raw/...) or S3 object URL (signed or unsigned)
     managed_key = managed_object_key(cleaned)
     if managed_key is not None:
@@ -201,6 +253,16 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
                     raise
                 except OSError as exc:
                     raise WorkbenchError(404, "无法读取本地源图文件") from exc
+            if parsed.path.startswith(STUDIO_ASSETS_PREFIX):
+                path = _resolve_safe_studio_asset_path(parsed.path)
+                try:
+                    if path.stat().st_size > MAX_GRID_IMAGE_BYTES:
+                        raise WorkbenchError(413, "源图体积超过 25MB 上限")
+                    return path.read_bytes()
+                except WorkbenchError:
+                    raise
+                except OSError as exc:
+                    raise WorkbenchError(404, "无法读取内置素材文件") from exc
             if parsed.path.startswith(MEDIA_PROXY_PREFIX):
                 proxy_ref = parsed.path
                 proxy_key = managed_object_key(proxy_ref)

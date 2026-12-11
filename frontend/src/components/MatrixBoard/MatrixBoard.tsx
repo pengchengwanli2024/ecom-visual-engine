@@ -39,10 +39,10 @@ const SKU_STATUS_LABEL: Record<string, string> = {
 };
 
 const TONE_CLASS = {
-  none: "bg-slate-700 text-slate-200",
-  good: "bg-emerald-500 text-slate-950",
-  warn: "bg-amber-400 text-slate-950",
-  bad: "bg-rose-500 text-white",
+  none: "bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]",
+  good: "bg-[var(--ef-verified)] text-white",
+  warn: "bg-[var(--ef-accent)] text-white",
+  bad: "bg-[var(--ef-blocked)] text-white",
 } as const;
 
 function taskIdAt(sku: SkuRow, type: TaskType, index: number): string | undefined {
@@ -82,7 +82,7 @@ function TaskCell({ taskId, selectable }: { taskId?: string; selectable?: boolea
         </div>
       )}
       {task.qa_feedback?.startsWith("本地预览") && (
-        <span className="absolute bottom-0.5 left-0.5 rounded bg-slate-950/80 px-1 text-[9px] text-amber-200">预览</span>
+        <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 text-[9px] text-white/90">预览</span>
       )}
       {task.qa_score != null && (
         <span
@@ -202,7 +202,7 @@ export function MatrixBoard() {
               </div>
               <button
                 type="button"
-                className="text-[11px] text-amber-300"
+                className="text-[11px] font-medium text-[var(--ef-accent)] hover:underline"
                 onClick={() => setActiveView("pipeline", row.original.id)}
               >
                 打开节点画布
@@ -267,7 +267,7 @@ export function MatrixBoard() {
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-slate-900/70 p-3">
         <button
           type="button"
-          className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950"
+          className="rounded-lg bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
           onClick={() => inputRef.current?.click()}
           disabled={busy}
         >

@@ -4,7 +4,6 @@ import {
   BarChart3,
   Boxes,
   Clock3,
-  Loader2,
   PackageOpen,
   RefreshCw,
   RotateCcw,
@@ -24,6 +23,16 @@ import {
   type RestockSnapshotBasis,
 } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  MetricTile,
+  SectionHeader,
+  Select,
+  SurfaceCard,
+  type BadgeDot,
+} from './ui';
 
 const JOB_LABELS: Record<CollectionJobStatus, string> = {
   QUEUED: '排队中',
@@ -34,13 +43,13 @@ const JOB_LABELS: Record<CollectionJobStatus, string> = {
   CANCELLED: '已取消',
 };
 
-const JOB_DOTS: Record<CollectionJobStatus, string> = {
-  QUEUED: 'bg-[#2563EB]',
-  RUNNING: 'bg-[#2563EB]',
-  SUCCEEDED: 'bg-[#16A34A]',
-  FAILED: 'bg-[#DC2626]',
-  UNKNOWN: 'bg-[#DC2626]',
-  CANCELLED: 'bg-[var(--ef-ink-muted)]',
+const JOB_DOTS: Record<CollectionJobStatus, BadgeDot> = {
+  QUEUED: 'accent',
+  RUNNING: 'accent',
+  SUCCEEDED: 'verified',
+  FAILED: 'blocked',
+  UNKNOWN: 'blocked',
+  CANCELLED: 'muted',
 };
 
 const STOCK_LABELS = {
@@ -111,9 +120,10 @@ function JobRow({
 }) {
   const canCancel = job.status === 'QUEUED' || job.status === 'RUNNING';
   const canRetry = retryAuthorized && ['FAILED', 'UNKNOWN', 'CANCELLED'].includes(job.status);
+
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5">
-      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)]">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)]">
         {job.kind === 'sales' ? (
           <ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />
         ) : (
@@ -130,35 +140,31 @@ function JobRow({
           {job.error_code ? ` · ${COLLECTION_ERROR_LABELS[job.error_code] ?? job.error_code}` : ''}
         </span>
       </span>
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
-        <span className={`h-1.5 w-1.5 rounded-full ${JOB_DOTS[job.status]}`} aria-hidden="true" />
+      <Badge dot={JOB_DOTS[job.status]} className="bg-[var(--ef-surface)] text-[10px]">
         {JOB_LABELS[job.status]}
-      </span>
+      </Badge>
       {canCancel && (
-        <button
-          type="button"
-          onClick={() => onCancel(job)}
+        <Button
+          variant="outline"
+          size="xs"
           disabled={Boolean(busy)}
-          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+          leftIcon={<X className="h-3 w-3" aria-hidden="true" />}
+          onClick={() => onCancel(job)}
         >
-          <X className="h-3 w-3" aria-hidden="true" />
           取消
-        </button>
+        </Button>
       )}
       {canRetry && (
-        <button
-          type="button"
-          onClick={() => onRetry(job)}
+        <Button
+          variant="outline"
+          size="xs"
+          loading={busy === `retry:${job.id}`}
           disabled={Boolean(busy)}
-          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
+          leftIcon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
+          onClick={() => onRetry(job)}
         >
-          {busy === `retry:${job.id}` ? (
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-          ) : (
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-          )}
           显式重试
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -174,7 +180,7 @@ export function CommerceOverviewPanel({
   const setNotice = useWorkbenchStore((state) => state.setNotice);
   const openProductFolder = useWorkbenchStore((state) => state.openProductFolder);
   const [stores, setStores] = useState<CollectionStore[]>([]);
-  const [selectedKey, setSelectedKey] = useState(() => initialStore ? storeKey(initialStore) : '');
+  const [selectedKey, setSelectedKey] = useState(() => (initialStore ? storeKey(initialStore) : ''));
   const [jobs, setJobs] = useState<CollectionJob[]>([]);
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
   const [overview, setOverview] = useState<OperatingOverview | null>(null);
@@ -203,8 +209,9 @@ export function CommerceOverviewPanel({
       setJobs(jobList.items);
       setGatewayConfigured(jobList.gateway_configured);
       setStores(jobList.authorized_stores);
-      const store = jobList.authorized_stores.find((item) => storeKey(item) === targetKey)
-        ?? jobList.authorized_stores[0];
+      const store =
+        jobList.authorized_stores.find((item) => storeKey(item) === targetKey) ??
+        jobList.authorized_stores[0];
       const nextKey = store ? storeKey(store) : '';
       selectionRef.current = nextKey;
       setSelectedKey(nextKey);
@@ -226,7 +233,9 @@ export function CommerceOverviewPanel({
 
   useEffect(() => {
     void load();
-    return () => { requestSeqRef.current += 1; };
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -261,13 +270,8 @@ export function CommerceOverviewPanel({
     setBusy(`cancel:${job.id}`);
     setError('');
     try {
-      const updated = await cancelCollectionJob(
-        job.id,
-        operationKey('cancel-collection')
-      );
-      setJobs((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
-      );
+      const updated = await cancelCollectionJob(job.id, operationKey('cancel-collection'));
+      setJobs((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '取消失败');
     } finally {
@@ -279,10 +283,7 @@ export function CommerceOverviewPanel({
     setBusy(`retry:${job.id}`);
     setError('');
     try {
-      const next = await retryCollectionJob(
-        job.id,
-        operationKey('retry-collection')
-      );
+      const next = await retryCollectionJob(job.id, operationKey('retry-collection'));
       setJobs((current) => [next, ...current.filter((item) => item.id !== next.id)]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '重试失败');
@@ -311,142 +312,168 @@ export function CommerceOverviewPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
+      <SurfaceCard padding="sm" className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">授权店铺</span>
-            <select
+            <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+              授权店铺
+            </span>
+            <Select
               value={selectedKey}
               onChange={(event) => void load(event.target.value)}
               disabled={!stores.length || Boolean(busy)}
-              className="h-9 max-w-[min(15rem,70vw)] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)] disabled:opacity-60"
+              className="max-w-[min(15rem,70vw)]"
             >
-              {!stores.length && <option value="">{loading ? '读取授权中…' : '无授权店铺'}</option>}
+              {!stores.length && (
+                <option value="">{loading ? '读取授权中…' : '无授权店铺'}</option>
+              )}
               {stores.map((store) => (
                 <option key={storeKey(store)} value={storeKey(store)}>
                   {PLATFORM_LABELS[store.platform] ?? store.platform} · {store.store_ref}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
-          <button
-            type="button"
-            onClick={() => void load()}
+          <Button
+            variant="outline"
+            size="md"
             disabled={loading || Boolean(busy)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+            leftIcon={
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            }
+            onClick={() => void load()}
           >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
             刷新
-          </button>
+          </Button>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge dot={gatewayConfigured ? 'verified' : 'muted'} className="text-[10px]">
+            {gatewayConfigured ? '只读网关在线' : '离线模式'}
+          </Badge>
+          <Button
+            variant="primary"
+            size="md"
+            loading={busy === 'collect:sales'}
+            disabled={loading || Boolean(busy) || !gatewayConfigured || !selectedStore}
+            leftIcon={<ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => void collect('sales')}
-            disabled={loading || Boolean(busy) || !gatewayConfigured || !selectedStore}
-            className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-3.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {busy === 'collect:sales' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <ShoppingCart className="h-3.5 w-3.5" />
-            )}
             采集销售
-          </button>
-          <button
-            type="button"
-            onClick={() => void collect('inventory')}
+          </Button>
+          <Button
+            variant="outline"
+            size="md"
+            loading={busy === 'collect:inventory'}
             disabled={loading || Boolean(busy) || !gatewayConfigured || !selectedStore}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 text-xs font-semibold text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+            leftIcon={<Boxes className="h-3.5 w-3.5" aria-hidden="true" />}
+            onClick={() => void collect('inventory')}
           >
-            {busy === 'collect:inventory' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Boxes className="h-3.5 w-3.5" />
-            )}
             采集库存
-          </button>
+          </Button>
         </div>
-      </div>
+      </SurfaceCard>
 
       {!loading && (!gatewayConfigured || !stores.length) && (
-        <div role="status" className="flex items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--ef-ink-secondary)]">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
-          {gatewayConfigured ? '当前工作区还没有授权店铺。' : '只读经营数据网关尚未完成配置。'}
-        </div>
+        <SurfaceCard
+          variant="subtle"
+          padding="sm"
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs text-[var(--ef-ink-secondary)]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
+            <span>
+              {gatewayConfigured
+                ? '当前工作区还没有授权店铺。'
+                : '只读经营数据网关尚未完成配置，仍可使用离线毛利测算与补货试算。'}
+            </span>
+          </div>
+          <Badge variant="outline" mono className="text-[10px]">
+            READ-ONLY GATEWAY
+          </Badge>
+        </SurfaceCard>
       )}
+
       {error && (
         <p
           role="alert"
-          className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2.5 text-xs text-[var(--ef-blocked)]"
+          className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-xs text-[var(--ef-blocked)]"
         >
           {error}
         </p>
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[var(--ef-ink)]">经营概览</h2>
-          </div>
+        <SurfaceCard as="section">
+          <SectionHeader title="经营概览" icon={BarChart3} />
           {loading ? (
-            <div className="mt-4 flex min-h-64 items-center justify-center text-xs text-[var(--ef-ink-muted)]">
+            <div className="mt-4 flex min-h-60 items-center justify-center text-xs text-[var(--ef-ink-muted)]">
               正在读取授权店铺快照…
             </div>
           ) : !overview || overview.status === 'HOLD' ? (
-            <div className="mt-4 flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] px-6 text-center">
-              <PackageOpen className="h-6 w-6 text-[var(--ef-ink-muted)]" aria-hidden="true" />
-              <p className="mt-3 text-xs font-medium text-[var(--ef-ink)]">
-                暂不生成经营结论
-              </p>
-              <p role="status" className="mt-1 max-w-md text-[11px] leading-5 text-[var(--ef-ink-muted)]">
-                {missingOverviewFields.length > 0
-                  ? `缺少${missingOverviewFields.join('、')}，请核对并重新采集。`
-                  : overview?.stale
-                    ? '快照已过期，请重新采集。'
-                    : selectedStore ? '等待销售与库存快照。' : '取得店铺授权后可采集经营数据。'}
-              </p>
+            <div className="mt-4">
+              <EmptyState
+                icon={PackageOpen}
+                title="暂不生成经营结论"
+                description={
+                  missingOverviewFields.length > 0
+                    ? `缺少${missingOverviewFields.join('、')}，请核对并重新采集。`
+                    : overview?.stale
+                      ? '快照已过期，请重新采集。'
+                      : selectedStore
+                        ? '等待销售与库存快照。'
+                        : '取得店铺授权后可采集经营数据。'
+                }
+              />
             </div>
           ) : (
             <>
-              <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                  <p className="text-[11px] text-[var(--ef-ink-muted)]">净销售额</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
-                    {overview.currency} {overview.totals?.net_revenue}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                  <p className="text-[11px] text-[var(--ef-ink-muted)]">售出件数</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
-                    {overview.totals?.units}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                  <p className="text-[11px] text-[var(--ef-ink-muted)]">订单数</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
-                    {overview.totals?.orders}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                  <p className="text-[11px] text-[var(--ef-ink-muted)]">退款</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
-                    {overview.currency} {overview.totals?.refunds}
-                  </p>
-                </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <MetricTile
+                  label="净销售额"
+                  dot="verified"
+                  value={`${overview.currency} ${overview.totals?.net_revenue}`}
+                  className="bg-[var(--ef-surface-subtle)] shadow-none"
+                />
+                <MetricTile
+                  label="售出件数"
+                  dot="accent"
+                  value={overview.totals?.units ?? '—'}
+                  className="bg-[var(--ef-surface-subtle)] shadow-none"
+                />
+                <MetricTile
+                  label="订单数"
+                  dot="muted"
+                  value={overview.totals?.orders ?? '—'}
+                  className="bg-[var(--ef-surface-subtle)] shadow-none"
+                />
+                <MetricTile
+                  label="退款"
+                  dot="blocked"
+                  value={`${overview.currency} ${overview.totals?.refunds}`}
+                  className="bg-[var(--ef-surface-subtle)] shadow-none"
+                />
               </div>
 
-              <div tabIndex={0} role="region" aria-label="商品经营明细" className="mt-4 overflow-auto rounded-xl border border-[var(--ef-border)]">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="商品经营明细"
+                className="mt-4 overflow-auto rounded-xl border border-[var(--ef-border)]"
+              >
                 <table className="w-full min-w-[680px] text-left text-[11px]">
                   <thead className="bg-[var(--ef-surface-subtle)] text-[10px] uppercase tracking-wider text-[var(--ef-ink-muted)]">
                     <tr>
                       <th scope="col" className="px-3 py-2.5 font-medium">
-                        {overview.sku_namespace === 'seller_offer_id' ? '商家货号' :
-                          overview.sku_namespace === 'platform_sku' ? '平台 SKU' : 'SKU'}
+                        {overview.sku_namespace === 'seller_offer_id'
+                          ? '商家货号'
+                          : overview.sku_namespace === 'platform_sku'
+                            ? '平台 SKU'
+                            : 'SKU'}
                       </th>
                       <th className="px-3 py-2.5 text-right font-medium">销量</th>
                       <th className="px-3 py-2.5 text-right font-medium">销售额</th>
@@ -459,12 +486,15 @@ export function CommerceOverviewPanel({
                   <tbody className="divide-y divide-[var(--ef-divider)]">
                     {overview.items?.map((item) => (
                       <tr key={item.sku} className="text-[var(--ef-ink-secondary)]">
-                        <th scope="row" className="max-w-40 break-all px-3 py-2 font-normal text-[var(--ef-ink)]">
+                        <th
+                          scope="row"
+                          className="max-w-44 break-all px-3 py-2 font-normal text-[var(--ef-ink)]"
+                        >
                           <span className="block font-mono-tabular font-medium">{item.sku}</span>
                           {item.catalog_product && (
                             <button
                               type="button"
-                              className="mt-1 block min-h-7 max-w-full break-all text-left text-[10px] font-medium text-[var(--ef-accent)] hover:underline"
+                              className="mt-1 block min-h-6 max-w-full break-all text-left text-[10px] font-medium text-[var(--ef-accent)] hover:underline"
                               onClick={() => openProductFolder(item.catalog_product!.sku_id)}
                             >
                               商品档案 · {item.catalog_product.sku_code}
@@ -475,49 +505,44 @@ export function CommerceOverviewPanel({
                               商品档案待复核
                             </span>
                           )}
-                          {item.stock_state !== 'INCOMPLETE' && snapshotSources?.sales.snapshot_id &&
+                          {item.stock_state !== 'INCOMPLETE' &&
+                            snapshotSources?.sales.snapshot_id &&
                             snapshotSources.inventory.snapshot_id && (
-                              <button
-                                type="button"
+                              <Button
+                                variant="outline"
+                                size="xs"
                                 aria-label={`测算补货 ${item.sku}`}
-                                className="mt-1 inline-flex min-h-7 items-center rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                                className="mt-1"
                                 onClick={() => openRestock(item)}
                               >
                                 测算补货
-                              </button>
+                              </Button>
                             )}
                         </th>
-                        <td className="px-3 py-2.5 text-right font-mono-tabular">
-                          {item.units}
-                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono-tabular">{item.units}</td>
                         <td className="px-3 py-2.5 text-right font-mono-tabular">
                           {item.gross_revenue}
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono-tabular">
                           {item.available}
                         </td>
+                        <td className="px-3 py-2.5 text-right font-mono-tabular">{item.inbound}</td>
                         <td className="px-3 py-2.5 text-right font-mono-tabular">
-                          {item.inbound}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono-tabular">
-                          {item.days_of_cover != null
-                            ? `${item.days_of_cover.toFixed(1)} 天`
-                            : '—'}
+                          {item.days_of_cover != null ? `${item.days_of_cover.toFixed(1)} 天` : '—'}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                item.stock_state === 'HEALTHY'
-                                  ? 'bg-[#16A34A]'
-                                  : item.stock_state === 'INCOMPLETE'
-                                  ? 'bg-[var(--ef-ink-muted)]'
-                                  : 'bg-[#DC2626]'
-                              }`}
-                              aria-hidden="true"
-                            />
+                          <Badge
+                            dot={
+                              item.stock_state === 'HEALTHY'
+                                ? 'verified'
+                                : item.stock_state === 'INCOMPLETE'
+                                  ? 'muted'
+                                  : 'blocked'
+                            }
+                            className="text-[10px]"
+                          >
                             {STOCK_LABELS[item.stock_state]}
-                          </span>
+                          </Badge>
                         </td>
                       </tr>
                     ))}
@@ -528,12 +553,17 @@ export function CommerceOverviewPanel({
                 <dl className="mt-3 grid gap-1 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                   {(['sales', 'inventory'] as const).map((kind) => {
                     const source = snapshotSources[kind];
-                    const observedAt = kind === 'sales' ? overview.sales_observed_at : overview.inventory_observed_at;
+                    const observedAt =
+                      kind === 'sales' ? overview.sales_observed_at : overview.inventory_observed_at;
                     return (
                       <div key={kind} className="flex min-w-0 flex-wrap gap-x-2">
                         <dt>{kind === 'sales' ? '销售来源' : '库存来源'}</dt>
-                        <dd className="min-w-0 break-all font-mono-tabular" title={`SHA-256 ${source.source_sha256}`}>
-                          {source.source_ref}{observedAt && ` · ${new Date(observedAt).toLocaleString('zh-CN')}`}
+                        <dd
+                          className="min-w-0 break-all font-mono-tabular"
+                          title={`SHA-256 ${source.source_sha256}`}
+                        >
+                          {source.source_ref}
+                          {observedAt && ` · ${new Date(observedAt).toLocaleString('zh-CN')}`}
                         </dd>
                       </div>
                     );
@@ -542,35 +572,33 @@ export function CommerceOverviewPanel({
               )}
             </>
           )}
-        </section>
+        </SurfaceCard>
 
-        <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Clock3 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-[var(--ef-ink)]">采集任务</h2>
-            </div>
-            <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">{jobs.length} 条</span>
-          </div>
+        <SurfaceCard as="section" padding="sm">
+          <SectionHeader
+            title="采集任务"
+            icon={Clock3}
+            meta={<span className="font-mono-tabular">{jobs.length} 条</span>}
+          />
           <div className="mt-3 max-h-[500px] space-y-2 overflow-auto">
             {!jobs.length ? (
-              <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-10 text-center text-xs text-[var(--ef-ink-muted)]">
-                尚未采集销售或库存快照
-              </p>
+              <EmptyState compact title="尚未采集销售或库存快照" />
             ) : (
               jobs.map((job) => (
                 <JobRow
                   key={job.id}
                   job={job}
                   busy={busy}
-                  retryAuthorized={gatewayConfigured && stores.some((store) => storeKey(store) === storeKey(job))}
+                  retryAuthorized={
+                    gatewayConfigured && stores.some((store) => storeKey(store) === storeKey(job))
+                  }
                   onCancel={(item) => void cancel(item)}
                   onRetry={(item) => void retry(item)}
                 />
               ))
             )}
           </div>
-        </section>
+        </SurfaceCard>
       </div>
     </div>
   );

@@ -50,7 +50,7 @@ describe('ViewErrorBoundary', () => {
     expect(container.textContent).toContain('boom-view-crash');
 
     const homeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('返回批量矩阵')
+      b.textContent?.includes('返回首页')
     );
     expect(homeBtn).toBeTruthy();
 

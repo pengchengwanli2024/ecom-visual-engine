@@ -19,20 +19,59 @@ globalThis.localStorage = {
   },
 };
 
+const ssrKonvaStubPlugin = {
+  name: "ssr-konva-stub",
+  enforce: "pre",
+  resolveId(id) {
+    if (id === "konva") return "\0ssr-konva";
+    if (id === "react-konva") return "\0ssr-react-konva";
+    return null;
+  },
+  load(id) {
+    if (id === "\0ssr-konva") {
+      return "export default { Filters: { Brighten() {}, Contrast() {}, HSL() {} } };";
+    }
+    if (id === "\0ssr-react-konva") {
+      return [
+        "const Stub = () => null;",
+        "export const Stage = Stub;",
+        "export const Layer = Stub;",
+        "export const Group = Stub;",
+        "export const Image = Stub;",
+        "export const Line = Stub;",
+        "export const Rect = Stub;",
+        "export const Text = Stub;",
+        "export const Circle = Stub;",
+        "export const Star = Stub;",
+        "export const Transformer = Stub;",
+      ].join("\n");
+    }
+    return null;
+  },
+};
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = await createServer({
   root,
   appType: "custom",
+  plugins: [ssrKonvaStubPlugin],
+  ssr: { noExternal: ["konva", "react-konva"] },
   server: { middlewareMode: true },
   optimizeDeps: { noDiscovery: true, include: [] },
 });
 
 const cases = [
   ["App", "/src/App.tsx", "default"],
+  ["HomeView", "/src/components/HomeView.tsx", "HomeView"],
+  ["SmartOpsView", "/src/components/SmartOpsView.tsx", "SmartOpsView"],
+  ["WorkspaceHubView", "/src/components/WorkspaceHubView.tsx", "WorkspaceHubView"],
   ["MatrixBoardView", "/src/components/MatrixBoardView.tsx", "MatrixBoardView"],
   ["NodeCanvasView", "/src/components/NodeCanvasView.tsx", "NodeCanvasView"],
-  ["BrandLibraryView", "/src/components/BrandLibraryView.tsx", "BrandLibraryView"],
+  ["UnifiedKonvaWorkbench", "/src/components/UnifiedKonvaWorkbench.tsx", "UnifiedKonvaWorkbench"],
+  ["VideoDirectorView", "/src/components/VideoDirectorView.tsx", "VideoDirectorView"],
+  ["MarketplaceView", "/src/components/MarketplaceView.tsx", "MarketplaceView"],
   ["AssetLibraryView", "/src/components/AssetLibraryView.tsx", "AssetLibraryView"],
+  ["BrandLibraryView", "/src/components/BrandLibraryView.tsx", "BrandLibraryView"],
   ["SettingsAdminView", "/src/components/SettingsAdminView.tsx", "SettingsAdminView"],
   ["NewSkuModal", "/src/components/NewSkuModal.tsx", "NewSkuModal"],
   ["CollaborationDrawer", "/src/components/CollaborationDrawer.tsx", "CollaborationDrawer"],

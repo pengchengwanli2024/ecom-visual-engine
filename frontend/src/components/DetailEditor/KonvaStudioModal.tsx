@@ -163,14 +163,14 @@ export function KonvaStudioModal({
           <button
             type="button"
             onClick={() => setMode("typography")}
-            className={`rounded px-3 py-1.5 text-xs font-semibold ${mode === "typography" ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-slate-200"}`}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${mode === "typography" ? "bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]" : "border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"}`}
           >
             无损文字排版
           </button>
           <button
             type="button"
             onClick={() => setMode("inpaint")}
-            className={`rounded px-3 py-1.5 text-xs font-semibold ${mode === "inpaint" ? "bg-rose-500 text-white" : "bg-slate-800 text-slate-200"}`}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${mode === "inpaint" ? "bg-[var(--ef-blocked)] text-white" : "border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"}`}
           >
             局部涂抹重绘
           </button>
@@ -217,10 +217,10 @@ export function KonvaStudioModal({
               </button>
             </>
           )}
-          <button type="button" onClick={onExportZip} className="rounded bg-slate-800 px-3 py-1.5 text-xs">
+          <button type="button" onClick={onExportZip} className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]">
             导出 SKU ZIP
           </button>
-          <button type="button" onClick={() => void handleExportPng()} className="rounded bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950">
+          <button type="button" onClick={() => void handleExportPng()} className="rounded-lg bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]">
             导出 2x PNG
           </button>
         </div>
@@ -241,16 +241,17 @@ export function KonvaStudioModal({
         >
           <input
             autoFocus
-            className="flex-1 rounded bg-slate-950 px-2 py-1 text-sm"
+            className="flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-sm text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <button type="submit" className="rounded bg-amber-400 px-3 text-xs font-semibold text-slate-950">
+          <button type="submit" className="rounded-lg bg-[var(--ef-primary)] px-3 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]">
             写回图层
           </button>
         </form>
       )}
 
+      <div className="ef-checkerboard w-fit overflow-hidden rounded-xl border border-[var(--ef-border)]">
       <Stage
         ref={stageRef}
         width={640}
@@ -314,9 +315,10 @@ export function KonvaStudioModal({
             onDblTap={() => openEditor("sub")}
             onDragEnd={(event) => setSubPos({ x: event.target.x(), y: event.target.y() })}
           />
-          <Transformer ref={trRef} rotateEnabled={false} />
+          <Transformer ref={trRef} rotateEnabled={false} borderStroke="#2563EB" anchorStroke="#2563EB" anchorFill="#FFFFFF" />
         </Layer>
       </Stage>
+      </div>
     </div>
   );
 }

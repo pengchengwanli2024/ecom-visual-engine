@@ -48,7 +48,7 @@ export function BrandNode(_props: NodeProps) {
   const palette = brand?.color_palette;
   return (
     <div className={shell}>
-      <div className="mb-2 text-[11px] uppercase tracking-wide text-amber-300">品牌</div>
+      <div className="mb-2 text-[11px] uppercase tracking-wide text-[var(--ef-ink-secondary)]">品牌</div>
       <div className="mb-2">{brand?.name || "未绑定"}</div>
       <div className="mb-2 flex gap-1">
         {[palette?.primary, palette?.accent, palette?.bg].filter(Boolean).map((color) => (
@@ -57,7 +57,7 @@ export function BrandNode(_props: NodeProps) {
       </div>
       <div className="text-[11px] text-slate-400">{brand?.lighting_style}</div>
       <div className="text-[11px] text-slate-500">{brand?.camera_lens}</div>
-      <Handle type="source" position={Position.Right} id="out:brand" className="!bg-amber-300" />
+      <Handle type="source" position={Position.Right} id="out:brand" className="!bg-[var(--ef-ink-muted)]" />
     </div>
   );
 }
@@ -67,7 +67,7 @@ export function PlannerNode(_props: NodeProps) {
   return (
     <div className={shell}>
       <Handle type="target" position={Position.Left} id="in:image" className="!bg-sky-400" style={{ top: 28 }} />
-      <Handle type="target" position={Position.Left} id="in:brand" className="!bg-amber-300" style={{ top: 68 }} />
+      <Handle type="target" position={Position.Left} id="in:brand" className="!bg-[var(--ef-ink-muted)]" style={{ top: 68 }} />
       <div className="mb-2 text-[11px] uppercase tracking-wide text-violet-300">策划</div>
       <p className="line-clamp-5 text-[11px] leading-5 text-slate-300">
         {sku?.competitor_analysis || "等待竞品拉片"}
@@ -93,7 +93,7 @@ export function RenderNode({ id }: NodeProps) {
       <Handle type="target" position={Position.Left} id="in:image" className="!bg-sky-400" style={{ top: 58 }} />
       <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] uppercase tracking-wide text-slate-400">{task?.task_type || "render"}</span>
-        <span className={tone === "good" ? "text-emerald-300" : tone === "warn" ? "text-amber-300" : tone === "bad" ? "text-rose-300" : "text-slate-500"}>
+        <span className={tone === "good" ? "text-[var(--ef-verified)]" : tone === "warn" ? "text-[var(--ef-accent)]" : tone === "bad" ? "text-[var(--ef-blocked)]" : "text-[var(--ef-ink-muted)]"}>
           {task?.qa_score != null ? task.qa_score.toFixed(1) : task?.status || "—"}
         </span>
       </div>
@@ -112,7 +112,7 @@ export function RenderNode({ id }: NodeProps) {
           单点重跑
         </button>
         {task?.output_url && (
-          <button type="button" className="rounded bg-amber-400 px-2 py-1 text-slate-950" onClick={() => openDetailEditor(task.id)}>
+          <button type="button" className="rounded bg-[var(--ef-primary)] px-2 py-1 text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]" onClick={() => openDetailEditor(task.id)}>
             精修
           </button>
         )}

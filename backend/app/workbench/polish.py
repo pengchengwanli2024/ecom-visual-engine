@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_POLISH_OPERATIONS = {"clean_texture", "remove_bg", "upscale_4k"}
 MAX_UPSCALE_LONG_EDGE = 3840
-_REMOVE_BG_MASK_MAX_DIM = 512
+_REMOVE_BG_MASK_MAX_DIM = 384
 
 _OPERATION_LABELS: dict[str, str] = {
     "clean_texture": "AI 质感清洗",
@@ -76,44 +76,172 @@ def _encode_png(image: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-def _median_corner_rgb(rgb: Image.Image) -> tuple[int, int, int]:
-    w, h = rgb.size
-    corners = [
-        rgb.getpixel((0, 0)),
-        rgb.getpixel((w - 1, 0)),
-        rgb.getpixel((0, h - 1)),
-        rgb.getpixel((w - 1, h - 1)),
-    ]
-    rs = sorted(c[0] for c in corners)
-    gs = sorted(c[1] for c in corners)
-    bs = sorted(c[2] for c in corners)
-    return ((rs[1] + rs[2]) // 2, (gs[1] + gs[2]) // 2, (bs[1] + bs[2]) // 2)
+def _try_rembg_remove_bg(image: Image.Image) -> Image.Image | None:
+    """若运行环境安装了 rembg，则优先调用神经网络去背；未安装或异常时返回 None 交由本地引擎兜底。"""
+    try:
+        import rembg  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    try:
+        result = rembg.remove(image.convert("RGBA"))
+        if isinstance(result, Image.Image):
+            return result.convert("RGBA")
+        if isinstance(result, (bytes, bytearray)):
+            with Image.open(io.BytesIO(result)) as decoded:
+                return decoded.convert("RGBA")
+    except Exception as exc:
+        logger.debug("rembg remove_bg unavailable, falling back to pillow engine: %s", exc)
+    return None
 
 
-def _flood_border_bg_mask(
+def _sample_border_clusters(
+    pixels: bytes,
+    w: int,
+    h: int,
+) -> list[tuple[int, int, int]]:
+    """采样图像四边外框条带，按 16 阶量化聚类生成多色调背景参考调色板。"""
+    strip = max(1, min(3, w // 4, h // 4))
+    buckets: dict[tuple[int, int, int], list[int]] = {}
+    total_samples = 0
+
+    def _add(idx: int) -> None:
+        nonlocal total_samples
+        off = idx * 3
+        r, g, b = pixels[off], pixels[off + 1], pixels[off + 2]
+        key = (r >> 4, g >> 4, b >> 4)
+        acc = buckets.get(key)
+        if acc is None:
+            buckets[key] = [r, g, b, 1]
+        else:
+            acc[0] += r
+            acc[1] += g
+            acc[2] += b
+            acc[3] += 1
+        total_samples += 1
+
+    for x in range(w):
+        for y in range(strip):
+            _add(y * w + x)
+            _add((h - 1 - y) * w + x)
+    for y in range(strip, h - strip):
+        for x in range(strip):
+            _add(y * w + x)
+            _add(y * w + (w - 1 - x))
+
+    sorted_buckets = sorted(buckets.values(), key=lambda acc: acc[3], reverse=True)
+    clusters: list[tuple[int, int, int]] = []
+    covered = 0
+    denom = max(1, total_samples)
+    for acc in sorted_buckets:
+        cnt = acc[3]
+        if len(clusters) < 24 and (covered < denom * 0.96 or cnt >= denom * 0.015):
+            clusters.append((acc[0] // cnt, acc[1] // cnt, acc[2] // cnt))
+            covered += cnt
+    if not clusters:
+        clusters.append((pixels[0], pixels[1], pixels[2]))
+    return clusters
+
+
+def _compute_edge_magnitude_bytes(rgb: Image.Image) -> bytes:
+    """使用 C 加速的 ImageChops 计算像素邻域梯度幅值，用作前景轮廓保护屏障。"""
+    dx = ImageChops.difference(rgb, ImageChops.offset(rgb, 1, 0))
+    dy = ImageChops.difference(rgb, ImageChops.offset(rgb, 0, 1))
+    dmax = ImageChops.lighter(dx, dy)
+    r_ch, g_ch, b_ch = dmax.split()
+    edge_img = ImageChops.lighter(ImageChops.lighter(r_ch, g_ch), b_ch)
+    return edge_img.tobytes()
+
+
+def _gradient_border_bg_mask(
     rgb: Image.Image,
-    target_rgb: tuple[int, int, int],
     *,
-    threshold: int = 24,
+    step_soft: int = 14,
+    step_hard: int = 22,
+    bg_dist_soft: int = 42,
+    bg_dist_hard: int = 22,
+    edge_barrier: int = 26,
+    remove_pockets: bool = True,
 ) -> bytearray:
+    """渐变与暗部安全区感知的四边多种子泛洪分割：
+    1. 结合四边量化色簇 + 逐行/逐列双线性背景参考模型，适配横向暗罩与纵向影棚渐变背景；
+    2. 利用步进色差 + 邻域梯度屏障精确停在商品主体轮廓前，不啃噬主体细节；
+    3. 可选清理商品手柄/镂空处封闭背景孔洞。
+    """
     w, h = rgb.size
     pixels = rgb.tobytes()
     total = w * h
     bg_mask = bytearray(total)
-    tr, tg, tb = target_rgb
-    queue: deque[int] = deque()
 
-    def _matches(idx: int) -> bool:
-        off = idx * 3
-        return (
-            abs(pixels[off] - tr) <= threshold
-            and abs(pixels[off + 1] - tg) <= threshold
-            and abs(pixels[off + 2] - tb) <= threshold
+    clusters = _sample_border_clusters(pixels, w, h)
+    edge_px = _compute_edge_magnitude_bytes(rgb)
+
+    top_row = [(pixels[x * 3], pixels[x * 3 + 1], pixels[x * 3 + 2]) for x in range(w)]
+    bot_off = (h - 1) * w * 3
+    bot_row = [
+        (pixels[bot_off + x * 3], pixels[bot_off + x * 3 + 1], pixels[bot_off + x * 3 + 2])
+        for x in range(w)
+    ]
+    left_col = [
+        (pixels[y * w * 3], pixels[y * w * 3 + 1], pixels[y * w * 3 + 2]) for y in range(h)
+    ]
+    right_col = [
+        (
+            pixels[(y * w + w - 1) * 3],
+            pixels[(y * w + w - 1) * 3 + 1],
+            pixels[(y * w + w - 1) * 3 + 2],
         )
+        for y in range(h)
+    ]
+    inv_w = 1.0 / max(1, w - 1)
+    inv_h = 1.0 / max(1, h - 1)
+
+    def _cluster_dist(r: int, g: int, b: int) -> int:
+        best = 999
+        for cr, cg, cb in clusters:
+            dr = r - cr
+            if dr < 0:
+                dr = -dr
+            dg = g - cg
+            if dg < 0:
+                dg = -dg
+            db = b - cb
+            if db < 0:
+                db = -db
+            d = dr if dr >= dg else dg
+            if db > d:
+                d = db
+            if d < best:
+                best = d
+                if best <= 6:
+                    return best
+        return best
+
+    def _interp_dist(x: int, y: int, r: int, g: int, b: int) -> int:
+        ty = y * inv_h
+        tr, tg, tb = top_row[x]
+        br, bg_, bb = bot_row[x]
+        vr = tr + (br - tr) * ty
+        vg = tg + (bg_ - tg) * ty
+        vb = tb + (bb - tb) * ty
+        dv = max(abs(r - vr), abs(g - vg), abs(b - vb))
+
+        tx = x * inv_w
+        lr, lg, lb = left_col[y]
+        rr, rg, rb = right_col[y]
+        hr = lr + (rr - lr) * tx
+        hg = lg + (rg - lg) * tx
+        hb = lb + (rb - lb) * tx
+        dh = max(abs(r - hr), abs(g - hg), abs(b - hb))
+        return int(dv if dv < dh else dh)
+
+    queue: deque[int] = deque()
 
     def _seed(x: int, y: int) -> None:
         idx = y * w + x
-        if bg_mask[idx] == 0 and _matches(idx):
+        if bg_mask[idx] != 0:
+            return
+        off = idx * 3
+        if _cluster_dist(pixels[off], pixels[off + 1], pixels[off + 2]) <= 24:
             bg_mask[idx] = 255
             queue.append(idx)
 
@@ -124,41 +252,113 @@ def _flood_border_bg_mask(
         _seed(0, y)
         _seed(w - 1, y)
 
-    # Fallback: if corners were wildly varied so median didn't seed any border pixel, seed from top-left
     if not queue:
-        tl_r, tl_g, tl_b = pixels[0], pixels[1], pixels[2]
-        tr, tg, tb = tl_r, tl_g, tl_b
         bg_mask[0] = 255
         queue.append(0)
-        for x in range(1, w):
-            _seed(x, 0)
-        for y in range(1, h):
-            _seed(0, y)
 
     while queue:
         idx = queue.popleft()
         x = idx % w
         y = idx // w
+        po = idx * 3
+        pr, pg, pb = pixels[po], pixels[po + 1], pixels[po + 2]
+
         if x > 0:
             n = idx - 1
-            if bg_mask[n] == 0 and _matches(n):
-                bg_mask[n] = 255
-                queue.append(n)
+            if bg_mask[n] == 0:
+                no = n * 3
+                nr, ng, nb = pixels[no], pixels[no + 1], pixels[no + 2]
+                step = max(abs(nr - pr), abs(ng - pg), abs(nb - pb))
+                if step <= step_hard:
+                    dc = _cluster_dist(nr, ng, nb)
+                    di = _interp_dist(x - 1, y, nr, ng, nb)
+                    dbg = dc if dc < di else di
+                    if ((step <= step_soft and dbg <= bg_dist_soft) or dbg <= bg_dist_hard) and (
+                        edge_px[n] <= edge_barrier or dbg <= 18
+                    ):
+                        bg_mask[n] = 255
+                        queue.append(n)
         if x + 1 < w:
             n = idx + 1
-            if bg_mask[n] == 0 and _matches(n):
-                bg_mask[n] = 255
-                queue.append(n)
+            if bg_mask[n] == 0:
+                no = n * 3
+                nr, ng, nb = pixels[no], pixels[no + 1], pixels[no + 2]
+                step = max(abs(nr - pr), abs(ng - pg), abs(nb - pb))
+                if step <= step_hard:
+                    dc = _cluster_dist(nr, ng, nb)
+                    di = _interp_dist(x + 1, y, nr, ng, nb)
+                    dbg = dc if dc < di else di
+                    if ((step <= step_soft and dbg <= bg_dist_soft) or dbg <= bg_dist_hard) and (
+                        edge_px[n] <= edge_barrier or dbg <= 18
+                    ):
+                        bg_mask[n] = 255
+                        queue.append(n)
         if y > 0:
             n = idx - w
-            if bg_mask[n] == 0 and _matches(n):
-                bg_mask[n] = 255
-                queue.append(n)
+            if bg_mask[n] == 0:
+                no = n * 3
+                nr, ng, nb = pixels[no], pixels[no + 1], pixels[no + 2]
+                step = max(abs(nr - pr), abs(ng - pg), abs(nb - pb))
+                if step <= step_hard:
+                    dc = _cluster_dist(nr, ng, nb)
+                    di = _interp_dist(x, y - 1, nr, ng, nb)
+                    dbg = dc if dc < di else di
+                    if ((step <= step_soft and dbg <= bg_dist_soft) or dbg <= bg_dist_hard) and (
+                        edge_px[n] <= edge_barrier or dbg <= 18
+                    ):
+                        bg_mask[n] = 255
+                        queue.append(n)
         if y + 1 < h:
             n = idx + w
-            if bg_mask[n] == 0 and _matches(n):
-                bg_mask[n] = 255
-                queue.append(n)
+            if bg_mask[n] == 0:
+                no = n * 3
+                nr, ng, nb = pixels[no], pixels[no + 1], pixels[no + 2]
+                step = max(abs(nr - pr), abs(ng - pg), abs(nb - pb))
+                if step <= step_hard:
+                    dc = _cluster_dist(nr, ng, nb)
+                    di = _interp_dist(x, y + 1, nr, ng, nb)
+                    dbg = dc if dc < di else di
+                    if ((step <= step_soft and dbg <= bg_dist_soft) or dbg <= bg_dist_hard) and (
+                        edge_px[n] <= edge_barrier or dbg <= 18
+                    ):
+                        bg_mask[n] = 255
+                        queue.append(n)
+
+    # 清理商品封闭空腔内的背景孤岛（例如手柄/提环中间漏出的影棚底色），保守阈值避免误穿高光
+    if remove_pockets:
+        visited_p = bytearray(total)
+        max_pocket = int(total * 0.12)
+        for idx in range(total):
+            if bg_mask[idx] or visited_p[idx] or edge_px[idx] > 8:
+                continue
+            off = idx * 3
+            r, g, b = pixels[off], pixels[off + 1], pixels[off + 2]
+            x = idx % w
+            y = idx // w
+            if _cluster_dist(r, g, b) <= 12 and _interp_dist(x, y, r, g, b) <= 16:
+                comp: list[int] = []
+                pq: deque[int] = deque([idx])
+                visited_p[idx] = 1
+                while pq:
+                    ci = pq.popleft()
+                    comp.append(ci)
+                    cx = ci % w
+                    cy = ci // w
+                    for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                        if 0 <= nx < w and 0 <= ny < h:
+                            ni = ny * w + nx
+                            if not bg_mask[ni] and not visited_p[ni]:
+                                no = ni * 3
+                                nr, ng, nb = pixels[no], pixels[no + 1], pixels[no + 2]
+                                if (
+                                    _cluster_dist(nr, ng, nb) <= 14
+                                    and _interp_dist(nx, ny, nr, ng, nb) <= 20
+                                ):
+                                    visited_p[ni] = 1
+                                    pq.append(ni)
+                if 24 <= len(comp) <= max_pocket:
+                    for ci in comp:
+                        bg_mask[ci] = 255
 
     return bg_mask
 
@@ -179,12 +379,19 @@ def _pillow_clean_texture(image: Image.Image, has_alpha: bool) -> tuple[Image.Im
 
 
 def _pillow_remove_bg(image: Image.Image, has_alpha: bool) -> tuple[Image.Image, bool]:
+    rembg_out = _try_rembg_remove_bg(image)
+    if rembg_out is not None:
+        if has_alpha:
+            orig_alpha = image.convert("RGBA").getchannel("A")
+            rembg_out.putalpha(ImageChops.darker(orig_alpha, rembg_out.getchannel("A")))
+        return rembg_out, True
+
     rgba = image.convert("RGBA")
     orig_alpha = rgba.getchannel("A") if has_alpha else None
     w, h = rgba.size
     rgb = rgba.convert("RGB")
 
-    # Downscale mask computation only for large images to keep latency snappy (<150ms)
+    # Downscale mask computation only for large images to keep latency snappy
     if max(w, h) > _REMOVE_BG_MASK_MAX_DIM:
         scale = _REMOVE_BG_MASK_MAX_DIM / float(max(w, h))
         mw = max(2, int(round(w * scale)))
@@ -194,12 +401,32 @@ def _pillow_remove_bg(image: Image.Image, has_alpha: bool) -> tuple[Image.Image,
         mw, mh = w, h
         work_rgb = rgb
 
-    bg_rgb = _median_corner_rgb(work_rgb)
-    bg_mask = _flood_border_bg_mask(work_rgb, bg_rgb, threshold=24)
+    smooth_rgb = work_rgb.filter(ImageFilter.GaussianBlur(radius=0.8))
+    bg_mask = _gradient_border_bg_mask(smooth_rgb)
+
+    # Guard against accidental full-foreground erasure on low-contrast non-flat images
+    fg_count = bg_mask.count(0)
+    total = mw * mh
+    if fg_count < max(4, int(total * 0.005)):
+        extrema = work_rgb.convert("L").getextrema()
+        if extrema[1] - extrema[0] > 32:
+            bg_mask = _gradient_border_bg_mask(
+                smooth_rgb,
+                step_soft=8,
+                step_hard=12,
+                bg_dist_soft=22,
+                bg_dist_hard=12,
+                edge_barrier=16,
+                remove_pockets=False,
+            )
 
     fg_bytes = bytes(255 - v for v in bg_mask)
     alpha_mask = Image.frombytes("L", (mw, mh), fg_bytes)
-    alpha_mask = alpha_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
+    # Morphological close + open to clean 1px pinholes & background specks
+    alpha_mask = alpha_mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+    alpha_mask = alpha_mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
+    # Subtle 1px alpha feathering for smooth commercial cutout edges
+    alpha_mask = alpha_mask.filter(ImageFilter.GaussianBlur(radius=0.85))
     if (mw, mh) != (w, h):
         alpha_mask = alpha_mask.resize((w, h), Image.Resampling.BILINEAR)
 
@@ -459,8 +686,12 @@ async def direct_polish_image(
                 tags=["direct_polish", operation, sku_code_tag],
             )
         )
+        original_output_url: str | None = None
         if target_task is not None:
             payload_copy = dict(target_task.prompt_payload or {})
+            if replace_task_output and target_task.output_url and not payload_copy.get("original_output_url"):
+                payload_copy["original_output_url"] = target_task.output_url
+            original_output_url = payload_copy.get("original_output_url")
             payload_copy["last_direct_polish"] = {
                 "operation": operation,
                 "url": stored_url,
@@ -475,6 +706,8 @@ async def direct_polish_image(
             if replace_task_output:
                 target_task.output_url = stored_url
         await session.commit()
+    else:
+        original_output_url = None
 
     return {
         "url": stored_url,
@@ -487,4 +720,5 @@ async def direct_polish_image(
         "engine_used": engine_used,
         "operation": operation,
         "artifact_id": artifact_id,
+        "original_output_url": original_output_url,
     }

@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  Aperture,
+  Camera,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
+  Download,
   ExternalLink,
+  Film,
   Loader2,
+  Lock,
   Pause,
   Play,
   Radar,
@@ -22,7 +28,10 @@ import {
   runRippleCheck,
   saveOrGenerateVideoStoryboard,
 } from '../api/creative';
-import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import {
+  useWorkbenchStore,
+  type VideoDirectorTab,
+} from '../store/useWorkbenchStore';
 import type {
   BrandPreset,
   RippleAlert,
@@ -33,9 +42,22 @@ import type {
   VideoStoryboardPlatform,
   VideoStoryboardShot,
 } from '../types/workbench';
+import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { SafeImage } from './SafeImage';
 import { VideoTimelineDock } from './VideoTimelineDock';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  SectionHeader,
+  SegmentedTabs,
+  Select,
+  SurfaceCard,
+  Textarea,
+} from './ui';
 
 interface Props {
   sku: SkuProject;
@@ -43,11 +65,14 @@ interface Props {
   compact?: boolean;
   fullPage?: boolean;
   headerLeftSlot?: ReactNode;
+  /** When set (e.g. from VideoDirectorView), renders the dedicated TopBar sub-view workspace */
+  directorSection?: VideoDirectorTab;
+  onDirectorSectionChange?: (tab: VideoDirectorTab) => void;
   onNotice?: (notice: { type: 'info' | 'error'; text: string }) => void;
   onStoryboardChange?: (storyboard: VideoStoryboard) => void;
 }
 
-type DirectorTab = 'script' | 'breakdown' | 'ripple';
+type LegacyDirectorTab = 'script' | 'breakdown' | 'ripple';
 
 interface CameraPresetOption {
   id: string;
@@ -101,6 +126,13 @@ const CAMERA_PRESETS: CameraPresetOption[] = [
   },
 ];
 
+const QUICK_RESHOOT_DIRECTIVES = [
+  '强化金属倒角轮廓光与微距质感',
+  '推进产品核心卖点细节，浅景深虚化背景',
+  '保持 @Image1 主体稳定，消除背景杂乱元素',
+  '增强前 3 秒动态视觉冲击力与光影对比',
+] as const;
+
 function resolveCameraPresetId(sb: VideoStoryboard | null): string {
   if (!sb) return CAMERA_PRESETS[0].id;
   const hit = CAMERA_PRESETS.find(
@@ -119,12 +151,31 @@ function platformToAspect(p: VideoStoryboardPlatform): string {
   return '9:16';
 }
 
+function isPlayableVideoUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:video/')) return true;
+  const clean = trimmed.split(/[?#]/)[0].toLowerCase();
+  return /\.(mp4|webm|mov|m4v|ogv)$/.test(clean);
+}
+
+function mergeOpticsDirective(existingNote: string, compiledPrompt: string): string {
+  const cleaned = (existingNote || '')
+    .replace(/\n?\[Cinema Optics:[\s\S]*?\]/g, '')
+    .trim();
+  const block = `[Cinema Optics: ${compiledPrompt}]`;
+  return cleaned ? `${cleaned}\n${block}` : block;
+}
+
 export function VideoStoryboardPanel({
   sku,
   brand,
   compact = false,
   fullPage = false,
   headerLeftSlot,
+  directorSection,
+  onDirectorSectionChange,
   onNotice,
   onStoryboardChange,
 }: Props) {
@@ -141,12 +192,16 @@ export function VideoStoryboardPanel({
   // Synced monitor & timeline playback state
   const [playheadSec, setPlayheadSec] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [monitorSourceMode, setMonitorSourceMode] = useState<'storyboard' | 'video'>(
+    'storyboard'
+  );
   const [selectedShotId, setSelectedShotId] = useState<string | null>(
     sku.video_storyboard?.shots?.[0]?.id ?? null
   );
 
-  // Studio tabs: 分镜 | 拉片 | Ripple
-  const [activeTab, setActiveTab] = useState<DirectorTab>('script');
+  // Inner script/breakdown/ripple tabs (used standalone/compact or inside `script` section)
+  const [activeTab, setActiveTab] = useState<LegacyDirectorTab>('script');
+  const [scriptSubTab, setScriptSubTab] = useState<'shots' | 'breakdown'>('shots');
   const [configOpen, setConfigOpen] = useState(false);
   const [expandedShotIds, setExpandedShotIds] = useState<Record<string, boolean>>({});
 
@@ -157,7 +212,8 @@ export function VideoStoryboardPanel({
       `${sku.product_name} 15s 竞品参考`
   );
   const [breakdownNotes, setBreakdownNotes] = useState<string>(
-    sku.video_storyboard?.breakdown?.notes || '前3秒痛点对比，中段微距展示，尾帧CTA'
+    sku.video_storyboard?.breakdown?.notes ||
+      '前3秒痛点对比，中段微距展示，尾帧CTA'
   );
   const [mergeBreakdown, setMergeBreakdown] = useState<boolean>(true);
   const [runningBreakdown, setRunningBreakdown] = useState(false);
@@ -180,19 +236,35 @@ export function VideoStoryboardPanel({
     resolveCameraPresetId(sku.video_storyboard ?? null)
   );
 
-  // Single-shot reshoot inline state
+  // Single-shot reshoot & Cinema Optics paired studio state
   const [reshootOpenId, setReshootOpenId] = useState<string | null>(null);
   const [reshootNote, setReshootNote] = useState('');
   const [reshootCameraBody, setReshootCameraBody] = useState('');
   const [reshootLens, setReshootLens] = useState('');
   const [reshootKelvin, setReshootKelvin] = useState<number>(5200);
   const [reshootingId, setReshootingId] = useState<string | null>(null);
+  const [syncedOpticsSummary, setSyncedOpticsSummary] = useState<string | null>(
+    null
+  );
+
+  // Proposal 16:9 live preview state (client-safe for SSR)
+  const [proposalPreviewMode, setProposalPreviewMode] = useState<'live' | 'deck'>(
+    'live'
+  );
+  const [proposalFrameKey, setProposalFrameKey] = useState<number>(0);
+  const [downloadingProposal, setDownloadingProposal] = useState(false);
+  const [clientMounted, setClientMounted] = useState(false);
+
+  useEffect(() => {
+    setClientMounted(true);
+  }, []);
 
   useEffect(() => {
     const initial = sku.video_storyboard ?? null;
     setStoryboard(initial);
     setRippleResult(null);
     setExpandedShotIds({});
+    setSyncedOpticsSummary(null);
     if (initial) {
       setPlatform(initial.platform || 'tiktok');
       setDurationSec(initial.duration_sec === 30 ? 30 : 15);
@@ -266,9 +338,28 @@ export function VideoStoryboardPanel({
     return set;
   }, [rippleResult]);
 
+  const skuVideoTasks = useMemo(
+    () =>
+      storeTasks
+        .filter((t) => t.sku_id === sku.id && t.task_type === 'video' && Boolean(t.output_url))
+        .sort((a, b) => a.slot_index - b.slot_index),
+    [storeTasks, sku.id]
+  );
+
+  const primaryVideoArtifactUrl = skuVideoTasks[0]?.output_url ?? null;
+  const hasPlayableVideo = isPlayableVideoUrl(primaryVideoArtifactUrl);
+  const hasOfflineImageVideoPreview = Boolean(
+    primaryVideoArtifactUrl && !hasPlayableVideo
+  );
+
   const shotMediaPool = useMemo(() => {
     const taskOutputs = storeTasks
-      .filter((t) => t.sku_id === sku.id && t.task_type !== 'video' && Boolean(t.output_url))
+      .filter(
+        (t) =>
+          t.sku_id === sku.id &&
+          Boolean(t.output_url) &&
+          (t.task_type !== 'video' || !isPlayableVideoUrl(t.output_url))
+      )
       .sort((a, b) => a.slot_index - b.slot_index)
       .map((t) => t.output_url as string);
     const ordered = [
@@ -278,10 +369,21 @@ export function VideoStoryboardPanel({
       ...(sku.competitor_images || []),
     ].filter(Boolean);
     return Array.from(new Set(ordered));
-  }, [storeTasks, sku.id, sku.source_images, sku.cutout_image_url, sku.competitor_images]);
+  }, [
+    storeTasks,
+    sku.id,
+    sku.source_images,
+    sku.cutout_image_url,
+    sku.competitor_images,
+  ]);
 
   const shotOffsets = useMemo(() => {
-    const offsets: Array<{ shot: VideoStoryboardShot; idx: number; start: number; end: number }> = [];
+    const offsets: Array<{
+      shot: VideoStoryboardShot;
+      idx: number;
+      start: number;
+      end: number;
+    }> = [];
     let cursor = 0;
     (storyboard?.shots || []).forEach((shot, idx) => {
       const dur = Math.max(1, Number(shot.duration_sec) || 3);
@@ -311,7 +413,9 @@ export function VideoStoryboardPanel({
   const activePlaybackSlot = useMemo(() => {
     if (!shotOffsets.length) return null;
     return (
-      shotOffsets.find((slot) => playheadSec >= slot.start && playheadSec < slot.end) ??
+      shotOffsets.find(
+        (slot) => playheadSec >= slot.start && playheadSec < slot.end
+      ) ??
       shotOffsets.find((slot) => slot.shot.id === selectedShotId) ??
       shotOffsets[0]
     );
@@ -323,10 +427,40 @@ export function VideoStoryboardPanel({
     }
   }, [activePlaybackSlot?.shot.id]);
 
+  const activeOpticsShot = useMemo<VideoStoryboardShot | null>(() => {
+    if (!storyboard?.shots?.length) return null;
+    return (
+      storyboard.shots.find((s) => s.id === selectedShotId) ??
+      storyboard.shots[0] ??
+      null
+    );
+  }, [storyboard?.shots, selectedShotId]);
+
+  const activeOpticsShotIndex = useMemo(() => {
+    if (!storyboard?.shots?.length || !activeOpticsShot) return 0;
+    const idx = storyboard.shots.findIndex((s) => s.id === activeOpticsShot.id);
+    return idx >= 0 ? idx : 0;
+  }, [storyboard?.shots, activeOpticsShot]);
+
+  // Keep optics-reshoot form hydrated when switching active shot in dedicated optics-reshoot view
+  useEffect(() => {
+    if (directorSection !== 'optics-reshoot' || !activeOpticsShot) return;
+    setReshootCameraBody(
+      activeOpticsShot.camera_body || selectedCameraPreset.camera_body
+    );
+    setReshootLens(activeOpticsShot.lens || selectedCameraPreset.lens);
+    setReshootKelvin(activeOpticsShot.lighting_kelvin || 5200);
+    setReshootNote(
+      activeOpticsShot.director_note || '强化主体轮廓光与微距质感'
+    );
+    setSyncedOpticsSummary(null);
+  }, [directorSection, activeOpticsShot?.id]);
+
   const activeMonitorThumbUrl =
     (activePlaybackSlot
       ? shotMediaPool[activePlaybackSlot.idx % Math.max(1, shotMediaPool.length)]
-      : shotMediaPool[0]) || '';
+      : shotMediaPool[0]) ||
+    (!hasPlayableVideo ? primaryVideoArtifactUrl || '' : '');
   const activeMonitorCaption =
     activePlaybackSlot?.idx === 0 && activeHook?.on_screen_text
       ? activeHook.on_screen_text
@@ -334,16 +468,21 @@ export function VideoStoryboardPanel({
   const activeAspect = platformToAspect(platform);
   const monitorAspectClass =
     activeAspect === '16:9'
-      ? 'aspect-[16/9] max-w-[280px]'
+      ? 'aspect-[16/9] max-w-[300px]'
       : activeAspect === '3:4'
-      ? 'aspect-[3/4] max-w-[228px]'
-      : 'aspect-[9/16] max-w-[214px]';
+      ? 'aspect-[3/4] max-w-[232px]'
+      : 'aspect-[9/16] max-w-[218px]';
   const computeTierLabel =
     engineConfig.routing_policy === 'cloud_flagship'
       ? '云端旗舰'
       : engineConfig.routing_policy === 'hybrid_draft_local_final_cloud'
       ? '混合终渲'
       : '本地样片';
+
+  const proposalUrl = useMemo(
+    () => `${getProposalHtmlUrl(sku.id)}?v=${proposalFrameKey}`,
+    [sku.id, proposalFrameKey]
+  );
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -358,6 +497,8 @@ export function VideoStoryboardPanel({
       setStoryboard(res.storyboard);
       setReshootOpenId(null);
       setActiveTab('script');
+      setScriptSubTab('shots');
+      setProposalFrameKey((v) => v + 1);
       onStoryboardChange?.(res.storyboard);
       onNotice?.({
         type: 'info',
@@ -497,6 +638,33 @@ export function VideoStoryboardPanel({
     onNotice?.({ type: 'info', text: '已打开 16:9 导演提案 HTML' });
   };
 
+  const handleDownloadProposalHtml = async () => {
+    if (typeof window === 'undefined' || downloadingProposal) return;
+    setDownloadingProposal(true);
+    try {
+      const res = await fetch(getProposalHtmlUrl(sku.id), {
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('下载提案 HTML 失败');
+      const html = await res.text();
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const safeCode = sku.sku_code.replace(/[^a-zA-Z0-9_-]/g, '_');
+      anchor.href = url;
+      anchor.download = `${safeCode}_director_treatment.html`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotice?.({ type: 'info', text: `已导出 ${safeCode}_director_treatment.html` });
+    } catch {
+      handleOpenProposalHtml();
+    } finally {
+      setDownloadingProposal(false);
+    }
+  };
+
   const handleSelectHook = async (hook: VideoHookVariant) => {
     if (!storyboard || switchingHookId) return;
     if (storyboard.active_hook_id === hook.id) return;
@@ -523,6 +691,7 @@ export function VideoStoryboardPanel({
         storyboard: nextPayload,
       });
       setStoryboard(res.storyboard);
+      setProposalFrameKey((v) => v + 1);
       onStoryboardChange?.(res.storyboard);
       onNotice?.({ type: 'info', text: `已切换至 ${hook.label}` });
     } catch (error) {
@@ -552,6 +721,7 @@ export function VideoStoryboardPanel({
             : `镜 #${shot.shot_no} 后置承接`,
       });
       setStoryboard(res.storyboard);
+      setProposalFrameKey((v) => v + 1);
       onStoryboardChange?.(res.storyboard);
       onNotice?.({
         type: 'info',
@@ -596,6 +766,7 @@ export function VideoStoryboardPanel({
       });
       setStoryboard(res.storyboard);
       setReshootOpenId(null);
+      setProposalFrameKey((v) => v + 1);
       onStoryboardChange?.(res.storyboard);
       onNotice?.({
         type: 'info',
@@ -619,11 +790,1288 @@ export function VideoStoryboardPanel({
     }
   };
 
+  const handleInjectOpticsToActiveShot = (
+    compiledPrompt: string,
+    opticsSummary: string
+  ) => {
+    const parts = opticsSummary.split(' · ').map((part) => part.trim());
+    const parsedCamera = parts[0] || '';
+    const parsedLens = parts[1] || '';
+    const parsedKelvinMatch = opticsSummary.match(/(\d{4})K/i);
+    const parsedKelvin = parsedKelvinMatch ? Number(parsedKelvinMatch[1]) : 5200;
+
+    if (parsedCamera) setReshootCameraBody(parsedCamera);
+    if (parsedLens) setReshootLens(parsedLens);
+    if (Number.isFinite(parsedKelvin)) setReshootKelvin(parsedKelvin);
+    setReshootNote((prev) => mergeOpticsDirective(prev, compiledPrompt));
+    setSyncedOpticsSummary(opticsSummary);
+
+    onNotice?.({
+      type: 'info',
+      text: activeOpticsShot
+        ? `已将电影机光学参数同步至镜 #${String(activeOpticsShot.shot_no).padStart(
+            2,
+            '0'
+          )}，点击「执行单镜无损重拍」生效`
+        : `已同步电影机光学参数（${opticsSummary}）`,
+    });
+  };
+
   const breakdown = storyboard?.breakdown ?? null;
   const highRippleAlert =
     rippleResult?.alerts.find((a) => a.severity === 'high') ??
     rippleResult?.alerts[0] ??
     null;
+
+  // Render reusable Video Monitor (gracefully renders preview PNG when offline video artifact is .png)
+  const renderMonitorStage = (size: 'default' | 'compact' = 'default') => {
+    const showVideoPlayer =
+      hasPlayableVideo && monitorSourceMode === 'video' && primaryVideoArtifactUrl;
+    const containerSizeClass =
+      size === 'compact'
+        ? activeAspect === '16:9'
+          ? 'aspect-[16/9] w-[200px] max-w-[200px]'
+          : activeAspect === '3:4'
+          ? 'aspect-[3/4] w-[124px] max-w-[124px]'
+          : 'aspect-[9/16] w-[108px] max-w-[108px]'
+        : `w-full ${monitorAspectClass}`;
+
+    return (
+      <div
+        data-testid="video-preview-monitor"
+        className={`relative shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] shadow-[var(--ef-shadow-card)] ${containerSizeClass}`}
+      >
+        {showVideoPlayer ? (
+          <video
+            src={primaryVideoArtifactUrl}
+            poster={activeMonitorThumbUrl || undefined}
+            controls
+            playsInline
+            muted
+            loop
+            className="h-full w-full object-cover"
+          />
+        ) : activeMonitorThumbUrl ? (
+          <SafeImage
+            src={activeMonitorThumbUrl}
+            alt={sku.product_name}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-[var(--ef-ink-muted)]">
+            <Video className="h-5 w-5" />
+            <span className="text-[10px]">待渲染预览</span>
+          </div>
+        )}
+
+        {!showVideoPlayer && activePlaybackSlot && (
+          <span
+            data-photo-scrim="true"
+            className="pointer-events-none absolute left-2 top-2 rounded-md bg-black/65 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-white backdrop-blur-sm"
+          >
+            {String(activePlaybackSlot.shot.shot_no).padStart(2, '0')} ·{' '}
+            {activePlaybackSlot.shot.shot_size}
+          </span>
+        )}
+
+        {hasOfflineImageVideoPreview && !showVideoPlayer && (
+          <span
+            data-testid="video-monitor-offline-png-badge"
+            data-photo-scrim="true"
+            className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 px-1.5 py-0.5 font-mono-tabular text-[9px] font-medium text-white backdrop-blur-sm"
+          >
+            预览帧 PNG
+          </span>
+        )}
+
+        {hasPlayableVideo && size === 'default' && (
+          <button
+            type="button"
+            data-photo-scrim="true"
+            onClick={() =>
+              setMonitorSourceMode((prev) =>
+                prev === 'video' ? 'storyboard' : 'video'
+              )
+            }
+            className="absolute right-2 top-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-black/90"
+          >
+            {monitorSourceMode === 'video' ? '切回分镜' : '播放成片'}
+          </button>
+        )}
+
+        {!showVideoPlayer && size === 'default' && activeMonitorCaption && (
+          <div
+            data-photo-scrim="true"
+            className="pointer-events-none absolute inset-x-3 bottom-12 rounded-lg bg-black/65 px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-white backdrop-blur-sm"
+          >
+            <span className="line-clamp-2">{activeMonitorCaption}</span>
+          </div>
+        )}
+
+        {!showVideoPlayer && (
+          <div
+            data-photo-scrim="true"
+            className="absolute inset-x-2 bottom-2 flex items-center justify-between rounded-xl bg-black/80 px-2 py-1 font-mono-tabular text-[10px] text-white backdrop-blur-sm"
+          >
+            <button
+              type="button"
+              aria-label={isPlaying ? '暂停预览' : '播放分镜预览'}
+              onClick={() => setIsPlaying((v) => !v)}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/15"
+            >
+              {isPlaying ? (
+                <Pause className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="h-3 w-3 fill-current" />
+              )}
+            </button>
+            <span>
+              00:{String(Math.floor(playheadSec)).padStart(2, '0')} / 00:
+              {String(Math.round(effectiveTotalSec)).padStart(2, '0')}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Render reusable Shot Cards Grid
+  const renderShotCardsGrid = () => {
+    if (!storyboard) {
+      return (
+        <EmptyState
+          icon={Video}
+          title="暂无分镜脚本"
+          description="点击下方按钮，基于 SKU 卖点与品牌光学定调自动生成 3s 钩子 A/B/C 与分镜表。"
+          actions={
+            <Button
+              variant="primary"
+              size="sm"
+              loading={generating}
+              leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+              onClick={() => void handleGenerate()}
+            >
+              生成分镜
+            </Button>
+          }
+        />
+      );
+    }
+
+    return (
+      <div
+        data-testid="storyboard-shots-list"
+        className={`grid grid-cols-1 gap-3 ${
+          compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'
+        }`}
+      >
+        {storyboard.shots.map((shot, idx) => {
+          const isBeforeLoading = deducingKey === `${shot.id}:before`;
+          const isAfterLoading = deducingKey === `${shot.id}:after`;
+          const isReshootOpen = reshootOpenId === shot.id;
+          const isReshooting = reshootingId === shot.id;
+          const isImpacted = impactedShotIds.has(shot.id);
+          const isExpanded = Boolean(expandedShotIds[shot.id]);
+          const thumbUrl =
+            shotMediaPool[idx % Math.max(1, shotMediaPool.length)] || '';
+
+          return (
+            <article
+              key={shot.id}
+              data-testid={`storyboard-shot-${shot.id}`}
+              onClick={() => {
+                setSelectedShotId(shot.id);
+                const slot = shotOffsets.find((s) => s.shot.id === shot.id);
+                if (slot) setPlayheadSec(slot.start);
+              }}
+              className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] transition-colors ${
+                isReshootOpen || isExpanded
+                  ? 'border-[var(--ef-ink)] sm:col-span-2'
+                  : selectedShotId === shot.id
+                  ? 'border-[var(--ef-accent)] ring-1 ring-[var(--ef-accent-border)]'
+                  : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+              }`}
+            >
+              {/* Crisp Image-First Header */}
+              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                {thumbUrl ? (
+                  <SafeImage
+                    src={thumbUrl}
+                    alt={`Shot ${shot.shot_no}`}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--ef-ink-muted)]">
+                    #{String(shot.shot_no).padStart(2, '0')}
+                  </div>
+                )}
+                {(shot.reshoot_count > 0 ||
+                  shot.status === 'deduced' ||
+                  isImpacted) && (
+                  <div
+                    data-photo-scrim="true"
+                    className="absolute right-2 top-2 flex items-center gap-1"
+                  >
+                    {isImpacted && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: '#DC2626' }}
+                        />
+                        待同步
+                      </span>
+                    )}
+                    {shot.status === 'deduced' && (
+                      <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                        推演
+                      </span>
+                    )}
+                    {shot.reshoot_count > 0 && (
+                      <span
+                        data-testid={`shot-reshoot-badge-${shot.id}`}
+                        className="rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-white"
+                      >
+                        ×{shot.reshoot_count}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Concise Body */}
+              <div className="flex flex-1 flex-col p-2.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+                    {String(shot.shot_no).padStart(2, '0')} · {shot.duration_sec}s
+                    · {shot.shot_size}
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedShotIds((prev) => ({
+                        ...prev,
+                        [shot.id]: !prev[shot.id],
+                      }));
+                    }}
+                    className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                  >
+                    详情
+                    {isExpanded ? (
+                      <ChevronUp className="h-3 w-3" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" />
+                    )}
+                  </button>
+                </div>
+
+                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                  {shot.voiceover || shot.visual_prompt}
+                </p>
+
+                {/* Click-to-Expand Technical Prompt & Optics */}
+                {isExpanded && (
+                  <div className="mt-2.5 space-y-2 border-t border-[var(--ef-border)] pt-2.5 text-[11px]">
+                    <div className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      {shot.camera_body} · {shot.lens} · {shot.lighting_kelvin}K ·{' '}
+                      {shot.camera_movement}
+                    </div>
+                    <div className="rounded-lg bg-[var(--ef-surface-subtle)] p-2 text-[var(--ef-ink-secondary)]">
+                      {shot.visual_prompt}
+                    </div>
+                    {shot.director_note && (
+                      <div className="text-[10px] text-[var(--ef-ink-muted)]">
+                        备注：{shot.director_note}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Single-Shot Reshoot Editor */}
+                {isReshootOpen && (
+                  <div
+                    data-testid={`reshoot-editor-${shot.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-2.5 space-y-2 border-t border-[var(--ef-border)] pt-2.5"
+                  >
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        type="text"
+                        aria-label="机身"
+                        value={reshootCameraBody}
+                        onChange={(e) => setReshootCameraBody(e.target.value)}
+                        className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        aria-label="镜头"
+                        value={reshootLens}
+                        onChange={(e) => setReshootLens(e.target.value)}
+                        className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        aria-label="色温"
+                        min={2400}
+                        max={9000}
+                        step={200}
+                        value={reshootKelvin}
+                        onChange={(e) =>
+                          setReshootKelvin(Number(e.target.value) || 5200)
+                        }
+                        className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <textarea
+                      id={`reshoot-note-${shot.id}`}
+                      rows={2}
+                      value={reshootNote}
+                      onChange={(e) => setReshootNote(e.target.value)}
+                      placeholder="导演重拍指令..."
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReshootOpenId(null)}
+                        className="rounded-lg border border-[var(--ef-border)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isReshooting}
+                        onClick={() => void handleConfirmReshoot(shot)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                      >
+                        {isReshooting && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        确认重拍
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Compact Monochrome Footer Actions: Deduce Before / After + Reshoot / Optics */}
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="mt-auto flex flex-wrap items-center justify-end gap-1 pt-2.5"
+                >
+                  <button
+                    type="button"
+                    title="在此镜前推演插入过渡镜"
+                    disabled={Boolean(deducingKey) || Boolean(reshootingId)}
+                    onClick={() => void handleDeduce(shot, 'before')}
+                    className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  >
+                    {isBeforeLoading && (
+                      <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
+                    )}
+                    前推
+                  </button>
+                  <button
+                    type="button"
+                    title="在此镜后推演插入承接镜"
+                    disabled={Boolean(deducingKey) || Boolean(reshootingId)}
+                    onClick={() => void handleDeduce(shot, 'after')}
+                    className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  >
+                    {isAfterLoading ? (
+                      <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                    )}
+                    后推
+                  </button>
+                  {onDirectorSectionChange ? (
+                    <button
+                      type="button"
+                      title="打开四轮电影机与单镜无损重拍工作区"
+                      disabled={Boolean(deducingKey) || Boolean(reshootingId)}
+                      onClick={() => {
+                        setSelectedShotId(shot.id);
+                        onDirectorSectionChange('optics-reshoot');
+                      }}
+                      className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                    >
+                      <Camera className="h-2.5 w-2.5 shrink-0" />
+                      重拍
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(deducingKey) || Boolean(reshootingId)}
+                      onClick={() => openReshootEditor(shot)}
+                      className={`inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border px-1.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+                        isReshootOpen
+                          ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                      }`}
+                    >
+                      <RefreshCw className="h-2.5 w-2.5 shrink-0" />
+                      重拍
+                    </button>
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Render reusable 4-Axis Breakdown panel
+  const renderBreakdownPanel = () => (
+    <SurfaceCard
+      data-testid="video-breakdown-panel"
+      padding="md"
+      className="space-y-3"
+    >
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+        <div className="md:col-span-5">
+          <Input
+            id={`bd-ref-${sku.id}`}
+            aria-label="竞品视频参考"
+            inputSize="sm"
+            value={breakdownSourceRef}
+            onChange={(e) => setBreakdownSourceRef(e.target.value)}
+            placeholder="竞品视频链接或素材路径..."
+          />
+        </div>
+        <div className="md:col-span-5">
+          <Input
+            id={`bd-notes-${sku.id}`}
+            aria-label="拆解要点"
+            inputSize="sm"
+            value={breakdownNotes}
+            onChange={(e) => setBreakdownNotes(e.target.value)}
+            placeholder="拆解要点..."
+          />
+        </div>
+        <div className="flex items-center gap-2 md:col-span-2">
+          <Button
+            variant="primary"
+            size="sm"
+            data-testid="run-breakdown-btn"
+            loading={runningBreakdown}
+            leftIcon={<Wand2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            onClick={() => void handleRunBreakdown()}
+            className="w-full"
+          >
+            拉片
+          </Button>
+        </div>
+      </div>
+
+      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
+        <input
+          type="checkbox"
+          checked={mergeBreakdown}
+          onChange={(e) => setMergeBreakdown(e.target.checked)}
+          className="h-3.5 w-3.5 accent-[var(--ef-ink)]"
+        />
+        同步写入分镜表
+      </label>
+
+      {breakdown && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+              Narrative Beats ({breakdown.narrative_beats.length})
+            </div>
+            <div className="space-y-1.5">
+              {breakdown.narrative_beats.map((b) => (
+                <div
+                  key={b.index}
+                  className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="truncate text-[var(--ef-ink)]">
+                    {b.index}. {b.beat_title}
+                  </span>
+                  <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                    {b.start_sec}–{b.end_sec}s
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+              Camera Choreography ({breakdown.camera_choreography.length})
+            </div>
+            <div className="space-y-1.5">
+              {breakdown.camera_choreography.map((c) => (
+                <div
+                  key={c.beat_index}
+                  className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="truncate text-[var(--ef-ink)]">
+                    #{c.beat_index} {c.shot_size} · {c.movement}
+                  </span>
+                  <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                    {c.lens_hint}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+              Action Segments ({breakdown.action_segments.length})
+            </div>
+            <div className="space-y-1.5">
+              {breakdown.action_segments.map((a) => (
+                <div
+                  key={a.beat_index}
+                  className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="truncate text-[var(--ef-ink)]">
+                    #{a.beat_index} {a.subject_action}
+                  </span>
+                  <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                    {a.pacing_bpm} BPM
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+              Audio Cues ({breakdown.audio_cues.length})
+            </div>
+            <div className="space-y-1.5">
+              {breakdown.audio_cues.map((au) => (
+                <div
+                  key={au.beat_index}
+                  className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="truncate text-[var(--ef-ink)]">
+                    #{au.beat_index} {au.voiceover_cue}
+                  </span>
+                  <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                    {au.original_audio_decibel}dB
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </SurfaceCard>
+  );
+
+  // Render reusable Ripple Consistency Auditor Card
+  const renderRippleAuditorCard = () => (
+    <SurfaceCard
+      data-testid="video-ripple-panel"
+      padding="md"
+      className="space-y-3"
+    >
+      <SectionHeader
+        icon={Radar}
+        title="跨镜一致性校验（Ripple Auditor）"
+        meta={
+          storyboard
+            ? `${storyboard.shots.length} 镜 · 校验卖点、色温与 @Image1 主体一致性`
+            : '生成分镜后可一键扫描跨镜漂移'
+        }
+        actions={
+          <Button
+            variant="primary"
+            size="xs"
+            loading={runningRipple}
+            leftIcon={<Radar className="h-3 w-3" aria-hidden="true" />}
+            onClick={() => void handleRunRippleCheck()}
+          >
+            扫描
+          </Button>
+        }
+      />
+
+      {!rippleResult ? (
+        <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-6 text-center text-xs text-[var(--ef-ink-muted)]">
+          点击「扫描」检查卖点、色温与 @Image1 一致性
+        </div>
+      ) : rippleResult.alerts.length === 0 ? (
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs text-[var(--ef-ink)]">
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: '#16A34A' }}
+          />
+          全部镜位一致 · 零告警
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {rippleResult.alerts.map((alert) => {
+            const isHigh = alert.severity === 'high';
+            return (
+              <div
+                key={alert.id}
+                data-testid={`ripple-alert-${alert.id}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: isHigh ? '#DC2626' : 'var(--ef-accent)',
+                    }}
+                  />
+                  <span className="min-w-0 text-[var(--ef-ink)]">
+                    {alert.reason}
+                  </span>
+                </div>
+                {alert.suggested_fix && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={syncingAlertId === alert.id}
+                    disabled={Boolean(syncingAlertId)}
+                    leftIcon={
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    }
+                    onClick={() => void handleApplyRippleFix(alert)}
+                  >
+                    同步
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </SurfaceCard>
+  );
+
+  // Render Dedicated Workspace 2: Continuity & Characters
+  const renderContinuityWorkspace = () => (
+    <div
+      data-testid="director-section-continuity"
+      className="mx-auto max-w-[1440px] space-y-5"
+    >
+      <ContinuityLedgerPanel
+        sku={sku}
+        brand={brand}
+        onNotice={onNotice}
+        onLedgerChange={() => {
+          if (storyboard) onStoryboardChange?.(storyboard);
+        }}
+      />
+
+      {storyboard && storyboard.asset_locks && storyboard.asset_locks.length > 0 && (
+        <SurfaceCard padding="md" className="space-y-3">
+          <SectionHeader
+            icon={Lock}
+            title="分镜资产锁契约"
+            meta="自动注入所有镜头提示词，防止主体变形与文字串染"
+            actions={
+              <Badge mono variant="neutral">
+                {storyboard.asset_locks.length} 项契约
+              </Badge>
+            }
+          />
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {storyboard.asset_locks.map((lockItem, idx) => (
+              <div
+                key={`${lockItem.role}_${idx}`}
+                className="space-y-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                    {lockItem.label}
+                  </span>
+                  <Badge mono variant="outline">
+                    {lockItem.role}
+                  </Badge>
+                </div>
+                <p className="text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                  {lockItem.rule}
+                </p>
+                {lockItem.never_use_for && (
+                  <p className="text-[10px] text-[var(--ef-ink-muted)]">
+                    禁止：{lockItem.never_use_for}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </SurfaceCard>
+      )}
+
+      {renderRippleAuditorCard()}
+    </div>
+  );
+
+  // Render Dedicated Workspace 3: TapNow 4-Wheel Cinema Optics + Single-Shot Non-Destructive Reshoot
+  const renderOpticsReshootWorkspace = () => (
+    <div
+      data-testid="director-section-optics-reshoot"
+      className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 xl:grid-cols-12"
+    >
+      {/* Left: Dedicated TapNow 4-Wheel Cinema Optics & 3D Lighting Panel */}
+      <div className="xl:col-span-5">
+        <CinemaOpticsPanel
+          targetNodeLabel={
+            activeOpticsShot
+              ? `镜 #${String(activeOpticsShot.shot_no).padStart(2, '0')} · ${
+                  activeOpticsShot.shot_size
+                }`
+              : sku.product_name
+          }
+          onInjectPrompt={handleInjectOpticsToActiveShot}
+          className="h-full w-full shadow-[var(--ef-shadow-card)]"
+        />
+      </div>
+
+      {/* Right: Shot Selector Strip + Active Shot Non-Destructive Reshoot Studio */}
+      <div className="space-y-4 xl:col-span-7">
+        {!storyboard || !activeOpticsShot ? (
+          <EmptyState
+            icon={Aperture}
+            title="先生成分镜再进行单镜光学重拍"
+            description="生成分镜后，可在此对单个镜头独立调整电影机身、镜头焦段、光圈与 3D 球面布光，保持其余镜头零损耗。"
+            actions={
+              <Button
+                variant="primary"
+                size="sm"
+                loading={generating}
+                leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => void handleGenerate()}
+              >
+                立即生成分镜
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            {/* Horizontal Shot Selector Strip */}
+            <SurfaceCard padding="sm" className="space-y-2.5">
+              <SectionHeader
+                icon={Clapperboard}
+                title="选择目标重拍镜头"
+                meta="单镜无损重拍 · 其余镜头自动锁定保持一致"
+                actions={
+                  <Badge mono variant="neutral">
+                    {storyboard.shots.length} 镜
+                  </Badge>
+                }
+              />
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {storyboard.shots.map((shot, idx) => {
+                  const active = shot.id === activeOpticsShot.id;
+                  const thumb =
+                    shotMediaPool[idx % Math.max(1, shotMediaPool.length)] || '';
+                  return (
+                    <button
+                      key={shot.id}
+                      type="button"
+                      data-testid={`optics-shot-pick-${shot.id}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedShotId(shot.id);
+                        const slot = shotOffsets.find(
+                          (s) => s.shot.id === shot.id
+                        );
+                        if (slot) setPlayheadSec(slot.start);
+                      }}
+                      className={`flex w-[144px] shrink-0 flex-col overflow-hidden rounded-xl border bg-[var(--ef-surface)] text-left transition-colors ${
+                        active
+                          ? 'border-[var(--ef-accent)] ring-1 ring-[var(--ef-accent-border)]'
+                          : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+                      }`}
+                    >
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                        {thumb ? (
+                          <SafeImage
+                            src={thumb}
+                            alt={`Shot ${shot.shot_no}`}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                            #{String(shot.shot_no).padStart(2, '0')}
+                          </div>
+                        )}
+                        {shot.reshoot_count > 0 && (
+                          <span
+                            data-photo-scrim="true"
+                            className="absolute right-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold text-white"
+                          >
+                            ×{shot.reshoot_count}
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-2">
+                        <div className="truncate font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
+                          #{String(shot.shot_no).padStart(2, '0')} ·{' '}
+                          {shot.duration_sec}s
+                        </div>
+                        <div className="mt-0.5 truncate text-[10px] text-[var(--ef-ink-muted)]">
+                          {shot.shot_size} · {shot.lighting_kelvin}K
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </SurfaceCard>
+
+            {/* Active Shot Reshoot Studio Card */}
+            <SurfaceCard padding="md" className="space-y-4">
+              <SectionHeader
+                icon={Camera}
+                title={`镜 #${String(activeOpticsShot.shot_no).padStart(
+                  2,
+                  '0'
+                )} · ${activeOpticsShot.shot_size}（单镜无损重拍）`}
+                meta={`${activeOpticsShot.duration_sec}s · ${activeOpticsShot.camera_movement}`}
+                borderBottom
+                actions={
+                  <div className="flex items-center gap-1.5">
+                    {activeOpticsShot.reshoot_count > 0 && (
+                      <Badge mono variant="accent">
+                        已重拍 ×{activeOpticsShot.reshoot_count}
+                      </Badge>
+                    )}
+                    <Badge mono variant="neutral">
+                      {activeOpticsShot.lighting_kelvin}K
+                    </Badge>
+                  </div>
+                }
+              />
+
+              {/* Visual Reference + Current Shot Prompt */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] sm:col-span-4">
+                  {shotMediaPool[
+                    activeOpticsShotIndex % Math.max(1, shotMediaPool.length)
+                  ] ? (
+                    <SafeImage
+                      src={
+                        shotMediaPool[
+                          activeOpticsShotIndex %
+                            Math.max(1, shotMediaPool.length)
+                        ]
+                      }
+                      alt={`Shot ${activeOpticsShot.shot_no}`}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-xs text-[var(--ef-ink-muted)]">
+                      #{String(activeOpticsShot.shot_no).padStart(2, '0')}
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-col justify-between gap-2 sm:col-span-8">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                      当前分镜画面描述
+                    </div>
+                    <p className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
+                      {activeOpticsShot.visual_prompt}
+                    </p>
+                  </div>
+                  {activeOpticsShot.voiceover && (
+                    <div className="text-[11px] text-[var(--ef-ink-muted)]">
+                      口播词：{activeOpticsShot.voiceover}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {syncedOpticsSummary && (
+                <div
+                  data-testid="optics-synced-banner"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-xs text-[var(--ef-accent)]"
+                >
+                  <span className="truncate font-medium">
+                    已从左侧四轮电影机同步：{syncedOpticsSummary}
+                  </span>
+                  <Badge mono variant="accent">
+                    就绪
+                  </Badge>
+                </div>
+              )}
+
+              {/* Camera / Lens / Kelvin Fields */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field label="电影机机身">
+                  <Input
+                    inputSize="sm"
+                    aria-label="重拍机身"
+                    value={reshootCameraBody}
+                    onChange={(e) => setReshootCameraBody(e.target.value)}
+                  />
+                </Field>
+                <Field label="电影镜头与焦段">
+                  <Input
+                    inputSize="sm"
+                    aria-label="重拍镜头"
+                    value={reshootLens}
+                    onChange={(e) => setReshootLens(e.target.value)}
+                  />
+                </Field>
+                <Field label="布光色温 (K)">
+                  <Input
+                    inputSize="sm"
+                    mono
+                    type="number"
+                    aria-label="重拍色温"
+                    min={2400}
+                    max={9000}
+                    step={100}
+                    value={reshootKelvin}
+                    onChange={(e) =>
+                      setReshootKelvin(Number(e.target.value) || 5200)
+                    }
+                  />
+                </Field>
+              </div>
+
+              {/* Quick Directive Chips + Reshoot Instruction */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {QUICK_RESHOOT_DIRECTIVES.map((directive) => (
+                    <button
+                      key={directive}
+                      type="button"
+                      onClick={() =>
+                        setReshootNote((prev) =>
+                          prev.includes(directive)
+                            ? prev
+                            : prev.trim()
+                            ? `${prev.trim()}；${directive}`
+                            : directive
+                        )
+                      }
+                      className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                    >
+                      + {directive}
+                    </button>
+                  ))}
+                </div>
+                <Field label="导演重拍指令（含四轮电影机与 3D 球面布光编译参数）">
+                  <Textarea
+                    rows={3}
+                    aria-label="导演重拍指令"
+                    value={reshootNote}
+                    onChange={(e) => setReshootNote(e.target.value)}
+                    placeholder="在左侧调节电影机/镜头/光圈/3D球面布光后点击「注入节点」，或直接输入重拍要求..."
+                  />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
+                <span className="text-[11px] text-[var(--ef-ink-muted)]">
+                  重拍后将自动触发跨镜 Ripple 一致性复检
+                </span>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="optics-confirm-reshoot-btn"
+                  loading={reshootingId === activeOpticsShot.id}
+                  leftIcon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => void handleConfirmReshoot(activeOpticsShot)}
+                >
+                  执行单镜无损重拍
+                </Button>
+              </div>
+            </SurfaceCard>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  // Render Dedicated Workspace 4: 4-Track Timeline + 16:9 Director's Treatment HTML Proposal
+  const renderTimelineProposalWorkspace = () => {
+    const muteEnforced = storyboard?.timeline?.mute_enforced !== false;
+    const originalDb = storyboard?.timeline?.original_audio_decibel ?? -60;
+    const safeZone =
+      storyboard?.timeline?.subtitle_safe_zone ||
+      'bottom_20pct_right_15pct_clear';
+
+    return (
+      <div
+        data-testid="director-section-timeline-proposal"
+        className="mx-auto max-w-[1440px] space-y-5"
+      >
+        {!storyboard ? (
+          <EmptyState
+            icon={Film}
+            title="暂无可编辑的多轨时间轴"
+            description="请先生成分镜脚本，系统将自动编排 V1 视频（-60dB 静音守卫）、A1 配音、A2 配乐与 T1 字幕安全区。"
+            actions={
+              <Button
+                variant="primary"
+                size="sm"
+                loading={generating}
+                leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => void handleGenerate()}
+              >
+                立即生成分镜与时间轴
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            {/* Compact Synced Playback Strip */}
+            <SurfaceCard
+              padding="sm"
+              className="flex flex-wrap items-center gap-4"
+            >
+              {renderMonitorStage('compact')}
+              <div className="min-w-[220px] flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                    {sku.sku_code} · {sku.product_name}
+                  </span>
+                  <Badge mono dot="verified">
+                    {storyboard.shots.length} 镜 · {totalShotSeconds.toFixed(1)}s
+                  </Badge>
+                  <Badge
+                    mono
+                    dot={muteEnforced ? 'blocked' : 'muted'}
+                    variant="outline"
+                  >
+                    原声守卫 {muteEnforced ? Math.min(-60, originalDb) : originalDb}dB
+                  </Badge>
+                  <Badge mono variant="neutral">
+                    {safeZone}
+                  </Badge>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
+                  {activeMonitorCaption ||
+                    activeHook?.on_screen_text ||
+                    '点击下方时间轴任意分镜或播放头进行精准校准与调音。'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    leftIcon={
+                      isPlaying ? (
+                        <Pause className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                      )
+                    }
+                    onClick={() => setIsPlaying((v) => !v)}
+                  >
+                    {isPlaying ? '暂停预演' : '播放预演'}
+                  </Button>
+                  {onDirectorSectionChange && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      leftIcon={<Camera className="h-3 w-3" aria-hidden="true" />}
+                      onClick={() => onDirectorSectionChange('optics-reshoot')}
+                    >
+                      调整当前镜光学
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </SurfaceCard>
+
+            {/* Full-Focus 4-Track Audio/Video Timeline Dock */}
+            <VideoTimelineDock
+              skuId={sku.id}
+              storyboard={storyboard}
+              playheadSec={playheadSec}
+              onPlayheadChange={(sec) => {
+                setIsPlaying(false);
+                setPlayheadSec(sec);
+              }}
+              selectedShotId={selectedShotId}
+              onSelectShot={(shotId) => {
+                setSelectedShotId(shotId);
+                const slot = shotOffsets.find((s) => s.shot.id === shotId);
+                if (slot) setPlayheadSec(slot.start);
+              }}
+              onNotice={onNotice}
+              onTimelineSaved={(savedTimeline, updatedSb) => {
+                const nextSb = updatedSb
+                  ? updatedSb
+                  : { ...storyboard, timeline: savedTimeline };
+                setStoryboard(nextSb);
+                setProposalFrameKey((v) => v + 1);
+                onStoryboardChange?.(nextSb);
+              }}
+            />
+          </>
+        )}
+
+        {/* 16:9 Director's Treatment HTML Proposal Live Preview & Export Card */}
+        <SurfaceCard
+          data-testid="director-proposal-preview-card"
+          padding="md"
+          className="space-y-4"
+        >
+          <SectionHeader
+            icon={ExternalLink}
+            title="16:9 导演提案（Director's Treatment HTML）"
+            meta="实时渲染 16:9 客户评审提案页，支持一键导出离线 HTML"
+            borderBottom
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <SegmentedTabs
+                  items={[
+                    { id: 'live' as const, label: '实时 HTML 预览' },
+                    { id: 'deck' as const, label: '提案结构摘要' },
+                  ]}
+                  value={proposalPreviewMode}
+                  onChange={setProposalPreviewMode}
+                  ariaLabel="提案预览模式切换"
+                  size="sm"
+                />
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  leftIcon={<RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                  onClick={() => setProposalFrameKey((v) => v + 1)}
+                >
+                  刷新
+                </Button>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  loading={downloadingProposal}
+                  leftIcon={<Download className="h-3 w-3" aria-hidden="true" />}
+                  onClick={() => void handleDownloadProposalHtml()}
+                >
+                  下载 HTML
+                </Button>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  data-testid="proposal-open-new-tab-btn"
+                  leftIcon={
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  }
+                  onClick={handleOpenProposalHtml}
+                >
+                  新窗口打开
+                </Button>
+              </div>
+            }
+          />
+
+          {proposalPreviewMode === 'live' && clientMounted ? (
+            <div className="overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+              <div className="aspect-video w-full">
+                <iframe
+                  key={proposalUrl}
+                  src={proposalUrl}
+                  title={`${sku.sku_code} 16:9 导演提案实时预览`}
+                  className="h-full w-full border-0 bg-[var(--ef-surface)]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid aspect-video grid-cols-1 gap-4 overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-5 md:grid-cols-12">
+              <div className="flex flex-col justify-between md:col-span-5">
+                <div className="space-y-2">
+                  <Badge mono variant="accent">
+                    16:9 DIRECTOR&apos;S TREATMENT
+                  </Badge>
+                  <h3 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)]">
+                    {sku.product_name}
+                  </h3>
+                  <p className="font-mono-tabular text-xs text-[var(--ef-ink-muted)]">
+                    {sku.sku_code} · {activeAspect} · {durationSec}s ·{' '}
+                    {selectedCameraPreset.camera_body} /{' '}
+                    {selectedCameraPreset.lens}
+                  </p>
+                </div>
+
+                {activeHook && (
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3">
+                    <div className="text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                      主推 3s 黄金钩子
+                    </div>
+                    <div className="mt-1 text-xs font-semibold text-[var(--ef-ink)]">
+                      {activeHook.label}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--ef-ink-secondary)]">
+                      {activeHook.on_screen_text || activeHook.opening_visual}
+                    </p>
+                  </div>
+                )}
+
+                {brand && (
+                  <div className="flex items-center gap-2">
+                    {[
+                      brand.color_palette.primary,
+                      brand.color_palette.accent,
+                      brand.color_palette.bg,
+                      brand.color_palette.secondary,
+                    ].map((hex, idx) => (
+                      <span
+                        key={`${hex}_${idx}`}
+                        className="h-5 w-5 rounded-md border border-[var(--ef-border)]"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                    <span className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                      {brand.name}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col justify-between gap-3 md:col-span-7">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {(storyboard?.shots || []).slice(0, 4).map((shot, idx) => {
+                    const thumb =
+                      shotMediaPool[idx % Math.max(1, shotMediaPool.length)] ||
+                      '';
+                    return (
+                      <div
+                        key={shot.id}
+                        className="overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                          {thumb ? (
+                            <SafeImage
+                              src={thumb}
+                              alt={`Shot ${shot.shot_no}`}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : null}
+                        </div>
+                        <div className="p-2">
+                          <div className="font-mono-tabular text-[10px] font-semibold text-[var(--ef-ink)]">
+                            #{String(shot.shot_no).padStart(2, '0')} ·{' '}
+                            {shot.duration_sec}s
+                          </div>
+                          <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
+                            {shot.shot_size}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                  <span>原声静音守卫：{muteEnforced ? '-60dB LOCKED' : `${originalDb}dB`}</span>
+                  <span>@Image1 防串锁：ENFORCED</span>
+                  <span>安全区：{safeZone}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </SurfaceCard>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -634,15 +2082,15 @@ export function VideoStoryboardPanel({
           : 'space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4 text-[var(--ef-ink)]'
       }
     >
-      {/* Slim Monochrome Top Bar (Match 04_video_monochrome.png) */}
+      {/* Slim Monochrome Studio Controls Header */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] ${
-          fullPage ? 'shrink-0 bg-[var(--ef-surface)] px-5 py-2.5' : 'pb-3'
+          fullPage ? 'shrink-0 bg-[var(--ef-surface)] px-5 py-2' : 'pb-3'
         }`}
       >
         <div className="flex flex-wrap items-center gap-2.5">
           {headerLeftSlot}
-          {!headerLeftSlot && (
+          {!headerLeftSlot && !fullPage && (
             <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
               {sku.sku_code} · 短视频
             </span>
@@ -681,835 +2129,339 @@ export function VideoStoryboardPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)]">
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: 'var(--ef-accent)' }}
-            />
+          <Badge dot="accent" variant="neutral">
             {computeTierLabel}
-          </span>
-          <button
-            type="button"
+          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
             data-testid="export-proposal-html-btn"
+            leftIcon={
+              <ExternalLink
+                className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]"
+                aria-hidden="true"
+              />
+            }
             onClick={handleOpenProposalHtml}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
           >
-            <ExternalLink className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
             提案
-          </button>
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={generating}
             data-testid="generate-video-storyboard-btn"
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+            leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+            onClick={() => void handleGenerate()}
           >
-            {generating ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
             生成
-          </button>
+          </Button>
         </div>
       </div>
 
-      {/* Scrollable Upper Stage Container */}
-      <div className={fullPage ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-4' : 'space-y-4'}>
-
-      {/* Collapsible Platform / Duration / Camera Specs Strip */}
-      {configOpen && (
-        <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 sm:grid-cols-3">
-          <div>
-            <label
-              htmlFor={`vsb-platform-${sku.id}`}
-              className="mb-1 block text-[10px] font-medium text-[var(--ef-ink-muted)]"
-            >
-              渠道
-            </label>
-            <select
-              id={`vsb-platform-${sku.id}`}
-              aria-label="短视频投放平台"
-              value={platform}
-              onChange={(e) =>
-                setPlatform(e.target.value as VideoStoryboardPlatform)
-              }
-              className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-            >
-              {PLATFORM_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <span className="mb-1 block text-[10px] font-medium text-[var(--ef-ink-muted)]">
-              时长
-            </span>
-            <div className="inline-flex w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-0.5">
-              {([15, 30] as const).map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  aria-pressed={durationSec === sec}
-                  onClick={() => setDurationSec(sec)}
-                  className={`flex-1 rounded-md py-1 font-mono-tabular text-xs font-medium ${
-                    durationSec === sec
-                      ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                      : 'text-[var(--ef-ink-secondary)]'
-                  }`}
-                >
-                  {sec}s
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label
-              htmlFor={`vsb-camera-${sku.id}`}
-              className="mb-1 block text-[10px] font-medium text-[var(--ef-ink-muted)]"
-            >
-              光学预设
-            </label>
-            <select
-              id={`vsb-camera-${sku.id}`}
-              aria-label="电影机与镜头预设"
-              value={cameraPresetId}
-              onChange={(e) => setCameraPresetId(e.target.value)}
-              className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-            >
-              {CAMERA_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
-
-      {/* Main Split Workspace: Left Monitor + Hooks | Right Tabs + Image-First Shots */}
+      {/* Scrollable Stage Container */}
       <div
-        className={`grid grid-cols-1 gap-4 ${compact ? '' : 'xl:grid-cols-12'}`}
+        className={
+          fullPage
+            ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4'
+            : 'space-y-4'
+        }
       >
-        {/* Left: Vertical Monitor + Minimal Hook A/B/C Selector */}
-        {storyboard && (
-          <div
-            className={`flex flex-col items-start gap-3 self-start sm:flex-row sm:items-center ${
-              compact ? '' : 'xl:col-span-4'
-            }`}
+        {/* Collapsible Platform / Duration / Camera Specs Strip */}
+        {configOpen && (
+          <SurfaceCard
+            padding="sm"
+            className="mx-auto grid max-w-[1440px] grid-cols-1 gap-2.5 sm:grid-cols-3"
           >
-            {!compact && (
-              <div
-                className={`relative w-full shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] shadow-[var(--ef-shadow-card)] ${monitorAspectClass}`}
+            <Field id={`vsb-platform-${sku.id}`} label="渠道">
+              <Select
+                id={`vsb-platform-${sku.id}`}
+                aria-label="短视频投放平台"
+                inputSize="sm"
+                value={platform}
+                onChange={(e) =>
+                  setPlatform(e.target.value as VideoStoryboardPlatform)
+                }
               >
-                {activeMonitorThumbUrl ? (
-                  <SafeImage
-                    src={activeMonitorThumbUrl}
-                    alt={sku.product_name}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-xs text-[var(--ef-ink-muted)]">
-                    <Video className="h-5 w-5" />
-                  </div>
-                )}
-                {activePlaybackSlot && (
-                  <span
-                    data-photo-scrim="true"
-                    className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-black/65 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-white backdrop-blur-sm"
-                  >
-                    {String(activePlaybackSlot.shot.shot_no).padStart(2, '0')} · {activePlaybackSlot.shot.shot_size}
-                  </span>
-                )}
-                {activeMonitorCaption && (
-                  <div
-                    data-photo-scrim="true"
-                    className="pointer-events-none absolute inset-x-3 bottom-12 rounded-lg bg-black/65 px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-white backdrop-blur-sm"
-                  >
-                    <span className="line-clamp-2">{activeMonitorCaption}</span>
-                  </div>
-                )}
-                <div
-                  data-photo-scrim="true"
-                  className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between rounded-xl bg-black/80 px-2.5 py-1.5 font-mono-tabular text-[10px] text-white backdrop-blur-sm"
-                >
+                {PLATFORM_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="时长">
+              <div className="inline-flex h-8 w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
+                {([15, 30] as const).map((sec) => (
                   <button
+                    key={sec}
                     type="button"
-                    aria-label={isPlaying ? '暂停预览' : '播放分镜预览'}
-                    onClick={() => setIsPlaying((v) => !v)}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/15"
-                  >
-                    {isPlaying ? (
-                      <Pause className="h-3 w-3 fill-current" />
-                    ) : (
-                      <Play className="h-3 w-3 fill-current" />
-                    )}
-                  </button>
-                  <span>
-                    00:{String(Math.floor(playheadSec)).padStart(2, '0')} / 00:
-                    {String(Math.round(effectiveTotalSec)).padStart(2, '0')}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div
-              data-testid="hook-ab-grid"
-              className="flex min-w-0 flex-1 flex-col justify-center gap-2"
-            >
-              {storyboard.hooks_ab.map((hook, idx) => {
-                const isActive =
-                  activeHook?.id === hook.id ||
-                  storyboard.active_hook_id === hook.id;
-                const isSwitching = switchingHookId === hook.id;
-                const variantLetter =
-                  hook.variant || String.fromCharCode(65 + idx);
-                return (
-                  <button
-                    key={hook.id}
-                    type="button"
-                    data-testid={`hook-card-${hook.id}`}
-                    aria-pressed={isActive}
-                    disabled={Boolean(switchingHookId)}
-                    onClick={() => void handleSelectHook(hook)}
-                    className={`w-full rounded-xl border bg-[var(--ef-surface)] px-3 py-2.5 text-left transition-colors ${
-                      isActive
-                        ? 'border-[1.5px] border-[var(--ef-ink)]'
-                        : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+                    aria-pressed={durationSec === sec}
+                    onClick={() => setDurationSec(sec)}
+                    className={`flex-1 rounded-lg font-mono-tabular text-xs font-medium ${
+                      durationSec === sec
+                        ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'text-[var(--ef-ink-secondary)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                        Hook {variantLetter}
-                      </span>
-                      {isSwitching && (
-                        <Loader2 className="h-3 w-3 animate-spin text-[var(--ef-ink-muted)]" />
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {hook.label || hook.on_screen_text || hook.angle}
-                    </p>
+                    {sec}s
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                ))}
+              </div>
+            </Field>
+            <Field id={`vsb-camera-${sku.id}`} label="光学预设">
+              <Select
+                id={`vsb-camera-${sku.id}`}
+                aria-label="电影机与镜头预设"
+                inputSize="sm"
+                value={cameraPresetId}
+                onChange={(e) => setCameraPresetId(e.target.value)}
+              >
+                {CAMERA_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </SurfaceCard>
         )}
 
-        {/* Right: Segmented Tabs + Shots / Breakdown / Ripple */}
-        <div
-          className={`min-w-0 space-y-3 ${
-            storyboard && !compact ? 'xl:col-span-8' : 'xl:col-span-12'
-          }`}
-        >
-          {/* Sub-Header: Segmented Tabs + Mono Counter */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label="视频导演视图"
-              className="inline-flex rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-0.5"
-            >
-              {(
-                [
-                  { id: 'script' as const, label: '分镜' },
-                  { id: 'breakdown' as const, label: '拉片' },
-                  { id: 'ripple' as const, label: '连续性' },
-                ] as const
-              ).map((tab) => {
-                const active = activeTab === tab.id;
-                const alertCount =
-                  tab.id === 'ripple' ? rippleResult?.total_alerts ?? 0 : 0;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`director-tab-${tab.id}`}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                        : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    {alertCount > 0 && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: '#DC2626' }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={runningRipple}
-                data-testid="run-ripple-check-btn"
-                onClick={() => {
-                  setActiveTab('ripple');
-                  void handleRunRippleCheck();
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
-              >
-                {runningRipple ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Radar className="h-3 w-3" />
-                )}
-                校验
-              </button>
-              {storyboard && (
-                <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-                  {storyboard.shots.length} SHOTS · {totalShotSeconds.toFixed(1)}s
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Quiet Ripple Alert Strip (Only when alerts present) */}
-          {activeTab === 'script' && highRippleAlert && (
-            <div
-              data-testid="storyboard-ripple-banner"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: '#DC2626' }}
-                />
-                <span className="truncate text-[var(--ef-ink)]">
-                  {highRippleAlert.reason}
-                </span>
-              </div>
-              <button
-                type="button"
-                data-testid="ripple-one-click-sync-btn"
-                disabled={Boolean(syncingAlertId)}
-                onClick={() => void handleApplyRippleFix(highRippleAlert)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-              >
-                {syncingAlertId === highRippleAlert.id ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3 w-3" />
-                )}
-                同步
-              </button>
-            </div>
-          )}
-
-          {/* TAB 1: Script — Image-First Minimal Shot Cards */}
-          {activeTab === 'script' && !storyboard && (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-6 py-10 text-center">
-              <Video className="h-6 w-6 text-[var(--ef-ink-muted)]" />
-              <p className="mt-2 text-xs font-medium text-[var(--ef-ink)]">
-                暂无分镜脚本
-              </p>
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleGenerate()}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                生成分镜
-              </button>
-            </div>
-          )}
-
-          {activeTab === 'script' && storyboard && (
-            <div
-              data-testid="storyboard-shots-list"
-              className={`grid grid-cols-1 gap-3 ${
-                compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'
-              }`}
-            >
-              {storyboard.shots.map((shot, idx) => {
-                const isBeforeLoading = deducingKey === `${shot.id}:before`;
-                const isAfterLoading = deducingKey === `${shot.id}:after`;
-                const isReshootOpen = reshootOpenId === shot.id;
-                const isReshooting = reshootingId === shot.id;
-                const isImpacted = impactedShotIds.has(shot.id);
-                const isExpanded = Boolean(expandedShotIds[shot.id]);
-                const thumbUrl =
-                  shotMediaPool[idx % Math.max(1, shotMediaPool.length)] || '';
-
-                return (
-                  <article
-                    key={shot.id}
-                    data-testid={`storyboard-shot-${shot.id}`}
-                    onClick={() => {
-                      setSelectedShotId(shot.id);
-                      const slot = shotOffsets.find((s) => s.shot.id === shot.id);
-                      if (slot) setPlayheadSec(slot.start);
-                    }}
-                    className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] transition-colors ${
-                      isReshootOpen || isExpanded
-                        ? 'border-[var(--ef-ink)] sm:col-span-2'
-                        : selectedShotId === shot.id
-                        ? 'border-[var(--ef-accent)] ring-1 ring-[var(--ef-accent)]/25'
-                        : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
-                    }`}
-                  >
-                    {/* Crisp Image-First Header */}
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
-                      {thumbUrl ? (
-                        <SafeImage
-                          src={thumbUrl}
-                          alt={`Shot ${shot.shot_no}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--ef-ink-muted)]">
-                          #{String(shot.shot_no).padStart(2, '0')}
-                        </div>
-                      )}
-                      {(shot.reshoot_count > 0 ||
-                        shot.status === 'deduced' ||
-                        isImpacted) && (
-                        <div
-                          data-photo-scrim="true"
-                          className="absolute right-2 top-2 flex items-center gap-1"
-                        >
-                          {isImpacted && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: '#DC2626' }}
-                              />
-                              待同步
-                            </span>
-                          )}
-                          {shot.status === 'deduced' && (
-                            <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                              推演
-                            </span>
-                          )}
-                          {shot.reshoot_count > 0 && (
-                            <span
-                              data-testid={`shot-reshoot-badge-${shot.id}`}
-                              className="rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-white"
-                            >
-                              ×{shot.reshoot_count}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Concise Body */}
-                    <div className="flex flex-1 flex-col p-2.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
-                          {String(shot.shot_no).padStart(2, '0')} · {shot.duration_sec}s ·{' '}
-                          {shot.shot_size}
-                        </span>
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          onClick={() =>
-                            setExpandedShotIds((prev) => ({
-                              ...prev,
-                              [shot.id]: !prev[shot.id],
-                            }))
-                          }
-                          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
-                        >
-                          详情
-                          {isExpanded ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )}
-                        </button>
-                      </div>
-
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
-                        {shot.voiceover || shot.visual_prompt}
-                      </p>
-
-                      {/* Click-to-Expand Technical Prompt & Optics */}
-                      {isExpanded && (
-                        <div className="mt-2.5 space-y-2 border-t border-[var(--ef-border)] pt-2.5 text-[11px]">
-                          <div className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            {shot.camera_body} · {shot.lens} · {shot.lighting_kelvin}K ·{' '}
-                            {shot.camera_movement}
-                          </div>
-                          <div className="rounded-lg bg-[var(--ef-surface-subtle)] p-2 text-[var(--ef-ink-secondary)]">
-                            {shot.visual_prompt}
-                          </div>
-                          {shot.director_note && (
-                            <div className="text-[10px] text-[var(--ef-ink-muted)]">
-                              备注：{shot.director_note}
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            disabled={Boolean(deducingKey) || Boolean(reshootingId)}
-                            onClick={() => void handleDeduce(shot, 'before')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
-                          >
-                            {isBeforeLoading && (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            )}
-                            向前推演
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Inline Single-Shot Reshoot Editor */}
-                      {isReshootOpen && (
-                        <div
-                          data-testid={`reshoot-editor-${shot.id}`}
-                          className="mt-2.5 space-y-2 border-t border-[var(--ef-border)] pt-2.5"
-                        >
-                          <div className="grid grid-cols-3 gap-1.5">
-                            <input
-                              type="text"
-                              aria-label="机身"
-                              value={reshootCameraBody}
-                              onChange={(e) => setReshootCameraBody(e.target.value)}
-                              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                            />
-                            <input
-                              type="text"
-                              aria-label="镜头"
-                              value={reshootLens}
-                              onChange={(e) => setReshootLens(e.target.value)}
-                              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                            />
-                            <input
-                              type="number"
-                              aria-label="色温"
-                              min={2400}
-                              max={9000}
-                              step={200}
-                              value={reshootKelvin}
-                              onChange={(e) =>
-                                setReshootKelvin(Number(e.target.value) || 5200)
-                              }
-                              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                            />
-                          </div>
-                          <textarea
-                            id={`reshoot-note-${shot.id}`}
-                            rows={2}
-                            value={reshootNote}
-                            onChange={(e) => setReshootNote(e.target.value)}
-                            placeholder="导演重拍指令..."
-                            className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                          />
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setReshootOpenId(null)}
-                              className="rounded-lg border border-[var(--ef-border)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)]"
-                            >
-                              取消
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isReshooting}
-                              onClick={() => void handleConfirmReshoot(shot)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-                            >
-                              {isReshooting && (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              )}
-                              确认重拍
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Compact Monochrome Footer Actions */}
-                      <div className="mt-auto flex flex-nowrap items-center justify-end gap-1 pt-2.5">
-                        <button
-                          type="button"
-                          disabled={Boolean(deducingKey) || Boolean(reshootingId)}
-                          onClick={() => void handleDeduce(shot, 'after')}
-                          className="inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
-                        >
-                          {isAfterLoading ? (
-                            <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
-                          ) : (
-                            <Sparkles className="h-2.5 w-2.5 shrink-0" />
-                          )}
-                          推演
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(deducingKey) || Boolean(reshootingId)}
-                          onClick={() => openReshootEditor(shot)}
-                          className={`inline-flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border px-1.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
-                            isReshootOpen
-                              ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                              : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                          }`}
-                        >
-                          <RefreshCw className="h-2.5 w-2.5 shrink-0" />
-                          重拍
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          {/* TAB 2: 4-Axis Competitor Breakdown */}
-          {activeTab === 'breakdown' && (
-            <div
-              data-testid="video-breakdown-panel"
-              className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
-            >
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-                <div className="md:col-span-5">
-                  <input
-                    id={`bd-ref-${sku.id}`}
-                    aria-label="竞品视频参考"
-                    type="text"
-                    value={breakdownSourceRef}
-                    onChange={(e) => setBreakdownSourceRef(e.target.value)}
-                    placeholder="竞品视频链接或素材路径..."
-                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                  />
-                </div>
-                <div className="md:col-span-5">
-                  <input
-                    id={`bd-notes-${sku.id}`}
-                    aria-label="拆解要点"
-                    type="text"
-                    value={breakdownNotes}
-                    onChange={(e) => setBreakdownNotes(e.target.value)}
-                    placeholder="拆解要点..."
-                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                  />
-                </div>
-                <div className="flex items-center gap-2 md:col-span-2">
-                  <button
-                    type="button"
-                    data-testid="run-breakdown-btn"
-                    disabled={runningBreakdown}
-                    onClick={() => void handleRunBreakdown()}
-                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-                  >
-                    {runningBreakdown ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Wand2 className="h-3.5 w-3.5" />
-                    )}
-                    拉片
-                  </button>
-                </div>
-              </div>
-
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-                <input
-                  type="checkbox"
-                  checked={mergeBreakdown}
-                  onChange={(e) => setMergeBreakdown(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--ef-ink)]"
-                />
-                同步写入分镜表
-              </label>
-
-              {breakdown && (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
-                      Narrative Beats ({breakdown.narrative_beats.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {breakdown.narrative_beats.map((b) => (
-                        <div
-                          key={b.index}
-                          className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate text-[var(--ef-ink)]">
-                            {b.index}. {b.beat_title}
-                          </span>
-                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            {b.start_sec}–{b.end_sec}s
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
-                      Camera Choreography ({breakdown.camera_choreography.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {breakdown.camera_choreography.map((c) => (
-                        <div
-                          key={c.beat_index}
-                          className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate text-[var(--ef-ink)]">
-                            #{c.beat_index} {c.shot_size} · {c.movement}
-                          </span>
-                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            {c.lens_hint}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
-                      Action Segments ({breakdown.action_segments.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {breakdown.action_segments.map((a) => (
-                        <div
-                          key={a.beat_index}
-                          className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate text-[var(--ef-ink)]">
-                            #{a.beat_index} {a.subject_action}
-                          </span>
-                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            {a.pacing_bpm} BPM
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="mb-2 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]">
-                      Audio Cues ({breakdown.audio_cues.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {breakdown.audio_cues.map((au) => (
-                        <div
-                          key={au.beat_index}
-                          className="flex items-baseline justify-between gap-2 rounded-lg bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate text-[var(--ef-ink)]">
-                            #{au.beat_index} {au.voiceover_cue}
-                          </span>
-                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            {au.original_audio_decibel}dB
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: Cross-Shot Ripple Consistency + 4-Lock Continuity Ledger */}
-          {activeTab === 'ripple' && (
-            <div className="space-y-4">
-              {!compact && (
-                <ContinuityLedgerPanel
-                  sku={sku}
-                  brand={brand}
-                  onNotice={onNotice}
-                />
-              )}
+        {/* Dedicated 4-Workspace Dispatch when directorSection is active */}
+        {directorSection === 'continuity' ? (
+          renderContinuityWorkspace()
+        ) : directorSection === 'optics-reshoot' ? (
+          renderOpticsReshootWorkspace()
+        ) : directorSection === 'timeline-proposal' ? (
+          renderTimelineProposalWorkspace()
+        ) : (
+          /* Workspace 1 (`script`) OR standalone/embedded fallback */
+          <div
+            data-testid="director-section-script"
+            className={`mx-auto grid max-w-[1440px] grid-cols-1 gap-4 ${
+              compact ? '' : 'xl:grid-cols-12'
+            }`}
+          >
+            {/* Left: Video Preview Monitor + Minimal Hook A/B/C Selector */}
+            {storyboard && (
               <div
-                data-testid="video-ripple-panel"
-                className="space-y-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+                className={`flex flex-col items-start gap-3 self-start sm:flex-row sm:items-center ${
+                  compact ? '' : 'xl:col-span-4'
+                }`}
               >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                  跨镜一致性校验
-                </span>
-                <button
-                  type="button"
-                  disabled={runningRipple}
-                  onClick={() => void handleRunRippleCheck()}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-                >
-                  {runningRipple ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Radar className="h-3 w-3" />
-                  )}
-                  扫描
-                </button>
-              </div>
+                {!compact && renderMonitorStage('default')}
 
-              {!rippleResult ? (
-                <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-6 text-center text-xs text-[var(--ef-ink-muted)]">
-                  点击「扫描」检查卖点、色温与 @Image1 一致性
-                </div>
-              ) : rippleResult.alerts.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs text-[var(--ef-ink)]">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: '#16A34A' }}
-                  />
-                  全部镜位一致 · 零告警
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {rippleResult.alerts.map((alert) => {
-                    const isHigh = alert.severity === 'high';
+                <div
+                  data-testid="hook-ab-grid"
+                  className="flex min-w-0 flex-1 flex-col justify-center gap-2"
+                >
+                  {storyboard.hooks_ab.map((hook, idx) => {
+                    const isActive =
+                      activeHook?.id === hook.id ||
+                      storyboard.active_hook_id === hook.id;
+                    const isSwitching = switchingHookId === hook.id;
+                    const variantLetter =
+                      hook.variant || String.fromCharCode(65 + idx);
                     return (
-                      <div
-                        key={alert.id}
-                        data-testid={`ripple-alert-${alert.id}`}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs"
+                      <button
+                        key={hook.id}
+                        type="button"
+                        data-testid={`hook-card-${hook.id}`}
+                        aria-pressed={isActive}
+                        disabled={Boolean(switchingHookId)}
+                        onClick={() => void handleSelectHook(hook)}
+                        className={`w-full rounded-xl border bg-[var(--ef-surface)] px-3 py-2.5 text-left transition-colors ${
+                          isActive
+                            ? 'border-[1.5px] border-[var(--ef-ink)]'
+                            : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+                        }`}
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: isHigh
-                                ? '#DC2626'
-                                : 'var(--ef-accent)',
-                            }}
-                          />
-                          <span className="min-w-0 text-[var(--ef-ink)]">
-                            {alert.reason}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                            Hook {variantLetter}
                           </span>
+                          {isSwitching && (
+                            <Loader2 className="h-3 w-3 animate-spin text-[var(--ef-ink-muted)]" />
+                          )}
                         </div>
-                        {alert.suggested_fix && (
-                          <button
-                            type="button"
-                            disabled={Boolean(syncingAlertId)}
-                            onClick={() => void handleApplyRippleFix(alert)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-                          >
-                            {syncingAlertId === alert.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-3 w-3" />
-                            )}
-                            同步
-                          </button>
-                        )}
-                      </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[var(--ef-ink-muted)]">
+                          {hook.label || hook.on_screen_text || hook.angle}
+                        </p>
+                      </button>
                     );
                   })}
                 </div>
-              )}
               </div>
+            )}
+
+            {/* Right: Segmented Tabs + Shots / 4-Axis Breakdown / (Embedded Ripple) */}
+            <div
+              className={`min-w-0 space-y-3 ${
+                storyboard && !compact ? 'xl:col-span-8' : 'xl:col-span-12'
+              }`}
+            >
+              {/* Sub-Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {directorSection === 'script' ? (
+                  <SegmentedTabs
+                    items={[
+                      {
+                        id: 'shots' as const,
+                        label: '分镜卡',
+                        count: storyboard?.shots.length,
+                        testId: 'director-tab-script',
+                      },
+                      {
+                        id: 'breakdown' as const,
+                        label: '4 维拉片',
+                        testId: 'director-tab-breakdown',
+                      },
+                    ]}
+                    value={scriptSubTab}
+                    onChange={setScriptSubTab}
+                    ariaLabel="分镜与拉片视图"
+                    size="sm"
+                  />
+                ) : (
+                  <div
+                    role="tablist"
+                    aria-label="视频导演视图"
+                    className="inline-flex rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-0.5"
+                  >
+                    {(
+                      [
+                        { id: 'script' as const, label: '分镜' },
+                        { id: 'breakdown' as const, label: '拉片' },
+                        { id: 'ripple' as const, label: '连续性' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = activeTab === tab.id;
+                      const alertCount =
+                        tab.id === 'ripple'
+                          ? rippleResult?.total_alerts ?? 0
+                          : 0;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`director-tab-${tab.id}`}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                              : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                          }`}
+                        >
+                          <span>{tab.label}</span>
+                          {alertCount > 0 && (
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: '#DC2626' }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    loading={runningRipple}
+                    data-testid="run-ripple-check-btn"
+                    leftIcon={<Radar className="h-3 w-3" aria-hidden="true" />}
+                    onClick={() => {
+                      if (!directorSection) {
+                        setActiveTab('ripple');
+                      }
+                      void handleRunRippleCheck();
+                    }}
+                  >
+                    Ripple 校验
+                  </Button>
+                  {storyboard && (
+                    <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                      {storyboard.shots.length} SHOTS ·{' '}
+                      {totalShotSeconds.toFixed(1)}s
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Quiet Ripple Alert Strip (Only when alerts present) */}
+              {(directorSection === 'script'
+                ? scriptSubTab === 'shots'
+                : activeTab === 'script') &&
+                highRippleAlert && (
+                  <div
+                    data-testid="storyboard-ripple-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: '#DC2626' }}
+                      />
+                      <span className="truncate text-[var(--ef-ink)]">
+                        {highRippleAlert.reason}
+                      </span>
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-testid="ripple-one-click-sync-btn"
+                      loading={syncingAlertId === highRippleAlert.id}
+                      disabled={Boolean(syncingAlertId)}
+                      leftIcon={
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      }
+                      onClick={() => void handleApplyRippleFix(highRippleAlert)}
+                    >
+                      同步
+                    </Button>
+                  </div>
+                )}
+
+              {directorSection === 'script' ? (
+                scriptSubTab === 'shots' ? (
+                  renderShotCardsGrid()
+                ) : (
+                  renderBreakdownPanel()
+                )
+              ) : activeTab === 'script' ? (
+                renderShotCardsGrid()
+              ) : activeTab === 'breakdown' ? (
+                renderBreakdownPanel()
+              ) : (
+                <div className="space-y-4">
+                  {!compact && (
+                    <ContinuityLedgerPanel
+                      sku={sku}
+                      brand={brand}
+                      onNotice={onNotice}
+                    />
+                  )}
+                  {renderRippleAuditorCard()}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
       </div>
 
-      {/* Bottom Minimalist 4-Track Monochrome Timeline Dock */}
-      {storyboard && (
-        <div className={fullPage ? 'shrink-0 border-t border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3' : ''}>
+      {/* Bottom 4-Track Timeline Dock (shown in embedded/standalone mode; dedicated full-focus timeline lives in timeline-proposal) */}
+      {storyboard && !directorSection && (
+        <div
+          className={
+            fullPage
+              ? 'shrink-0 border-t border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3'
+              : ''
+          }
+        >
           <VideoTimelineDock
             skuId={sku.id}
             storyboard={storyboard}

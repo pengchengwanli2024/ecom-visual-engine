@@ -2,12 +2,22 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loader2, RefreshCw, X } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
-import { useWorkbenchStore } from './store/useWorkbenchStore';
+import { normalizeView, useWorkbenchStore } from './store/useWorkbenchStore';
 import { applyTheme, getInitialTheme, type StudioTheme } from './utils/theme';
 
-const MatrixBoardView = lazy(() =>
-  import('./components/MatrixBoardView').then((module) => ({
-    default: module.MatrixBoardView,
+const HomeView = lazy(() =>
+  import('./components/HomeView').then((module) => ({
+    default: module.HomeView,
+  }))
+);
+const SmartOpsView = lazy(() =>
+  import('./components/SmartOpsView').then((module) => ({
+    default: module.SmartOpsView,
+  }))
+);
+const WorkspaceHubView = lazy(() =>
+  import('./components/WorkspaceHubView').then((module) => ({
+    default: module.WorkspaceHubView,
   }))
 );
 const NodeCanvasView = lazy(() =>
@@ -25,24 +35,14 @@ const VideoDirectorView = lazy(() =>
     default: module.VideoDirectorView,
   }))
 );
-const BrandLibraryView = lazy(() =>
-  import('./components/BrandLibraryView').then((module) => ({
-    default: module.BrandLibraryView,
+const MarketplaceView = lazy(() =>
+  import('./components/MarketplaceView').then((module) => ({
+    default: module.MarketplaceView,
   }))
 );
 const AssetLibraryView = lazy(() =>
   import('./components/AssetLibraryView').then((module) => ({
     default: module.AssetLibraryView,
-  }))
-);
-const CommerceOperationsView = lazy(() =>
-  import('./components/CommerceOperationsView').then((module) => ({
-    default: module.CommerceOperationsView,
-  }))
-);
-const OpsIntelPanel = lazy(() =>
-  import('./components/OpsIntelPanel').then((module) => ({
-    default: module.OpsIntelPanel,
   }))
 );
 const SettingsAdminView = lazy(() =>
@@ -122,6 +122,7 @@ export default function App() {
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [theme, setTheme] = useState<StudioTheme>(() => getInitialTheme());
+  const currentView = normalizeView(activeView).view;
 
   useEffect(() => {
     applyTheme(theme);
@@ -234,19 +235,21 @@ export default function App() {
           </div>
         ) : (
           <ViewErrorBoundary
-            key={activeView}
-            onReturnHome={() => setActiveView('matrix')}
+            key={currentView}
+            onReturnHome={() => setActiveView('home')}
           >
             <Suspense fallback={<ViewLoading />}>
-              {activeView === 'matrix' && <MatrixBoardView />}
-              {activeView === 'canvas' && <NodeCanvasView />}
-              {activeView === 'studio' && <StudioComposerView />}
-              {activeView === 'video' && <VideoDirectorView />}
-              {activeView === 'brands' && <BrandLibraryView />}
-              {activeView === 'assets' && <AssetLibraryView />}
-              {activeView === 'commerce' && <CommerceOperationsView key={currentWorkspaceId ?? undefined} />}
-              {activeView === 'intel' && <OpsIntelPanel key={currentWorkspaceId ?? undefined} />}
-              {activeView === 'settings' && <SettingsAdminView />}
+              {currentView === 'home' && <HomeView />}
+              {currentView === 'smart-ops' && (
+                <SmartOpsView key={currentWorkspaceId ?? undefined} />
+              )}
+              {currentView === 'workspace' && <WorkspaceHubView />}
+              {currentView === 'workflow' && <NodeCanvasView />}
+              {currentView === 'studio' && <StudioComposerView />}
+              {currentView === 'video' && <VideoDirectorView />}
+              {currentView === 'marketplace' && <MarketplaceView />}
+              {currentView === 'research' && <AssetLibraryView />}
+              {currentView === 'settings' && <SettingsAdminView />}
             </Suspense>
           </ViewErrorBoundary>
         )}
@@ -261,7 +264,7 @@ export default function App() {
           setCollabDrawerOpen(false);
           setAuthModalOpen(false);
           setCopilotOpen(false);
-          setActiveView('matrix');
+          setActiveView('home');
         }}
       >
         <Suspense fallback={null}>

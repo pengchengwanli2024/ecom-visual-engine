@@ -27,6 +27,11 @@ from app.services.asset_lifecycle import (
     preview_data_retention,
 )
 from app.workbench.copilot import run_copilot_chat
+from app.workbench.marketplace import (
+    launch_marketplace_item,
+    list_marketplace_items,
+    toggle_marketplace_item,
+)
 from app.workbench.dialog import (
     architect_dialog,
     dream_copy,
@@ -2840,3 +2845,41 @@ async def post_copilot_chat(
 ) -> JSONResponse:
     result = await run_copilot_chat(session, body)
     return JSONResponse(result)
+
+
+@router.get("/api/marketplace/items")
+async def get_marketplace_items(
+    source: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> JSONResponse:
+    return JSONResponse(
+        list_marketplace_items(source=source, kind=kind, q=q),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.patch("/api/marketplace/items/{item_id}")
+async def patch_marketplace_item(
+    item_id: str,
+    body: dict = Body(default_factory=dict),
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+        return _fail(400, "enabled 必须为布尔值")
+    return await _mutate_and_publish(
+        session,
+        toggle_marketplace_item(session, item_id, body["enabled"]),
+    )
+
+
+@router.post("/api/marketplace/items/{item_id}/launch")
+async def post_marketplace_item_launch(
+    item_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    try:
+        result = launch_marketplace_item(item_id)
+    except WorkbenchError as exc:
+        return _fail(exc.status, exc.message)
+    return await _publish(session, result)

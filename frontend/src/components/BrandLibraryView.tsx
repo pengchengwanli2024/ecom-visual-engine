@@ -3,8 +3,12 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Film,
   ImagePlus,
+  Layers,
   Loader2,
+  Lock,
+  Palette,
   Plus,
   Sparkles,
   Trash2,
@@ -12,8 +16,28 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { BrandPreset } from '../types/workbench';
+import type { BrandPreset, ReferenceBoardRule } from '../types/workbench';
+import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { SafeImage } from './SafeImage';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  SectionHeader,
+  SegmentedTabs,
+  Select,
+  SurfaceCard,
+  Textarea,
+} from './ui';
+
+export interface BrandLibraryViewProps {
+  /** When embedded inside WorkspaceHubView, hides duplicate top-level page chrome */
+  embedded?: boolean;
+}
+
+type BrandSectionTab = 'dna' | 'continuity';
 
 const DISPLAY_FONTS = [
   'Plus Jakarta Sans',
@@ -37,6 +61,22 @@ const REF_AXIS_SLOTS = [
   { tag: '主体锁', en: 'Product Lock' },
   { tag: '材质', en: 'Material' },
 ] as const;
+
+const REFERENCE_ROLE_OPTIONS: ReadonlyArray<{
+  value: ReferenceBoardRule['role'];
+  label: string;
+}> = [
+  { value: 'subject_lock', label: '主体锁 (@Image1)' },
+  { value: 'lighting_palette', label: '光影与色板' },
+  { value: 'layout_reference', label: '构图与版式' },
+  { value: 'selling_point', label: '卖点细节参考' },
+];
+
+function referenceRoleLabel(role: ReferenceBoardRule['role']): string {
+  return (
+    REFERENCE_ROLE_OPTIONS.find((item) => item.value === role)?.label || role
+  );
+}
 
 function parseHexRgb(hex: string): [number, number, number] | null {
   const cleaned = hex.trim().replace(/^#/, '');
@@ -78,7 +118,13 @@ function computeContrastRatio(hexA: string, hexB: string): number | null {
 function evaluateSwatchWcag(
   key: 'primary' | 'accent' | 'bg' | 'secondary' | 'text',
   value: string,
-  palette: { primary: string; accent: string; bg: string; secondary: string; text: string }
+  palette: {
+    primary: string;
+    accent: string;
+    bg: string;
+    secondary: string;
+    text: string;
+  }
 ): { ratio: number; grade: 'AAA' | 'AA' | 'AA+' | 'LOW' } | null {
   const partnerHex =
     key === 'primary'
@@ -175,20 +221,31 @@ function toDraft(brand: BrandPreset): BrandDraft {
   };
 }
 
-export function BrandLibraryView() {
+export function BrandLibraryView({
+  embedded = false,
+}: BrandLibraryViewProps = {}) {
   const {
     brands,
     skus,
+    selectedSkuId,
+    setSelectedSkuId,
     createBrand,
     updateBrand,
     deleteBrand,
     generateAiBrand,
     createSkill,
     uploadMediaFile,
+    updateSkuProfile,
+    refreshSkus,
+    openVideoDirector,
+    setNewSkuModalOpen,
     setNotice,
   } = useWorkbenchStore();
 
-  const [selectedBrandId, setSelectedBrandId] = useState<string>(brands[0]?.id || '');
+  const [selectedBrandId, setSelectedBrandId] = useState<string>(
+    brands[0]?.id || ''
+  );
+  const [sectionTab, setSectionTab] = useState<BrandSectionTab>('dna');
   const [draft, setDraft] = useState<BrandDraft | null>(
     brands[0] ? toDraft(brands[0]) : null
   );
@@ -208,6 +265,17 @@ export function BrandLibraryView() {
   const [uploadingSlot, setUploadingSlot] = useState<
     null | 'logo_light' | 'logo_dark' | 'moodboard'
   >(null);
+
+  // Reference Board Rule quick-add state
+  const [continuitySkuOverride, setContinuitySkuOverride] = useState<string>('');
+  const [ruleRole, setRuleRole] =
+    useState<ReferenceBoardRule['role']>('lighting_palette');
+  const [ruleUrl, setRuleUrl] = useState('');
+  const [ruleAttachWhen, setRuleAttachWhen] = useState('全部场景图与视频首帧');
+  const [ruleNeverUseFor, setRuleNeverUseFor] = useState(
+    '禁止替换 @Image1 商品本体结构与品牌标志'
+  );
+  const [savingRule, setSavingRule] = useState(false);
 
   const logoLightInputRef = useRef<HTMLInputElement>(null);
   const logoDarkInputRef = useRef<HTMLInputElement>(null);
@@ -240,6 +308,54 @@ export function BrandLibraryView() {
     }
     return map;
   }, [skus]);
+
+  const brandBoundSkus = useMemo(
+    () =>
+      activeBrand
+        ? skus.filter((item) => item.brand_id === activeBrand.id)
+        : [],
+    [skus, activeBrand]
+  );
+
+  const continuitySku = useMemo(() => {
+    if (continuitySkuOverride) {
+      const explicit = skus.find((item) => item.id === continuitySkuOverride);
+      if (explicit) return explicit;
+    }
+    if (selectedSkuId) {
+      const globalMatch = brandBoundSkus.find((item) => item.id === selectedSkuId);
+      if (globalMatch) return globalMatch;
+    }
+    if (brandBoundSkus.length > 0) return brandBoundSkus[0];
+    if (selectedSkuId) {
+      const fallbackSelected = skus.find((item) => item.id === selectedSkuId);
+      if (fallbackSelected) return fallbackSelected;
+    }
+    return skus[0] ?? null;
+  }, [continuitySkuOverride, selectedSkuId, brandBoundSkus, skus]);
+
+  const candidateRuleUrls = useMemo(() => {
+    const urls = [
+      ...(draft?.moodboard_urls || []),
+      ...(continuitySku?.source_images || []),
+      ...(continuitySku?.cutout_image_url
+        ? [continuitySku.cutout_image_url]
+        : []),
+      ...(continuitySku?.competitor_images || []),
+    ].filter(Boolean);
+    return Array.from(new Set(urls));
+  }, [
+    draft?.moodboard_urls,
+    continuitySku?.source_images,
+    continuitySku?.cutout_image_url,
+    continuitySku?.competitor_images,
+  ]);
+
+  useEffect(() => {
+    if (!ruleUrl && candidateRuleUrls[0]) {
+      setRuleUrl(candidateRuleUrls[0]);
+    }
+  }, [candidateRuleUrls, ruleUrl]);
 
   const patchDraft = (partial: Partial<BrandDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...partial } : prev));
@@ -305,7 +421,9 @@ export function BrandLibraryView() {
         `- 语调：${tone}`,
         `- 色板：${draft.primary} / ${draft.accent} / ${draft.bg} / ${draft.secondary} / ${draft.text}`,
         `- 字体：${draft.display_font} / ${draft.body_font}`,
-        `- 布光与镜头：${draft.lighting_style.trim() || '5200K 柔光'}；${draft.camera_lens.trim() || '50mm f/2.8'}`,
+        `- 布光与镜头：${draft.lighting_style.trim() || '5200K 柔光'}；${
+          draft.camera_lens.trim() || '50mm f/2.8'
+        }`,
         `- 材质：${materials}`,
         `- 构图规范：${draft.visual_guidelines.trim() || '主体 60%，留白清晰'}`,
         `- 禁用词：${draft.negative_prompts.trim() || 'text, watermark, cluttered props'}`,
@@ -437,6 +555,52 @@ export function BrandLibraryView() {
     }
   };
 
+  const handleAddReferenceRule = async () => {
+    if (!continuitySku) return;
+    const targetUrl = (ruleUrl || candidateRuleUrls[0] || '').trim();
+    if (!targetUrl) {
+      setNotice({ type: 'error', text: '请先选择或填写参考图地址' });
+      return;
+    }
+    setSavingRule(true);
+    try {
+      const existing = continuitySku.reference_rules || [];
+      const nextRules: ReferenceBoardRule[] = [
+        ...existing,
+        {
+          url: targetUrl,
+          role: ruleRole,
+          attach_when: ruleAttachWhen.trim() || '全部生图与分镜节点',
+          never_use_for:
+            ruleNeverUseFor.trim() || '禁止更改 @Image1 主体结构与文字',
+        },
+      ];
+      const updated = await updateSkuProfile(continuitySku.id, {
+        reference_rules: nextRules,
+      });
+      if (updated) {
+        setNotice({
+          type: 'info',
+          text: `已将参考规则写入「${continuitySku.sku_code}」参考规则板`,
+        });
+      }
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const handleRemoveReferenceRule = async (index: number) => {
+    if (!continuitySku) return;
+    const existing = continuitySku.reference_rules || [];
+    const nextRules = existing.filter((_, idx) => idx !== index);
+    setSavingRule(true);
+    try {
+      await updateSkuProfile(continuitySku.id, { reference_rules: nextRules });
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
   const initials = draft ? getBrandInitials(draft.name) : 'EF';
   const swatchItems = useMemo(
     () =>
@@ -455,23 +619,281 @@ export function BrandLibraryView() {
     [draft]
   );
 
-  const inputClass =
-    'w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none transition-colors';
+  const subTabs = useMemo(
+    () =>
+      [
+        {
+          id: 'dna' as BrandSectionTab,
+          label: '品牌视觉基因',
+          icon: Palette,
+          testId: 'brand-subtab-dna',
+        },
+        {
+          id: 'continuity' as BrandSectionTab,
+          label: '连续性资产与参考规则板',
+          count: continuitySku?.reference_rules?.length ?? 0,
+          icon: Layers,
+          testId: 'brand-subtab-continuity',
+        },
+      ] as const,
+    [continuitySku?.reference_rules?.length]
+  );
+
+  const renderContinuityAndReferenceSection = () => (
+    <section
+      data-testid="brand-continuity-reference-section"
+      aria-label="连续性资产与参考规则板"
+      className="space-y-4"
+    >
+      <SurfaceCard padding="md" className="space-y-4">
+        <SectionHeader
+          icon={Layers}
+          title="连续性资产与参考规则板"
+          meta={
+            continuitySku
+              ? `SKU ${continuitySku.sku_code} · 品牌色板与 @Image1 主体锁联动`
+              : '绑定 SKU 后可配置角色三视图、空景双视角与参考规则'
+          }
+          borderBottom
+          actions={
+            continuitySku ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="选择连续性资产目标 SKU"
+                  inputSize="sm"
+                  value={continuitySku.id}
+                  onChange={(e) => {
+                    setContinuitySkuOverride(e.target.value);
+                    setSelectedSkuId(e.target.value);
+                  }}
+                  className="w-auto min-w-[180px] max-w-[260px]"
+                >
+                  {skus.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.sku_code} · {item.product_name}
+                      {activeBrand && item.brand_id === activeBrand.id
+                        ? '（当前品牌）'
+                        : ''}
+                    </option>
+                  ))}
+                </Select>
+                {activeBrand && continuitySku.brand_id === activeBrand.id && (
+                  <Badge dot="verified" variant="neutral">
+                    已绑定当前品牌
+                  </Badge>
+                )}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  leftIcon={<Film className="h-3 w-3" aria-hidden="true" />}
+                  onClick={() =>
+                    openVideoDirector('continuity', continuitySku.id)
+                  }
+                >
+                  视频导演连续性台
+                </Button>
+              </div>
+            ) : undefined
+          }
+        />
+
+        {!continuitySku ? (
+          <EmptyState
+            compact
+            icon={Layers}
+            title="暂无可绑定的 SKU 工程"
+            description="先创建一个 SKU 批次，即可在此统一管理四维连续性资产账本与参考图规则板。"
+            actions={
+              <Button
+                variant="primary"
+                size="sm"
+                pill
+                leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => setNewSkuModalOpen(true)}
+              >
+                新建 SKU
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-4">
+            <ContinuityLedgerPanel
+              key={continuitySku.id}
+              sku={continuitySku}
+              brand={activeBrand}
+              onNotice={setNotice}
+              onLedgerChange={() => void refreshSkus([continuitySku.id])}
+            />
+
+            {/* Reference Rules Board */}
+            <div
+              data-testid="brand-reference-rules-board"
+              className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-4"
+            >
+              <SectionHeader
+                icon={Lock}
+                title="参考图角色规则板（Reference Board）"
+                meta="定义每张参考图的生效范围与禁止串染红线"
+                actions={
+                  <Badge mono variant="outline">
+                    {(continuitySku.reference_rules || []).length} 条规则
+                  </Badge>
+                }
+              />
+
+              {(continuitySku.reference_rules || []).length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-4 text-center text-xs text-[var(--ef-ink-muted)]">
+                  尚未添加参考图规则。可在下方从品牌情绪板或 SKU 货源图中快速绑定参考角色。
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {(continuitySku.reference_rules || []).map((rule, idx) => (
+                    <div
+                      key={`${rule.url}_${rule.role}_${idx}`}
+                      className="flex items-start gap-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5"
+                    >
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+                        <SafeImage src={rule.url} alt={referenceRoleLabel(rule.role)} />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge
+                            variant={
+                              rule.role === 'subject_lock' ? 'accent' : 'neutral'
+                            }
+                            dot={
+                              rule.role === 'subject_lock' ? 'verified' : 'muted'
+                            }
+                          >
+                            {referenceRoleLabel(rule.role)}
+                          </Badge>
+                          <button
+                            type="button"
+                            disabled={savingRule}
+                            aria-label="移除参考规则"
+                            onClick={() => void handleRemoveReferenceRule(idx)}
+                            className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-blocked-bg)] hover:text-[var(--ef-blocked)] disabled:opacity-45"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="text-[11px] text-[var(--ef-ink)]">
+                          <span className="text-[var(--ef-ink-muted)]">适用：</span>
+                          {rule.attach_when}
+                        </div>
+                        <div className="text-[11px] text-[var(--ef-ink-secondary)]">
+                          <span className="text-[var(--ef-ink-muted)]">禁止：</span>
+                          {rule.never_use_for}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 md:grid-cols-12">
+                <div className="md:col-span-3">
+                  <Field label="参考角色">
+                    <Select
+                      inputSize="sm"
+                      aria-label="参考图角色"
+                      value={ruleRole}
+                      onChange={(e) =>
+                        setRuleRole(e.target.value as ReferenceBoardRule['role'])
+                      }
+                    >
+                      {REFERENCE_ROLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                <div className="md:col-span-3">
+                  <Field label="参考图来源">
+                    {candidateRuleUrls.length > 0 ? (
+                      <Select
+                        inputSize="sm"
+                        aria-label="选择参考图素材"
+                        value={ruleUrl}
+                        onChange={(e) => setRuleUrl(e.target.value)}
+                      >
+                        {candidateRuleUrls.map((url, idx) => (
+                          <option key={url} value={url}>
+                            参考素材 #{idx + 1}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <Input
+                        inputSize="sm"
+                        value={ruleUrl}
+                        onChange={(e) => setRuleUrl(e.target.value)}
+                        placeholder="输入参考图 URL"
+                      />
+                    )}
+                  </Field>
+                </div>
+                <div className="md:col-span-3">
+                  <Field label="生效场景 (attach_when)">
+                    <Input
+                      inputSize="sm"
+                      value={ruleAttachWhen}
+                      onChange={(e) => setRuleAttachWhen(e.target.value)}
+                      placeholder="如：主图与场景图"
+                    />
+                  </Field>
+                </div>
+                <div className="flex items-end gap-2 md:col-span-3">
+                  <Field label="防串红线 (never_use_for)" className="min-w-0 flex-1">
+                    <Input
+                      inputSize="sm"
+                      value={ruleNeverUseFor}
+                      onChange={(e) => setRuleNeverUseFor(e.target.value)}
+                      placeholder="禁止篡改本体"
+                    />
+                  </Field>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={savingRule}
+                    onClick={() => void handleAddReferenceRule()}
+                  >
+                    添加
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </SurfaceCard>
+    </section>
+  );
 
   return (
-    <div className="flex h-full overflow-hidden bg-[var(--ef-bg)]">
-      {/* Slim Monochrome Left Brand Rail (05_brand_monochrome.png) */}
-      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex">
-        <div className="flex items-center justify-between px-4 py-3.5">
-          <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-            品牌基因库
-          </h1>
-          <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+    <div
+      data-testid="brand-library-view"
+      className="flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--ef-bg)]"
+    >
+      {/* Slim Monochrome Left Brand Rail */}
+      <aside className="hidden w-[228px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex">
+        <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3">
+          {embedded ? (
+            <span className="text-xs font-semibold text-[var(--ef-ink)]">
+              品牌列表
+            </span>
+          ) : (
+            <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+              品牌基因库
+            </h1>
+          )}
+          <Badge mono variant="neutral">
             {brands.length}
-          </span>
+          </Badge>
         </div>
 
-        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-3">
+        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2.5">
           {brands.map((brand) => {
             const selected = activeBrand?.id === brand.id;
             return (
@@ -488,7 +910,9 @@ export function BrandLibraryView() {
                 <span
                   aria-hidden="true"
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    selected ? 'bg-[var(--ef-ink)]' : 'bg-[var(--ef-ink-subtle)]'
+                    selected
+                      ? 'bg-[var(--ef-accent)]'
+                      : 'bg-[var(--ef-ink-subtle)]'
                   }`}
                 />
                 <span className="min-w-0 flex-1 truncate">{brand.name}</span>
@@ -503,38 +927,42 @@ export function BrandLibraryView() {
         </div>
 
         <div className="border-t border-[var(--ef-divider)] p-2.5">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => void handleCreateBlankBrand()}
-            className="inline-flex w-full items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            className="w-full justify-start"
           >
-            <Plus className="h-3.5 w-3.5" />
-            新建
-          </button>
+            新建品牌基因
+          </Button>
         </div>
       </aside>
 
-      {/* Right Gallery Workspace */}
+      {/* Right Gallery & Continuity Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Clean Minimal Action Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-bg)] px-5 py-3 sm:px-7">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)] lg:hidden">
-              品牌基因库
-            </h1>
+        {/* Clean Minimal Action & Sub-Tab Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            {!embedded && (
+              <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)] lg:hidden">
+                品牌基因库
+              </h1>
+            )}
             {brands.length > 0 && (
-              <select
+              <Select
                 aria-label="选择品牌基因"
+                inputSize="sm"
                 value={activeBrand?.id || ''}
                 onChange={(e) => setSelectedBrandId(e.target.value)}
-                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ef-ink)] lg:hidden"
+                className="w-auto max-w-[180px] lg:hidden"
               >
                 {brands.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
             {draft && (
               <div className="hidden items-center gap-2 lg:flex">
@@ -542,58 +970,72 @@ export function BrandLibraryView() {
                   {draft.name || '未命名'}
                 </span>
                 {isDirty && (
-                  <span
-                    aria-label="有未保存修改"
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--ef-accent)]"
-                  />
+                  <Badge variant="accent" dot="accent">
+                    未保存
+                  </Badge>
                 )}
               </div>
             )}
+
+            <SegmentedTabs
+              items={subTabs}
+              value={sectionTab}
+              onChange={setSectionTab}
+              ariaLabel="品牌基因与连续性视图切换"
+              size="sm"
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
+              pill
+              leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
               onClick={() => setShowAiPanel((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
               AI 生成
-            </button>
+            </Button>
 
             {activeBrand && draft && (
               <>
-                <button
-                  type="button"
-                  disabled={distillingSkill}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  pill
+                  loading={distillingSkill}
+                  leftIcon={
+                    distilledOk ? (
+                      <Check
+                        className="h-3.5 w-3.5 text-[var(--ef-verified)]"
+                        aria-hidden="true"
+                      />
+                    ) : undefined
+                  }
                   onClick={() => void handleDistillBrandSkill()}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)] disabled:opacity-45"
                 >
-                  {distillingSkill ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : distilledOk ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--ef-verified)]" />
-                  ) : null}
                   {distilledOk ? '已蒸馏' : '蒸馏技能'}
-                </button>
+                </Button>
 
                 {brands.length > 1 &&
                   (confirmDelete ? (
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
+                      <Button
+                        variant="danger"
+                        size="xs"
+                        pill
                         onClick={() => void handleDeleteCurrent()}
-                        className="rounded-full bg-[var(--ef-blocked)] px-3 py-1.5 text-xs font-medium text-white"
                       >
                         确认删除
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        pill
                         onClick={() => setConfirmDelete(false)}
-                        className="rounded-full px-2.5 py-1.5 text-xs text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
                       >
                         取消
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <button
@@ -607,15 +1049,16 @@ export function BrandLibraryView() {
                     </button>
                   ))}
 
-                <button
-                  type="button"
-                  disabled={saving || !isDirty}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  pill
+                  loading={saving}
+                  disabled={!isDirty}
                   onClick={() => void handleSave()}
-                  className="ef-spring inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-1.5 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
                 >
-                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   保存
-                </button>
+                </Button>
               </>
             )}
           </div>
@@ -623,39 +1066,41 @@ export function BrandLibraryView() {
 
         {/* Inline Compact AI Brand Generator */}
         {showAiPanel && (
-          <div className="border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-6 py-3">
-            <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-2">
-              <input
-                type="text"
+          <div className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-3 sm:px-6">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
+              <Input
+                inputSize="sm"
                 value={aiBrief}
                 onChange={(e) => setAiBrief(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !generatingAi) void handleGenerateAiBrand();
+                  if (e.key === 'Enter' && !generatingAi) {
+                    void handleGenerateAiBrand();
+                  }
                 }}
                 placeholder="输入品牌定位或核心品类（如：极简德系不锈钢磨豆机）"
-                className="min-w-[240px] flex-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-bg)] px-4 py-1.5 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
+                className="min-w-[240px] flex-1"
               />
-              <input
-                type="text"
+              <Input
+                inputSize="sm"
                 value={aiCategory}
                 onChange={(e) => setAiCategory(e.target.value)}
                 placeholder="品类"
-                className="w-36 rounded-full border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                className="w-36"
               />
-              <button
-                type="button"
-                disabled={generatingAi}
+              <Button
+                variant="primary"
+                size="sm"
+                pill
+                loading={generatingAi}
                 onClick={() => void handleGenerateAiBrand()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-1.5 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
               >
-                {generatingAi && <Loader2 className="h-3 w-3 animate-spin" />}
                 生成
-              </button>
+              </Button>
               <button
                 type="button"
                 aria-label="关闭"
                 onClick={() => setShowAiPanel(false)}
-                className="rounded-full p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                className="rounded-full p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -663,18 +1108,29 @@ export function BrandLibraryView() {
           </div>
         )}
 
-        {/* Spacious Monochrome Brand Gallery (05_brand_monochrome.png) */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-7">
+        {/* Spacious Monochrome Brand Gallery & Continuity Workspace */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           {!activeBrand || !draft ? (
-            <div className="ef-card mx-auto flex h-64 max-w-md flex-col items-center justify-center text-center">
-              <p className="text-sm font-medium text-[var(--ef-ink)]">暂无品牌基因</p>
-              <button
-                type="button"
-                onClick={() => void handleCreateBlankBrand()}
-                className="mt-4 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
-              >
-                新建品牌
-              </button>
+            <EmptyState
+              icon={Palette}
+              title="暂无品牌基因"
+              description="新建首个品牌基因，即可统一色板、字体、光学定调与参考图规则。"
+              actions={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  pill
+                  leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => void handleCreateBlankBrand()}
+                >
+                  新建品牌
+                </Button>
+              }
+              className="mx-auto mt-6 max-w-md"
+            />
+          ) : sectionTab === 'continuity' ? (
+            <div className="mx-auto max-w-6xl space-y-6 pb-10">
+              {renderContinuityAndReferenceSection()}
             </div>
           ) : (
             <div className="mx-auto max-w-6xl space-y-6 pb-10">
@@ -682,9 +1138,10 @@ export function BrandLibraryView() {
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 xl:col-span-8">
                   {swatchItems.map((sw) => (
-                    <div
+                    <SurfaceCard
                       key={sw.key}
-                      className="ef-card flex flex-col p-2.5 transition-colors hover:border-[var(--ef-border-strong)]"
+                      padding="none"
+                      className="flex flex-col p-2.5 transition-colors hover:border-[var(--ef-border-strong)]"
                     >
                       <label className="relative block aspect-square w-full cursor-pointer overflow-hidden rounded-xl border border-[var(--ef-border)]">
                         <div
@@ -696,7 +1153,9 @@ export function BrandLibraryView() {
                           type="color"
                           aria-label={`调整 ${sw.label} 颜色`}
                           value={parseHexRgb(sw.value) ? sw.value : '#111315'}
-                          onChange={(e) => patchDraft({ [sw.key]: e.target.value })}
+                          onChange={(e) =>
+                            patchDraft({ [sw.key]: e.target.value })
+                          }
                           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                         />
                       </label>
@@ -707,7 +1166,9 @@ export function BrandLibraryView() {
                             type="text"
                             aria-label={`${sw.label} 色值`}
                             value={sw.value}
-                            onChange={(e) => patchDraft({ [sw.key]: e.target.value })}
+                            onChange={(e) =>
+                              patchDraft({ [sw.key]: e.target.value })
+                            }
                             className="w-[62px] bg-transparent font-mono-tabular text-[11px] font-semibold uppercase text-[var(--ef-ink)] focus:outline-none"
                           />
                           <button
@@ -732,17 +1193,23 @@ export function BrandLibraryView() {
                           </span>
                         )}
                       </div>
-                    </div>
+                    </SurfaceCard>
                   ))}
                 </div>
 
                 {/* Clean Bilingual Typography Specimen Card */}
-                <div className="ef-card flex flex-col justify-between p-5 xl:col-span-4">
+                <SurfaceCard
+                  padding="md"
+                  className="flex flex-col justify-between xl:col-span-4"
+                >
                   <div
                     className="text-xl font-semibold leading-snug tracking-tight text-[var(--ef-ink)] sm:text-2xl"
-                    style={{ fontFamily: `"${draft.display_font}", var(--font-display)` }}
+                    style={{
+                      fontFamily: `"${draft.display_font}", var(--font-display)`,
+                    }}
                   >
-                    {draft.tagline || 'Precision'} · {draft.name.split('·')[0].trim()}
+                    {draft.tagline || 'Precision'} ·{' '}
+                    {draft.name.split('·')[0].trim()}
                   </div>
                   <div className="mt-6 flex items-center justify-between border-t border-[var(--ef-divider)] pt-3 text-xs text-[var(--ef-ink-muted)]">
                     <span className="truncate">
@@ -752,11 +1219,20 @@ export function BrandLibraryView() {
                       600 / 400
                     </span>
                   </div>
-                </div>
+                </SurfaceCard>
               </div>
 
-              {/* Row 2: 4-Axis Reference Rules Photo Gallery (05_brand_monochrome.png) */}
-              <div>
+              {/* Row 2: 4-Axis Reference Rules Photo Gallery */}
+              <div className="space-y-3">
+                <SectionHeader
+                  title="4 维视觉情绪板"
+                  meta="光影 · 构图 · 主体锁 · 材质参考"
+                  actions={
+                    <Badge mono variant="neutral">
+                      {draft.moodboard_urls.length} 张参考图
+                    </Badge>
+                  }
+                />
                 <input
                   ref={moodboardInputRef}
                   type="file"
@@ -828,7 +1304,10 @@ export function BrandLibraryView() {
 
               {/* Row 3: Compact Continuity & Identity Quick Strip */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="ef-card flex items-center gap-3 px-4 py-3">
+                <SurfaceCard
+                  padding="none"
+                  className="flex items-center gap-3 px-4 py-3"
+                >
                   <div
                     data-brand-swatch="true"
                     className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--ef-border)] text-xs font-semibold"
@@ -875,9 +1354,12 @@ export function BrandLibraryView() {
                       <Upload className="h-3.5 w-3.5" />
                     )}
                   </button>
-                </div>
+                </SurfaceCard>
 
-                <div className="ef-card flex items-center gap-3 px-4 py-3">
+                <SurfaceCard
+                  padding="none"
+                  className="flex items-center gap-3 px-4 py-3"
+                >
                   <div
                     data-brand-swatch="true"
                     className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--ef-border)] text-xs font-semibold"
@@ -901,7 +1383,8 @@ export function BrandLibraryView() {
                       光学定调
                     </div>
                     <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {draft.camera_lens || '50mm f/2.8'} · {draft.lighting_style || '5200K'}
+                      {draft.camera_lens || '50mm f/2.8'} ·{' '}
+                      {draft.lighting_style || '5200K'}
                     </div>
                   </div>
                   <input
@@ -924,12 +1407,12 @@ export function BrandLibraryView() {
                       <Upload className="h-3.5 w-3.5" />
                     )}
                   </button>
-                </div>
+                </SurfaceCard>
 
                 <button
                   type="button"
                   onClick={() => setSpecOpen((v) => !v)}
-                  className="ef-card flex items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:border-[var(--ef-border-strong)]"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-left shadow-[var(--ef-shadow-card)] transition-colors hover:border-[var(--ef-border-strong)]"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
@@ -949,142 +1432,114 @@ export function BrandLibraryView() {
 
               {/* Collapsible Specification Editor */}
               {specOpen && (
-                <section className="ef-card grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      品牌名称
-                    </label>
-                    <input
-                      type="text"
+                <SurfaceCard
+                  as="section"
+                  padding="md"
+                  className="grid grid-cols-1 gap-4 md:grid-cols-2"
+                >
+                  <Field label="品牌名称">
+                    <Input
                       value={draft.name}
                       onChange={(e) => patchDraft({ name: e.target.value })}
-                      className={inputClass}
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      标语
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="标语">
+                    <Input
                       value={draft.tagline}
                       onChange={(e) => patchDraft({ tagline: e.target.value })}
-                      className={inputClass}
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      标题字体
-                    </label>
-                    <select
+                  </Field>
+                  <Field label="标题字体">
+                    <Select
                       value={draft.display_font}
-                      onChange={(e) => patchDraft({ display_font: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ display_font: e.target.value })
+                      }
                     >
                       {DISPLAY_FONTS.map((f) => (
                         <option key={f} value={f}>
                           {f}
                         </option>
                       ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      正文字体
-                    </label>
-                    <select
+                    </Select>
+                  </Field>
+                  <Field label="正文字体">
+                    <Select
                       value={draft.body_font}
-                      onChange={(e) => patchDraft({ body_font: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ body_font: e.target.value })
+                      }
                     >
                       {BODY_FONTS.map((f) => (
                         <option key={f} value={f}>
                           {f}
                         </option>
                       ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      布光方案
-                    </label>
-                    <input
-                      type="text"
+                    </Select>
+                  </Field>
+                  <Field label="布光方案">
+                    <Input
                       value={draft.lighting_style}
-                      onChange={(e) => patchDraft({ lighting_style: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ lighting_style: e.target.value })
+                      }
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      镜头焦段
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="镜头焦段">
+                    <Input
                       value={draft.camera_lens}
-                      onChange={(e) => patchDraft({ camera_lens: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ camera_lens: e.target.value })
+                      }
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      目标受众
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="目标受众">
+                    <Input
                       value={draft.target_audience}
-                      onChange={(e) => patchDraft({ target_audience: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ target_audience: e.target.value })
+                      }
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      语气词
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="语气词">
+                    <Input
                       value={draft.voice_tone_text}
-                      onChange={(e) => patchDraft({ voice_tone_text: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ voice_tone_text: e.target.value })
+                      }
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      材质关键词
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="材质关键词">
+                    <Input
                       value={draft.material_keywords_text}
                       onChange={(e) =>
                         patchDraft({ material_keywords_text: e.target.value })
                       }
-                      className={inputClass}
                     />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      禁用词（Negative）
-                    </label>
-                    <input
-                      type="text"
+                  </Field>
+                  <Field label="禁用词（Negative）">
+                    <Input
+                      mono
                       value={draft.negative_prompts}
-                      onChange={(e) => patchDraft({ negative_prompts: e.target.value })}
-                      className={`${inputClass} font-mono-tabular`}
+                      onChange={(e) =>
+                        patchDraft({ negative_prompts: e.target.value })
+                      }
                     />
-                  </div>
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                      构图规范
-                    </label>
-                    <textarea
+                  </Field>
+                  <Field label="构图规范" className="md:col-span-2">
+                    <Textarea
                       rows={2}
                       value={draft.visual_guidelines}
-                      onChange={(e) => patchDraft({ visual_guidelines: e.target.value })}
-                      className={inputClass}
+                      onChange={(e) =>
+                        patchDraft({ visual_guidelines: e.target.value })
+                      }
                     />
-                  </div>
-                </section>
+                  </Field>
+                </SurfaceCard>
               )}
+
+              {/* Integrated Continuity & Reference Board Section */}
+              {renderContinuityAndReferenceSection()}
             </div>
           )}
         </div>

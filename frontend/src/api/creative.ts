@@ -201,7 +201,12 @@ export async function directPolishImage(
     method: 'POST',
     credentials: 'include',
     headers: getAuthHeaders(),
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      ...(payload.replace_task_output !== undefined
+        ? { replace_task_output: payload.replace_task_output }
+        : {}),
+    }),
   });
   return parseJsonResponse<DirectPolishResult>(res, '2D 图像一键精修失败');
 }

@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Blocks,
   Brain,
-  Calculator,
+  Camera,
   Clapperboard,
   CornerDownLeft,
   Cpu,
+  Film,
   FolderOpen,
   GitBranch,
+  Home,
   KeyRound,
+  Layers,
   LayoutGrid,
   Moon,
   Paintbrush,
@@ -19,6 +23,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Store,
   Users,
   Workflow,
   X,
@@ -26,12 +31,13 @@ import {
 import {
   useWorkbenchStore,
   type EngineDrawerTab,
+  type VideoDirectorTab,
   type WorkbenchView,
 } from '../store/useWorkbenchStore';
 
 interface CommandItem {
   id: string;
-  group: '工作台视图' | '快捷指令' | 'SKU 工程' | '系统设置';
+  group: '工作台视图' | '视频导演子视图' | '快捷指令' | 'SKU 工程' | '系统设置';
   label: string;
   subtitle?: string;
   keywords: string;
@@ -51,6 +57,7 @@ export function CommandPaletteModal({
     skills,
     evolutionProposals,
     setActiveView,
+    openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
     setNewSkuModalOpen,
@@ -82,37 +89,68 @@ export function CommandPaletteModal({
       setActiveView(view);
       onClose();
     };
+    const videoGo = (tab: VideoDirectorTab) => {
+      openVideoDirector(tab);
+      onClose();
+    };
     const settingsGo = (tab: EngineDrawerTab) => {
       setEngineDrawerOpen(true, tab);
       onClose();
     };
 
     const base: CommandItem[] = [
-      // Views
+      // 8 Canonical Top-Level Views + Settings
       {
-        id: 'view_matrix',
+        id: 'view_home',
         group: '工作台视图',
-        label: '批量矩阵看板',
-        subtitle: 'SKU 批次监控、队列调度与批量重跑',
-        keywords: 'matrix 矩阵 看板 sku batch',
-        icon: LayoutGrid,
-        run: () => navGo('matrix'),
+        label: '首页工作台',
+        subtitle: '创意指令栏、快捷启动卡、三平台能力与近期项目',
+        keywords: 'home 首页 概览 工作台 启动 模板',
+        icon: Home,
+        run: () => navGo('home'),
       },
       {
-        id: 'view_canvas',
+        id: 'view_smart_ops',
         group: '工作台视图',
-        label: '节点工作流画布',
-        subtitle: '14 类可扩展节点、连线编辑与试运行',
-        keywords: 'canvas node 画布 节点 工作流 workflow',
+        label: '智能运营中心',
+        subtitle: '运营简报与风控、经营测算与补货、上架发布、跨境增长技能',
+        keywords: 'smart-ops intel commerce profit margin restock 智能运营 简报 风控 毛利 补货 上架',
+        icon: Activity,
+        run: () => navGo('smart-ops'),
+      },
+      {
+        id: 'view_workspace',
+        group: '工作台视图',
+        label: '工作空间 · 批量任务工作台',
+        subtitle: 'SKU 批次监控、队列调度与批量重跑',
+        keywords: 'workspace matrix 工作空间 工作台 批量 矩阵 看板 sku batch',
+        icon: LayoutGrid,
+        run: () => navGo('workspace'),
+      },
+      {
+        id: 'view_brands',
+        group: '工作台视图',
+        label: '工作空间 · 品牌基因库',
+        subtitle: '色板、镜头布光、字体、情绪板与参考规则板管理',
+        keywords: 'brand dna workspace 品牌 基因 情绪板 工作空间',
+        icon: Palette,
+        run: () => navGo('brands'),
+      },
+      {
+        id: 'view_workflow',
+        group: '工作台视图',
+        label: '工作流画布',
+        subtitle: 'DAG 节点编排、Agent 分镜模式、连线编辑与试运行',
+        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
         icon: GitBranch,
-        run: () => navGo('canvas'),
+        run: () => navGo('workflow'),
       },
       {
         id: 'view_studio',
         group: '工作台视图',
-        label: '精修与多语排版台',
-        subtitle: 'Konva 矢量排版、多语 RTL 预设与局部重绘',
-        keywords: 'studio konva 精修 排版 重绘 inpaint rtl',
+        label: '图像精修台',
+        subtitle: '去背景、多语文字翻译、Konva 矢量排版、局部重绘与扩图',
+        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
         icon: Paintbrush,
         run: () => navGo('studio'),
       },
@@ -120,46 +158,28 @@ export function CommandPaletteModal({
         id: 'view_video',
         group: '工作台视图',
         label: '视频导演台',
-        subtitle: '分镜推演、3s 钩子 A/B、4 维拉片、连续性锁与 4 轨时间线',
+        subtitle: '分镜拆解、连续性资产、四轮电影机重拍与四轨时间轴',
         keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
         icon: Clapperboard,
         run: () => navGo('video'),
       },
       {
-        id: 'view_brands',
+        id: 'view_marketplace',
         group: '工作台视图',
-        label: '品牌基因库',
-        subtitle: '色板、镜头布光、字体与情绪板管理',
-        keywords: 'brand dna 品牌 基因 情绪板',
-        icon: Palette,
-        run: () => navGo('brands'),
+        label: '应用市场',
+        subtitle: 'Lovart · TapNow · LibTV · 跨境电商 24 项技能、插件与模板',
+        keywords: 'marketplace skills plugins templates 应用市场 技能 插件 模板 lovart tapnow libtv',
+        icon: Store,
+        run: () => navGo('marketplace'),
       },
       {
-        id: 'view_assets',
+        id: 'view_research',
         group: '工作台视图',
-        label: 'AI 竞品调研与素材库',
-        subtitle: '关键词洞察、链接提图与 SKU 文件夹归档',
-        keywords: 'assets research 调研 竞品 素材 提图',
+        label: '调研与数据中心',
+        subtitle: '产品文件夹、竞品情报、素材洞察与链接提图/视频',
+        keywords: 'research assets extractor 调研 数据 竞品 素材 提图 文件夹',
         icon: FolderOpen,
-        run: () => navGo('assets'),
-      },
-      {
-        id: 'view_commerce',
-        group: '工作台视图',
-        label: '经营测算与补货决策',
-        subtitle: '贡献毛利、费率拆解与库存覆盖测算',
-        keywords: 'commerce profit margin restock 经营 毛利 补货 库存',
-        icon: Calculator,
-        run: () => navGo('commerce'),
-      },
-      {
-        id: 'view_intel',
-        group: '工作台视图',
-        label: '运营智能简报',
-        subtitle: '产能、质检、队列风险与一键白名单执行',
-        keywords: 'intel brief suggestion report 运营 智能 简报 建议 日报 质检 队列',
-        icon: Sparkles,
-        run: () => navGo('intel'),
+        run: () => navGo('research'),
       },
       {
         id: 'view_settings',
@@ -169,6 +189,44 @@ export function CommandPaletteModal({
         keywords: 'settings admin 设置 管理',
         icon: Settings,
         run: () => navGo('settings'),
+      },
+
+      // 4 Video Director Sub-Views
+      {
+        id: 'video_script',
+        group: '视频导演子视图',
+        label: '视频导演 · 分镜拆解与剧本',
+        subtitle: '剧本拆解 · 3s 钩子 A/B · 4 维拉片',
+        keywords: 'video script storyboard hook breakdown 分镜 剧本 钩子 拉片',
+        icon: Clapperboard,
+        run: () => videoGo('script'),
+      },
+      {
+        id: 'video_continuity',
+        group: '视频导演子视图',
+        label: '视频导演 · 连续性资产与角色',
+        subtitle: '角色三视图 · 空景双视角 · @Image1 防串锁',
+        keywords: 'video continuity character ledger ripple 连续性 资产 角色 三视图 防串锁',
+        icon: Layers,
+        run: () => videoGo('continuity'),
+      },
+      {
+        id: 'video_optics_reshoot',
+        group: '视频导演子视图',
+        label: '视频导演 · 四轮电影机与重拍',
+        subtitle: '机身/镜头/光圈/3D 布光 · 单镜无损重拍',
+        keywords: 'video optics camera lens lighting reshoot 电影机 光学 镜头 布光 重拍',
+        icon: Camera,
+        run: () => videoGo('optics-reshoot'),
+      },
+      {
+        id: 'video_timeline_proposal',
+        group: '视频导演子视图',
+        label: '视频导演 · 多轨时间轴与提案',
+        subtitle: '4 轨音画 -60dB 静音守卫 · 16:9 导演提案导出',
+        keywords: 'video timeline audio proposal html pdf 时间轴 多轨 提案',
+        icon: Film,
+        run: () => videoGo('timeline-proposal'),
       },
 
       // Quick Actions
@@ -321,7 +379,7 @@ export function CommandPaletteModal({
       id: `sku_${sku.id}`,
       group: 'SKU 工程',
       label: `${sku.sku_code} · ${sku.product_name}`,
-      subtitle: `${sku.target_lang?.toUpperCase() || 'ZH'} · 在节点画布中打开`,
+      subtitle: `${sku.target_lang?.toUpperCase() || 'ZH'} · 在工作流画布中打开`,
       keywords: `${sku.sku_code} ${sku.product_name} ${sku.selling_points.join(' ')}`,
       icon: GitBranch,
       run: () => {
@@ -336,6 +394,7 @@ export function CommandPaletteModal({
     skills.length,
     pendingProposals,
     setActiveView,
+    openVideoDirector,
     openCanvasForSku,
     setEngineDrawerOpen,
     setNewSkuModalOpen,
@@ -389,6 +448,7 @@ export function CommandPaletteModal({
   const groups: Array<CommandItem['group']> = [
     '快捷指令',
     '工作台视图',
+    '视频导演子视图',
     'SKU 工程',
     '系统设置',
   ];
@@ -413,7 +473,7 @@ export function CommandPaletteModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索视图、SKU、设置或动作..."
+            placeholder="搜索 8 大模块、视频导演子视图、SKU、应用市场或设置..."
             className="flex-1 bg-transparent text-sm text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:outline-none"
           />
           <button

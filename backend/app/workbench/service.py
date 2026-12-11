@@ -59,7 +59,11 @@ from app.services.task_control import (
     render_job_id,
     sync_sku_render_status,
 )
-from app.services.translator import translate_overlay
+from app.services.translator import (
+    translate_overlay,
+    translate_overlay_with_meta,
+    translate_text_items,
+)
 from app.services.comfy_client import (
     ComfyUIClient,
     RenderReceiptError,
@@ -552,9 +556,9 @@ async def suggest_brand(session: AsyncSession, body: dict) -> dict:
     brief = str(body.get("brief") or body.get("name") or "新品牌")
     category = str(body.get("category") or "跨境电商商品")
     palettes = [
-        ("#16181D", "#E5A93C", "#EAE4DC"),
+        ("#16181D", "#2563EB", "#EAE4DC"),
         ("#0F131A", "#60A5FA", "#1E2430"),
-        ("#26211D", "#C2884D", "#F3EFEA"),
+        ("#26211D", "#525866", "#F3EFEA"),
     ]
     primary, accent, bg = palettes[hash(brief) % len(palettes)]
     suggestion = await complete_json(
@@ -1056,6 +1060,9 @@ async def localize_sku(session: AsyncSession, sku_id: str, body: dict) -> dict:
     res = await session.execute(select(RenderTask).where(RenderTask.sku_id == sku.id))
     tasks = list(res.scalars())
     known_langs = {"zh", "en", "ja", "de", "fr", "ar", "ru"}
+    translated_product_name = sku.product_name
+    if lang in known_langs and sku.product_name:
+        translated_product_name, _ = await translate_overlay(sku.product_name, "", lang)  # type: ignore[arg-type]
     translated_points = []
     for point in sku.selling_points or []:
         if lang in known_langs:
@@ -1071,6 +1078,30 @@ async def localize_sku(session: AsyncSession, sku_id: str, body: dict) -> dict:
             title, sub = await translate_overlay(title, sub, lang)  # type: ignore[arg-type]
         payload["overlay_copy_title"] = title
         payload["overlay_copy_sub"] = sub
+        raw_layers = payload.get("text_layers")
+        if lang in known_langs and isinstance(raw_layers, list) and raw_layers:
+            layer_texts = [
+                str(layer.get("text") or "") if isinstance(layer, dict) else ""
+                for layer in raw_layers
+            ]
+            batch_res = await translate_text_items(
+                layer_texts,
+                lang,  # type: ignore[arg-type]
+                copy_style=style,
+                product_context=sku.product_name,
+            )
+            translated_layer_texts = batch_res["items"]
+            updated_layers: list[Any] = []
+            for layer, new_text in zip(raw_layers, translated_layer_texts):
+                if isinstance(layer, dict):
+                    copied = dict(layer)
+                    copied["text"] = new_text
+                    if direction == "rtl":
+                        copied["align"] = "right"
+                    updated_layers.append(copied)
+                else:
+                    updated_layers.append(layer)
+            payload["text_layers"] = updated_layers
         payload["copy_lang"] = lang
         payload["copy_style"] = style
         payload["text_direction"] = direction
@@ -1084,7 +1115,7 @@ async def localize_sku(session: AsyncSession, sku_id: str, body: dict) -> dict:
         "lang": lang,
         "style": style,
         "direction": direction,
-        "product_name": sku.product_name,
+        "product_name": translated_product_name,
         "selling_points": translated_points or list(sku.selling_points or []),
         "layout_safe_verified": True,
         "updated_at": now_iso(),
@@ -2147,18 +2178,85 @@ async def detect_task_text(
 
 
 async def translate_copy(body: dict) -> dict:
-    lang = str(body.get("targetLang") or body.get("lang") or "en")
+    lang = str(body.get("targetLang") or body.get("lang") or "en").strip().lower()
     title = str(body.get("title") or "")
     sub = str(body.get("sub") or "")
+    style = str(body.get("copyStyle") or body.get("copy_style") or "luxury_minimal")
+    product_context = str(body.get("productContext") or body.get("product_context") or "")
+    raw_layers = body.get("layers")
     known_langs = {"zh", "en", "ja", "de", "fr", "ar", "ru"}
-    mapped = lang if lang in known_langs else "en"
-    translated_title, translated_sub = await translate_overlay(title, sub, mapped)  # type: ignore[arg-type]
+    is_known = lang in known_langs
+    mapped = lang if is_known else "en"
+
+    parsed_layers: list[tuple[str, str]] = []
+    if isinstance(raw_layers, list):
+        for idx, entry in enumerate(raw_layers):
+            if isinstance(entry, dict):
+                layer_id = str(entry.get("id") or f"layer_{idx}")
+                layer_text = str(entry.get("text") or "")
+                parsed_layers.append((layer_id, layer_text))
+
+    if is_known:
+        if parsed_layers:
+            batch_inputs = [title, sub, *(text for _id, text in parsed_layers)]
+            batch_res = await translate_text_items(
+                batch_inputs,
+                mapped,  # type: ignore[arg-type]
+                copy_style=style,
+                product_context=product_context,
+            )
+            out_items = batch_res["items"]
+            out_flags = batch_res["item_translated"]
+            translated_title = out_items[0]
+            translated_sub = out_items[1]
+            layers_out = [
+                {
+                    "id": layer_id,
+                    "text": out_items[2 + i],
+                    "original": orig_text,
+                    "translated": bool(out_flags[2 + i]),
+                }
+                for i, (layer_id, orig_text) in enumerate(parsed_layers)
+            ]
+            overall_translated = bool(batch_res["translated"])
+            engine = str(batch_res["engine"])
+        else:
+            overlay_res = await translate_overlay_with_meta(
+                title,
+                sub,
+                mapped,  # type: ignore[arg-type]
+                copy_style=style,
+                product_context=product_context,
+            )
+            translated_title = str(overlay_res["title"])
+            translated_sub = str(overlay_res["sub"])
+            layers_out = []
+            overall_translated = bool(overlay_res["translated"])
+            engine = str(overlay_res["engine"])
+    else:
+        translated_title = title
+        translated_sub = sub
+        layers_out = [
+            {
+                "id": layer_id,
+                "text": orig_text,
+                "original": orig_text,
+                "translated": False,
+            }
+            for layer_id, orig_text in parsed_layers
+        ]
+        overall_translated = False
+        engine = "offline_lexicon"
+
     direction = "rtl" if lang == "ar" else "ltr"
     return {
-        "title": translated_title if lang in known_langs else title,
-        "sub": translated_sub if lang in known_langs else sub,
+        "title": translated_title,
+        "sub": translated_sub,
+        "layers": layers_out,
+        "translated": overall_translated,
+        "engine": engine,
         "lang": lang,
-        "style": body.get("copyStyle") or body.get("copy_style") or "luxury_minimal",
+        "style": style,
         "direction": direction,
         "back_translation_zh": title,
         "layout_check": "已按语种方向锁定留白" if direction == "rtl" else "文案可放进当前留白区",

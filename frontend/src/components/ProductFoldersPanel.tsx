@@ -50,6 +50,18 @@ import { MediaReviewDialog } from './MediaReviewDialog';
 import { ProductCompositeDialog } from './ProductCompositeDialog';
 import { SafeImage } from './SafeImage';
 import { VideoStoryboardPanel } from './VideoStoryboardPanel';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  SectionHeader,
+  SegmentedTabs,
+  Select,
+  SurfaceCard,
+  Textarea,
+} from './ui';
 
 type FolderFilter =
   | 'all'
@@ -88,9 +100,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 function isVideoUrl(url: string): boolean {
-  return (
-    /\.(mp4|webm|mov)(\?.*)?$/i.test(url) || url.startsWith('data:video/')
-  );
+  return /\.(mp4|webm|mov)(\?.*)?$/i.test(url) || url.startsWith('data:video/');
 }
 
 const REFERENCE_ROLE_OPTIONS: Array<{
@@ -105,9 +115,7 @@ const REFERENCE_ROLE_OPTIONS: Array<{
 ];
 
 function roleShortLabel(role: ReferenceBoardRule['role']): string {
-  return (
-    REFERENCE_ROLE_OPTIONS.find((r) => r.value === role)?.shortLabel ?? '参考'
-  );
+  return REFERENCE_ROLE_OPTIONS.find((r) => r.value === role)?.shortLabel ?? '参考';
 }
 
 function buildDefaultReferenceRules(sku: SkuProject): ReferenceBoardRule[] {
@@ -188,9 +196,7 @@ export function ProductFoldersPanel() {
   const [folderQuery, setFolderQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<FolderFilter>('all');
   const [uploadTarget, setUploadTarget] = useState<UploadSubfolder>('source');
-  const [deliveryProfile, setDeliveryProfile] = useState<DeliveryProfileId | ''>(
-    ''
-  );
+  const [deliveryProfile, setDeliveryProfile] = useState<DeliveryProfileId | ''>('');
   const [exportingDelivery, setExportingDelivery] = useState(false);
   const [provider, setProvider] = useState<ExternalMediaProvider>('imagegen');
   const [archive, setArchive] = useState<{
@@ -199,9 +205,7 @@ export function ProductFoldersPanel() {
     revision?: string;
     failed?: boolean;
   } | null>(null);
-  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(
-    null
-  );
+  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
   const [compositeFor, setCompositeFor] = useState<{
     skuId: string;
     sourceRef: string;
@@ -221,11 +225,10 @@ export function ProductFoldersPanel() {
   const [savingRefRules, setSavingRefRules] = useState(false);
   const [editingRuleIdx, setEditingRuleIdx] = useState<number | null>(null);
   const [slicingItemId, setSlicingItemId] = useState<string | null>(null);
-  const [complianceResult, setComplianceResult] =
-    useState<ComplianceAuditResult | null>(null);
-  const [complianceMarket, setComplianceMarket] = useState<
-    'auto' | 'ozon' | 'amazon' | 'tiktok'
-  >('auto');
+  const [complianceResult, setComplianceResult] = useState<ComplianceAuditResult | null>(null);
+  const [complianceMarket, setComplianceMarket] = useState<'auto' | 'ozon' | 'amazon' | 'tiktok'>(
+    'auto'
+  );
   const [runningCompliance, setRunningCompliance] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -290,6 +293,7 @@ export function ProductFoldersPanel() {
       .filter((t) => t.sku_id === activeSku.id)
       .sort((a, b) => a.slot_index - b.slot_index);
   }, [tasks, activeSku?.id]);
+
   const pausedVideos = skuTasks.filter(
     (task) => task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL'
   );
@@ -305,18 +309,13 @@ export function ProductFoldersPanel() {
     sseConnectionVersion,
     mediaReviewVersions[activeSkuId ?? ''],
   ]);
-  const archiveCurrent =
-    archive?.revision === archiveRevision && !archive.failed;
+  const archiveCurrent = archive?.revision === archiveRevision && !archive.failed;
   let frameBlockedReason = '';
   if (videoFrame && videoFrame.artifact.skuId === activeSkuId) {
     if (!archiveCurrent) {
-      frameBlockedReason = archive?.failed
-        ? '无法读取最新素材审校。'
-        : '正在核对最新素材审校…';
+      frameBlockedReason = archive?.failed ? '无法读取最新素材审校。' : '正在核对最新素材审校…';
     } else {
-      const latest = archive.rows.find(
-        (artifact) => artifact.id === videoFrame.artifact.id
-      );
+      const latest = archive.rows.find((artifact) => artifact.id === videoFrame.artifact.id);
       if (latest?.source_current === false) {
         frameBlockedReason =
           latest.artifact_type === 'product_composite'
@@ -332,6 +331,7 @@ export function ProductFoldersPanel() {
       }
     }
   }
+
   useEffect(() => {
     if (!activeSkuId) return;
     const controller = new AbortController();
@@ -429,9 +429,7 @@ export function ProductFoldersPanel() {
         taskId: t.id,
         reviewTarget:
           t.status === 'COMPLETED' &&
-          (vid
-            ? t.video_check?.status === 'DECODED'
-            : t.image_check?.status === 'PASSED')
+          (vid ? t.video_check?.status === 'DECODED' : t.image_check?.status === 'PASSED')
             ? { skuId: activeSku.id, kind: 'task', id: t.id, label: t.title }
             : undefined,
         mediaReview: t.media_review,
@@ -444,9 +442,7 @@ export function ProductFoldersPanel() {
         const historical = artifact.artifact_type === RENDER_HISTORY_ARTIFACT;
         const video =
           artifact.artifact_type === 'external_video' ||
-          (historical &&
-            (artifact.metadata.task_type === 'video' ||
-              isVideoUrl(artifact.url)));
+          (historical && (artifact.metadata.task_type === 'video' || isVideoUrl(artifact.url)));
         const composite = artifact.artifact_type === 'product_composite';
         const providerLabel = composite
           ? artifact.metadata.background_provider
@@ -454,23 +450,16 @@ export function ProductFoldersPanel() {
         const origin =
           typeof providerLabel === 'string' &&
           Object.hasOwn(EXTERNAL_MEDIA_PROVIDER_LABEL, providerLabel)
-            ? EXTERNAL_MEDIA_PROVIDER_LABEL[
-                providerLabel as ExternalMediaProvider
-              ]
+            ? EXTERNAL_MEDIA_PROVIDER_LABEL[providerLabel as ExternalMediaProvider]
             : null;
         entries.push({
           id: `artifact_${artifact.id}`,
           folder: historical ? 'history' : video ? 'videos' : 'outputs',
-          folderLabel: historical
-            ? '历史'
-            : composite
-              ? '合成'
-              : origin || '精修',
+          folderLabel: historical ? '历史' : composite ? '合成' : origin || '精修',
           label: artifact.label,
           url: artifact.url,
           isVideo: video,
-          supportsVideoFrame:
-            composite || artifact.artifact_type === 'external_image',
+          supportsVideoFrame: composite || artifact.artifact_type === 'external_image',
           sourceChanged: artifact.source_current === false,
           mediaReview: artifact.media_review,
           archivedAt: historical ? artifact.created_at : undefined,
@@ -511,9 +500,7 @@ export function ProductFoldersPanel() {
   }, [folderEntries]);
 
   const countFilesForSku = (sku: SkuProject) => {
-    const generatedCount = tasks.filter(
-      (t) => t.sku_id === sku.id && Boolean(t.output_url)
-    ).length;
+    const generatedCount = tasks.filter((t) => t.sku_id === sku.id && Boolean(t.output_url)).length;
     return (
       (sku.source_images?.length || 0) +
       (sku.competitor_images?.length || 0) +
@@ -598,13 +585,8 @@ export function ProductFoldersPanel() {
     setRefRulesDirty(true);
   };
 
-  const handlePatchRefRule = (
-    idx: number,
-    patch: Partial<ReferenceBoardRule>
-  ) => {
-    setRefRules((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
-    );
+  const handlePatchRefRule = (idx: number, patch: Partial<ReferenceBoardRule>) => {
+    setRefRules((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
     setRefRulesDirty(true);
   };
 
@@ -656,15 +638,10 @@ export function ProductFoldersPanel() {
     patchDraft({ variants: [...draft.variants, nextVariant] });
   };
 
-  const handleUpdateVariant = (
-    id: string,
-    patch: Partial<Omit<ProductVariant, 'id'>>
-  ) => {
+  const handleUpdateVariant = (id: string, patch: Partial<Omit<ProductVariant, 'id'>>) => {
     if (!draft) return;
     patchDraft({
-      variants: draft.variants.map((v) =>
-        v.id === id ? { ...v, ...patch } : v
-      ),
+      variants: draft.variants.map((v) => (v.id === id ? { ...v, ...patch } : v)),
     });
   };
 
@@ -699,8 +676,7 @@ export function ProductFoldersPanel() {
         return;
       }
       for (const file of files) {
-        const isImg =
-          file.type.startsWith('image/') && file.type !== 'image/svg+xml';
+        const isImg = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
         const isVid = file.type.startsWith('video/');
         if (uploadTarget === 'video' && !isVid && !isImg) {
           setNotice({ type: 'error', text: '仅支持 MP4 / WebM 视频' });
@@ -841,114 +817,110 @@ export function ProductFoldersPanel() {
     URL.revokeObjectURL(url);
   };
 
-  const activeRule =
-    editingRuleIdx !== null ? refRules[editingRuleIdx] ?? null : null;
+  const activeRule = editingRuleIdx !== null ? refRules[editingRuleIdx] ?? null : null;
 
   return (
-    <div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-5 lg:grid-cols-12">
+    <div className="grid w-full grid-cols-1 gap-5 lg:grid-cols-12">
       {/* Slim Monochrome Left Rail */}
-      <aside className="flex flex-col rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] lg:col-span-3">
+      <SurfaceCard padding="none" className="flex flex-col lg:col-span-3">
         <div className="border-b border-[var(--ef-border)] p-3.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--ef-ink)]">
-              产品目录
-            </span>
-            <button
-              type="button"
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--ef-ink)]">产品目录</span>
+            <Button
+              variant="outline"
+              size="xs"
+              leftIcon={<Plus className="h-3 w-3" aria-hidden="true" />}
               onClick={() => setNewSkuModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
             >
-              <Plus className="h-3 w-3" />
               新建
-            </button>
+            </Button>
           </div>
 
-          <div className="relative mt-2.5">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ef-ink-muted)]" />
-            <input
-              type="text"
+          <div className="mt-2.5">
+            <Input
+              inputSize="sm"
               value={folderQuery}
               onChange={(e) => setFolderQuery(e.target.value)}
               placeholder="搜 SKU / 型号..."
-              className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:outline-none"
+              leftIcon={<Search className="h-3.5 w-3.5" />}
             />
           </div>
         </div>
 
         <div className="max-h-[70vh] space-y-1 overflow-y-auto p-2">
-          {filteredSkus.map((sku) => {
-            const active = activeSku?.id === sku.id;
-            const fileCount = countFilesForSku(sku);
-            return (
-              <button
-                key={sku.id}
-                type="button"
-                onClick={() => setSelectedSkuId(sku.id)}
-                className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
-                  active
-                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
-                    : 'bg-transparent text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{
-                      backgroundColor: active
-                        ? 'var(--ef-ink)'
-                        : 'var(--ef-border-strong)',
-                    }}
-                  />
-                  {active ? (
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink)]" />
-                  ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
-                        {sku.sku_code}
-                      </span>
-                      <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                        {fileCount}
-                      </span>
-                    </div>
-                    <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {sku.product_name}
+          {filteredSkus.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-[var(--ef-ink-muted)]">
+              未匹配到产品目录
+            </div>
+          ) : (
+            filteredSkus.map((sku) => {
+              const active = activeSku?.id === sku.id;
+              const fileCount = countFilesForSku(sku);
+              return (
+                <button
+                  key={sku.id}
+                  type="button"
+                  onClick={() => setSelectedSkuId(sku.id)}
+                  className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
+                    active
+                      ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                      : 'bg-transparent text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        active ? 'bg-[var(--ef-accent)]' : 'bg-[var(--ef-border-strong)]'
+                      }`}
+                    />
+                    {active ? (
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink)]" />
+                    ) : (
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
+                          {sku.sku_code}
+                        </span>
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                          {fileCount}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                        {sku.product_name}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })
+          )}
         </div>
-      </aside>
+      </SurfaceCard>
 
       {/* Right Gallery Workspace */}
       <div className="space-y-4 lg:col-span-9">
         {!activeSku || !draft ? (
-          <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-center">
-            <FolderOpen className="h-6 w-6 text-[var(--ef-ink-muted)]" />
-            <p className="mt-2.5 text-sm font-medium text-[var(--ef-ink)]">
-              暂无产品目录
-            </p>
-            <button
-              type="button"
-              onClick={() => setNewSkuModalOpen(true)}
-              className="mt-3 rounded-xl bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
-            >
-              新建 SKU
-            </button>
-          </div>
+          <EmptyState
+            icon={FolderOpen}
+            title="暂无产品目录"
+            description="新建 SKU 后自动生成货源图、竞品图、精修成品与视频目录。"
+            actions={
+              <Button variant="primary" size="sm" onClick={() => setNewSkuModalOpen(true)}>
+                新建 SKU
+              </Button>
+            }
+          />
         ) : (
           <>
             {/* Compact Directory Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3">
+            <SurfaceCard padding="sm" className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
+                  <Badge variant="outline" mono>
                     {activeSku.sku_code}
-                  </span>
+                  </Badge>
                   <span className="truncate text-sm font-semibold text-[var(--ef-ink)]">
                     {draft.product_name}
                   </span>
@@ -959,129 +931,98 @@ export function ProductFoldersPanel() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="sm"
                   aria-expanded={dossierOpen}
+                  rightIcon={
+                    dossierOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )
+                  }
                   onClick={() => setDossierOpen((v) => !v)}
-                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   档案
-                  {dossierOpen ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<GitBranch className="h-3.5 w-3.5" />}
                   onClick={() => openCanvasForSku(activeSku.id)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
-                  <GitBranch className="h-3.5 w-3.5" />
-                  画布
-                </button>
-                <button
-                  type="button"
+                  工作流
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<PackageCheck className="h-3.5 w-3.5" />}
                   onClick={() => openListingModal(activeSku.id)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
-                  <PackageCheck className="h-3.5 w-3.5" />
                   上架
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportDossier}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
                   title="导出档案 JSON"
-                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  leftIcon={<FileJson className="h-3.5 w-3.5" />}
+                  onClick={handleExportDossier}
                 >
-                  <FileJson className="h-3.5 w-3.5" />
                   JSON
-                </button>
+                </Button>
                 {isDirty && (
-                  <button
-                    type="button"
-                    disabled={saving}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={saving}
+                    leftIcon={<Save className="h-3.5 w-3.5" />}
                     onClick={() => void handleSaveProfile()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                   >
-                    {saving ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
                     保存
-                  </button>
+                  </Button>
                 )}
               </div>
-            </div>
+            </SurfaceCard>
 
             {/* Collapsible Product Dossier & Variants Editor */}
             {dossierOpen && (
-              <section className="space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+              <SurfaceCard as="section" padding="sm" className="space-y-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    <label
-                      htmlFor="product-sku-code"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      SKU
-                    </label>
-                    <input
+                  <Field id="product-sku-code" label="SKU">
+                    <Input
                       id="product-sku-code"
-                      type="text"
+                      inputSize="sm"
+                      mono
                       value={draft.sku_code}
                       onChange={(e) => patchDraft({ sku_code: e.target.value })}
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="product-model-number"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      型号
-                    </label>
-                    <input
+                  </Field>
+                  <Field id="product-model-number" label="型号">
+                    <Input
                       id="product-model-number"
-                      type="text"
+                      inputSize="sm"
+                      mono
                       value={draft.model_number}
-                      onChange={(e) =>
-                        patchDraft({ model_number: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      onChange={(e) => patchDraft({ model_number: e.target.value })}
                     />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="product-category"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      类目
-                    </label>
-                    <input
+                  </Field>
+                  <Field id="product-category" label="类目">
+                    <Input
                       id="product-category"
-                      type="text"
+                      inputSize="sm"
                       value={draft.category}
                       onChange={(e) => patchDraft({ category: e.target.value })}
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="product-supplier-url"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      货源链接
-                    </label>
+                  </Field>
+                  <Field id="product-supplier-url" label="货源链接">
                     <div className="flex items-center gap-1">
-                      <input
+                      <Input
                         id="product-supplier-url"
-                        type="text"
+                        inputSize="sm"
+                        mono
                         value={draft.supplier_url}
-                        onChange={(e) =>
-                          patchDraft({ supplier_url: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                        onChange={(e) => patchDraft({ supplier_url: e.target.value })}
                       />
                       {/^https?:\/\//i.test(draft.supplier_url) && (
                         <a
@@ -1095,57 +1036,32 @@ export function ProductFoldersPanel() {
                         </a>
                       )}
                     </div>
-                  </div>
+                  </Field>
 
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="product-name"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      商品名称
-                    </label>
-                    <input
+                  <Field id="product-name" label="商品名称" className="sm:col-span-2">
+                    <Input
                       id="product-name"
-                      type="text"
+                      inputSize="sm"
                       value={draft.product_name}
-                      onChange={(e) =>
-                        patchDraft({ product_name: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      onChange={(e) => patchDraft({ product_name: e.target.value })}
                     />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="product-selling-points"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      核心卖点
-                    </label>
-                    <input
+                  </Field>
+                  <Field id="product-selling-points" label="核心卖点" className="sm:col-span-2">
+                    <Input
                       id="product-selling-points"
-                      type="text"
+                      inputSize="sm"
                       value={draft.selling_points_text}
-                      onChange={(e) =>
-                        patchDraft({ selling_points_text: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      onChange={(e) => patchDraft({ selling_points_text: e.target.value })}
                     />
-                  </div>
-                  <div className="sm:col-span-2 lg:col-span-4">
-                    <label
-                      htmlFor="product-notes"
-                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
-                    >
-                      备注
-                    </label>
-                    <textarea
+                  </Field>
+                  <Field id="product-notes" label="备注" className="sm:col-span-2 lg:col-span-4">
+                    <Textarea
                       id="product-notes"
                       rows={2}
                       value={draft.notes}
                       onChange={(e) => patchDraft({ notes: e.target.value })}
-                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     />
-                  </div>
+                  </Field>
                 </div>
 
                 {/* Variants */}
@@ -1154,14 +1070,14 @@ export function ProductFoldersPanel() {
                     <span className="text-xs font-medium text-[var(--ef-ink-secondary)]">
                       规格变体 ({draft.variants.length})
                     </span>
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      leftIcon={<Plus className="h-3 w-3" />}
                       onClick={handleAddVariant}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] px-2 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                     >
-                      <Plus className="h-3 w-3" />
                       规格
-                    </button>
+                    </Button>
                   </div>
                   {draft.variants.length > 0 && (
                     <div className="overflow-x-auto rounded-xl border border-[var(--ef-border)]">
@@ -1179,27 +1095,24 @@ export function ProductFoldersPanel() {
                           {draft.variants.map((v) => (
                             <tr key={v.id}>
                               <td className="px-2.5 py-1.5">
-                                <input
-                                  type="text"
+                                <Input
+                                  inputSize="sm"
+                                  mono
                                   value={v.model_no}
                                   onChange={(e) =>
-                                    handleUpdateVariant(v.id, {
-                                      model_no: e.target.value,
-                                    })
+                                    handleUpdateVariant(v.id, { model_no: e.target.value })
                                   }
-                                  className="w-28 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
+                                  className="w-28"
                                 />
                               </td>
                               <td className="px-2.5 py-1.5">
-                                <input
-                                  type="text"
+                                <Input
+                                  inputSize="sm"
                                   value={v.spec}
                                   onChange={(e) =>
-                                    handleUpdateVariant(v.id, {
-                                      spec: e.target.value,
-                                    })
+                                    handleUpdateVariant(v.id, { spec: e.target.value })
                                   }
-                                  className="w-full min-w-[120px] rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                                  className="min-w-[120px]"
                                 />
                               </td>
                               <td className="px-2.5 py-1.5">
@@ -1208,42 +1121,37 @@ export function ProductFoldersPanel() {
                                     type="color"
                                     value={v.color_hex || '#111315'}
                                     onChange={(e) =>
-                                      handleUpdateVariant(v.id, {
-                                        color_hex: e.target.value,
-                                      })
+                                      handleUpdateVariant(v.id, { color_hex: e.target.value })
                                     }
-                                    className="h-5 w-6 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent p-0"
+                                    className="h-6 w-6 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent p-0"
                                   />
-                                  <input
-                                    type="text"
+                                  <Input
+                                    inputSize="sm"
                                     value={v.color_name}
                                     onChange={(e) =>
-                                      handleUpdateVariant(v.id, {
-                                        color_name: e.target.value,
-                                      })
+                                      handleUpdateVariant(v.id, { color_name: e.target.value })
                                     }
-                                    className="w-20 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                                    className="w-20"
                                   />
                                 </div>
                               </td>
                               <td className="px-2.5 py-1.5">
-                                <input
-                                  type="text"
+                                <Input
+                                  inputSize="sm"
+                                  mono
                                   value={v.price || ''}
                                   onChange={(e) =>
-                                    handleUpdateVariant(v.id, {
-                                      price: e.target.value,
-                                    })
+                                    handleUpdateVariant(v.id, { price: e.target.value })
                                   }
                                   placeholder="$49.90"
-                                  className="w-20 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
+                                  className="w-24"
                                 />
                               </td>
                               <td className="px-2 py-1.5 text-right">
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveVariant(v.id)}
-                                  className="text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                                  className="text-[var(--ef-ink-muted)] hover:text-[var(--ef-blocked)]"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -1255,103 +1163,80 @@ export function ProductFoldersPanel() {
                     </div>
                   )}
                 </div>
-              </section>
+              </SurfaceCard>
             )}
 
             {/* Gallery-First Folder Media Grid */}
-            <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+            <SurfaceCard as="section" padding="sm">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] pb-3">
-                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
-                  {(
-                    [
-                      { id: 'all', label: `全部 ${folderCounts.all}` },
-                      { id: 'sources', label: `货源 ${folderCounts.sources}` },
-                      {
-                        id: 'competitors',
-                        label: `竞品 ${folderCounts.competitors}`,
-                      },
-                      { id: 'outputs', label: `产出 ${folderCounts.outputs}` },
-                      { id: 'videos', label: `视频 ${folderCounts.videos}` },
-                      { id: 'logos', label: `Logo ${folderCounts.logos}` },
-                      { id: 'history', label: `历史 ${folderCounts.history}` },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      aria-pressed={mediaFilter === tab.id}
-                      onClick={() => setMediaFilter(tab.id)}
-                      className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        mediaFilter === tab.id
-                          ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]'
-                          : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedTabs<FolderFilter>
+                  ariaLabel="目录素材分类"
+                  value={mediaFilter}
+                  onChange={setMediaFilter}
+                  size="sm"
+                  items={[
+                    { id: 'all', label: '全部', count: folderCounts.all },
+                    { id: 'sources', label: '货源', count: folderCounts.sources },
+                    { id: 'competitors', label: '竞品', count: folderCounts.competitors },
+                    { id: 'outputs', label: '产出', count: folderCounts.outputs },
+                    { id: 'videos', label: '视频', count: folderCounts.videos },
+                    { id: 'logos', label: 'Logo', count: folderCounts.logos },
+                    { id: 'history', label: '历史', count: folderCounts.history },
+                  ]}
+                />
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <select
+                  <Select
                     id="sku-delivery-profile"
+                    inputSize="sm"
                     aria-label="交付规格"
                     value={deliveryProfile}
                     disabled={exportingDelivery}
                     onChange={(event) =>
-                      setDeliveryProfile(
-                        event.target.value as DeliveryProfileId | ''
-                      )
+                      setDeliveryProfile(event.target.value as DeliveryProfileId | '')
                     }
-                    className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                    className="w-auto"
                   >
                     <option value="">通用交付</option>
                     <option value="amazon_images">Amazon</option>
                     <option value="ozon_images">Ozon 3:4</option>
                     <option value="tiktok_video">TikTok 9:16</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={exportingDelivery}
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={exportingDelivery}
                     onClick={() => void handleExportDelivery()}
-                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
                   >
-                    {exportingDelivery && (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    )}
                     导出
-                  </button>
-                  <select
+                  </Button>
+                  <Select
+                    inputSize="sm"
                     value={uploadTarget}
                     aria-label="素材入库目录"
-                    onChange={(e) =>
-                      setUploadTarget(e.target.value as UploadSubfolder)
-                    }
-                    className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                    onChange={(e) => setUploadTarget(e.target.value as UploadSubfolder)}
+                    className="w-auto"
                   >
                     <option value="source">货源原图</option>
                     <option value="competitor">竞品参考</option>
                     <option value="logo">Logo</option>
                     <option value="video">产品视频</option>
                     <option value="external">外部素材</option>
-                  </select>
+                  </Select>
                   {uploadTarget === 'external' && (
-                    <select
+                    <Select
+                      inputSize="sm"
                       aria-label="外部素材来源"
                       value={provider}
-                      onChange={(event) =>
-                        setProvider(event.target.value as ExternalMediaProvider)
-                      }
-                      className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                      onChange={(event) => setProvider(event.target.value as ExternalMediaProvider)}
+                      className="w-auto"
                     >
-                      {Object.entries(EXTERNAL_MEDIA_PROVIDER_LABEL).map(
-                        ([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        )
-                      )}
-                    </select>
+                      {Object.entries(EXTERNAL_MEDIA_PROVIDER_LABEL).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
                   )}
                   <input
                     ref={fileInputRef}
@@ -1367,50 +1252,44 @@ export function ProductFoldersPanel() {
                     onChange={(e) => void handleUploadFiles(e)}
                     className="hidden"
                   />
-                  <button
-                    type="button"
-                    disabled={uploading}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={uploading}
+                    leftIcon={<Upload className="h-3.5 w-3.5" />}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--ef-primary)] px-3 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                   >
-                    {uploading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" />
-                    )}
                     上传
-                  </button>
-                  {(currentUser?.role === 'editor' ||
-                    currentUser?.role === 'admin') &&
+                  </Button>
+                  {(currentUser?.role === 'editor' || currentUser?.role === 'admin') &&
                     activeSku.source_images[0] && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        leftIcon={<ImageIcon className="h-3.5 w-3.5" />}
                         onClick={() =>
                           setCompositeFor({
                             skuId: activeSku.id,
                             sourceRef: activeSku.source_images[0],
                           })
                         }
-                        className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
-                        <ImageIcon className="h-3.5 w-3.5" />
                         合成
-                      </button>
+                      </Button>
                     )}
                 </div>
               </div>
 
               {visibleEntries.length === 0 ? (
-                <div className="mt-4 flex h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border)] text-xs text-[var(--ef-ink-muted)]">
-                  <ImageIcon className="h-5 w-5 opacity-40" />
-                  <span className="mt-1.5">暂无素材</span>
+                <div className="mt-4">
+                  <EmptyState compact icon={ImageIcon} title="暂无素材" />
                 </div>
               ) : (
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                   {visibleEntries.map((item) => (
                     <div
                       key={item.id}
-                      className="group overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
+                      className="group overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] transition-colors hover:border-[var(--ef-border-strong)]"
                     >
                       <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
                         <SafeImage
@@ -1509,12 +1388,13 @@ export function ProductFoldersPanel() {
                         item.mediaReview?.status === 'APPROVED' &&
                         item.reviewTarget &&
                         pausedVideos.length > 0 &&
-                        (currentUser?.role === 'admin' ||
-                          currentUser?.role === 'editor') && (
+                        (currentUser?.role === 'admin' || currentUser?.role === 'editor') && (
                           <div className="px-2 pb-2">
-                            <button
-                              type="button"
+                            <Button
+                              variant="outline"
+                              size="xs"
                               disabled={!archiveCurrent}
+                              className="w-full"
                               onClick={() => {
                                 if (item.reviewTarget && item.mediaReview?.id) {
                                   setVideoFrame({
@@ -1524,88 +1404,78 @@ export function ProductFoldersPanel() {
                                   });
                                 }
                               }}
-                              className="h-7 w-full rounded-lg border border-[var(--ef-border)] text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
                             >
                               用作视频首帧
-                            </button>
+                            </Button>
                           </div>
                         )}
                     </div>
                   ))}
                 </div>
               )}
-            </section>
+            </SurfaceCard>
 
             {/* Quiet Single-Line Pre-Listing Compliance Bar */}
-            <section
-              data-testid="sku-compliance-audit-section"
-              className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  <span className="font-semibold text-[var(--ef-ink)]">
-                    上新合规体检
-                  </span>
-                  {complianceResult && (
-                    <>
-                      <span
+            <SurfaceCard as="section" padding="sm" data-testid="sku-compliance-audit-section">
+              <SectionHeader
+                title="上新合规体检"
+                icon={ShieldCheck}
+                meta={
+                  complianceResult ? (
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <Badge
                         data-testid="folder-compliance-verdict"
-                        className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]"
+                        dot={
+                          complianceResult.verdict === 'PASS'
+                            ? 'verified'
+                            : complianceResult.verdict === 'BLOCKED'
+                              ? 'blocked'
+                              : 'accent'
+                        }
+                        mono
+                        className="text-[10px]"
                       >
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{
-                            backgroundColor:
-                              complianceResult.verdict === 'PASS'
-                                ? '#16A34A'
-                                : complianceResult.verdict === 'BLOCKED'
-                                  ? '#DC2626'
-                                  : 'var(--ef-accent)',
-                          }}
-                        />
                         {complianceResult.verdict}
-                      </span>
+                      </Badge>
                       <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                         已验真 {complianceResult.claim_counts.verified} · 待核{' '}
                         {complianceResult.claim_counts.pending} · 拦截{' '}
                         {complianceResult.claim_counts.blocked}
                       </span>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="合规体检目标平台"
-                    value={complianceMarket}
-                    onChange={(e) =>
-                      setComplianceMarket(
-                        e.target.value as 'auto' | 'ozon' | 'amazon' | 'tiktok'
-                      )
-                    }
-                    className="h-7 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
-                  >
-                    <option value="auto">自动</option>
-                    <option value="amazon">Amazon</option>
-                    <option value="ozon">Ozon 3:4</option>
-                    <option value="tiktok">TikTok</option>
-                  </select>
-                  <button
-                    type="button"
-                    data-testid="folder-run-compliance-btn"
-                    disabled={runningCompliance}
-                    onClick={() => void handleRunComplianceAudit()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-                  >
-                    {runningCompliance ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="h-3 w-3" />
-                    )}
-                    体检
-                  </button>
-                </div>
-              </div>
+                    </span>
+                  ) : undefined
+                }
+                actions={
+                  <>
+                    <Select
+                      inputSize="sm"
+                      aria-label="合规体检目标平台"
+                      value={complianceMarket}
+                      onChange={(e) =>
+                        setComplianceMarket(
+                          e.target.value as 'auto' | 'ozon' | 'amazon' | 'tiktok'
+                        )
+                      }
+                      className="w-auto"
+                    >
+                      <option value="auto">自动</option>
+                      <option value="amazon">Amazon</option>
+                      <option value="ozon">Ozon 3:4</option>
+                      <option value="tiktok">TikTok</option>
+                    </Select>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-testid="folder-run-compliance-btn"
+                      loading={runningCompliance}
+                      leftIcon={<ShieldCheck className="h-3 w-3" />}
+                      onClick={() => void handleRunComplianceAudit()}
+                    >
+                      体检
+                    </Button>
+                  </>
+                }
+              />
 
               {complianceResult && complianceResult.checks.length > 0 && (
                 <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -1615,20 +1485,16 @@ export function ProductFoldersPanel() {
                       className="flex items-start gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
                     >
                       <span
-                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor:
-                            chk.severity === 'pass'
-                              ? '#16A34A'
-                              : chk.severity === 'blocked'
-                                ? '#DC2626'
-                                : 'var(--ef-accent)',
-                        }}
+                        className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                          chk.severity === 'pass'
+                            ? 'bg-[var(--ef-verified)]'
+                            : chk.severity === 'blocked'
+                              ? 'bg-[var(--ef-blocked)]'
+                              : 'bg-[var(--ef-accent)]'
+                        }`}
                       />
                       <div className="min-w-0">
-                        <div className="font-medium text-[var(--ef-ink)]">
-                          {chk.title}
-                        </div>
+                        <div className="font-medium text-[var(--ef-ink)]">{chk.title}</div>
                         <div className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">
                           {chk.detail}
                         </div>
@@ -1637,57 +1503,52 @@ export function ProductFoldersPanel() {
                   ))}
                 </div>
               )}
-            </section>
+            </SurfaceCard>
 
-            {/* Reference Rules Board (Stitch Screen 5 Thumbnail-First Gallery) */}
-            <section
+            {/* Reference Rules Board */}
+            <SurfaceCard
+              as="section"
+              padding="sm"
               data-testid="reference-rules-board"
-              className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+              className="space-y-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ef-ink)]">
-                  <span>参考规则板</span>
-                  <span className="font-mono-tabular text-[11px] font-normal text-[var(--ef-ink-muted)]">
-                    {refRules.length}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleAutoPopulateRefRules}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    自动建规
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddEmptyRefRule}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-                  >
-                    <Plus className="h-3 w-3" />
-                    新增
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingRefRules || !refRulesDirty}
-                    onClick={() => void handleSaveRefRules()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
-                  >
-                    {savingRefRules ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Save className="h-3 w-3" />
-                    )}
-                    保存
-                  </button>
-                </div>
-              </div>
+              <SectionHeader
+                title="参考规则板"
+                meta={<span className="font-mono-tabular">{refRules.length} 条</span>}
+                actions={
+                  <>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      leftIcon={<Sparkles className="h-3 w-3" />}
+                      onClick={handleAutoPopulateRefRules}
+                    >
+                      自动建规
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      leftIcon={<Plus className="h-3 w-3" />}
+                      onClick={handleAddEmptyRefRule}
+                    >
+                      新增
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      loading={savingRefRules}
+                      disabled={savingRefRules || !refRulesDirty}
+                      leftIcon={<Save className="h-3 w-3" />}
+                      onClick={() => void handleSaveRefRules()}
+                    >
+                      保存
+                    </Button>
+                  </>
+                }
+              />
 
               {refRules.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-6 text-center text-xs text-[var(--ef-ink-muted)]">
-                  暂无参考规则
-                </div>
+                <EmptyState compact title="暂无参考规则" />
               ) : (
                 <>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1697,12 +1558,10 @@ export function ProductFoldersPanel() {
                         <button
                           key={`${rule.url}_${idx}`}
                           type="button"
-                          onClick={() =>
-                            setEditingRuleIdx(selected ? null : idx)
-                          }
+                          onClick={() => setEditingRuleIdx(selected ? null : idx)}
                           className={`group relative aspect-[4/5] overflow-hidden rounded-xl border bg-[var(--ef-surface-subtle)] text-left transition-colors ${
                             selected
-                              ? 'border-[1.5px] border-[var(--ef-ink)]'
+                              ? 'border-[1.5px] border-[var(--ef-accent)]'
                               : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                           }`}
                         >
@@ -1725,85 +1584,79 @@ export function ProductFoldersPanel() {
                     })}
                   </div>
 
-                  {/* Click-to-Edit Inline Rule Inspector */}
                   {activeRule && editingRuleIdx !== null && (
                     <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 lg:grid-cols-12 lg:items-end">
                       <div className="lg:col-span-3">
-                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                          参考角色
-                        </label>
-                        <select
-                          aria-label={`参考规则角色 ${editingRuleIdx + 1}`}
-                          value={activeRule.role}
-                          onChange={(e) =>
-                            handlePatchRefRule(editingRuleIdx, {
-                              role: e.target.value as ReferenceBoardRule['role'],
-                            })
-                          }
-                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1.5 text-xs text-[var(--ef-ink)]"
-                        >
-                          {REFERENCE_ROLE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                        <Field label="参考角色">
+                          <Select
+                            inputSize="sm"
+                            aria-label={`参考规则角色 ${editingRuleIdx + 1}`}
+                            value={activeRule.role}
+                            onChange={(e) =>
+                              handlePatchRefRule(editingRuleIdx, {
+                                role: e.target.value as ReferenceBoardRule['role'],
+                              })
+                            }
+                          >
+                            {REFERENCE_ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
                       </div>
                       <div className="lg:col-span-4">
-                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                          允许挂载
-                        </label>
-                        <input
-                          type="text"
-                          aria-label={`允许挂载场景 ${editingRuleIdx + 1}`}
-                          value={activeRule.attach_when}
-                          onChange={(e) =>
-                            handlePatchRefRule(editingRuleIdx, {
-                              attach_when: e.target.value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                        />
+                        <Field label="允许挂载">
+                          <Input
+                            inputSize="sm"
+                            aria-label={`允许挂载场景 ${editingRuleIdx + 1}`}
+                            value={activeRule.attach_when}
+                            onChange={(e) =>
+                              handlePatchRefRule(editingRuleIdx, {
+                                attach_when: e.target.value,
+                              })
+                            }
+                          />
+                        </Field>
                       </div>
                       <div className="lg:col-span-4">
-                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                          严禁边界
-                        </label>
-                        <input
-                          type="text"
-                          aria-label={`严禁复制边界 ${editingRuleIdx + 1}`}
-                          value={activeRule.never_use_for}
-                          onChange={(e) =>
-                            handlePatchRefRule(editingRuleIdx, {
-                              never_use_for: e.target.value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                        />
+                        <Field label="严禁边界">
+                          <Input
+                            inputSize="sm"
+                            aria-label={`严禁复制边界 ${editingRuleIdx + 1}`}
+                            value={activeRule.never_use_for}
+                            onChange={(e) =>
+                              handlePatchRefRule(editingRuleIdx, {
+                                never_use_for: e.target.value,
+                              })
+                            }
+                          />
+                        </Field>
                       </div>
                       <div className="flex items-center justify-end gap-1 lg:col-span-1">
-                        <button
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="xs"
                           onClick={() => handleRemoveRefRule(editingRuleIdx)}
                           title="删除规则"
-                          className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
                           aria-label="关闭规则编辑"
                           onClick={() => setEditingRuleIdx(null)}
-                          className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
                         >
                           <X className="h-3.5 w-3.5" />
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   )}
                 </>
               )}
-            </section>
+            </SurfaceCard>
 
             {/* LibTV 4-Axis Continuity Ledger */}
             <section data-testid="product-continuity-ledger-section">

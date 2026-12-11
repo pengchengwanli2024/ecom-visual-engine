@@ -241,6 +241,7 @@ export interface DirectPolishRequest {
   task_id?: string | null;
   prefer_cloud?: boolean;
   strict_cloud?: boolean;
+  replace_task_output?: boolean;
 }
 
 export interface DirectPolishSummary {
@@ -254,6 +255,9 @@ export interface DirectPolishSummary {
   engine_used: string;
   operation: DirectPolishOperation;
   artifact_id?: string | null;
+  replaced_task_output?: boolean;
+  original_output_url?: string | null;
+  transparent_ratio?: number;
 }
 
 export type DirectPolishResult = DirectPolishSummary;
@@ -878,6 +882,17 @@ export interface TaskPromptPayload {
   text_layers_edited?: boolean;
   design_elements?: DesignElement[];
   image_transform?: ImageTransform | null;
+  original_output_url?: string | null;
+  last_direct_polish?: {
+    url: string;
+    operation: DirectPolishOperation | string;
+    engine_used?: string;
+    has_alpha?: boolean;
+    sha256?: string;
+    width?: number;
+    height?: number;
+    applied_at?: string;
+  } | null;
   seed: number;
   comfy_workflow_json?: Record<string, unknown>;
 }
@@ -1395,4 +1410,91 @@ export interface WorkbenchStatePayload {
   workspaces: WorkspaceSummary[];
   pagination?: StatePagination | null;
   revision?: number;
+}
+
+export type CanonicalWorkbenchView =
+  | 'home'
+  | 'smart-ops'
+  | 'workspace'
+  | 'workflow'
+  | 'studio'
+  | 'video'
+  | 'marketplace'
+  | 'research'
+  | 'settings';
+
+export type LegacyWorkbenchView =
+  | 'matrix'
+  | 'canvas'
+  | 'brands'
+  | 'assets'
+  | 'commerce'
+  | 'intel';
+
+export interface TranslateLayerInput {
+  id: string;
+  text: string;
+}
+
+export interface TranslatedLayerItem {
+  id: string;
+  text: string;
+  original: string;
+  translated: boolean;
+}
+
+export interface TranslateLayersResult {
+  title: string;
+  sub: string;
+  lang: SupportedLanguageCode;
+  style: CopyStyleKey;
+  direction: 'ltr' | 'rtl';
+  back_translation_zh: string;
+  layout_check: string;
+  layers: TranslatedLayerItem[];
+  translated: boolean;
+  engine: 'vlm' | 'offline_lexicon' | string;
+}
+
+export type MarketplaceSource = 'lovart' | 'tapnow' | 'libtv' | 'ecommerce';
+export type MarketplaceKind = 'skill' | 'plugin' | 'template';
+
+export interface MarketplaceLaunchTarget {
+  view: CanonicalWorkbenchView;
+  sub_tab?: string;
+  copilot_skill_id?: string;
+  blueprint_id?: string;
+}
+
+export interface MarketplaceItem {
+  id: string;
+  slug: string;
+  name: string;
+  title_zh: string;
+  source: MarketplaceSource;
+  kind: MarketplaceKind;
+  version: string;
+  summary: string;
+  capabilities: string[];
+  contracts: string[];
+  trigger_keywords: string[];
+  suggested_prompts: string[];
+  enabled: boolean;
+  usage_count?: number;
+  launch_target: MarketplaceLaunchTarget;
+}
+
+export interface MarketplaceListResponse {
+  items: MarketplaceItem[];
+  counts: {
+    total: number;
+    enabled: number;
+    by_source: Record<string, number>;
+  };
+}
+
+export interface MarketplaceLaunchResponse {
+  ok: boolean;
+  item: MarketplaceItem;
+  launch_target: MarketplaceLaunchTarget;
 }
