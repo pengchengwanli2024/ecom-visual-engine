@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BarChart3,
   Boxes,
-  CircleDollarSign,
   Clock3,
   Loader2,
   PackageOpen,
@@ -35,13 +34,13 @@ const JOB_LABELS: Record<CollectionJobStatus, string> = {
   CANCELLED: '已取消',
 };
 
-const JOB_TONES: Record<CollectionJobStatus, string> = {
-  QUEUED: 'border-[#60A5FA]/20 bg-[#60A5FA]/10 text-[#BFDBFE]',
-  RUNNING: 'border-[#E5A93C]/20 bg-[#E5A93C]/10 text-[#FCD34D]',
-  SUCCEEDED: 'border-[#22C55E]/20 bg-[#22C55E]/10 text-[#86EFAC]',
-  FAILED: 'border-[#EF4444]/20 bg-[#EF4444]/10 text-[#FCA5A5]',
-  UNKNOWN: 'border-[#F59E0B]/20 bg-[#F59E0B]/10 text-[#FCD34D]',
-  CANCELLED: 'border-white/[0.1] bg-white/[0.04] text-[#9CA3AF]',
+const JOB_DOTS: Record<CollectionJobStatus, string> = {
+  QUEUED: 'bg-[#2563EB]',
+  RUNNING: 'bg-[#2563EB]',
+  SUCCEEDED: 'bg-[#16A34A]',
+  FAILED: 'bg-[#DC2626]',
+  UNKNOWN: 'bg-[#DC2626]',
+  CANCELLED: 'bg-[var(--ef-ink-muted)]',
 };
 
 const STOCK_LABELS = {
@@ -113,8 +112,8 @@ function JobRow({
   const canCancel = job.status === 'QUEUED' || job.status === 'RUNNING';
   const canRetry = retryAuthorized && ['FAILED', 'UNKNOWN', 'CANCELLED'].includes(job.status);
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.06] bg-[#0D1016] px-3 py-2.5">
-      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.04] text-[#9CA3AF]">
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5">
+      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)]">
         {job.kind === 'sales' ? (
           <ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />
         ) : (
@@ -122,16 +121,17 @@ function JobRow({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-medium text-[#E5E7EB]">
+        <span className="block text-[11px] font-medium text-[var(--ef-ink)]">
           {job.kind === 'sales' ? '销售快照' : '库存快照'} · {job.store_ref}
         </span>
-        <span className="mt-0.5 block text-[9px] text-[#6B7280]">
+        <span className="mt-0.5 block font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
           尝试 {job.attempts}/{job.max_attempts} ·{' '}
           {new Date(job.updated_at).toLocaleTimeString('zh-CN')}
           {job.error_code ? ` · ${COLLECTION_ERROR_LABELS[job.error_code] ?? job.error_code}` : ''}
         </span>
       </span>
-      <span className={`rounded-md border px-1.5 py-0.5 text-[9px] ${JOB_TONES[job.status]}`}>
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+        <span className={`h-1.5 w-1.5 rounded-full ${JOB_DOTS[job.status]}`} aria-hidden="true" />
         {JOB_LABELS[job.status]}
       </span>
       {canCancel && (
@@ -139,7 +139,7 @@ function JobRow({
           type="button"
           onClick={() => onCancel(job)}
           disabled={Boolean(busy)}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[9px] text-[#9CA3AF] hover:text-white disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:opacity-50"
         >
           <X className="h-3 w-3" aria-hidden="true" />
           取消
@@ -150,7 +150,7 @@ function JobRow({
           type="button"
           onClick={() => onRetry(job)}
           disabled={Boolean(busy)}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[9px] text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
         >
           {busy === `retry:${job.id}` ? (
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -311,15 +311,15 @@ export function CommerceOverviewPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#11141B] p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-[10px] text-[#7C8496]">授权店铺</span>
+            <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">授权店铺</span>
             <select
               value={selectedKey}
               onChange={(event) => void load(event.target.value)}
               disabled={!stores.length || Boolean(busy)}
-              className="h-9 max-w-[min(15rem,70vw)] rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60 disabled:opacity-60"
+              className="h-9 max-w-[min(15rem,70vw)] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)] disabled:opacity-60"
             >
               {!stores.length && <option value="">{loading ? '读取授权中…' : '无授权店铺'}</option>}
               {stores.map((store) => (
@@ -333,7 +333,7 @@ export function CommerceOverviewPanel({
             type="button"
             onClick={() => void load()}
             disabled={loading || Boolean(busy)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] px-3 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -347,7 +347,7 @@ export function CommerceOverviewPanel({
             type="button"
             onClick={() => void collect('sales')}
             disabled={loading || Boolean(busy) || !gatewayConfigured || !selectedStore}
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-3.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-3.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy === 'collect:sales' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -360,7 +360,7 @@ export function CommerceOverviewPanel({
             type="button"
             onClick={() => void collect('inventory')}
             disabled={loading || Boolean(busy) || !gatewayConfigured || !selectedStore}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-3.5 text-xs font-semibold text-[#FCD34D] hover:bg-[#E5A93C]/15 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 text-xs font-semibold text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy === 'collect:inventory' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -373,79 +373,76 @@ export function CommerceOverviewPanel({
       </div>
 
       {!loading && (!gatewayConfigured || !stores.length) && (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3 py-2.5 text-[11px] leading-5 text-[#FCD34D]">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--ef-ink-secondary)]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
           {gatewayConfigured ? '当前工作区还没有授权店铺。' : '只读经营数据网关尚未完成配置。'}
         </div>
       )}
       {error && (
         <p
           role="alert"
-          className="rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2.5 text-xs text-[#FCA5A5]"
+          className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2.5 text-xs text-[var(--ef-blocked)]"
         >
           {error}
         </p>
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+        <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
           <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[#F3F4F6]">经营概览</h2>
+            <BarChart3 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-[var(--ef-ink)]">经营概览</h2>
           </div>
           {loading ? (
-            <div className="mt-4 flex min-h-64 items-center justify-center text-xs text-[#6B7280]">
+            <div className="mt-4 flex min-h-64 items-center justify-center text-xs text-[var(--ef-ink-muted)]">
               正在读取授权店铺快照…
             </div>
           ) : !overview || overview.status === 'HOLD' ? (
-            <div className="mt-4 flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.09] px-6 text-center">
-              <PackageOpen className="h-7 w-7 text-[#4B5563]" aria-hidden="true" />
-              <p className="mt-3 text-xs font-medium text-[#D1D5DB]">
+            <div className="mt-4 flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] px-6 text-center">
+              <PackageOpen className="h-6 w-6 text-[var(--ef-ink-muted)]" aria-hidden="true" />
+              <p className="mt-3 text-xs font-medium text-[var(--ef-ink)]">
                 暂不生成经营结论
               </p>
-              <p role="status" className="mt-1 max-w-md text-[11px] leading-5 text-[#6B7280]">
+              <p role="status" className="mt-1 max-w-md text-[11px] leading-5 text-[var(--ef-ink-muted)]">
                 {missingOverviewFields.length > 0
                   ? `缺少${missingOverviewFields.join('、')}，请核对并重新采集。`
                   : overview?.stale
                     ? '快照已过期，请重新采集。'
                     : selectedStore ? '等待销售与库存快照。' : '取得店铺授权后可采集经营数据。'}
               </p>
-              <p className="mt-2 max-w-md text-[11px] leading-5 text-[#7C8496]">
-                尚未接入店铺数据时，可先切换到上方「单位经济」录成本算毛利、「补货测算」手填测算，或在「上架审批」本地演练冻结与双人审批。
-              </p>
             </div>
           ) : (
             <>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                  <p className="text-[10px] text-[#6B7280]">净销售额</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--ef-ink-muted)]">净销售额</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
                     {overview.currency} {overview.totals?.net_revenue}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                  <p className="text-[10px] text-[#6B7280]">售出件数</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--ef-ink-muted)]">售出件数</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
                     {overview.totals?.units}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                  <p className="text-[10px] text-[#6B7280]">订单数</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--ef-ink-muted)]">订单数</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
                     {overview.totals?.orders}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-                  <p className="text-[10px] text-[#6B7280]">退款</p>
-                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--ef-ink-muted)]">退款</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]">
                     {overview.currency} {overview.totals?.refunds}
                   </p>
                 </div>
               </div>
 
-              <div tabIndex={0} role="region" aria-label="商品经营明细" className="mt-4 overflow-auto rounded-xl border border-white/[0.07]">
+              <div tabIndex={0} role="region" aria-label="商品经营明细" className="mt-4 overflow-auto rounded-xl border border-[var(--ef-border)]">
                 <table className="w-full min-w-[680px] text-left text-[11px]">
-                  <thead className="bg-white/[0.035] text-[9px] uppercase tracking-wider text-[#6B7280]">
+                  <thead className="bg-[var(--ef-surface-subtle)] text-[10px] uppercase tracking-wider text-[var(--ef-ink-muted)]">
                     <tr>
                       <th scope="col" className="px-3 py-2.5 font-medium">
                         {overview.sku_namespace === 'seller_offer_id' ? '商家货号' :
@@ -459,22 +456,22 @@ export function CommerceOverviewPanel({
                       <th className="px-3 py-2.5 font-medium">状态</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.05]">
+                  <tbody className="divide-y divide-[var(--ef-divider)]">
                     {overview.items?.map((item) => (
-                      <tr key={item.sku} className="text-[#B8BFCB]">
-                        <th scope="row" className="max-w-40 break-all px-3 py-2 font-normal text-[#E5E7EB]">
-                          <span className="block font-mono-tabular">{item.sku}</span>
+                      <tr key={item.sku} className="text-[var(--ef-ink-secondary)]">
+                        <th scope="row" className="max-w-40 break-all px-3 py-2 font-normal text-[var(--ef-ink)]">
+                          <span className="block font-mono-tabular font-medium">{item.sku}</span>
                           {item.catalog_product && (
                             <button
                               type="button"
-                              className="mt-1 block min-h-7 max-w-full break-all text-left text-[10px] font-medium text-[#BFDBFE] hover:underline"
+                              className="mt-1 block min-h-7 max-w-full break-all text-left text-[10px] font-medium text-[var(--ef-accent)] hover:underline"
                               onClick={() => openProductFolder(item.catalog_product!.sku_id)}
                             >
                               商品档案 · {item.catalog_product.sku_code}
                             </button>
                           )}
                           {item.catalog_identity_review_required && (
-                            <span className="mt-1 block break-words text-[10px] font-medium text-[#FCD34D]">
+                            <span className="mt-1 block break-words text-[10px] font-medium text-[var(--ef-ink-muted)]">
                               商品档案待复核
                             </span>
                           )}
@@ -483,7 +480,7 @@ export function CommerceOverviewPanel({
                               <button
                                 type="button"
                                 aria-label={`测算补货 ${item.sku}`}
-                                className="mt-1 inline-flex min-h-7 items-center rounded border border-[#E5A93C]/30 px-2 text-[10px] font-medium text-[#FCD34D] hover:bg-[#E5A93C]/10"
+                                className="mt-1 inline-flex min-h-7 items-center rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
                                 onClick={() => openRestock(item)}
                               >
                                 测算补货
@@ -508,15 +505,17 @@ export function CommerceOverviewPanel({
                             : '—'}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 text-[9px] ${
-                              item.stock_state === 'HEALTHY'
-                                ? 'bg-[#22C55E]/10 text-[#86EFAC]'
-                                : item.stock_state === 'INCOMPLETE'
-                                ? 'bg-white/[0.06] text-[#9CA3AF]'
-                                : 'bg-[#EF4444]/10 text-[#FCA5A5]'
-                            }`}
-                          >
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                item.stock_state === 'HEALTHY'
+                                  ? 'bg-[#16A34A]'
+                                  : item.stock_state === 'INCOMPLETE'
+                                  ? 'bg-[var(--ef-ink-muted)]'
+                                  : 'bg-[#DC2626]'
+                              }`}
+                              aria-hidden="true"
+                            />
                             {STOCK_LABELS[item.stock_state]}
                           </span>
                         </td>
@@ -526,14 +525,14 @@ export function CommerceOverviewPanel({
                 </table>
               </div>
               {snapshotSources && (
-                <dl className="mt-3 grid gap-1 text-[10px] leading-4 text-[#9CA3AF]">
+                <dl className="mt-3 grid gap-1 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                   {(['sales', 'inventory'] as const).map((kind) => {
                     const source = snapshotSources[kind];
                     const observedAt = kind === 'sales' ? overview.sales_observed_at : overview.inventory_observed_at;
                     return (
                       <div key={kind} className="flex min-w-0 flex-wrap gap-x-2">
                         <dt>{kind === 'sales' ? '销售来源' : '库存来源'}</dt>
-                        <dd className="min-w-0 break-all" title={`SHA-256 ${source.source_sha256}`}>
+                        <dd className="min-w-0 break-all font-mono-tabular" title={`SHA-256 ${source.source_sha256}`}>
                           {source.source_ref}{observedAt && ` · ${new Date(observedAt).toLocaleString('zh-CN')}`}
                         </dd>
                       </div>
@@ -545,18 +544,18 @@ export function CommerceOverviewPanel({
           )}
         </section>
 
-        <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4">
+        <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Clock3 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-[#F3F4F6]">采集任务</h2>
+              <Clock3 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-[var(--ef-ink)]">采集任务</h2>
             </div>
-            <span className="text-[9px] text-[#6B7280]">{jobs.length} 条</span>
+            <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">{jobs.length} 条</span>
           </div>
           <div className="mt-3 max-h-[500px] space-y-2 overflow-auto">
             {!jobs.length ? (
-              <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-10 text-center text-[10px] leading-5 text-[#596273]">
-                尚未采集销售或库存快照。
+              <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-10 text-center text-xs text-[var(--ef-ink-muted)]">
+                尚未采集销售或库存快照
               </p>
             ) : (
               jobs.map((job) => (
@@ -570,10 +569,6 @@ export function CommerceOverviewPanel({
                 />
               ))
             )}
-          </div>
-          <div className="mt-3 flex items-start gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-[9px] leading-4 text-[#6B7280]">
-            <CircleDollarSign className="mt-0.5 h-3 w-3 shrink-0 text-[#E5A93C]" />
-            采集中断会进入 UNKNOWN；系统不会自动再次请求外部网关。
           </div>
         </section>
       </div>

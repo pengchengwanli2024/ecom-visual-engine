@@ -7,12 +7,14 @@ import {
   type ChangeEvent,
 } from 'react';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
   ArrowDown,
   ArrowUp,
   Bold,
+  CheckCircle2,
   Copy,
   Download,
   Eraser,
@@ -36,6 +38,7 @@ import {
   Redo2,
   RotateCcw,
   ScanText,
+  Scissors,
   Shapes,
   ShieldCheck,
   Sparkles,
@@ -67,12 +70,16 @@ import type { KonvaSchema, Locale, SafeAreaSide } from '../../types/domain';
 import type {
   CopilotStudioAction,
   DesignElement,
+  DirectPolishOperation,
+  DirectPolishSummary,
   EditableTextLayer,
   ImageTransform,
+  SliceGridCustomOptions,
 } from '../../types/workbench';
 import { fitArtboardSize, requestedArtboardSize } from '../../utils/artboard';
 import { applyQuickTextCommand } from '../../utils/textEditRules';
 import { DesignElementNode } from './DesignElementNode';
+import { GridSliceModal } from './GridSliceModal';
 
 interface BrushStroke {
   points: number[];
@@ -86,6 +93,7 @@ type PlatformSafeGuide =
   | 'ozon_3_4'
   | 'xhs_social'
   | 'amazon_white'
+  | 'tiktok_9_16'
   | 'livestream_60';
 
 const PLATFORM_SAFE_GUIDES: Array<{
@@ -110,11 +118,125 @@ const PLATFORM_SAFE_GUIDES: Array<{
     hint: '商品主体建议占满内框 85% 且四周净白',
   },
   {
+    id: 'tiktok_9_16',
+    label: 'TikTok 9:16 安全区',
+    hint: '避让底部 20% 字幕/操作栏与右侧 15% 互动按钮',
+  },
+  {
     id: 'livestream_60',
     label: '直播 ≥60% 透明中心',
     hint: '中央 60% 区域严禁放贴片，仅放四周边框条幅',
   },
 ];
+
+type CopyExpansionLocale = 'de' | 'ja' | 'ru';
+
+interface PolishVerificationBadge {
+  operation: DirectPolishOperation;
+  changed: boolean;
+  has_alpha: boolean;
+  sha256: string;
+  engine_used: string;
+}
+
+function estimateTextLinePx(
+  text: string,
+  fontSize: number,
+  letterSpacing = 0
+): number {
+  let width = 0;
+  for (const ch of text) {
+    if (ch === '\n') continue;
+    const isCjk = /[\u3000-\u9FFF\uF900-\uFAFF]/.test(ch);
+    const isUpper = /[A-ZА-ЯЁÄÖÜ]/.test(ch);
+    const ratio = isCjk ? 1.0 : isUpper ? 0.68 : 0.56;
+    width += fontSize * ratio + letterSpacing;
+  }
+  return width;
+}
+
+function evaluateCopyExpansion(
+  layer: EditableTextLayer,
+  safeBoxWidth: number,
+  locale: CopyExpansionLocale
+): {
+  locale: CopyExpansionLocale;
+  expansionPct: number;
+  estimatedExpandedPx: number;
+  availableBudgetPx: number;
+  utilizationPct: number;
+  estimatedLines: number;
+  maxLines: number;
+  overflowRisk: boolean;
+  warningRisk: boolean;
+  longToken: string | null;
+  summary: string;
+} {
+  const factor = locale === 'ja' ? 1.1 : 1.25;
+  const expansionPct = Math.round((factor - 1) * 100);
+  const rawText = (layer.text || '').trim();
+  const basePx = estimateTextLinePx(
+    rawText,
+    layer.font_size,
+    layer.letter_spacing || 0
+  );
+  const estimatedExpandedPx = Math.round(basePx * factor);
+  const maxLines = layer.role === 'title' ? 2 : 3;
+  const effectiveBoxWidth = Math.max(80, Math.min(layer.width, safeBoxWidth));
+  const availableBudgetPx = effectiveBoxWidth * maxLines;
+  const utilizationPct =
+    rawText.length === 0
+      ? 0
+      : Math.round((estimatedExpandedPx / Math.max(1, availableBudgetPx)) * 100);
+  const estimatedLines =
+    rawText.length === 0
+      ? 1
+      : Math.max(1, Math.ceil(estimatedExpandedPx / Math.max(80, layer.width)));
+
+  const tokens = rawText.split(/\s+/).filter(Boolean);
+  const longToken =
+    locale === 'de'
+      ? tokens.find((tok) => tok.length >= 18 && !tok.includes('-')) || null
+      : null;
+  const longTokenPx = longToken
+    ? estimateTextLinePx(longToken, layer.font_size, layer.letter_spacing || 0)
+    : 0;
+
+  const exceedsSafeWidth = layer.width > safeBoxWidth + 8;
+  const overflowRisk =
+    utilizationPct > 100 ||
+    estimatedLines > maxLines ||
+    exceedsSafeWidth ||
+    (longTokenPx > layer.width && longToken !== null);
+  const warningRisk = !overflowRisk && utilizationPct >= 82;
+
+  const langTag =
+    locale === 'de' ? 'DE 德语' : locale === 'ru' ? 'RU 俄语' : 'JP 日语';
+  let summary = `${langTag} +${expansionPct}% · 安全区内（预计 ${estimatedLines}/${maxLines} 行）`;
+  if (longToken && longTokenPx > layer.width) {
+    summary = `${langTag}长复合词「${longToken.slice(0, 14)}…」可能超宽，建议加连字符或调宽文本框`;
+  } else if (exceedsSafeWidth) {
+    summary = `当前文本框宽度 (${Math.round(layer.width)}px) 超出安全区 (${Math.round(safeBoxWidth)}px)`;
+  } else if (overflowRisk) {
+    summary = `${langTag} +${expansionPct}% 存在溢出风险（占用 ${utilizationPct}%），建议缩字号或拓宽`;
+  } else if (warningRisk) {
+    summary = `${langTag} +${expansionPct}% 接近安全区边缘（占用 ${utilizationPct}%）`;
+  }
+
+  return {
+    locale,
+    expansionPct,
+    estimatedExpandedPx,
+    availableBudgetPx,
+    utilizationPct,
+    estimatedLines,
+    maxLines,
+    overflowRisk,
+    warningRisk,
+    longToken,
+    summary,
+  };
+}
 
 interface HistoryEntry {
   layers: EditableTextLayer[];
@@ -138,6 +260,7 @@ interface InlineEditState {
 
 interface Props {
   imageElement: HTMLImageElement;
+  imageUrl?: string;
   aspectRatio?: string;
   safeArea: SafeAreaSide;
   initialTitle: string;
@@ -165,7 +288,25 @@ interface Props {
   onOutpaint?: (
     aspectRatio: '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
   ) => void;
-  onSliceGrid?: (rows: 2 | 3 | 4, cols: 2 | 3 | 4) => Promise<void>;
+  onSliceGrid?: (
+    rows: 2 | 3 | 4,
+    cols: 2 | 3 | 4,
+    options?: SliceGridCustomOptions
+  ) => Promise<void>;
+  onDirectPolish?: (
+    op: DirectPolishOperation
+  ) => Promise<
+    | DirectPolishSummary
+    | {
+        changed: boolean;
+        has_alpha: boolean;
+        sha256: string;
+        engine_used: string;
+        url?: string;
+        operation?: DirectPolishOperation;
+      }
+    | null
+  >;
   onDetectText?: () => Promise<{
     lines: Array<{
       text: string;
@@ -387,6 +528,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 export function KonvaTextWorkbench({
   imageElement,
+  imageUrl,
   aspectRatio,
   safeArea,
   initialTitle,
@@ -409,6 +551,7 @@ export function KonvaTextWorkbench({
   onUploadSticker,
   onOutpaint,
   onSliceGrid,
+  onDirectPolish,
   onDetectText,
   onExportZip,
   onPersistPng,
@@ -429,9 +572,7 @@ export function KonvaTextWorkbench({
   const imageInputChanged = useRef(false);
 
   const [leftTab, setLeftTab] = useState<LeftPanelTab>('elements');
-  const [libraryOpen, setLibraryOpen] = useState(() =>
-    typeof window === 'undefined' ? true : window.innerWidth >= 1024
-  );
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [brushMode, setBrushMode] = useState<'inpaint' | 'replace-text'>('replace-text');
   const [inpaintInstruction, setInpaintInstruction] = useState(
     '抹除原图文字并无缝补全背景纹理'
@@ -463,17 +604,51 @@ export function KonvaTextWorkbench({
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrWarning, setOcrWarning] = useState('');
   const [uploadingSticker, setUploadingSticker] = useState(false);
-  const [slicingGrid, setSlicingGrid] = useState<'2x2' | '3x3' | null>(null);
+  const [slicingGrid, setSlicingGrid] = useState<'2x2' | '3x3' | '4x4' | null>(null);
+  const [gridSliceModalOpen, setGridSliceModalOpen] = useState(false);
+  const [polishingOp, setPolishingOp] = useState<DirectPolishOperation | null>(null);
+  const [polishVerification, setPolishVerification] =
+    useState<PolishVerificationBadge | null>(null);
+  const [copyCheckLocale, setCopyCheckLocale] =
+    useState<CopyExpansionLocale>('de');
 
-  const handleSliceGrid = async (rows: 2 | 3 | 4, cols: 2 | 3 | 4) => {
+  const resolvedSliceImageUrl =
+    imageUrl || imageElement.currentSrc || imageElement.src || '';
+
+  const handleSliceGrid = async (
+    rows: 2 | 3 | 4,
+    cols: 2 | 3 | 4,
+    options?: SliceGridCustomOptions
+  ) => {
     if (!onSliceGrid || slicingGrid) return;
-    const key: '2x2' | '3x3' = rows === 2 && cols === 2 ? '2x2' : '3x3';
+    const key: '2x2' | '3x3' | '4x4' =
+      rows === 2 && cols === 2 ? '2x2' : rows === 4 && cols === 4 ? '4x4' : '3x3';
     setSlicingGrid(key);
     try {
-      await onSliceGrid(rows, cols);
+      await onSliceGrid(rows, cols, options);
     } finally {
       setSlicingGrid(null);
       setFloatingMoreOpen(false);
+    }
+  };
+
+  const handleDirectPolish = async (op: DirectPolishOperation) => {
+    if (!onDirectPolish || polishingOp) return;
+    setPolishingOp(op);
+    setFloatingMoreOpen(false);
+    try {
+      const result = await onDirectPolish(op);
+      if (result) {
+        setPolishVerification({
+          operation: op,
+          changed: result.changed,
+          has_alpha: result.has_alpha,
+          sha256: result.sha256,
+          engine_used: result.engine_used,
+        });
+      }
+    } finally {
+      setPolishingOp(null);
     }
   };
 
@@ -1361,6 +1536,9 @@ export function KonvaTextWorkbench({
   };
 
   const translateTextLayers = async (lang: Locale) => {
+    if (lang === 'de' || lang === 'ja' || lang === 'ru') {
+      setCopyCheckLocale(lang);
+    }
     const title = layers.find((layer) => layer.role === 'title')?.text || '';
     const sub = layers.find((layer) => layer.role === 'subtitle')?.text || '';
     setTranslating(true);
@@ -1439,10 +1617,10 @@ export function KonvaTextWorkbench({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
-      {/* Zone 1: Lovart-Style Left Tool Rail + Collapsible Creative Asset Drawer */}
-      <div className="flex shrink-0 flex-col gap-2 lg:flex-row">
-        {/* Icon Rail */}
-        <div className="flex flex-row gap-1 overflow-x-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-sm)] lg:w-[60px] lg:flex-col">
+      {/* Zone 1: Slim Monochrome Floating Tool Rail + Collapsible Drawer (Collapsed by default for gallery focus) */}
+      <div className="flex shrink-0 flex-col gap-2 lg:flex-row lg:items-start">
+        {/* Slim Icon Rail */}
+        <div className="flex flex-row gap-1 overflow-x-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)] lg:w-12 lg:flex-col">
           {leftTools.map((tool) => {
             const Icon = tool.icon;
             const active = leftTab === tool.id && libraryOpen;
@@ -1450,15 +1628,16 @@ export function KonvaTextWorkbench({
               <button
                 key={tool.id}
                 type="button"
+                title={tool.label}
+                aria-label={tool.label}
                 onClick={() => handleSelectLeftTool(tool.id)}
-                className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-2 text-[10px] font-medium transition-colors lg:px-1 ${
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
                   active
-                    ? 'bg-[#E5A93C] text-[#111827] shadow-xs'
+                    ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
                     : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
-                <span className="whitespace-nowrap">{tool.label}</span>
               </button>
             );
           })}
@@ -1466,15 +1645,12 @@ export function KonvaTextWorkbench({
 
         {/* Contextual Left Asset / Tool Drawer */}
         {libraryOpen && (
-          <div className="flex max-h-[340px] flex-col gap-3 overflow-y-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 shadow-[var(--ef-shadow-sm)] lg:max-h-[calc(100vh-146px)] lg:w-[232px]">
+          <div className="flex max-h-[340px] flex-col gap-3 overflow-y-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 shadow-[var(--ef-shadow-float)] lg:max-h-[calc(100vh-146px)] lg:w-[232px]">
             {leftTab === 'elements' && (
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    元素与装饰库
-                  </span>
-                  <span className="text-[10px] text-[var(--ef-ink-muted)]">
-                    点击即添加
+                    元素装饰
                   </span>
                 </div>
 
@@ -1484,19 +1660,19 @@ export function KonvaTextWorkbench({
                     type="button"
                     disabled={uploadingSticker}
                     onClick={() => stickerInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-2 py-2 text-[11px] font-medium text-[var(--ef-accent)] hover:bg-[#E5A93C]/20"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-2 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
                   >
-                    <ImagePlus className="h-3.5 w-3.5" />
+                    <ImagePlus className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                     {uploadingSticker ? '上传中' : '传贴纸'}
                   </button>
                   <button
                     type="button"
                     disabled={!brandLogoUrl}
                     onClick={handleInsertBrandLogo}
-                    title={brandLogoUrl ? '插入当前品牌 Logo' : '请先在品牌基因中上传 Logo'}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-2 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-45"
+                    title={brandLogoUrl ? '插入品牌 Logo' : '请先上传品牌 Logo'}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-2 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:opacity-45"
                   >
-                    <Palette className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    <Palette className="h-3.5 w-3.5" />
                     品牌 Logo
                   </button>
                   <input
@@ -1529,10 +1705,10 @@ export function KonvaTextWorkbench({
                               )
                             )
                           }
-                          className="group flex flex-col items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 text-center transition-all hover:border-[#E5A93C]"
+                          className="group flex flex-col items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 text-center transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)]"
                         >
                           <span
-                            className="w-full truncate rounded-md px-1.5 py-1 text-[10px] font-bold shadow-xs"
+                            className="w-full truncate rounded-md px-1.5 py-1 text-[10px] font-bold shadow-sm"
                             style={{
                               backgroundColor: preset.previewBg,
                               color: preset.previewColor,
@@ -1555,39 +1731,39 @@ export function KonvaTextWorkbench({
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    文字排版与底图识字
+                    文字样式
                   </span>
                 </div>
                 <div className="grid grid-cols-1 gap-1.5">
                   <button
                     type="button"
                     onClick={() => addTextLayer()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#EEB854]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--ef-primary)] px-3 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    新增可编辑文字层
+                    新增文字层
                   </button>
                   {onDetectText && (
                     <button
                       type="button"
                       disabled={ocrBusy}
                       onClick={() => void detectLayers()}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-xs font-medium text-[var(--ef-accent)] hover:bg-[#E5A93C]/20 disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                     >
-                      <ScanText className="h-3.5 w-3.5" />
-                      {ocrBusy ? '正在识别底图文字…' : '识别底图文字并转图层'}
+                      <ScanText className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                      {ocrBusy ? '识别中…' : '识别底图文字'}
                     </button>
                   )}
                 </div>
                 {ocrWarning && (
-                  <div className="rounded-lg border border-[#E5A93C]/30 bg-[var(--ef-accent-tint)] px-2.5 py-2 text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                  <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
                     {ocrWarning}
                   </div>
                 )}
 
                 <div className="space-y-1.5">
                   <div className="text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-                    一键添加电商文字预设
+                    文字预设
                   </div>
                   {TEXT_STYLE_PRESETS.map((preset) => (
                     <button
@@ -1603,7 +1779,7 @@ export function KonvaTextWorkbench({
                           )
                         )
                       }
-                      className="flex w-full flex-col rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-left transition-colors hover:border-[#E5A93C]"
+                      className="flex w-full flex-col rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-left transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)]"
                     >
                       <span className="text-[11px] font-semibold text-[var(--ef-ink)]">
                         {preset.label}
@@ -1621,14 +1797,14 @@ export function KonvaTextWorkbench({
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    图层管理 ({layers.length + elements.length})
+                    图层 ({layers.length + elements.length})
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowSafeGuide((v) => !v)}
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
                       showSafeGuide
-                        ? 'bg-[#E5A93C]/20 text-[var(--ef-accent)]'
+                        ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
                         : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
@@ -1639,7 +1815,7 @@ export function KonvaTextWorkbench({
                 {/* Text Layers */}
                 <div className="space-y-1">
                   <div className="text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-                    文字图层 ({layers.length})
+                    文字 ({layers.length})
                   </div>
                   {layers.map((layer, index) => {
                     const isSel =
@@ -1649,7 +1825,7 @@ export function KonvaTextWorkbench({
                         key={layer.id}
                         className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] ${
                           isSel
-                            ? 'border-[#E5A93C] bg-[var(--ef-accent-tint)] text-[var(--ef-ink)]'
+                            ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)] text-[var(--ef-ink)]'
                             : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                         }`}
                       >
@@ -1660,7 +1836,7 @@ export function KonvaTextWorkbench({
                           }
                           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                         >
-                          <Type className="h-3 w-3 shrink-0 text-[#E5A93C]" />
+                          <Type className="h-3 w-3 shrink-0 text-[var(--ef-ink-secondary)]" />
                           <span className="truncate">
                             {layer.text || '空文字层'}
                           </span>
@@ -1669,7 +1845,7 @@ export function KonvaTextWorkbench({
                           type="button"
                           onClick={() => reorderText(layer.id, -1)}
                           disabled={index === 0}
-                          title="下移一层"
+                          title="下移"
                           className="rounded p-0.5 hover:bg-black/10 disabled:opacity-30"
                         >
                           <ArrowDown className="h-3 w-3" />
@@ -1678,7 +1854,7 @@ export function KonvaTextWorkbench({
                           type="button"
                           onClick={() => reorderText(layer.id, 1)}
                           disabled={index === layers.length - 1}
-                          title="上移一层"
+                          title="上移"
                           className="rounded p-0.5 hover:bg-black/10 disabled:opacity-30"
                         >
                           <ArrowUp className="h-3 w-3" />
@@ -1710,7 +1886,7 @@ export function KonvaTextWorkbench({
                           className="rounded p-0.5 hover:bg-black/10"
                         >
                           {layer.locked ? (
-                            <Lock className="h-3 w-3 text-[#E5A93C]" />
+                            <Lock className="h-3 w-3 text-[var(--ef-accent)]" />
                           ) : (
                             <Unlock className="h-3 w-3 opacity-60" />
                           )}
@@ -1723,11 +1899,11 @@ export function KonvaTextWorkbench({
                 {/* Design Element Layers */}
                 <div className="space-y-1">
                   <div className="text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-                    装饰与贴纸 ({elements.length})
+                    装饰 ({elements.length})
                   </div>
                   {elements.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-[var(--ef-border-strong)] p-2.5 text-center text-[10px] text-[var(--ef-ink-muted)]">
-                      暂无装饰元素，点左侧「元素装饰」一键添加角标、价签或指引线
+                    <div className="rounded-lg border border-dashed border-[var(--ef-border)] p-2.5 text-center text-[10px] text-[var(--ef-ink-muted)]">
+                      暂无装饰元素
                     </div>
                   ) : (
                     elements.map((el, index) => {
@@ -1738,7 +1914,7 @@ export function KonvaTextWorkbench({
                           key={el.id}
                           className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] ${
                             isSel
-                              ? 'border-[#E5A93C] bg-[var(--ef-accent-tint)] text-[var(--ef-ink)]'
+                              ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)] text-[var(--ef-ink)]'
                               : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                           }`}
                         >
@@ -1749,7 +1925,7 @@ export function KonvaTextWorkbench({
                             }
                             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                           >
-                            <Shapes className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                            <Shapes className="h-3 w-3 shrink-0 text-[var(--ef-ink-secondary)]" />
                             <span className="truncate">
                               {el.text || el.name}
                             </span>
@@ -1758,7 +1934,7 @@ export function KonvaTextWorkbench({
                             type="button"
                             onClick={() => reorderElement(el.id, -1)}
                             disabled={index === 0}
-                            title="下移一层"
+                            title="下移"
                             className="rounded p-0.5 hover:bg-black/10 disabled:opacity-30"
                           >
                             <ArrowDown className="h-3 w-3" />
@@ -1767,7 +1943,7 @@ export function KonvaTextWorkbench({
                             type="button"
                             onClick={() => reorderElement(el.id, 1)}
                             disabled={index === elements.length - 1}
-                            title="上移一层"
+                            title="上移"
                             className="rounded p-0.5 hover:bg-black/10 disabled:opacity-30"
                           >
                             <ArrowUp className="h-3 w-3" />
@@ -1795,7 +1971,7 @@ export function KonvaTextWorkbench({
                             className="rounded p-0.5 hover:bg-black/10"
                           >
                             {el.locked ? (
-                              <Lock className="h-3 w-3 text-[#E5A93C]" />
+                              <Lock className="h-3 w-3 text-[var(--ef-accent)]" />
                             ) : (
                               <Unlock className="h-3 w-3 opacity-60" />
                             )}
@@ -1812,27 +1988,24 @@ export function KonvaTextWorkbench({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--ef-ink)]">
-                    底图构图与调色
+                    底图调色
                   </span>
                   <button
                     type="button"
                     onClick={() => patchImageTransform(DEFAULT_IMAGE_TRANSFORM, true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border-strong)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
                   >
                     <RotateCcw className="h-3 w-3" />
                     复位
                   </button>
                 </div>
-                <p className="text-[10px] text-[var(--ef-ink-muted)]">
-                  在画布上直接拖拽商品底图可调整主体构图位置。
-                </p>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
                       patchImageTransform({ flip_x: !imageTransform.flip_x }, true)
                     }
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink)]"
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                   >
                     <FlipHorizontal2 className="h-3.5 w-3.5" />
                     水平翻转
@@ -1842,7 +2015,7 @@ export function KonvaTextWorkbench({
                     onClick={() =>
                       patchImageTransform({ flip_y: !imageTransform.flip_y }, true)
                     }
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink)]"
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                   >
                     <FlipVertical2 className="h-3.5 w-3.5" />
                     垂直翻转
@@ -1878,14 +2051,14 @@ export function KonvaTextWorkbench({
                       }
                       onMouseUp={commitImageInput}
                       onTouchEnd={commitImageInput}
-                      className="mt-1 w-full accent-[#E5A93C]"
+                      className="mt-1 w-full accent-[#2563EB]"
                     />
                   </label>
                 ))}
                 {onOutpaint && (
                   <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
                     <div className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                      AI 智能扩图改比例
+                      智能扩图
                     </div>
                     <div className="grid grid-cols-3 gap-1">
                       {(['1:1', '3:4', '4:3', '16:9', '9:16'] as const).map((ratio) => (
@@ -1893,7 +2066,7 @@ export function KonvaTextWorkbench({
                           key={ratio}
                           type="button"
                           onClick={() => onOutpaint(ratio)}
-                          className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)] hover:border-[#E5A93C]"
+                          className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)]"
                         >
                           {ratio}
                         </button>
@@ -1904,36 +2077,45 @@ export function KonvaTextWorkbench({
                 {onSliceGrid && (
                   <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
                     <div className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                      分镜拼图确定性切分
+                      宫格切分
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         disabled={Boolean(slicingGrid)}
                         onClick={() => void handleSliceGrid(2, 2)}
-                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:border-[#E5A93C] disabled:opacity-45"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-45"
                       >
                         {slicingGrid === '2x2' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                          <Grid2X2 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         )}
-                        {slicingGrid === '2x2' ? '切分中…' : '2×2 切分'}
+                        {slicingGrid === '2x2' ? '切分中…' : '2×2'}
                       </button>
                       <button
                         type="button"
                         disabled={Boolean(slicingGrid)}
                         onClick={() => void handleSliceGrid(3, 3)}
-                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] py-1.5 text-[11px] font-semibold text-[var(--ef-accent)] hover:bg-[#E5A93C]/20 disabled:opacity-45"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-45"
                       >
                         {slicingGrid === '3x3' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Grid3X3 className="h-3.5 w-3.5" />
+                          <Grid3X3 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         )}
-                        {slicingGrid === '3x3' ? '切分中…' : '3×3 切分'}
+                        {slicingGrid === '3x3' ? '切分中…' : '3×3'}
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(slicingGrid)}
+                      onClick={() => setGridSliceModalOpen(true)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ef-primary)] py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
+                    >
+                      <Scissors className="h-3.5 w-3.5" />
+                      可拖线切分预览
+                    </button>
                   </div>
                 )}
               </div>
@@ -1942,7 +2124,7 @@ export function KonvaTextWorkbench({
             {leftTab === 'inpaint' && (
               <div className="space-y-3">
                 <div className="text-xs font-semibold text-[var(--ef-ink)]">
-                  画笔擦除与局部重绘
+                  擦除重绘
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
@@ -1951,10 +2133,10 @@ export function KonvaTextWorkbench({
                       setBrushMode('replace-text');
                       setInpaintInstruction('抹除原图文字并无缝补全背景纹理');
                     }}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold ${
+                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
                       brushMode === 'replace-text'
-                        ? 'bg-fuchsia-500 text-white'
-                        : 'border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                        ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                     }`}
                   >
                     底图擦字
@@ -1965,24 +2147,24 @@ export function KonvaTextWorkbench({
                       setBrushMode('inpaint');
                       setInpaintInstruction('移除背景杂物并增强产品金属高光');
                     }}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold ${
+                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
                       brushMode === 'inpaint'
-                        ? 'bg-rose-500 text-white'
-                        : 'border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                        ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                     }`}
                   >
                     局部重绘
                   </button>
                 </div>
                 <label className="block text-[11px] text-[var(--ef-ink-secondary)]">
-                  画笔粗细：{brushSize}px
+                  画笔 {brushSize}px
                   <input
                     type="range"
                     min={8}
                     max={72}
                     value={brushSize}
                     onChange={(event) => setBrushSize(Number(event.target.value))}
-                    className="mt-1 w-full accent-fuchsia-500"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
                 <label className="block text-[11px] text-[var(--ef-ink-secondary)]">
@@ -1991,14 +2173,14 @@ export function KonvaTextWorkbench({
                     rows={3}
                     value={inpaintInstruction}
                     onChange={(event) => setInpaintInstruction(event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </label>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() => setStrokes([])}
-                    className="flex-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-xs text-[var(--ef-ink-secondary)]"
+                    className="flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-xs text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
                   >
                     清空蒙版
                   </button>
@@ -2011,24 +2193,21 @@ export function KonvaTextWorkbench({
                         inpaintInstruction
                       )
                     }
-                    className="flex-1 rounded-lg bg-fuchsia-600 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-45"
+                    className="flex-1 rounded-lg bg-[var(--ef-primary)] py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                   >
                     提交重绘
                   </button>
                 </div>
-                <p className="text-[10px] leading-relaxed text-[var(--ef-ink-muted)]">
-                  提示：如果只想离线快速遮盖底图原字，可直接在右侧选中文字层点击「智能采样底色遮盖原字」，无需等待 GPU 重绘。
-                </p>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Zone 2: Center Large Interactive Lovart-Style Canvas */}
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        {/* Top Floating Micro-Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 shadow-[var(--ef-shadow-sm)]">
+      {/* Zone 2: Center Gallery Canvas + Lovart Monochrome 4-Key Pill */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        {/* Minimal Monochrome Micro-Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 shadow-[var(--ef-shadow-sm)]">
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
@@ -2054,9 +2233,9 @@ export function KonvaTextWorkbench({
             <button
               type="button"
               onClick={() => addTextLayer()}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[#E5A93C]/20"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
             >
-              <Type className="h-3.5 w-3.5 text-[#E5A93C]" />
+              <Type className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
               + 文字
             </button>
             <button
@@ -2070,9 +2249,9 @@ export function KonvaTextWorkbench({
                   )
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[#E5A93C]/20"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
             >
-              <Shapes className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Shapes className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
               + 角标
             </button>
             {(selectedText ||
@@ -2086,7 +2265,7 @@ export function KonvaTextWorkbench({
                   if (selectedText) startInlineTextEdit(selectedText);
                   else if (selectedElement) startInlineElementEdit(selectedElement);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/15 px-2 py-1 text-[11px] font-semibold text-[var(--ef-ink)] hover:bg-[#E5A93C]/25"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
               >
                 编辑选中文字
               </button>
@@ -2099,17 +2278,17 @@ export function KonvaTextWorkbench({
                     '帮我点评当前这张精修主图的构图、文案层级和装饰元素，并给出可直接应用的优化方案'
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-2 py-1 text-[11px] font-semibold text-[var(--ef-accent)] hover:bg-[#E5A93C]/20"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                AI 排版助手
+                AI 排版
               </button>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             <label className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
               <select
                 aria-label="多平台安全区参考线"
                 value={platformSafeGuide}
@@ -2131,18 +2310,18 @@ export function KonvaTextWorkbench({
               onClick={() => setCompareOriginal((v) => !v)}
               className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 compareOriginal
-                  ? 'bg-[#E5A93C] text-[#111827]'
-                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]'
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
               }`}
             >
-              {compareOriginal ? '正在看原图' : '对比原图'}
+              {compareOriginal ? '原图' : '对比原图'}
             </button>
             <span className="h-4 w-px bg-[var(--ef-border)]" aria-hidden="true" />
             <button
               type="button"
               onClick={() => setStageZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
               aria-label="缩小画布"
-              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -2157,256 +2336,101 @@ export function KonvaTextWorkbench({
               type="button"
               onClick={() => setStageZoom((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
               aria-label="放大画布"
-              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Center Stage Container */}
-        <div className="relative flex flex-1 flex-col items-center justify-center gap-2.5 overflow-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
-          {/* Lovart-Style Floating Object Contextual Bar (4 High-Frequency Atomic Actions + ... Progressive Disclosure) */}
+        {/* Lovart Monochrome Floating 4-Key Direct Polish Pill (Pinned Outside Scroll Well) */}
+        <div className="relative z-30 flex shrink-0 flex-col items-center gap-1.5 py-0.5">
           <div
             data-testid="lovart-floating-object-bar"
-            className="relative z-20 flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)]"
+            className="relative flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)] sm:overflow-visible"
           >
-            <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-              {selectedText
-                ? '文字对象'
-                : selectedElement
-                ? `元素 · ${selectedElement.name}`
-                : '底图直操'}
-            </span>
-            <span className="h-3.5 w-px bg-[var(--ef-border)]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="direct-polish-remove-bg-btn"
+              disabled={!onDirectPolish || Boolean(polishingOp)}
+              onClick={() => void handleDirectPolish('remove_bg')}
+              title="一键去背景 (RGBA + SHA-256)"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {polishingOp === 'remove_bg' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-ink-secondary)]" />
+              ) : (
+                <Scissors className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+              )}
+              {polishingOp === 'remove_bg' ? '去背中…' : '去背景'}
+            </button>
 
-            {selectedText ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    startInlineTextEdit(selectedText);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Type className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  改文字
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    sampleCoverForSelectedText();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Palette className="h-3.5 w-3.5 text-emerald-500" />
-                  采色遮原字
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    eraseSelectedTextWithAi();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Eraser className="h-3.5 w-3.5 text-fuchsia-500" />
-                  AI 抹字
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    duplicateSelected();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                  复制
-                </button>
-              </>
-            ) : selectedElement ? (
-              <>
-                {selectedElement.kind !== 'sticker' &&
-                selectedElement.shape_variant !== 'gradient_bar' &&
-                selectedElement.shape_variant !== 'line' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloatingMoreOpen(false);
-                      startInlineElementEdit(selectedElement);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                  >
-                    <Type className="h-3.5 w-3.5 text-[#E5A93C]" />
-                    改文案
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloatingMoreOpen(false);
-                      patchElement(
-                        selectedElement.id,
-                        { locked: !selectedElement.locked },
-                        true
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                  >
-                    {selectedElement.locked ? (
-                      <Unlock className="h-3.5 w-3.5 text-[#E5A93C]" />
-                    ) : (
-                      <Lock className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                    )}
-                    {selectedElement.locked ? '解锁' : '锁定'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    bringSelectedToFront();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <ArrowUp className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  置顶
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    duplicateSelected();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                  复制
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedElement.locked}
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    deleteSelected();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10 disabled:opacity-40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    setLeftTab('image');
-                    setLibraryOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <WandSparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  质感调色
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    setLeftTab('inpaint');
-                    setLibraryOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Eraser className="h-3.5 w-3.5 text-fuchsia-500" />
-                  擦除重绘
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    if (onOutpaint) {
-                      onOutpaint('3:4');
-                    } else {
-                      setLeftTab('image');
-                      setLibraryOpen(true);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-                >
-                  <Maximize2 className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  AI 扩图 3:4
-                </button>
-                <button
-                  type="button"
-                  disabled={ocrBusy}
-                  onClick={() => {
-                    setFloatingMoreOpen(false);
-                    if (onDetectText) {
-                      void detectLayers();
-                    } else {
-                      setLeftTab('elements');
-                      setLibraryOpen(true);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
-                >
-                  <ScanText className="h-3.5 w-3.5 text-emerald-500" />
-                  {onDetectText ? (ocrBusy ? '识字中…' : '智能识字') : '促销贴片'}
-                </button>
-                {onSliceGrid && (
-                  <>
-                    <span className="h-3.5 w-px bg-[var(--ef-border)]" aria-hidden="true" />
-                    <button
-                      type="button"
-                      data-testid="floating-slice-3x3-btn"
-                      disabled={Boolean(slicingGrid)}
-                      onClick={() => {
-                        setFloatingMoreOpen(false);
-                        void handleSliceGrid(3, 3);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
-                    >
-                      {slicingGrid === '3x3' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
-                      ) : (
-                        <Grid3X3 className="h-3.5 w-3.5 text-[#E5A93C]" />
-                      )}
-                      {slicingGrid === '3x3' ? '切分中…' : '九宫格切分 3×3'}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="floating-slice-2x2-btn"
-                      disabled={Boolean(slicingGrid)}
-                      onClick={() => {
-                        setFloatingMoreOpen(false);
-                        void handleSliceGrid(2, 2);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
-                    >
-                      {slicingGrid === '2x2' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
-                      ) : (
-                        <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
-                      )}
-                      {slicingGrid === '2x2' ? '切分中…' : '四宫格切分 2×2'}
-                    </button>
-                  </>
-                )}
-              </>
-            )}
+            <span className="h-4 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
 
-            <div className="relative">
+            <button
+              type="button"
+              data-testid="direct-polish-clean-texture-btn"
+              disabled={!onDirectPolish || Boolean(polishingOp)}
+              onClick={() => void handleDirectPolish('clean_texture')}
+              title="一键质感清洗"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {polishingOp === 'clean_texture' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-ink-secondary)]" />
+              ) : (
+                <WandSparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+              )}
+              {polishingOp === 'clean_texture' ? '清洗中…' : '质感清洗'}
+            </button>
+
+            <span className="h-4 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+
+            <button
+              type="button"
+              data-testid="direct-polish-upscale-4k-btn"
+              disabled={!onDirectPolish || Boolean(polishingOp)}
+              onClick={() => void handleDirectPolish('upscale_4k')}
+              title="一键 4K 变清晰"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {polishingOp === 'upscale_4k' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-ink-secondary)]" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+              )}
+              {polishingOp === 'upscale_4k' ? '超分中…' : '变清晰'}
+            </button>
+
+            <span className="h-4 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+
+            <button
+              type="button"
+              data-testid="open-grid-slice-modal-btn"
+              disabled={!onSliceGrid || Boolean(slicingGrid)}
+              onClick={() => {
+                setFloatingMoreOpen(false);
+                setGridSliceModalOpen(true);
+              }}
+              title="可拖线宫格切分 (2×2 / 3×3 / 4×4)"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {slicingGrid ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-ink-secondary)]" />
+              ) : (
+                <Grid3X3 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+              )}
+              {slicingGrid ? '切分中…' : '九宫格切分'}
+            </button>
+
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+
+            <div className="relative shrink-0">
               <button
                 type="button"
                 aria-label="更多对象快捷操作"
                 aria-expanded={floatingMoreOpen}
                 onClick={() => setFloatingMoreOpen((v) => !v)}
-                className={`rounded-xl p-1 text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] ${
+                className={`rounded-full p-1.5 text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] ${
                   floatingMoreOpen ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]' : ''
                 }`}
               >
@@ -2415,10 +2439,43 @@ export function KonvaTextWorkbench({
               {floatingMoreOpen && (
                 <div
                   data-testid="lovart-floating-more-menu"
-                  className="absolute right-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
+                  className="absolute right-0 top-full z-30 mt-2 w-48 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
                 >
                   {selectedText ? (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startInlineTextEdit(selectedText);
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Type className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        改文字
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sampleCoverForSelectedText();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Palette className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        采色遮原字
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          eraseSelectedTextWithAi();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Eraser className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        AI 抹字
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -2427,8 +2484,8 @@ export function KonvaTextWorkbench({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
-                        <ArrowUp className="h-3.5 w-3.5 text-[#38BDF8]" />
-                        置顶文字图层
+                        <ArrowUp className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        置顶文字
                       </button>
                       <button
                         type="button"
@@ -2448,20 +2505,31 @@ export function KonvaTextWorkbench({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
-                        <AlignCenter className="h-3.5 w-3.5 text-[#E5A93C]" />
-                        水平居中对齐
+                        <AlignCenter className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        水平居中
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          duplicateSelected();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        复制图层
                       </button>
                       <button
                         type="button"
                         disabled={translating}
                         onClick={() => {
-                          void translateTextLayers('en');
+                          void translateTextLayers('de');
                           setFloatingMoreOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
                       >
-                        <Languages className="h-3.5 w-3.5 text-emerald-500" />
-                        一键转译英文版
+                        <Languages className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        转译德语
                       </button>
                       <button
                         type="button"
@@ -2470,14 +2538,51 @@ export function KonvaTextWorkbench({
                           deleteSelected();
                           setFloatingMoreOpen(false);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-rose-500 hover:bg-rose-500/10 disabled:opacity-40"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#DC2626] hover:bg-[#DC2626]/10 disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        删除文字图层
+                        删除图层
                       </button>
                     </>
                   ) : selectedElement ? (
                     <>
+                      {selectedElement.kind !== 'sticker' &&
+                        selectedElement.shape_variant !== 'gradient_bar' &&
+                        selectedElement.shape_variant !== 'line' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              startInlineElementEdit(selectedElement);
+                              setFloatingMoreOpen(false);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                          >
+                            <Type className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                            改元素文案
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bringSelectedToFront();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        置顶元素
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          duplicateSelected();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        复制元素
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -2491,84 +2596,98 @@ export function KonvaTextWorkbench({
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
                         {selectedElement.locked ? (
-                          <Unlock className="h-3.5 w-3.5 text-[#E5A93C]" />
+                          <Unlock className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         ) : (
                           <Lock className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         )}
-                        {selectedElement.locked ? '解锁该元素' : '锁定位置与大小'}
+                        {selectedElement.locked ? '解锁' : '锁定'}
                       </button>
                       <button
                         type="button"
+                        disabled={selectedElement.locked}
                         onClick={() => {
-                          patchElement(
-                            selectedElement.id,
-                            { opacity: (selectedElement.opacity ?? 1) < 0.9 ? 1 : 0.8 },
-                            true
-                          );
+                          deleteSelected();
                           setFloatingMoreOpen(false);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#DC2626] hover:bg-[#DC2626]/10 disabled:opacity-40"
                       >
-                        <Eye className="h-3.5 w-3.5 text-[#38BDF8]" />
-                        切换透明度 (80% / 100%)
+                        <Trash2 className="h-3.5 w-3.5" />
+                        删除元素
                       </button>
-                      {onAskCopilot && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onAskCopilot(
-                              `请用 /promo-badges 检查我当前选中的「${selectedElement.name}」装饰角标位置与配色，并给出更符合平台规范的调整建议`
-                            );
-                            setFloatingMoreOpen(false);
-                          }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#E5A93C] hover:bg-[var(--ef-surface-subtle)]"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          AI 点评此装饰元素
-                        </button>
-                      )}
                     </>
                   ) : (
                     <>
-                      {onAskCopilot && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLeftTab('image');
+                          setLibraryOpen(true);
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <WandSparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        底图调色
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLeftTab('inpaint');
+                          setLibraryOpen(true);
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Eraser className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        擦除重绘
+                      </button>
+                      {onDetectText && (
                         <button
                           type="button"
+                          disabled={ocrBusy}
                           onClick={() => {
-                            onAskCopilot(
-                              '请按 Lovart 精修优先规范，诊断当前主图的 AI 质感瑕疵、文字杂影与 4K 超分方案（不破坏主体几何）'
-                            );
+                            void detectLayers();
                             setFloatingMoreOpen(false);
                           }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#E5A93C] hover:bg-[var(--ef-surface-subtle)]"
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
                         >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          AI 质感清洗诊断
+                          <ScanText className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                          {ocrBusy ? '识字中…' : '识别底图文字'}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlatformSafeGuide('xhs_social');
-                          setFloatingMoreOpen(false);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 text-rose-500" />
-                        开启小红书安全避让线
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlatformSafeGuide('livestream_60');
-                          setFloatingMoreOpen(false);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                        开启直播 60% 透明中心框
-                      </button>
                     </>
                   )}
+
+                  {onOutpaint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOutpaint('3:4');
+                        setFloatingMoreOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                      AI 扩图 3:4
+                    </button>
+                  )}
+
+                  {onAskCopilot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAskCopilot(
+                          '请按 Lovart 精修优先规范，诊断当前主图的 AI 质感瑕疵、文字杂影与 4K 超分方案（不破坏主体几何）'
+                        );
+                        setFloatingMoreOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                      AI 质感诊断
+                    </button>
+                  )}
+
                   {onSliceGrid && (
                     <div className="mt-1 space-y-0.5 border-t border-[var(--ef-border)] pt-1">
                       <button
@@ -2576,28 +2695,28 @@ export function KonvaTextWorkbench({
                         data-testid="more-menu-slice-3x3-btn"
                         disabled={Boolean(slicingGrid)}
                         onClick={() => void handleSliceGrid(3, 3)}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
                       >
                         {slicingGrid === '3x3' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Grid3X3 className="h-3.5 w-3.5 text-[#E5A93C]" />
+                          <Grid3X3 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         )}
-                        {slicingGrid === '3x3' ? '切分中…' : '九宫格切分 3×3'}
+                        {slicingGrid === '3x3' ? '切分中…' : '快速 3×3 切分'}
                       </button>
                       <button
                         type="button"
                         data-testid="more-menu-slice-2x2-btn"
                         disabled={Boolean(slicingGrid)}
                         onClick={() => void handleSliceGrid(2, 2)}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
                       >
                         {slicingGrid === '2x2' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                          <Grid2X2 className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         )}
-                        {slicingGrid === '2x2' ? '切分中…' : '四宫格切分 2×2'}
+                        {slicingGrid === '2x2' ? '切分中…' : '快速 2×2 切分'}
                       </button>
                     </div>
                   )}
@@ -2606,8 +2725,32 @@ export function KonvaTextWorkbench({
             </div>
           </div>
 
+          {/* Quiet Monochrome Post-Polish Verification Pill */}
+          {polishVerification && (
+            <div
+              role="status"
+              data-testid="direct-polish-verification-pill"
+              className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink)] shadow-sm"
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A34A]" />
+              <span>
+                SHA-256 已校验
+                {polishVerification.has_alpha ? ' · RGBA 通过' : ' · 已落盘'}
+              </span>
+              <span className="text-[var(--ef-ink-muted)]">
+                #{polishVerification.sha256.slice(0, 8)} ·{' '}
+                {polishVerification.engine_used === 'nano_banana'
+                  ? 'Nano Banana'
+                  : '本地 ¥0'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Center Gallery Scrollable Stage Well */}
+        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-start overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4">
           <div
-            className="relative shrink-0 shadow-[0_18px_48px_rgba(0,0,0,0.28)]"
+            className="relative my-auto shrink-0 shadow-[0_14px_40px_rgba(17,19,21,0.16)]"
             style={{
               width: artboardWidth,
               height: artboardHeight,
@@ -2863,9 +3006,9 @@ export function KonvaTextWorkbench({
                 <Transformer
                   ref={transformerRef}
                   rotateEnabled
-                  borderStroke="#E5A93C"
-                  anchorStroke="#E5A93C"
-                  anchorFill="#111827"
+                  borderStroke="#2563EB"
+                  anchorStroke="#2563EB"
+                  anchorFill="#FFFFFF"
                   anchorSize={8}
                   boundBoxFunc={(_oldBox, newBox) =>
                     newBox.width < 20 || newBox.height < 6 ? _oldBox : newBox
@@ -2926,25 +3069,39 @@ export function KonvaTextWorkbench({
                   </>
                 )}
                 {platformSafeGuide === 'amazon_white' && (
-                  <div className="absolute inset-[7.5%] rounded-lg border-2 border-dashed border-amber-400/95">
-                    <span className="absolute left-2 top-2 rounded bg-amber-500/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-950">
-                      Amazon 主图 85% 商品占比参考框 · 四周留纯白
+                  <div className="absolute inset-[7.5%] rounded-lg border-2 border-dashed border-[#2563EB]">
+                    <span className="absolute left-2 top-2 rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      Amazon 主图 85% 占比框
                     </span>
                   </div>
+                )}
+                {platformSafeGuide === 'tiktok_9_16' && (
+                  <>
+                    <div className="absolute inset-x-0 bottom-0 h-[20%] border-t-2 border-dashed border-rose-400/90 bg-rose-500/15">
+                      <span className="absolute left-2 top-1.5 rounded bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        TikTok 底部 20% 避让区
+                      </span>
+                    </div>
+                    <div className="absolute bottom-[20%] right-0 top-[24%] w-[15%] border-l-2 border-dashed border-rose-400/90 bg-rose-500/15">
+                      <span className="absolute right-1 top-2 rounded bg-rose-600/90 px-1 py-0.5 text-[9px] font-semibold text-white">
+                        右侧 15%
+                      </span>
+                    </div>
+                  </>
                 )}
                 {platformSafeGuide === 'livestream_60' && (
                   <>
                     <div className="absolute inset-[11%] rounded-2xl border-2 border-dashed border-emerald-400/95 bg-emerald-400/5">
                       <span className="absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
-                        直播中央 ≥60% 透明展示窗（严禁放置促销文字/贴片）
+                        直播中央 ≥60% 透明展示窗
                       </span>
                     </div>
-                    <div className="absolute left-2 top-2 rounded bg-slate-900/85 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
-                      左上角：安全贴片位
+                    <div className="absolute left-2 top-2 rounded bg-slate-900/85 px-1.5 py-0.5 text-[9px] font-medium text-white">
+                      左上角安全贴片位
                     </div>
                     <div className="absolute bottom-2 left-2 right-2 flex justify-center">
-                      <span className="rounded bg-slate-900/85 px-2 py-0.5 text-[9px] font-medium text-amber-300">
-                        底部条幅带：价格利益点安全位
+                      <span className="rounded bg-slate-900/85 px-2 py-0.5 text-[9px] font-medium text-white">
+                        底部价格条幅安全位
                       </span>
                     </div>
                   </>
@@ -2990,35 +3147,25 @@ export function KonvaTextWorkbench({
                     textAlign: inlineEdit.align,
                     color: '#FFFFFF',
                   }}
-                  className="w-full resize-none rounded-lg border-2 border-[#E5A93C] bg-[#0F172A]/92 px-2 py-1 leading-snug shadow-xl focus:outline-none"
+                  className="w-full resize-none rounded-lg border-2 border-[#2563EB] bg-[#111315]/90 px-2 py-1 leading-snug shadow-xl focus:outline-none"
                 />
               </div>
             )}
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-[var(--ef-ink-muted)]">
-          <span>
-            双击画布上任意文字、角标或价格卡即可直接修改 · Delete 删除 · ⌘Z 撤销 · 方向键微调
-          </span>
-          <span className="font-mono-tabular">
-            画布 {artboardWidth}×{artboardHeight} · {layers.length} 文字 /{' '}
-            {elements.length} 装饰元素
-          </span>
-        </div>
       </div>
 
-      {/* Zone 3: Right Contextual Property Inspector + Export Actions */}
-      <div className="flex w-full shrink-0 flex-col justify-between gap-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 shadow-[var(--ef-shadow-sm)] lg:w-[308px] lg:max-h-[calc(100vh-146px)]">
+      {/* Zone 3: Ultra-Clean Right Property Inspector + Monochrome Export CTA */}
+      <div className="flex w-full shrink-0 flex-col justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3.5 shadow-[var(--ef-shadow-card)] lg:w-[272px] lg:max-h-[calc(100vh-146px)]">
         <div className="flex-1 space-y-3 overflow-y-auto pr-0.5">
           {/* Header & Quick Selection Actions */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-2">
-            <span className="text-xs font-semibold text-[var(--ef-ink)]">
+            <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
               {selectedText
                 ? '文字属性'
                 : selectedElement
-                ? `元素属性 · ${selectedElement.name}`
-                : '属性面板'}
+                ? selectedElement.name
+                : '属性'}
             </span>
             {(selectedText || selectedElement) && (
               <div className="flex items-center gap-1">
@@ -3026,7 +3173,7 @@ export function KonvaTextWorkbench({
                   type="button"
                   onClick={duplicateSelected}
                   title="复制 (⌘D)"
-                  className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-1 text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                  className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </button>
@@ -3037,7 +3184,7 @@ export function KonvaTextWorkbench({
                     selectedText ? selectedText.locked : selectedElement?.locked
                   }
                   title="删除 (Delete)"
-                  className="rounded-md border border-[#EF4444]/30 bg-[#EF4444]/10 p-1 text-[#DC2626] hover:bg-[#EF4444]/20 disabled:opacity-40 dark:text-[#FCA5A5]"
+                  className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-1 text-[var(--ef-ink-muted)] hover:border-[#DC2626]/30 hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -3049,7 +3196,7 @@ export function KonvaTextWorkbench({
           {selectedText && (
             <div className="space-y-3">
               <label className="block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                文字内容（也可在画布双击直编）
+                文本内容
                 <textarea
                   rows={2}
                   value={selectedText.text}
@@ -3057,13 +3204,13 @@ export function KonvaTextWorkbench({
                     patchLayer(selectedText.id, { text: event.target.value })
                   }
                   onBlur={commitTextInput}
-                  className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                 />
               </label>
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[11px] text-[var(--ef-ink-secondary)]">
-                  字体风格
+                  字体
                   <select
                     value={
                       selectedText.font_family || STUDIO_FONT_FAMILIES[0].value
@@ -3075,7 +3222,7 @@ export function KonvaTextWorkbench({
                         true
                       )
                     }
-                    className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
+                    className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   >
                     {STUDIO_FONT_FAMILIES.map((f) => (
                       <option key={f.label} value={f.value}>
@@ -3086,7 +3233,7 @@ export function KonvaTextWorkbench({
                 </label>
 
                 <div className="text-[11px] text-[var(--ef-ink-secondary)]">
-                  字重与样式
+                  字重与对齐
                   <div className="mt-1 flex gap-1">
                     <button
                       type="button"
@@ -3101,10 +3248,10 @@ export function KonvaTextWorkbench({
                         )
                       }
                       title="加粗"
-                      className={`flex-1 rounded-lg border py-1.5 ${
+                      className={`flex-1 rounded-lg border py-1.5 transition-colors ${
                         selectedText.font_weight >= 700
-                          ? 'border-[#E5A93C] bg-[#E5A93C]/20 text-[var(--ef-accent)]'
-                          : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                       }`}
                     >
                       <Bold className="mx-auto h-3.5 w-3.5" />
@@ -3119,10 +3266,10 @@ export function KonvaTextWorkbench({
                         )
                       }
                       title="斜体"
-                      className={`flex-1 rounded-lg border py-1.5 ${
+                      className={`flex-1 rounded-lg border py-1.5 transition-colors ${
                         selectedText.italic
-                          ? 'border-[#E5A93C] bg-[#E5A93C]/20 text-[var(--ef-accent)]'
-                          : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                          ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                       }`}
                     >
                       <Italic className="mx-auto h-3.5 w-3.5" />
@@ -3137,10 +3284,10 @@ export function KonvaTextWorkbench({
                             patchLayer(selectedText.id, { align }, true)
                           }
                           title={`对齐：${align}`}
-                          className={`flex-1 rounded-lg border py-1.5 ${
+                          className={`flex-1 rounded-lg border py-1.5 transition-colors ${
                             selectedText.align === align
-                              ? 'border-[#E5A93C] bg-[#E5A93C]/20 text-[var(--ef-accent)]'
-                              : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                              ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                              : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                           }`}
                         >
                           <Icon className="mx-auto h-3.5 w-3.5" />
@@ -3166,7 +3313,7 @@ export function KonvaTextWorkbench({
                     }
                     onMouseUp={commitTextInput}
                     onTouchEnd={commitTextInput}
-                    className="mt-1 w-full accent-[#E5A93C]"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -3182,14 +3329,14 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                     />
                   </label>
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    描边色
+                    描边
                     <input
                       type="color"
-                      value={selectedText.stroke || '#0F172A'}
+                      value={selectedText.stroke || '#111315'}
                       onChange={(event) =>
                         patchLayer(
                           selectedText.id,
@@ -3203,7 +3350,7 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                     />
                   </label>
                 </div>
@@ -3211,7 +3358,7 @@ export function KonvaTextWorkbench({
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                  描边粗细 {selectedText.stroke_width || 0}px
+                  描边 {selectedText.stroke_width || 0}px
                   <input
                     type="range"
                     min={0}
@@ -3220,16 +3367,16 @@ export function KonvaTextWorkbench({
                     value={selectedText.stroke_width || 0}
                     onChange={(event) =>
                       patchLayer(selectedText.id, {
-                        stroke: selectedText.stroke || '#0F172A',
+                        stroke: selectedText.stroke || '#111315',
                         stroke_width: Number(event.target.value),
                       })
                     }
                     onMouseUp={commitTextInput}
-                    className="mt-1 w-full accent-[#E5A93C]"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
                 <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                  投影模糊 {selectedText.shadow_blur || 0}
+                  投影 {selectedText.shadow_blur || 0}
                   <input
                     type="range"
                     min={0}
@@ -3242,16 +3389,16 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitTextInput}
-                    className="mt-1 w-full accent-[#E5A93C]"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
               </div>
 
               {/* Background Pill / Smart Base-Image Text Cover */}
-              <div className="space-y-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2">
+              <div className="space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-medium text-[var(--ef-ink)]">
-                    底色胶囊 / 遮盖原图字
+                    底色胶囊
                   </span>
                   {selectedText.background_fill && (
                     <button
@@ -3265,14 +3412,14 @@ export function KonvaTextWorkbench({
                       }
                       className="text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
                     >
-                      清除底色
+                      清除
                     </button>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
                     type="color"
-                    value={selectedText.background_fill || '#111827'}
+                    value={selectedText.background_fill || '#111315'}
                     onChange={(event) =>
                       patchLayer(
                         selectedText.id,
@@ -3284,7 +3431,7 @@ export function KonvaTextWorkbench({
                         true
                       )
                     }
-                    className="h-7 w-10 shrink-0 cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                    className="h-7 w-9 shrink-0 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                   />
                   <button
                     type="button"
@@ -3312,9 +3459,9 @@ export function KonvaTextWorkbench({
                         true
                       );
                     }}
-                    className="flex-1 rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink)] hover:border-[#E5A93C]"
+                    className="flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                   >
-                    采样底色遮盖原字
+                    采色遮原字
                   </button>
                   <button
                     type="button"
@@ -3329,14 +3476,126 @@ export function KonvaTextWorkbench({
                         '抹除选中区域的底图原文字，无缝修复背景'
                       )
                     }
-                    title="发送该文字区域蒙版到 AI 局部重绘抹除原字"
-                    className="rounded-md bg-fuchsia-500/15 px-2 py-1 text-[10px] font-medium text-fuchsia-600 hover:bg-fuchsia-500/25 dark:text-fuchsia-300"
+                    title="AI 局部重绘抹除原字"
+                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                   >
-                    <WandSparkles className="inline h-3 w-3 mr-0.5" />
                     AI抹字
                   </button>
                 </div>
               </div>
+
+              {/* Quiet Monochrome DE / JP / RU Copy Expansion Check Meter */}
+              {(() => {
+                const meter = evaluateCopyExpansion(
+                  selectedText,
+                  box.width,
+                  copyCheckLocale
+                );
+                const dotColor = meter.overflowRisk
+                  ? '#DC2626'
+                  : meter.warningRisk
+                  ? '#2563EB'
+                  : '#16A34A';
+                const handleAutoFitCopy = () => {
+                  const maxSafeWidth = Math.max(
+                    120,
+                    Math.min(artboardWidth - selectedText.x - 16, box.width)
+                  );
+                  const nextFontSize = meter.overflowRisk
+                    ? Math.max(14, Math.round(selectedText.font_size * 0.85))
+                    : selectedText.font_size;
+                  patchLayer(
+                    selectedText.id,
+                    { width: maxSafeWidth, font_size: nextFontSize },
+                    true
+                  );
+                };
+                return (
+                  <div
+                    data-testid="copy-expansion-check-meter"
+                    className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink)]">
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        {copyCheckLocale.toUpperCase()} 长度校验 ·{' '}
+                        {meter.overflowRisk
+                          ? '溢出预警'
+                          : meter.warningRisk
+                          ? '接近上限'
+                          : '正常'}
+                      </span>
+                      <span
+                        data-testid="copy-expansion-pct"
+                        className="font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]"
+                      >
+                        +{meter.expansionPct}% · {meter.utilizationPct}%
+                      </span>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="本地化膨胀校验语种"
+                      className="grid grid-cols-3 gap-1"
+                    >
+                      {(
+                        [
+                          { id: 'de' as const, label: 'DE +25%' },
+                          { id: 'ru' as const, label: 'RU +25%' },
+                          { id: 'ja' as const, label: 'JP' },
+                        ] as const
+                      ).map((loc) => {
+                        const active = copyCheckLocale === loc.id;
+                        return (
+                          <button
+                            key={loc.id}
+                            type="button"
+                            aria-pressed={active}
+                            data-testid={`copy-check-locale-${loc.id}`}
+                            onClick={() => setCopyCheckLocale(loc.id)}
+                            className={`rounded-lg border py-1 font-mono-tabular text-[10px] font-semibold transition-colors ${
+                              active
+                                ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
+                            }`}
+                          >
+                            {loc.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--ef-surface)]">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.max(4, meter.utilizationPct))}%`,
+                          backgroundColor: dotColor,
+                        }}
+                      />
+                    </div>
+
+                    {(meter.overflowRisk || meter.warningRisk) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[10px] text-[var(--ef-ink-secondary)]">
+                          {meter.summary}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="copy-expansion-autofit-btn"
+                          onClick={handleAutoFitCopy}
+                          className="shrink-0 rounded-md bg-[var(--ef-primary)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
+                        >
+                          一键适配
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Quick Natural Command */}
               <div className="flex gap-1.5">
@@ -3355,8 +3614,8 @@ export function KonvaTextWorkbench({
                       }
                     }
                   }}
-                  placeholder="快捷指令：放大、加粗、居中、金色..."
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)]"
+                  placeholder="快捷指令：放大、加粗、居中..."
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -3370,7 +3629,7 @@ export function KonvaTextWorkbench({
                       setQuickCommand('');
                     }
                   }}
-                  className="rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-xs font-semibold text-[#111827]"
+                  className="rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
                   应用
                 </button>
@@ -3379,8 +3638,8 @@ export function KonvaTextWorkbench({
               {/* 1-Click Multi-Language Translation */}
               <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                  <Languages className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  一键多语转译主副标题
+                  <Languages className="h-3.5 w-3.5" />
+                  多语转译
                 </span>
                 <div className="flex flex-wrap gap-1">
                   {LOCALES.map((item) => (
@@ -3389,7 +3648,7 @@ export function KonvaTextWorkbench({
                       type="button"
                       disabled={translating}
                       onClick={() => void translateTextLayers(item.lang)}
-                      className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[#E5A93C] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                      className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-50"
                     >
                       {item.label}
                     </button>
@@ -3410,9 +3669,7 @@ export function KonvaTextWorkbench({
                 selectedElement.shape_variant === 'rect' ||
                 selectedElement.shape_variant === 'pill') && (
                 <label className="block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                  {selectedElement.kind === 'price_tag'
-                    ? '促销现价数字'
-                    : '元素内文案（支持画布双击修改）'}
+                  {selectedElement.kind === 'price_tag' ? '现价' : '元素文案'}
                   <input
                     type="text"
                     value={selectedElement.text || ''}
@@ -3422,7 +3679,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onBlur={commitElementInput}
-                    className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </label>
               )}
@@ -3441,11 +3698,11 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
+                      className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
                     />
                   </label>
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    划线原价
+                    原价
                     <input
                       type="text"
                       value={selectedElement.original_price || ''}
@@ -3455,11 +3712,11 @@ export function KonvaTextWorkbench({
                         })
                       }
                       onBlur={commitElementInput}
-                      className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
+                      className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
                     />
                   </label>
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    顶标文案
+                    顶标
                     <input
                       type="text"
                       value={selectedElement.sub_text || ''}
@@ -3469,7 +3726,7 @@ export function KonvaTextWorkbench({
                         })
                       }
                       onBlur={commitElementInput}
-                      className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
+                      className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)]"
                     />
                   </label>
                 </div>
@@ -3486,13 +3743,13 @@ export function KonvaTextWorkbench({
                         true
                       )
                     }
-                    className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium ${
+                    className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
                       (selectedElement.callout_direction || 'right') === 'right'
-                        ? 'border-[#E5A93C] bg-[#E5A93C]/20 text-[var(--ef-accent)]'
-                        : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                        ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                     }`}
                   >
-                    圆点在左（指向右）
+                    指向右
                   </button>
                   <button
                     type="button"
@@ -3503,13 +3760,13 @@ export function KonvaTextWorkbench({
                         true
                       )
                     }
-                    className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium ${
+                    className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
                       selectedElement.callout_direction === 'left'
-                        ? 'border-[#E5A93C] bg-[#E5A93C]/20 text-[var(--ef-accent)]'
-                        : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                        ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
                     }`}
                   >
-                    圆点在右（指向左）
+                    指向左
                   </button>
                 </div>
               )}
@@ -3517,13 +3774,13 @@ export function KonvaTextWorkbench({
               {selectedElement.kind !== 'sticker' && (
                 <div className="grid grid-cols-3 gap-2">
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    主填充色
+                    填充
                     <input
                       type="color"
                       value={
                         selectedElement.fill?.startsWith('#')
                           ? selectedElement.fill
-                          : '#1E293B'
+                          : '#111315'
                       }
                       onChange={(event) =>
                         patchElement(
@@ -3532,17 +3789,17 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                     />
                   </label>
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    边框/强调
+                    描边
                     <input
                       type="color"
                       value={
                         selectedElement.stroke?.startsWith('#')
                           ? selectedElement.stroke
-                          : '#E5A93C'
+                          : '#111315'
                       }
                       onChange={(event) =>
                         patchElement(
@@ -3557,11 +3814,11 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                     />
                   </label>
                   <label className="text-[11px] text-[var(--ef-ink-secondary)]">
-                    文字颜色
+                    字色
                     <input
                       type="color"
                       value={selectedElement.text_color || '#FFFFFF'}
@@ -3572,7 +3829,7 @@ export function KonvaTextWorkbench({
                           true
                         )
                       }
-                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border-strong)] bg-transparent"
+                      className="mt-1 h-7 w-full cursor-pointer rounded border border-[var(--ef-border)] bg-transparent"
                     />
                   </label>
                 </div>
@@ -3593,7 +3850,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitElementInput}
-                    className="mt-1 w-full accent-[#E5A93C]"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
                 {selectedElement.kind !== 'sticker' && (
@@ -3610,7 +3867,7 @@ export function KonvaTextWorkbench({
                         })
                       }
                       onMouseUp={commitElementInput}
-                      className="mt-1 w-full accent-[#E5A93C]"
+                      className="mt-1 w-full accent-[#2563EB]"
                     />
                   </label>
                 )}
@@ -3630,7 +3887,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitElementInput}
-                    className="mt-1 w-full accent-[#E5A93C]"
+                    className="mt-1 w-full accent-[#2563EB]"
                   />
                 </label>
               )}
@@ -3639,14 +3896,14 @@ export function KonvaTextWorkbench({
                 <button
                   type="button"
                   onClick={() => reorderElement(selectedElement.id, 1)}
-                  className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                  className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
                 >
                   上移一层
                 </button>
                 <button
                   type="button"
                   onClick={() => reorderElement(selectedElement.id, -1)}
-                  className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                  className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
                 >
                   下移一层
                 </button>
@@ -3656,20 +3913,17 @@ export function KonvaTextWorkbench({
 
           {/* EMPTY SELECTION STATE */}
           {!selectedText && !selectedElement && (
-            <div className="space-y-2.5 rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-3 text-center text-xs text-[var(--ef-ink-muted)]">
+            <div className="space-y-2.5 rounded-xl border border-dashed border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-4 text-center text-xs text-[var(--ef-ink-muted)]">
               <p className="font-medium text-[var(--ef-ink-secondary)]">
-                点击画布上的文字或装饰元素即可编辑属性
-              </p>
-              <p className="text-[11px] leading-relaxed">
-                在左侧「元素装饰」一键添加爆款角标、价格标签卡、卖点指引线、渐变底条或上传品牌透明贴纸。
+                未选中图层
               </p>
               <div className="flex justify-center gap-1.5 pt-1">
                 <button
                   type="button"
                   onClick={() => addTextLayer()}
-                  className="rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#111827]"
+                  className="rounded-full bg-[var(--ef-primary)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
-                  + 新增文字
+                  + 文字
                 </button>
                 <button
                   type="button"
@@ -3677,9 +3931,9 @@ export function KonvaTextWorkbench({
                     setLeftTab('elements');
                     setLibraryOpen(true);
                   }}
-                  className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)]"
+                  className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                 >
-                  浏览装饰库
+                  装饰库
                 </button>
               </div>
             </div>
@@ -3691,22 +3945,41 @@ export function KonvaTextWorkbench({
           <button
             type="button"
             onClick={onExportZip}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs font-medium text-[var(--ef-ink)] hover:border-[#E5A93C]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
           >
             <Download className="h-3.5 w-3.5" />
-            下载审校包
+            审校包
           </button>
           <button
             type="button"
             disabled={exporting || exportBlocked}
             onClick={() => void handleExportPng()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-2.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-2.5 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" />
             {exporting ? '导出中…' : '导出 2x PNG'}
           </button>
         </div>
       </div>
+
+      {/* LibTV Interactive Draggable Grid-Slice Modal */}
+      {onSliceGrid && (
+        <GridSliceModal
+          open={gridSliceModalOpen}
+          imageUrl={resolvedSliceImageUrl}
+          imageWidth={imageElement.naturalWidth}
+          imageHeight={imageElement.naturalHeight}
+          busy={Boolean(slicingGrid)}
+          onClose={() => setGridSliceModalOpen(false)}
+          onConfirmSlice={async (rows, cols, rowSplits, colSplits, autoTrim) => {
+            await handleSliceGrid(rows, cols, {
+              row_splits: rowSplits,
+              col_splits: colSplits,
+              auto_trim_borders: autoTrim,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

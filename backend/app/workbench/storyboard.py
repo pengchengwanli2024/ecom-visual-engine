@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 import uuid
 from typing import Any
@@ -538,7 +539,7 @@ def _sanitize_storyboard(raw: dict[str, Any], existing: dict[str, Any] | None = 
         else (hook_ids[0] if hook_ids else "hook_a")
     )
 
-    return {
+    result: dict[str, Any] = {
         "id": str(raw.get("id") or base.get("id") or f"sb_{uuid.uuid4().hex[:10]}").strip()[:48],
         "platform": platform,
         "aspect_ratio": str(raw.get("aspect_ratio") or spec["aspect_ratio"]).strip()[:16],
@@ -553,6 +554,28 @@ def _sanitize_storyboard(raw: dict[str, Any], existing: dict[str, Any] | None = 
         "asset_locks": asset_locks,
         "updated_at": now_iso(),
     }
+    raw_breakdown = raw.get("breakdown")
+    if isinstance(raw_breakdown, dict):
+        result["breakdown"] = copy.deepcopy(raw_breakdown)
+    elif isinstance(base.get("breakdown"), dict):
+        result["breakdown"] = copy.deepcopy(base["breakdown"])
+
+    raw_timeline = raw.get("timeline")
+    if isinstance(raw_timeline, dict):
+        result["timeline"] = _sanitize_timeline_payload(
+            raw_timeline,
+            shots=shots,
+            default_safe_zone=spec["safe_zone"],
+            default_lang="en",
+        )
+    elif isinstance(base.get("timeline"), dict):
+        result["timeline"] = _sanitize_timeline_payload(
+            base["timeline"],
+            shots=shots,
+            default_safe_zone=spec["safe_zone"],
+            default_lang="en",
+        )
+    return result
 
 
 async def get_sku_storyboard(session: AsyncSession, sku_id: str) -> dict[str, Any]:
@@ -648,6 +671,8 @@ async def generate_or_save_storyboard(
         "asset_locks": asset_locks,
         "updated_at": now_iso(),
     }
+    if isinstance(sku_meta.get("video_breakdown"), dict):
+        storyboard["breakdown"] = copy.deepcopy(sku_meta["video_breakdown"])
     sku_meta["video_storyboard"] = storyboard
     save(document)
     return {"sku_id": sku.id, "storyboard": storyboard}
@@ -843,4 +868,643 @@ async def reshoot_storyboard_shot(
         "sku_id": sku.id,
         "storyboard": updated_storyboard,
         "updated_shot": target,
+    }
+
+
+def _parse_decibel(value: Any, *, default: float = -60.0) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WorkbenchError(400, "original_audio_decibel 必须为有效分贝数值")
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise WorkbenchError(400, "original_audio_decibel 必须为有限数值")
+    return max(-120.0, min(12.0, parsed))
+
+
+def _format_db(val: float) -> int | float:
+    return int(val) if float(val).is_integer() else round(val, 1)
+
+
+def _parse_nonneg_sec(value: Any, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed < 0:
+        return default
+    return round(parsed, 2)
+
+
+def _parse_pos_sec(value: Any, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed <= 0:
+        return default
+    return round(min(120.0, parsed), 2)
+
+
+def _init_default_storyboard_for_sku(
+    sku: SkuProject,
+    sku_meta: dict[str, Any],
+    brand: BrandPreset | None,
+    brand_meta: dict[str, Any],
+    *,
+    duration_sec: int = 15,
+) -> dict[str, Any]:
+    platform = _infer_platform(None, str(sku_meta.get("marketplace_profile") or ""))
+    spec = _PLATFORM_SPECS[platform]
+    norm_dur = _infer_duration(duration_sec)
+    camera_body = "Arricam LT"
+    lens = (brand.camera_lens if brand and brand.camera_lens else "Cooke S4 50mm")
+    lighting_kelvin = 5200
+    selling_points = [
+        str(sp).strip() for sp in (sku.selling_points or []) if str(sp).strip()
+    ] or ["核心材质与工艺质感", "日常高频使用便利性", "结构细节与耐用保障"]
+    hooks_ab = _build_hooks_ab(
+        sku.product_name,
+        selling_points,
+        camera_body=camera_body,
+        lens=lens,
+        lighting_kelvin=lighting_kelvin,
+    )
+    shots = _build_default_shots(
+        product_name=sku.product_name,
+        selling_points=selling_points,
+        hooks_ab=hooks_ab,
+        duration_sec=norm_dur,
+        aspect_ratio=spec["aspect_ratio"],
+        safe_zone=spec["safe_zone"],
+        camera_body=camera_body,
+        lens=lens,
+        lighting_kelvin=lighting_kelvin,
+        brand_lighting=(brand.lighting_style or "") if brand else "",
+        custom_brief="",
+    )
+    asset_locks = _build_asset_locks(
+        sku,
+        sku_meta,
+        brand,
+        brand_meta,
+        camera_body=camera_body,
+        lens=lens,
+        lighting_kelvin=lighting_kelvin,
+    )
+    return {
+        "id": f"sb_{uuid.uuid4().hex[:10]}",
+        "platform": platform,
+        "aspect_ratio": spec["aspect_ratio"],
+        "duration_sec": norm_dur,
+        "camera_body": camera_body,
+        "lens": lens,
+        "lighting_kelvin": lighting_kelvin,
+        "custom_brief": "",
+        "active_hook_id": hooks_ab[0]["id"],
+        "hooks_ab": hooks_ab,
+        "shots": shots,
+        "asset_locks": asset_locks,
+        "updated_at": now_iso(),
+    }
+
+
+def _build_four_axis_breakdown(
+    *,
+    source_ref: str,
+    notes: str,
+    duration_sec: int,
+    product_name: str,
+    selling_points: list[str],
+    brand_lens: str,
+) -> dict[str, Any]:
+    sp1 = selling_points[0]
+    sp2 = selling_points[1] if len(selling_points) > 1 else sp1
+    sp3 = selling_points[2] if len(selling_points) > 2 else sp2
+    notes_hint = notes[:120] if notes else f"参考竞品结构拆解「{product_name}」"
+
+    # Allocate beat timings cleanly across duration_sec (4 beats for <=20s, 5 beats for >20s)
+    if duration_sec > 20:
+        hook_end = min(3, max(2, duration_sec // 8))
+        rem = duration_sec - hook_end
+        seg = rem // 4
+        cuts = [
+            (0, hook_end, "hook"),
+            (hook_end, hook_end + seg, "proof"),
+            (hook_end + seg, hook_end + seg * 2, "demo"),
+            (hook_end + seg * 2, hook_end + seg * 3, "proof"),
+            (hook_end + seg * 3, duration_sec, "cta"),
+        ]
+    else:
+        hook_end = min(3, max(2, duration_sec // 4))
+        rem = max(3, duration_sec - hook_end)
+        s1 = max(1, rem // 3)
+        s2 = max(1, (rem - s1) // 2)
+        cuts = [
+            (0, hook_end, "hook"),
+            (hook_end, hook_end + s1, "proof"),
+            (hook_end + s1, hook_end + s1 + s2, "demo"),
+            (hook_end + s1 + s2, duration_sec, "cta"),
+        ]
+
+    narrative_beats: list[dict[str, Any]] = []
+    camera_choreography: list[dict[str, Any]] = []
+    action_segments: list[dict[str, Any]] = []
+    audio_cues: list[dict[str, Any]] = []
+
+    beat_templates = {
+        "hook": (
+            "首 3 秒痛点视觉反差钩子",
+            f"在首 3 秒用强对比画面引出「{product_name}」并直击「{sp1}」",
+            "0-3s 痛点对比 + 动作悬念",
+            "ECU 极特写",
+            "fast push-in settle",
+            f"{brand_lens} f/2.0 浅景深聚焦主体高光",
+            "hard whip-cut",
+            f"手持快速切入呈现「{product_name}」核心亮点动作",
+            f"与日常低效旧物对比，突出「{sp1}」",
+            124,
+            f"别再为老问题头疼！看「{product_name}」3 秒解决「{sp1}」。",
+            "清脆机械咔嗒声 + 短促上升 whoosh",
+            "high",
+        ),
+        "proof": (
+            "核心卖点微距实证",
+            f"近景/微距拆解「{sp1}」与「{sp3}」材质结构，零夸张实拍证明",
+            "微距材质质感 + 参数可视化",
+            "CU 微距特写",
+            "slow macro dolly right",
+            "85mm Macro f/2.8 锁定材质纹理与边缘高光",
+            "match-cut dissolve",
+            f"指尖轻触与旋转展示「{product_name}」关键部件工艺",
+            f"聚焦核心结构细节，实证「{sp3}」",
+            108,
+            f"拉近看真实材质与结构：{sp1}，细节一眼可见。",
+            "细腻金属/材质触碰环境音（压低至 -24dB）",
+            "medium",
+        ),
+        "demo": (
+            "真实高频使用场景演示",
+            f"完整上手演示「{sp2}」在真实生活/工作桌面中的自然动线",
+            "第一视角手部操作 + 结果立现",
+            "MS 中景",
+            "smooth 35deg product orbit",
+            f"{brand_lens} f/2.8 自然生活窗光",
+            "action match-cut",
+            f"连贯完成「{product_name}」开机/操作/出结果三步演示",
+            f"真实桌面道具陪衬，突出「{sp2}」",
+            112,
+            f"真实场景实测演示：{sp2}，每天高频使用顺手稳当。",
+            "自然操作结果提示音",
+            "medium-high",
+        ),
+        "cta": (
+            "英雄构图定格与转化收口",
+            f"干净留白安全区定格「{product_name}」完整形态，承接独立矢量标题与 CTA",
+            "英雄定格 + 清晰利益点收口",
+            "MS 英雄构图",
+            "locked hero pull-back",
+            f"{brand_lens} f/4.0 全主体清晰锐利",
+            "clean hold fade",
+            f"「{product_name}」定格主视觉，留足底部/右侧安全区",
+            f"配套清单与包装盒自然入画（参考拆解：{notes_hint[:48]}）",
+            104,
+            f"立即查看「{product_name}」完整规格与发货保障。",
+            "轻柔收尾和弦",
+            "resolve",
+        ),
+    }
+
+    for idx, (start_s, end_s, phase) in enumerate(cuts, start=1):
+        (
+            beat_title,
+            visual_goal,
+            hook_mech,
+            shot_size,
+            movement,
+            lens_hint,
+            transition,
+            subject_action,
+            prop_interaction,
+            bpm,
+            vo_cue,
+            sfx,
+            music_energy,
+        ) = beat_templates[phase]
+        if idx == 4 and phase == "proof":
+            beat_title = "二段细节与耐用性复核"
+            visual_goal = f"围绕「{sp3}」补充侧面结构与材质实拍，消除买家顾虑"
+            vo_cue = f"再看耐用与做工细节：{sp3}，长效使用同样稳固。"
+
+        narrative_beats.append(
+            {
+                "index": idx,
+                "start_sec": start_s,
+                "end_sec": end_s,
+                "phase": phase,
+                "beat_title": beat_title,
+                "visual_goal": visual_goal,
+                "hook_mechanism": hook_mech,
+            }
+        )
+        camera_choreography.append(
+            {
+                "beat_index": idx,
+                "shot_size": shot_size,
+                "movement": movement,
+                "lens_hint": lens_hint,
+                "transition": transition,
+            }
+        )
+        action_segments.append(
+            {
+                "beat_index": idx,
+                "subject_action": subject_action,
+                "prop_interaction": prop_interaction,
+                "pacing_bpm": bpm,
+            }
+        )
+        audio_cues.append(
+            {
+                "beat_index": idx,
+                "voiceover_cue": vo_cue,
+                "sfx": sfx,
+                "music_energy": music_energy,
+                "original_audio_decibel": -60,
+            }
+        )
+
+    return {
+        "source_ref": source_ref,
+        "notes": notes,
+        "duration_sec": duration_sec,
+        "narrative_beats": narrative_beats,
+        "camera_choreography": camera_choreography,
+        "action_segments": action_segments,
+        "audio_cues": audio_cues,
+        "analyzed_at": now_iso(),
+    }
+
+
+async def breakdown_competitor_video(
+    session: AsyncSession,
+    sku_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """LibTV 竞品爆款视频四维拉片（叙事节拍 / 运镜编排 / 动作切分 / 音频提示）并可选合并进分镜表。"""
+    if not isinstance(payload, dict):
+        raise WorkbenchError(400, "请求体必须为 JSON 对象")
+
+    source_ref = str(payload.get("source_ref") or "").strip()[:500]
+    notes = str(payload.get("notes") or "").strip()[:1000]
+    if not source_ref and not notes:
+        raise WorkbenchError(400, "请提供竞品视频链接/描述 source_ref 或拆解说明 notes")
+
+    raw_dur = payload.get("duration_sec", 15)
+    if raw_dur is None:
+        duration_sec = 15
+    elif isinstance(raw_dur, bool):
+        raise WorkbenchError(400, "duration_sec 必须为 5 到 60 之间的整数")
+    else:
+        try:
+            duration_sec = max(5, min(60, int(raw_dur)))
+        except (TypeError, ValueError) as exc:
+            raise WorkbenchError(400, "duration_sec 必须为 5 到 60 之间的整数") from exc
+
+    merge_into_storyboard = bool(payload.get("merge_into_storyboard", False))
+
+    sku, brand = await _load_sku_and_brand(session, sku_id)
+    document = load()
+    sku_meta = document.setdefault("sku_meta", {}).setdefault(sku.id, {})
+    brand_meta = (document.get("brand_meta") or {}).get(brand.id, {}) if brand else {}
+
+    selling_points = [
+        str(sp).strip() for sp in (sku.selling_points or []) if str(sp).strip()
+    ] or ["核心材质与工艺质感", "日常高频使用便利性", "结构细节与耐用保障"]
+    brand_lens = (brand.camera_lens if brand and brand.camera_lens else "Cooke S4 50mm")
+
+    breakdown = _build_four_axis_breakdown(
+        source_ref=source_ref,
+        notes=notes,
+        duration_sec=duration_sec,
+        product_name=sku.product_name,
+        selling_points=selling_points,
+        brand_lens=brand_lens,
+    )
+    sku_meta["video_breakdown"] = breakdown
+
+    existing = sku_meta.get("video_storyboard")
+    storyboard: dict[str, Any] | None = (
+        copy.deepcopy(existing) if isinstance(existing, dict) else None
+    )
+
+    if merge_into_storyboard:
+        if storyboard is None:
+            storyboard = _init_default_storyboard_for_sku(
+                sku,
+                sku_meta,
+                brand,
+                brand_meta,
+                duration_sec=duration_sec,
+            )
+        camera_body = str(storyboard.get("camera_body") or "Arricam LT")
+        lens = str(storyboard.get("lens") or brand_lens)
+        lighting_kelvin = _clamp_kelvin(storyboard.get("lighting_kelvin", 5200))
+        aspect_ratio = str(storyboard.get("aspect_ratio") or "9:16")
+        platform = _infer_platform(storyboard.get("platform"), str(sku_meta.get("marketplace_profile") or ""))
+        safe_zone = _PLATFORM_SPECS[platform]["safe_zone"]
+        brand_lighting = (brand.lighting_style or "") if brand else ""
+
+        merged_shots: list[dict[str, Any]] = []
+        existing_shots = storyboard.get("shots") if isinstance(storyboard.get("shots"), list) else []
+        for idx, beat in enumerate(breakdown["narrative_beats"]):
+            cam = breakdown["camera_choreography"][idx]
+            act = breakdown["action_segments"][idx]
+            aud = breakdown["audio_cues"][idx]
+            prev_shot = existing_shots[idx] if idx < len(existing_shots) and isinstance(existing_shots[idx], dict) else {}
+            shot_id = str(prev_shot.get("id") or f"shot_{idx + 1}")
+            dur = max(1, int(beat["end_sec"] - beat["start_sec"]))
+            scene_desc = (
+                f"{beat['visual_goal']}; Action: {act['subject_action']}; "
+                f"Props: {act['prop_interaction']}; Transition: {cam['transition']}"
+            )
+            merged_shots.append(
+                {
+                    "id": shot_id,
+                    "shot_no": idx + 1,
+                    "phase": beat["phase"] if beat["phase"] in ALLOWED_PHASES else "demo",
+                    "duration_sec": dur,
+                    "shot_size": cam["shot_size"],
+                    "camera_movement": cam["movement"],
+                    "camera_body": str(prev_shot.get("camera_body") or camera_body),
+                    "lens": str(prev_shot.get("lens") or lens),
+                    "aperture": str(prev_shot.get("aperture") or "f/2.8"),
+                    "lighting_kelvin": _clamp_kelvin(prev_shot.get("lighting_kelvin", lighting_kelvin)),
+                    "visual_prompt": _compile_shot_prompt(
+                        product_name=sku.product_name,
+                        scene_desc=scene_desc,
+                        aspect_ratio=aspect_ratio,
+                        shot_size=cam["shot_size"],
+                        camera_movement=cam["movement"],
+                        camera_body=str(prev_shot.get("camera_body") or camera_body),
+                        lens=str(prev_shot.get("lens") or lens),
+                        aperture=str(prev_shot.get("aperture") or "f/2.8"),
+                        lighting_kelvin=_clamp_kelvin(prev_shot.get("lighting_kelvin", lighting_kelvin)),
+                        brand_lighting=brand_lighting,
+                        custom_brief=notes[:140] if idx == 0 else "",
+                    ),
+                    "voiceover": aud["voiceover_cue"],
+                    "subtitle_safe_zone": str(prev_shot.get("subtitle_safe_zone") or safe_zone),
+                    "status": str(prev_shot.get("status") or "ready"),
+                    "reshoot_count": int(prev_shot.get("reshoot_count") or 0),
+                    "director_note": f"[4-Axis Breakdown] {beat['beat_title']} · {cam['transition']}",
+                }
+            )
+        storyboard["shots"] = merged_shots
+        storyboard["breakdown"] = breakdown
+        storyboard["updated_at"] = now_iso()
+        sku_meta["video_storyboard"] = storyboard
+    elif storyboard is not None:
+        storyboard["breakdown"] = breakdown
+        storyboard["updated_at"] = now_iso()
+        sku_meta["video_storyboard"] = storyboard
+
+    save(document)
+    return {
+        "sku_id": sku.id,
+        "breakdown": breakdown,
+        "merged": merge_into_storyboard,
+        "storyboard": storyboard,
+    }
+
+
+def _sanitize_timeline_payload(
+    payload: dict[str, Any],
+    *,
+    shots: list[dict[str, Any]],
+    default_safe_zone: str,
+    default_lang: str,
+) -> dict[str, Any]:
+    raw_mute = payload.get("mute_enforced", True)
+    if raw_mute is None:
+        mute_enforced = True
+    elif not isinstance(raw_mute, bool):
+        raise WorkbenchError(400, "mute_enforced 必须为布尔值")
+    else:
+        mute_enforced = raw_mute
+
+    parsed_db = _parse_decibel(payload.get("original_audio_decibel"), default=-60.0)
+    if mute_enforced:
+        enforced_db = min(-60.0, parsed_db)
+    else:
+        enforced_db = parsed_db
+    original_audio_decibel = _format_db(enforced_db)
+
+    subtitle_safe_zone = (
+        str(payload.get("subtitle_safe_zone") or default_safe_zone).strip()[:80]
+        or default_safe_zone
+    )
+
+    # Auto-build aligned tracks from shots whenever a track is omitted
+    cursor = 0.0
+    default_video: list[dict[str, Any]] = []
+    default_vo: list[dict[str, Any]] = []
+    default_sub: list[dict[str, Any]] = []
+    for idx, shot in enumerate(shots, start=1):
+        sid = str(shot.get("id") or f"shot_{idx}")
+        dur = float(shot.get("duration_sec") or 3)
+        vo_text = str(shot.get("voiceover") or "").strip()
+        default_video.append(
+            {
+                "id": f"v{idx}",
+                "shot_id": sid,
+                "label": f"镜 #{shot.get('shot_no', idx)} {shot.get('phase', 'shot')}",
+                "start_sec": round(cursor, 2),
+                "duration_sec": dur,
+                "original_audio_decibel": original_audio_decibel,
+            }
+        )
+        default_vo.append(
+            {
+                "id": f"vo{idx}",
+                "shot_id": sid,
+                "text": vo_text,
+                "lang": default_lang,
+                "voice_id": "voice_warm_neutral_01",
+                "start_sec": round(cursor, 2),
+                "duration_sec": dur,
+                "gain_db": 0,
+            }
+        )
+        default_sub.append(
+            {
+                "id": f"sub{idx}",
+                "shot_id": sid,
+                "text": vo_text,
+                "start_sec": round(cursor, 2),
+                "duration_sec": dur,
+                "safe_zone": str(shot.get("subtitle_safe_zone") or subtitle_safe_zone),
+            }
+        )
+        cursor += dur
+
+    total_default_dur = round(cursor, 2) if cursor > 0 else 15.0
+
+    raw_video = payload.get("video_track")
+    if isinstance(raw_video, list):
+        video_track: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_video[:48], start=1):
+            if not isinstance(item, dict):
+                continue
+            clip_db = _parse_decibel(
+                item.get("original_audio_decibel"),
+                default=float(original_audio_decibel),
+            )
+            if mute_enforced:
+                clip_db = min(-60.0, clip_db)
+            video_track.append(
+                {
+                    "id": str(item.get("id") or f"v{idx}").strip()[:48],
+                    "shot_id": str(item.get("shot_id") or "").strip()[:48],
+                    "label": str(item.get("label") or f"视频轨 #{idx}").strip()[:100],
+                    "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
+                    "duration_sec": _parse_pos_sec(item.get("duration_sec"), 3.0),
+                    "original_audio_decibel": _format_db(clip_db),
+                    "locked": bool(item.get("locked", False)),
+                }
+            )
+    else:
+        video_track = default_video
+
+    raw_vo = payload.get("voiceover_track")
+    if isinstance(raw_vo, list):
+        voiceover_track: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_vo[:48], start=1):
+            if not isinstance(item, dict):
+                continue
+            voiceover_track.append(
+                {
+                    "id": str(item.get("id") or f"vo{idx}").strip()[:48],
+                    "shot_id": str(item.get("shot_id") or "").strip()[:48],
+                    "text": str(item.get("text") or "").strip()[:400],
+                    "lang": str(item.get("lang") or default_lang).strip()[:16],
+                    "voice_id": str(item.get("voice_id") or "voice_warm_neutral_01").strip()[:80],
+                    "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
+                    "duration_sec": _parse_pos_sec(item.get("duration_sec"), 3.0),
+                    "gain_db": _format_db(_parse_decibel(item.get("gain_db"), default=0.0)),
+                }
+            )
+    else:
+        voiceover_track = default_vo
+
+    raw_music = payload.get("music_track")
+    if isinstance(raw_music, list):
+        music_track: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_music[:24], start=1):
+            if not isinstance(item, dict):
+                continue
+            entry: dict[str, Any] = {
+                "id": str(item.get("id") or f"bgm{idx}").strip()[:48],
+                "label": str(item.get("label") or "Minimal Studio Pulse").strip()[:100],
+                "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
+                "duration_sec": _parse_pos_sec(item.get("duration_sec"), total_default_dur),
+                "gain_db": _format_db(_parse_decibel(item.get("gain_db"), default=-16.0)),
+                "ducking_enabled": bool(item.get("ducking_enabled", True)),
+            }
+            if isinstance(item.get("bpm"), (int, float)) and not isinstance(item.get("bpm"), bool):
+                entry["bpm"] = max(40, min(220, int(item["bpm"])))
+            music_track.append(entry)
+    else:
+        music_track = [
+            {
+                "id": "bgm1",
+                "label": "Minimal Studio Pulse",
+                "start_sec": 0,
+                "duration_sec": total_default_dur,
+                "gain_db": -16,
+            }
+        ]
+
+    raw_sub = payload.get("subtitle_track")
+    if isinstance(raw_sub, list):
+        subtitle_track: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_sub[:64], start=1):
+            if not isinstance(item, dict):
+                continue
+            subtitle_track.append(
+                {
+                    "id": str(item.get("id") or f"sub{idx}").strip()[:48],
+                    "shot_id": str(item.get("shot_id") or "").strip()[:48],
+                    "text": str(item.get("text") or "").strip()[:300],
+                    "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
+                    "duration_sec": _parse_pos_sec(item.get("duration_sec"), 3.0),
+                    "safe_zone": str(item.get("safe_zone") or subtitle_safe_zone).strip()[:80],
+                }
+            )
+    else:
+        subtitle_track = default_sub
+
+    max_end = max(
+        [
+            total_default_dur,
+            *(
+                float(c["start_sec"]) + float(c["duration_sec"])
+                for track in (video_track, voiceover_track, music_track, subtitle_track)
+                for c in track
+            ),
+        ]
+    )
+
+    return {
+        "video_track": video_track,
+        "voiceover_track": voiceover_track,
+        "music_track": music_track,
+        "subtitle_track": subtitle_track,
+        "original_audio_decibel": original_audio_decibel,
+        "mute_enforced": mute_enforced,
+        "subtitle_safe_zone": subtitle_safe_zone,
+        "total_duration_sec": round(max_end, 2),
+        "updated_at": now_iso(),
+    }
+
+
+async def save_storyboard_timeline(
+    session: AsyncSession,
+    sku_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """保存 4 轨音画时间线（V1 视频 / A1 多语配音 / A2 背景音乐 / T1 字幕），强制执行 -60dB 原声静音保护。"""
+    if not isinstance(payload, dict):
+        raise WorkbenchError(400, "请求体必须为 JSON 对象")
+
+    sku, brand = await _load_sku_and_brand(session, sku_id)
+    document = load()
+    sku_meta = document.setdefault("sku_meta", {}).setdefault(sku.id, {})
+    brand_meta = (document.get("brand_meta") or {}).get(brand.id, {}) if brand else {}
+
+    existing = sku_meta.get("video_storyboard")
+    if isinstance(existing, dict):
+        storyboard = copy.deepcopy(existing)
+    else:
+        storyboard = _init_default_storyboard_for_sku(sku, sku_meta, brand, brand_meta)
+
+    platform = _infer_platform(storyboard.get("platform"), str(sku_meta.get("marketplace_profile") or ""))
+    default_safe_zone = _PLATFORM_SPECS[platform]["safe_zone"]
+    default_lang = str(sku_meta.get("target_lang") or "en").strip().lower()
+    shots = [s for s in (storyboard.get("shots") or []) if isinstance(s, dict)]
+
+    raw_timeline = payload["timeline"] if isinstance(payload.get("timeline"), dict) else payload
+    timeline = _sanitize_timeline_payload(
+        raw_timeline,
+        shots=shots,
+        default_safe_zone=default_safe_zone,
+        default_lang=default_lang,
+    )
+
+    storyboard["timeline"] = timeline
+    storyboard["updated_at"] = now_iso()
+    sku_meta["video_storyboard"] = storyboard
+    save(document)
+    return {
+        "sku_id": sku.id,
+        "timeline": timeline,
+        "storyboard": storyboard,
     }

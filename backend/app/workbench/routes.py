@@ -289,8 +289,103 @@ async def events(request: Request) -> StreamingResponse:
     )
 
 
-@router.patch("/api/engine/config")
-async def patch_engine(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+def _default_cloud_video_model(cfg: Any, provider: str) -> str:
+    prov = str(provider or "gemini_video").strip().lower()
+    if prov == "kling_api":
+        return str(getattr(cfg, "kling_video_model", "kling-v2-master") or "kling-v2-master")
+    if prov == "seedance_api":
+        return str(getattr(cfg, "seedance_video_model", "seedance-2.0") or "seedance-2.0")
+    return str(getattr(cfg, "gemini_video_model", "gemini-omni-1.2-flash") or "gemini-omni-1.2-flash")
+
+
+def _augment_engine_config(engine: dict[str, Any], cfg: Any | None = None) -> dict[str, Any]:
+    from app.services.cloud_media_executor import (
+        ALLOWED_CLOUD_VIDEO_PROVIDERS,
+        ALLOWED_NANO_BANANA_MODELS,
+        ALLOWED_ROUTING_POLICIES,
+        compute_cost_transparency,
+        resolve_routed_mode,
+    )
+
+    resolved_cfg = cfg if cfg is not None else get_settings()
+    result = dict(engine or {})
+    raw_policy = str(
+        result.get("routing_policy")
+        or getattr(resolved_cfg, "compute_routing_policy", "local_batch")
+        or "local_batch"
+    ).strip().lower()
+    policy = raw_policy if raw_policy in ALLOWED_ROUTING_POLICIES else "local_batch"
+    provider = str(result.get("cloud_video_provider") or "gemini_video").strip().lower()
+    if provider not in ALLOWED_CLOUD_VIDEO_PROVIDERS:
+        provider = "gemini_video"
+    nb_model = str(
+        result.get("nano_banana_model")
+        or getattr(resolved_cfg, "nano_banana_model", ALLOWED_NANO_BANANA_MODELS[0])
+        or ALLOWED_NANO_BANANA_MODELS[0]
+    ).strip()
+    cloud_vid_model = str(
+        result.get("cloud_video_model") or _default_cloud_video_model(resolved_cfg, provider)
+    ).strip()
+
+    result["routing_policy"] = policy
+    result["image_mode_preference"] = str(result.get("image_mode_preference") or "inherit").strip().lower()
+    result["video_mode_preference"] = str(result.get("video_mode_preference") or "inherit").strip().lower()
+    result["nano_banana_model"] = nb_model
+    result["cloud_video_provider"] = provider
+    result["cloud_video_model"] = cloud_vid_model
+    result["effective_image_mode"] = resolve_routed_mode(
+        "image", stage="final", routing_policy=policy, cfg=resolved_cfg, engine_config=result
+    )
+    result["effective_video_mode"] = resolve_routed_mode(
+        "video", stage="final", routing_policy=policy, cfg=resolved_cfg, engine_config=result
+    )
+    result["cost_transparency"] = compute_cost_transparency(resolved_cfg, result)
+    return result
+
+
+async def _update_engine_config(body: dict, session: AsyncSession) -> JSONResponse:
+    from app.services.cloud_media_executor import (
+        ALLOWED_CLOUD_VIDEO_PROVIDERS,
+        ALLOWED_IMAGE_MODES,
+        ALLOWED_NANO_BANANA_MODELS,
+        ALLOWED_ROUTING_POLICIES,
+        ALLOWED_VIDEO_MODES,
+    )
+
+    if not isinstance(body, dict):
+        return _fail(400, "引擎配置参数必须为 JSON 对象")
+
+    if "routing_policy" in body:
+        policy = str(body.get("routing_policy") or "").strip().lower()
+        if policy not in ALLOWED_ROUTING_POLICIES:
+            return _fail(
+                400,
+                f"无效的算力路由策略：{policy}，可选值为 {', '.join(sorted(ALLOWED_ROUTING_POLICIES))}",
+            )
+    if "image_mode_preference" in body:
+        img_pref = str(body.get("image_mode_preference") or "").strip().lower()
+        if img_pref not in {"inherit", *ALLOWED_IMAGE_MODES}:
+            return _fail(400, f"无效的图像引擎偏好：{img_pref}")
+    if "video_mode_preference" in body:
+        vid_pref = str(body.get("video_mode_preference") or "").strip().lower()
+        if vid_pref not in {"inherit", *ALLOWED_VIDEO_MODES}:
+            return _fail(400, f"无效的视频引擎偏好：{vid_pref}")
+    if "nano_banana_model" in body:
+        nb_model = str(body.get("nano_banana_model") or "").strip()
+        if nb_model not in ALLOWED_NANO_BANANA_MODELS:
+            return _fail(
+                400,
+                f"无效的 Nano Banana 模型：{nb_model}，可选值为 {', '.join(ALLOWED_NANO_BANANA_MODELS)}",
+            )
+    if "cloud_video_provider" in body:
+        vid_provider = str(body.get("cloud_video_provider") or "").strip().lower()
+        if vid_provider not in ALLOWED_CLOUD_VIDEO_PROVIDERS:
+            return _fail(400, f"无效的云端视频供应商：{vid_provider}")
+    if "cloud_video_model" in body:
+        vid_model = str(body.get("cloud_video_model") or "").strip()
+        if not vid_model or len(vid_model) > 120:
+            return _fail(400, "云端视频模型名称无效")
+
     document = load()
     engine = document["engineConfig"]
     for key in (
@@ -307,8 +402,46 @@ async def patch_engine(body: dict, session: AsyncSession = Depends(get_db_sessio
     ):
         if key in body:
             engine[key] = body[key]
+
+    if "routing_policy" in body:
+        engine["routing_policy"] = str(body["routing_policy"]).strip().lower()
+    if "image_mode_preference" in body:
+        raw_pref = str(body["image_mode_preference"]).strip().lower()
+        engine["image_mode_preference"] = "nano_banana" if raw_pref == "gemini_image" else raw_pref
+    if "video_mode_preference" in body:
+        engine["video_mode_preference"] = str(body["video_mode_preference"]).strip().lower()
+    if "nano_banana_model" in body:
+        engine["nano_banana_model"] = str(body["nano_banana_model"]).strip()
+    if "cloud_video_provider" in body:
+        new_provider = str(body["cloud_video_provider"]).strip().lower()
+        engine["cloud_video_provider"] = new_provider
+        if "cloud_video_model" not in body:
+            engine["cloud_video_model"] = _default_cloud_video_model(get_settings(), new_provider)
+    if "cloud_video_model" in body:
+        engine["cloud_video_model"] = str(body["cloud_video_model"]).strip()
+
     save(document)
-    return await _publish(session, engine)
+    return await _publish(session, _augment_engine_config(engine, get_settings()))
+
+
+@router.get("/api/engine/config")
+async def get_engine_config() -> JSONResponse:
+    document = load()
+    engine = document.get("engineConfig") or default_document()["engineConfig"]
+    return JSONResponse(
+        _augment_engine_config(engine, get_settings()),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.patch("/api/engine/config")
+async def patch_engine(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    return await _update_engine_config(body, session)
+
+
+@router.post("/api/engine/config")
+async def post_engine(body: dict, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
+    return await _update_engine_config(body, session)
 
 
 @router.post("/api/engine/comfy/test")
@@ -368,89 +501,136 @@ async def test_comfy(body: dict, session: AsyncSession = Depends(get_db_session)
     return JSONResponse({"ok": ok, "message": message})
 
 
-def _build_engine_runtime_status() -> dict:
+def _build_engine_runtime_status(
+    cfg: Any | None = None,
+    engine_config: dict[str, Any] | None = None,
+) -> dict:
     from app.config import get_settings, usable_secret
+    from app.services.cloud_media_executor import compute_cost_transparency
 
-    cfg = get_settings()
-    vlm_provider = (cfg.vlm_provider or "offline").strip().lower()
+    cfg = cfg if cfg is not None else get_settings()
+    vlm_provider = str(getattr(cfg, "vlm_provider", "offline") or "offline").strip().lower()
     if vlm_provider == "gemini":
-        vlm_ok = usable_secret(cfg.gemini_api_key)
-        vlm_planner = cfg.vlm_planner_model
-        vlm_qa = cfg.vlm_qa_model
+        vlm_ok = usable_secret(str(getattr(cfg, "gemini_api_key", "") or ""))
+        vlm_planner = str(getattr(cfg, "vlm_planner_model", "gemini-2.5-pro") or "gemini-2.5-pro")
+        vlm_qa = str(getattr(cfg, "vlm_qa_model", "gemini-2.5-flash") or "gemini-2.5-flash")
         vlm_url = "https://generativelanguage.googleapis.com"
         vlm_label = "Gemini 云端多模态" if vlm_ok else "Gemini 未配置 GEMINI_API_KEY（自动回退离线规则）"
     elif vlm_provider == "openai":
-        vlm_ok = usable_secret(cfg.openai_api_key)
-        vlm_planner = cfg.openai_planner_model
-        vlm_qa = cfg.openai_qa_model
-        vlm_url = cfg.openai_base_url
+        vlm_ok = usable_secret(str(getattr(cfg, "openai_api_key", "") or ""))
+        vlm_planner = str(getattr(cfg, "openai_planner_model", "gpt-4o") or "gpt-4o")
+        vlm_qa = str(getattr(cfg, "openai_qa_model", "gpt-4o-mini") or "gpt-4o-mini")
+        vlm_url = str(getattr(cfg, "openai_base_url", "") or "")
         vlm_label = "OpenAI 兼容云端模型" if vlm_ok else "OpenAI 未配置 OPENAI_API_KEY（自动回退离线规则）"
     elif vlm_provider == "deepseek":
-        vlm_ok = usable_secret(cfg.deepseek_api_key)
-        vlm_planner = cfg.deepseek_planner_model
-        vlm_qa = cfg.deepseek_qa_model
-        vlm_url = cfg.deepseek_base_url
+        vlm_ok = usable_secret(str(getattr(cfg, "deepseek_api_key", "") or ""))
+        vlm_planner = str(getattr(cfg, "deepseek_planner_model", "deepseek-chat") or "deepseek-chat")
+        vlm_qa = str(getattr(cfg, "deepseek_qa_model", "deepseek-chat") or "deepseek-chat")
+        vlm_url = str(getattr(cfg, "deepseek_base_url", "") or "")
         vlm_label = "DeepSeek 云端模型" if vlm_ok else "DeepSeek 未配置 DEEPSEEK_API_KEY（自动回退离线规则）"
     elif vlm_provider == "local":
-        vlm_ok = bool(cfg.local_vlm_base_url.strip() and cfg.local_vlm_model.strip())
-        vlm_planner = cfg.local_vlm_model
-        vlm_qa = cfg.local_vlm_qa_model if cfg.local_vlm_qa_enabled else "disabled"
-        vlm_url = cfg.local_vlm_base_url
-        vlm_label = f"本地 OpenAI 兼容服务（{cfg.local_vlm_model}）" if vlm_ok else "本地 VLM 未配置地址或模型"
+        local_base = str(getattr(cfg, "local_vlm_base_url", "") or "").strip()
+        local_model = str(getattr(cfg, "local_vlm_model", "") or "").strip()
+        local_qa = str(getattr(cfg, "local_vlm_qa_model", "") or "")
+        local_qa_enabled = bool(getattr(cfg, "local_vlm_qa_enabled", True))
+        vlm_ok = bool(local_base and local_model)
+        vlm_planner = local_model
+        vlm_qa = local_qa if local_qa_enabled else "disabled"
+        vlm_url = local_base
+        vlm_label = f"本地 OpenAI 兼容服务（{local_model}）" if vlm_ok else "本地 VLM 未配置地址或模型"
     else:
         vlm_ok = False
         vlm_planner = "offline"
-        vlm_qa = cfg.local_vlm_qa_model if cfg.local_vlm_qa_enabled else "offline"
+        local_qa = str(getattr(cfg, "local_vlm_qa_model", "offline") or "offline")
+        vlm_qa = local_qa if bool(getattr(cfg, "local_vlm_qa_enabled", True)) else "offline"
         vlm_url = ""
         vlm_label = "离线规则策划（未接入大模型 Key）"
 
-    img_mode = (cfg.comfyui_mode or "offline").strip().lower()
+    img_mode_raw = str(getattr(cfg, "comfyui_mode", "offline") or "offline").strip().lower()
+    img_mode = "nano_banana" if img_mode_raw == "gemini_image" else img_mode_raw
     if img_mode == "local":
-        img_endpoint = cfg.comfyui_base_url.strip()
+        img_endpoint = str(getattr(cfg, "comfyui_base_url", "") or "").strip()
         img_ok = bool(img_endpoint)
         img_label = f"本地 ComfyUI（{img_endpoint}）" if img_ok else "ComfyUI 地址为空"
     elif img_mode == "serverless":
-        img_endpoint = cfg.comfyui_serverless_url.strip()
+        img_endpoint = str(getattr(cfg, "comfyui_serverless_url", "") or "").strip()
         img_ok = bool(img_endpoint)
         img_label = "云端 Serverless 渲染" if img_ok else "Serverless 渲染地址未配置"
+    elif img_mode == "nano_banana":
+        img_endpoint = "https://generativelanguage.googleapis.com"
+        img_ok = usable_secret(str(getattr(cfg, "gemini_api_key", "") or ""))
+        nb_model = str(
+            (engine_config or {}).get("nano_banana_model")
+            or getattr(cfg, "nano_banana_model", "gemini-nano-banana-3")
+            or "gemini-nano-banana-3"
+        )
+        img_label = (
+            f"Nano Banana 云端生图（{nb_model}）"
+            if img_ok
+            else "Nano Banana 未配置 GEMINI_API_KEY"
+        )
     else:
-        img_endpoint = cfg.comfyui_base_url.strip()
+        img_endpoint = str(getattr(cfg, "comfyui_base_url", "") or "").strip()
         img_ok = False
-        img_label = "离线模拟预览（生成灰块占位图用于体验排版与审批）"
+        img_label = "离线模拟预览（生成高保真影棚占位图用于体验排版与审批）"
 
-    vid_mode = (cfg.comfyui_video_mode or "offline").strip().lower()
+    vid_mode = str(getattr(cfg, "comfyui_video_mode", "offline") or "offline").strip().lower()
     if vid_mode == "local":
-        vid_endpoint = cfg.comfyui_base_url.strip()
+        vid_endpoint = str(getattr(cfg, "comfyui_base_url", "") or "").strip()
         vid_ok = bool(vid_endpoint)
         vid_label = "本地 ComfyUI MiniMax H3" if vid_ok else "本地视频渲染地址未配置"
     elif vid_mode == "serverless":
-        vid_endpoint = (cfg.comfyui_video_serverless_url or cfg.comfyui_serverless_url).strip()
+        vid_endpoint = str(
+            getattr(cfg, "comfyui_video_serverless_url", "")
+            or getattr(cfg, "comfyui_serverless_url", "")
+            or ""
+        ).strip()
         vid_ok = bool(vid_endpoint)
         vid_label = "云端视频渲染" if vid_ok else "云端视频渲染地址未配置"
+    elif vid_mode == "gemini_video":
+        vid_endpoint = "https://generativelanguage.googleapis.com"
+        vid_ok = usable_secret(str(getattr(cfg, "gemini_api_key", "") or ""))
+        gv_model = str(getattr(cfg, "gemini_video_model", "gemini-omni-1.2-flash") or "gemini-omni-1.2-flash")
+        vid_label = f"Gemini Video 云端视频（{gv_model}）" if vid_ok else "Gemini Video 未配置 GEMINI_API_KEY"
+    elif vid_mode == "kling_api":
+        vid_endpoint = str(getattr(cfg, "kling_api_base_url", "") or "").strip()
+        vid_ok = usable_secret(str(getattr(cfg, "kling_api_key", "") or "")) and bool(vid_endpoint)
+        kv_model = str(getattr(cfg, "kling_video_model", "kling-v2-master") or "kling-v2-master")
+        vid_label = f"Kling API 云端视频（{kv_model}）" if vid_ok else "Kling API 未配置密钥或地址"
+    elif vid_mode == "seedance_api":
+        vid_endpoint = str(getattr(cfg, "seedance_api_base_url", "") or "").strip()
+        vid_ok = usable_secret(str(getattr(cfg, "seedance_api_key", "") or "")) and bool(vid_endpoint)
+        sv_model = str(getattr(cfg, "seedance_video_model", "seedance-2.0") or "seedance-2.0")
+        vid_label = f"Seedance API 云端视频（{sv_model}）" if vid_ok else "Seedance API 未配置密钥或地址"
     else:
         vid_endpoint = ""
         vid_ok = False
-        vid_label = "支持直接导入 Lovart / 外部 MP4 成片，或接入视频渲染端"
+        vid_label = "支持直接导入 Lovart / 外部 MP4 成片，或接入本地/云端视频引擎"
 
-    s3_ok = bool(cfg.s3_endpoint_url.strip())
-    ozon_ok = usable_secret(cfg.listing_ozon_client_id) and usable_secret(cfg.listing_ozon_api_key)
+    s3_ok = bool(str(getattr(cfg, "s3_endpoint_url", "") or "").strip())
+    ozon_ok = usable_secret(str(getattr(cfg, "listing_ozon_client_id", "") or "")) and usable_secret(
+        str(getattr(cfg, "listing_ozon_api_key", "") or "")
+    )
     preview_only = not img_ok
+    cost_transparency = compute_cost_transparency(cfg, engine_config)
 
     steps: list[str] = []
     if not vlm_ok:
-        steps.append("在根目录 .env 设置 VLM_PROVIDER（deepseek / openai / gemini / local）及对应 API Key 后重启服务即可启用真实 AI 策划与文案转译。")
+        steps.append("在根目录 .env 设置 VLM_PROVIDER（local / deepseek / openai / gemini）及对应配置后重启服务即可启用真实 AI 策划与文案转译。")
     if not img_ok:
-        steps.append("在 .env 设置 COMFYUI_MODE=local 与 COMFYUI_BASE_URL=http://host.docker.internal:8188（宿主机 ComfyUI）或 COMFYUI_MODE=serverless 即可真实出图。")
+        steps.append("在 .env 设置 COMFYUI_MODE=local（本地免费算力）或 COMFYUI_MODE=nano_banana + GEMINI_API_KEY（云端旗舰出图）即可真实出图。")
 
     return {
-        "app_env": cfg.app_env,
+        "app_env": str(getattr(cfg, "app_env", "development")),
         "preview_only": preview_only,
+        "routing_policy": cost_transparency["routing_policy"],
+        "cost_transparency": cost_transparency,
         "vlm": {
             "provider": vlm_provider,
             "configured": vlm_ok,
             "planner_model": vlm_planner,
             "qa_model": vlm_qa,
-            "local_qa_enabled": bool(cfg.local_vlm_qa_enabled),
+            "local_qa_enabled": bool(getattr(cfg, "local_vlm_qa_enabled", True)),
             "base_url": vlm_url,
             "label": vlm_label,
         },
@@ -473,6 +653,240 @@ def _build_engine_runtime_status() -> dict:
         "ozon_configured": ozon_ok,
         "guidance": steps,
     }
+
+
+def _build_engine_health(
+    cfg: Any | None = None,
+    engine_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from app.config import get_settings, usable_secret
+    from app.services.cloud_media_executor import (
+        ALLOWED_NANO_BANANA_MODELS,
+        compute_cost_transparency,
+        is_cloud_image_ready,
+        is_cloud_video_ready,
+        normalize_image_mode,
+        normalize_video_mode,
+    )
+
+    resolved_cfg = cfg if cfg is not None else get_settings()
+    eng = engine_config if isinstance(engine_config, dict) else {}
+    runtime = _build_engine_runtime_status(resolved_cfg, eng)
+    cost = compute_cost_transparency(resolved_cfg, eng)
+    effective_img = cost["effective_image_mode"]
+    effective_vid = cost["effective_video_mode"]
+
+    vlm_provider = str(getattr(resolved_cfg, "vlm_provider", "offline") or "offline").strip().lower()
+    local_vlm_url = str(getattr(resolved_cfg, "local_vlm_base_url", "") or "").strip()
+    local_vlm_model = str(getattr(resolved_cfg, "local_vlm_model", "") or "").strip()
+    local_vlm_qa_model = str(getattr(resolved_cfg, "local_vlm_qa_model", "") or "").strip()
+    local_vlm_qa_enabled = bool(getattr(resolved_cfg, "local_vlm_qa_enabled", True))
+    comfy_base_url = str(getattr(resolved_cfg, "comfyui_base_url", "") or "").strip()
+    env_img_mode = normalize_image_mode(getattr(resolved_cfg, "comfyui_mode", "local"))
+    env_vid_mode = normalize_video_mode(getattr(resolved_cfg, "comfyui_video_mode", "serverless"))
+
+    active_nb_model = str(
+        eng.get("nano_banana_model")
+        or getattr(resolved_cfg, "nano_banana_model", ALLOWED_NANO_BANANA_MODELS[0])
+        or ALLOWED_NANO_BANANA_MODELS[0]
+    )
+
+    return {
+        "status": "ok",
+        "app_env": str(getattr(resolved_cfg, "app_env", "development")),
+        "routing_policy": cost["routing_policy"],
+        "local_first_class": {
+            "local_vlm": {
+                "configured": bool(local_vlm_url and local_vlm_model),
+                "active": vlm_provider == "local",
+                "base_url": local_vlm_url,
+                "model": local_vlm_model,
+                "qa_model": local_vlm_qa_model if local_vlm_qa_enabled else "disabled",
+                "qa_enabled": local_vlm_qa_enabled,
+                "cost_tier": "local_free",
+            },
+            "local_comfyui": {
+                "configured": bool(comfy_base_url),
+                "active": effective_img == "local" or env_img_mode == "local",
+                "base_url": comfy_base_url,
+                "gpu_lease_enabled": bool(getattr(resolved_cfg, "gpu_lease_enabled", True)),
+                "gpu_broker_configured": bool(str(getattr(resolved_cfg, "gpu_broker_url", "") or "").strip()),
+                "last_ping_ok": eng.get("last_ping_ok"),
+                "cost_tier": "local_free",
+            },
+            "offline_preview": {
+                "available": True,
+                "active": effective_img == "offline" or env_img_mode == "offline",
+                "cost_tier": "local_free",
+            },
+        },
+        "cloud_engines": {
+            "nano_banana": {
+                "configured": is_cloud_image_ready(resolved_cfg),
+                "active": effective_img == "nano_banana" or env_img_mode == "nano_banana",
+                "model": active_nb_model,
+                "supported_models": list(ALLOWED_NANO_BANANA_MODELS),
+                "cost_tier": "cloud_metered",
+            },
+            "gemini_video": {
+                "configured": is_cloud_video_ready(resolved_cfg, "gemini_video"),
+                "active": effective_vid == "gemini_video" or env_vid_mode == "gemini_video",
+                "model": str(getattr(resolved_cfg, "gemini_video_model", "gemini-omni-1.2-flash") or "gemini-omni-1.2-flash"),
+                "cost_tier": "cloud_metered",
+            },
+            "kling_api": {
+                "configured": is_cloud_video_ready(resolved_cfg, "kling_api"),
+                "active": effective_vid == "kling_api" or env_vid_mode == "kling_api",
+                "model": str(getattr(resolved_cfg, "kling_video_model", "kling-v2-master") or "kling-v2-master"),
+                "cost_tier": "cloud_metered",
+            },
+            "seedance_api": {
+                "configured": is_cloud_video_ready(resolved_cfg, "seedance_api"),
+                "active": effective_vid == "seedance_api" or env_vid_mode == "seedance_api",
+                "model": str(getattr(resolved_cfg, "seedance_video_model", "seedance-2.0") or "seedance-2.0"),
+                "cost_tier": "cloud_metered",
+            },
+            "serverless": {
+                "image_configured": bool(str(getattr(resolved_cfg, "comfyui_serverless_url", "") or "").strip()),
+                "video_configured": bool(
+                    str(
+                        getattr(resolved_cfg, "comfyui_video_serverless_url", "")
+                        or getattr(resolved_cfg, "comfyui_serverless_url", "")
+                        or ""
+                    ).strip()
+                ),
+                "cost_tier": "cloud_metered",
+            },
+        },
+        "cost_transparency": cost,
+        "runtime": runtime,
+    }
+
+
+@router.get("/api/engine/health")
+async def get_engine_health() -> JSONResponse:
+    document = load()
+    engine = document.get("engineConfig") or {}
+    return JSONResponse(
+        _build_engine_health(get_settings(), engine),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/api/engine/cloud/test")
+async def test_cloud_engine(body: dict = Body(default_factory=dict)) -> JSONResponse:
+    from app.config import get_settings, usable_secret
+
+    provider = str((body or {}).get("provider") or "").strip().lower()
+    if provider not in {"nano_banana", "gemini_video", "kling_api", "seedance_api"}:
+        return _fail(400, f"不支持的云端引擎类型：{provider or 'empty'}")
+
+    cfg = get_settings()
+    metered_warning = "云端引擎按量计费；此连通探活不触发出图或视频生成，零扣费。"
+
+    if provider in {"nano_banana", "gemini_video"}:
+        api_key = str(getattr(cfg, "gemini_api_key", "") or "")
+        label = "Nano Banana" if provider == "nano_banana" else "Gemini Video"
+        if not usable_secret(api_key):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "provider": provider,
+                    "message": f"未配置有效 GEMINI_API_KEY，无法启用 {label}",
+                    "metered_warning": metered_warning,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+                resp = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": api_key},
+                )
+            ok = resp.status_code < 400
+            message = (
+                f"{label} 云端密钥有效且接口已连通（零扣费探活）"
+                if ok
+                else f"{label} 返回 HTTP {resp.status_code}，请检查 GEMINI_API_KEY 或网络代理"
+            )
+        except Exception as exc:
+            ok = False
+            message = f"无法连接 {label} 接口（{type(exc).__name__}）"
+        return JSONResponse(
+            {
+                "ok": ok,
+                "provider": provider,
+                "message": message,
+                "metered_warning": metered_warning,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if provider == "kling_api":
+        api_key = str(getattr(cfg, "kling_api_key", "") or "")
+        base_url = str(getattr(cfg, "kling_api_base_url", "") or "").strip()
+        if not usable_secret(api_key):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "provider": provider,
+                    "message": "未配置有效 KLING_API_KEY",
+                    "metered_warning": metered_warning,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        if not base_url.startswith(("https://", "http://")):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "provider": provider,
+                    "message": "未配置有效 KLING_API_BASE_URL（需为 https:// 地址）",
+                    "metered_warning": metered_warning,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(
+            {
+                "ok": True,
+                "provider": provider,
+                "message": f"Kling API 凭据与地址就绪（{urlparse(base_url).netloc} · 零扣费校验）",
+                "metered_warning": metered_warning,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # seedance_api
+    api_key = str(getattr(cfg, "seedance_api_key", "") or "")
+    base_url = str(getattr(cfg, "seedance_api_base_url", "") or "").strip()
+    if not usable_secret(api_key):
+        return JSONResponse(
+            {
+                "ok": False,
+                "provider": provider,
+                "message": "未配置有效 SEEDANCE_API_KEY",
+                "metered_warning": metered_warning,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    if not base_url.startswith(("https://", "http://")):
+        return JSONResponse(
+            {
+                "ok": False,
+                "provider": provider,
+                "message": "未配置有效 SEEDANCE_API_BASE_URL（需为 https:// 地址）",
+                "metered_warning": metered_warning,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "provider": provider,
+            "message": f"Seedance API 凭据与地址就绪（{urlparse(base_url).netloc} · 零扣费校验）",
+            "metered_warning": metered_warning,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/api/engine/runtime-status")

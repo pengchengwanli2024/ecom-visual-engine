@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FileJson,
@@ -18,16 +20,23 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { getLanguageConfig } from '../constants/localization';
 import { RENDER_HISTORY_ARTIFACT } from '../constants/models';
 import {
-  downloadSkuZip, EXTERNAL_MEDIA_PROVIDER_LABEL, fetchListingArtifacts, importExternalMedia,
-  type DeliveryProfileId, type ExternalMediaProvider, type MediaReviewTarget,
+  downloadSkuZip,
+  EXTERNAL_MEDIA_PROVIDER_LABEL,
+  fetchListingArtifacts,
+  importExternalMedia,
+  type DeliveryProfileId,
+  type ExternalMediaProvider,
+  type MediaReviewTarget,
 } from '../api/client';
-import { sliceGridImage } from '../api/creative';
+import { runComplianceAudit, sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type {
+  ComplianceAuditResult,
   MediaReview,
   ProductVariant,
   ReferenceBoardRule,
@@ -36,12 +45,20 @@ import type {
   SkuProject,
 } from '../types/workbench';
 import { ArtifactVideoDialog } from './ArtifactVideoDialog';
+import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { ProductCompositeDialog } from './ProductCompositeDialog';
 import { SafeImage } from './SafeImage';
 import { VideoStoryboardPanel } from './VideoStoryboardPanel';
 
-type FolderFilter = 'all' | 'sources' | 'competitors' | 'outputs' | 'videos' | 'logos' | 'history';
+type FolderFilter =
+  | 'all'
+  | 'sources'
+  | 'competitors'
+  | 'outputs'
+  | 'videos'
+  | 'logos'
+  | 'history';
 type UploadSubfolder = 'source' | 'competitor' | 'logo' | 'video' | 'external';
 
 interface FolderMediaEntry {
@@ -71,18 +88,27 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 function isVideoUrl(url: string): boolean {
-  return /\.(mp4|webm|mov)(\?.*)?$/i.test(url) || url.startsWith('data:video/');
+  return (
+    /\.(mp4|webm|mov)(\?.*)?$/i.test(url) || url.startsWith('data:video/')
+  );
 }
 
 const REFERENCE_ROLE_OPTIONS: Array<{
   value: ReferenceBoardRule['role'];
   label: string;
+  shortLabel: string;
 }> = [
-  { value: 'subject_lock', label: '主商品几何锁真' },
-  { value: 'lighting_palette', label: '布光与色温参考' },
-  { value: 'layout_reference', label: '构图版式参考' },
-  { value: 'selling_point', label: '卖点视觉参考' },
+  { value: 'subject_lock', label: '主商品几何锁真', shortLabel: '主体锁' },
+  { value: 'lighting_palette', label: '布光与色温参考', shortLabel: '光影' },
+  { value: 'layout_reference', label: '构图版式参考', shortLabel: '构图' },
+  { value: 'selling_point', label: '卖点视觉参考', shortLabel: '材质' },
 ];
+
+function roleShortLabel(role: ReferenceBoardRule['role']): string {
+  return (
+    REFERENCE_ROLE_OPTIONS.find((r) => r.value === role)?.shortLabel ?? '参考'
+  );
+}
 
 function buildDefaultReferenceRules(sku: SkuProject): ReferenceBoardRule[] {
   const rules: ReferenceBoardRule[] = [];
@@ -90,25 +116,23 @@ function buildDefaultReferenceRules(sku: SkuProject): ReferenceBoardRule[] {
     sku.source_images && sku.source_images.length > 0
       ? sku.source_images
       : sku.cutout_image_url
-      ? [sku.cutout_image_url]
-      : [];
+        ? [sku.cutout_image_url]
+        : [];
   sourceList.slice(0, 6).forEach((url, idx) => {
     rules.push({
       url,
       role: idx === 0 ? 'subject_lock' : 'selling_point',
       attach_when:
-        idx === 0
-          ? '所有 AI 生图、场景合成与视频首帧必挂，严格锁定外观比例与材质'
-          : '细节特写与多角度卖点出图时挂载参考',
-      never_use_for: '禁止随意变形、替换结构或改变原商品硬件接口',
+        idx === 0 ? '所有生图与视频首帧必挂，锁定外形比例' : '细节与材质特写挂载',
+      never_use_for: '禁止变形或改动硬件结构',
     });
   });
   (sku.competitor_images || []).slice(0, 6).forEach((url) => {
     rules.push({
       url,
       role: 'layout_reference',
-      attach_when: '仅用于景别构图、光线氛围与留白节奏参考',
-      never_use_for: '严禁抄袭原图竞品文案、价格、水印与品牌 Logo',
+      attach_when: '仅参考构图、光影与留白节奏',
+      never_use_for: '严禁抄袭竞品文案、价格与 Logo',
     });
   });
   return rules;
@@ -164,21 +188,45 @@ export function ProductFoldersPanel() {
   const [folderQuery, setFolderQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<FolderFilter>('all');
   const [uploadTarget, setUploadTarget] = useState<UploadSubfolder>('source');
-  const [deliveryProfile, setDeliveryProfile] = useState<DeliveryProfileId | ''>('');
+  const [deliveryProfile, setDeliveryProfile] = useState<DeliveryProfileId | ''>(
+    ''
+  );
   const [exportingDelivery, setExportingDelivery] = useState(false);
   const [provider, setProvider] = useState<ExternalMediaProvider>('imagegen');
-  const [archive, setArchive] = useState<{ skuId: string; rows: SkuArtifact[]; revision?: string; failed?: boolean } | null>(null);
-  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
-  const [compositeFor, setCompositeFor] = useState<{ skuId: string; sourceRef: string } | null>(null);
-  const [videoFrame, setVideoFrame] = useState<{ artifact: MediaReviewTarget; imageUrl: string; reviewId: string } | null>(null);
+  const [archive, setArchive] = useState<{
+    skuId: string;
+    rows: SkuArtifact[];
+    revision?: string;
+    failed?: boolean;
+  } | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(
+    null
+  );
+  const [compositeFor, setCompositeFor] = useState<{
+    skuId: string;
+    sourceRef: string;
+  } | null>(null);
+  const [videoFrame, setVideoFrame] = useState<{
+    artifact: MediaReviewTarget;
+    imageUrl: string;
+    reviewId: string;
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const [dossierOpen, setDossierOpen] = useState(false);
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [refRules, setRefRules] = useState<ReferenceBoardRule[]>([]);
   const [refRulesDirty, setRefRulesDirty] = useState(false);
   const [savingRefRules, setSavingRefRules] = useState(false);
+  const [editingRuleIdx, setEditingRuleIdx] = useState<number | null>(null);
   const [slicingItemId, setSlicingItemId] = useState<string | null>(null);
+  const [complianceResult, setComplianceResult] =
+    useState<ComplianceAuditResult | null>(null);
+  const [complianceMarket, setComplianceMarket] = useState<
+    'auto' | 'ozon' | 'amazon' | 'tiktok'
+  >('auto');
+  const [runningCompliance, setRunningCompliance] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -213,6 +261,7 @@ export function ProductFoldersPanel() {
     setIsDirty(false);
     setRefRules((activeSku.reference_rules || []).map((rule) => ({ ...rule })));
     setRefRulesDirty(false);
+    setEditingRuleIdx(null);
   }
 
   useEffect(() => {
@@ -221,6 +270,7 @@ export function ProductFoldersPanel() {
       setIsDirty(false);
       setRefRules([]);
       setRefRulesDirty(false);
+      setComplianceResult(null);
       return;
     }
     if (selectedSkuId !== activeSku.id) {
@@ -230,6 +280,8 @@ export function ProductFoldersPanel() {
     setIsDirty(false);
     setRefRules((activeSku.reference_rules || []).map((rule) => ({ ...rule })));
     setRefRulesDirty(false);
+    setEditingRuleIdx(null);
+    setComplianceResult(activeSku.compliance_audit ?? null);
   }, [activeSku?.id, activeSku?.created_at, activeSku?.folder_path]);
 
   const skuTasks = useMemo<RenderTask[]>(() => {
@@ -238,28 +290,44 @@ export function ProductFoldersPanel() {
       .filter((t) => t.sku_id === activeSku.id)
       .sort((a, b) => a.slot_index - b.slot_index);
   }, [tasks, activeSku?.id]);
-  const pausedVideos = skuTasks.filter((task) => task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL');
+  const pausedVideos = skuTasks.filter(
+    (task) => task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL'
+  );
   const externalVideoRevision = skuTasks
     .filter((task) => task.video_check?.origin === 'external_upload')
-    .map((task) => task.updated_at).join(',');
+    .map((task) => task.updated_at)
+    .join(',');
   const archiveRevision = JSON.stringify([
-    activeSkuId, activeSourcePath, activeSku?.canvas_revision, externalVideoRevision,
-    sseConnectionVersion, mediaReviewVersions[activeSkuId ?? ''],
+    activeSkuId,
+    activeSourcePath,
+    activeSku?.canvas_revision,
+    externalVideoRevision,
+    sseConnectionVersion,
+    mediaReviewVersions[activeSkuId ?? ''],
   ]);
-  const archiveCurrent = archive?.revision === archiveRevision && !archive.failed;
+  const archiveCurrent =
+    archive?.revision === archiveRevision && !archive.failed;
   let frameBlockedReason = '';
   if (videoFrame && videoFrame.artifact.skuId === activeSkuId) {
     if (!archiveCurrent) {
-      frameBlockedReason = archive?.failed ? '无法读取最新素材审校。' : '正在核对最新素材审校…';
+      frameBlockedReason = archive?.failed
+        ? '无法读取最新素材审校。'
+        : '正在核对最新素材审校…';
     } else {
-      const latest = archive.rows.find((artifact) => artifact.id === videoFrame.artifact.id);
+      const latest = archive.rows.find(
+        (artifact) => artifact.id === videoFrame.artifact.id
+      );
       if (latest?.source_current === false) {
-        frameBlockedReason = latest.artifact_type === 'product_composite'
-          ? '货源原图已变更，请重新合成并审校。'
-          : '货源原图已变更，请按新原图重新审校。';
+        frameBlockedReason =
+          latest.artifact_type === 'product_composite'
+            ? '货源原图已变更，请重新合成并审校。'
+            : '货源原图已变更，请按新原图重新审校。';
       } else if (latest?.media_review?.status === 'REJECTED') {
         frameBlockedReason = '素材已被退回，当前首帧审批已失效。';
-      } else if (latest?.media_review?.status !== 'APPROVED' || latest.media_review.id !== videoFrame.reviewId) {
+      } else if (
+        latest?.media_review?.status !== 'APPROVED' ||
+        latest.media_review.id !== videoFrame.reviewId
+      ) {
         frameBlockedReason = '素材审校已更新，请重新选择首帧。';
       }
     }
@@ -267,16 +335,22 @@ export function ProductFoldersPanel() {
   useEffect(() => {
     if (!activeSkuId) return;
     const controller = new AbortController();
-    void fetchListingArtifacts(activeSkuId, controller.signal).then((rows) => {
-      if (!controller.signal.aborted) setArchive({ skuId: activeSkuId, revision: archiveRevision, rows });
-    }).catch((error: Error) => {
-      if (controller.signal.aborted) return;
-      setArchive((previous) => ({
-        skuId: activeSkuId, revision: archiveRevision, failed: true,
-        rows: previous?.skuId === activeSkuId ? previous.rows : [],
-      }));
-      setNotice({ type: 'error', text: error.message });
-    });
+    void fetchListingArtifacts(activeSkuId, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setArchive({ skuId: activeSkuId, revision: archiveRevision, rows });
+        }
+      })
+      .catch((error: Error) => {
+        if (controller.signal.aborted) return;
+        setArchive((previous) => ({
+          skuId: activeSkuId,
+          revision: archiveRevision,
+          failed: true,
+          rows: previous?.skuId === activeSkuId ? previous.rows : [],
+        }));
+        setNotice({ type: 'error', text: error.message });
+      });
     return () => controller.abort();
   }, [activeSkuId, archiveRevision, setNotice]);
 
@@ -298,7 +372,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `src_${idx}_${url}`,
         folder: 'sources',
-        folderLabel: '货源原图',
+        folderLabel: '货源',
         url,
         label: `货源原图 #${idx + 1}`,
         isVideo: isVideoUrl(url),
@@ -310,7 +384,7 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `comp_${idx}_${url}`,
         folder: 'competitors',
-        folderLabel: '竞品参考',
+        folderLabel: '竞品',
         url,
         label: `竞品参考 #${idx + 1}`,
         isVideo: isVideoUrl(url),
@@ -322,9 +396,9 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `logo_${idx}_${url}`,
         folder: 'logos',
-        folderLabel: 'Logo 贴图',
+        folderLabel: 'Logo',
         url,
-        label: `Logo / 贴图 #${idx + 1}`,
+        label: `Logo #${idx + 1}`,
         isVideo: false,
         removableType: 'logo',
       });
@@ -334,9 +408,9 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `extvid_${idx}_${url}`,
         folder: 'videos',
-        folderLabel: '产品视频',
+        folderLabel: '视频',
         url,
-        label: `产品实拍视频 #${idx + 1}`,
+        label: `实拍视频 #${idx + 1}`,
         isVideo: true,
         removableType: 'video',
       });
@@ -348,44 +422,66 @@ export function ProductFoldersPanel() {
       entries.push({
         id: `task_${t.id}`,
         folder: vid ? 'videos' : 'outputs',
-        folderLabel: vid ? '视频成片' : 'AI 产出',
+        folderLabel: vid ? '视频' : '产出',
         url: t.output_url,
-        label: `${t.title} (${t.video_check?.provider
-          ? EXTERNAL_MEDIA_PROVIDER_LABEL[t.video_check.provider]
-          : t.workflow_key.replace('wf_', '')})`,
+        label: t.title,
         isVideo: vid,
         taskId: t.id,
-        reviewTarget: t.status === 'COMPLETED' && (
-          vid ? t.video_check?.status === 'DECODED' : t.image_check?.status === 'PASSED'
-        ) ? { skuId: activeSku.id, kind: 'task', id: t.id, label: t.title } : undefined,
+        reviewTarget:
+          t.status === 'COMPLETED' &&
+          (vid
+            ? t.video_check?.status === 'DECODED'
+            : t.image_check?.status === 'PASSED')
+            ? { skuId: activeSku.id, kind: 'task', id: t.id, label: t.title }
+            : undefined,
         mediaReview: t.media_review,
         qaScore: t.qa_score,
       });
     });
+
     if (archive?.skuId === activeSku.id) {
       archive.rows.forEach((artifact) => {
         const historical = artifact.artifact_type === RENDER_HISTORY_ARTIFACT;
-        const video = artifact.artifact_type === 'external_video'
-          || (historical && (artifact.metadata.task_type === 'video' || isVideoUrl(artifact.url)));
+        const video =
+          artifact.artifact_type === 'external_video' ||
+          (historical &&
+            (artifact.metadata.task_type === 'video' ||
+              isVideoUrl(artifact.url)));
         const composite = artifact.artifact_type === 'product_composite';
-        const providerLabel = composite ? artifact.metadata.background_provider : artifact.metadata.provider;
-        const origin = typeof providerLabel === 'string' && Object.hasOwn(EXTERNAL_MEDIA_PROVIDER_LABEL, providerLabel)
-          ? EXTERNAL_MEDIA_PROVIDER_LABEL[providerLabel as ExternalMediaProvider] : null;
+        const providerLabel = composite
+          ? artifact.metadata.background_provider
+          : artifact.metadata.provider;
+        const origin =
+          typeof providerLabel === 'string' &&
+          Object.hasOwn(EXTERNAL_MEDIA_PROVIDER_LABEL, providerLabel)
+            ? EXTERNAL_MEDIA_PROVIDER_LABEL[
+                providerLabel as ExternalMediaProvider
+              ]
+            : null;
         entries.push({
           id: `artifact_${artifact.id}`,
           folder: historical ? 'history' : video ? 'videos' : 'outputs',
-          folderLabel: historical ? '历史素材' : composite
-            ? origin ? `合成 · ${origin} 背景` : '场景合成'
-            : origin || '精修成品',
+          folderLabel: historical
+            ? '历史'
+            : composite
+              ? '合成'
+              : origin || '精修',
           label: artifact.label,
           url: artifact.url,
           isVideo: video,
-          supportsVideoFrame: composite || artifact.artifact_type === 'external_image',
+          supportsVideoFrame:
+            composite || artifact.artifact_type === 'external_image',
           sourceChanged: artifact.source_current === false,
           mediaReview: artifact.media_review,
           archivedAt: historical ? artifact.created_at : undefined,
           reviewTarget: historical
-            ? undefined : { skuId: activeSku.id, kind: 'artifact', id: artifact.id, label: artifact.label },
+            ? undefined
+            : {
+                skuId: activeSku.id,
+                kind: 'artifact',
+                id: artifact.id,
+                label: artifact.label,
+              },
         });
       });
     }
@@ -468,8 +564,8 @@ export function ProductFoldersPanel() {
         {
           url: `sku://${activeSku.sku_code}/hero-ref`,
           role: 'subject_lock',
-          attach_when: '所有 AI 生图与精修出图时作为主体结构锚点',
-          never_use_for: '严禁抄袭竞品文案、价格标与无关水印',
+          attach_when: '所有生图任务必挂以锁真主体几何',
+          never_use_for: '严禁抄袭竞品文案与水印',
         },
       ]);
       setRefRulesDirty(true);
@@ -479,7 +575,7 @@ export function ProductFoldersPanel() {
       setRefRules([...refRules, ...additions]);
       setRefRulesDirty(true);
     } else {
-      setNotice({ type: 'info', text: '当前所有货源原图与竞品图均已建立参考规则契约' });
+      setNotice({ type: 'info', text: '所有参考素材均已建规' });
     }
   };
 
@@ -488,15 +584,17 @@ export function ProductFoldersPanel() {
       activeSku?.source_images?.[0] ||
       activeSku?.competitor_images?.[0] ||
       `sku://${activeSku?.sku_code || 'default'}/ref-${refRules.length + 1}`;
+    const nextIdx = refRules.length;
     setRefRules([
       ...refRules,
       {
         url: candidateUrl,
         role: 'lighting_palette',
-        attach_when: '主图与场景图生成时参考色温与高光层次',
-        never_use_for: '严禁复刻原图文字、商标与价格标签',
+        attach_when: '参考色温与高光层次',
+        never_use_for: '严禁复刻原图文字与商标',
       },
     ]);
+    setEditingRuleIdx(nextIdx);
     setRefRulesDirty(true);
   };
 
@@ -512,6 +610,7 @@ export function ProductFoldersPanel() {
 
   const handleRemoveRefRule = (idx: number) => {
     setRefRules((prev) => prev.filter((_, i) => i !== idx));
+    setEditingRuleIdx(null);
     setRefRulesDirty(true);
   };
 
@@ -520,12 +619,14 @@ export function ProductFoldersPanel() {
     setSavingRefRules(true);
     try {
       const sanitized: ReferenceBoardRule[] = refRules
-        .map((rule): ReferenceBoardRule => ({
-          url: rule.url.trim(),
-          role: rule.role || 'layout_reference',
-          attach_when: rule.attach_when.trim(),
-          never_use_for: rule.never_use_for.trim(),
-        }))
+        .map(
+          (rule): ReferenceBoardRule => ({
+            url: rule.url.trim(),
+            role: rule.role || 'layout_reference',
+            attach_when: rule.attach_when.trim(),
+            never_use_for: rule.never_use_for.trim(),
+          })
+        )
         .filter((rule) => Boolean(rule.url));
       const updated = await updateSkuProfile(activeSku.id, {
         reference_rules: sanitized,
@@ -533,10 +634,7 @@ export function ProductFoldersPanel() {
       if (updated) {
         setRefRules((updated.reference_rules || sanitized).map((r) => ({ ...r })));
         setRefRulesDirty(false);
-        setNotice({
-          type: 'info',
-          text: `已保存 ${sanitized.length} 条参考规则板契约，AI 副驾驶 @参考规则板 已同步生效。`,
-        });
+        setNotice({ type: 'info', text: `已保存 ${sanitized.length} 条参考规则` });
       }
     } finally {
       setSavingRefRules(false);
@@ -551,7 +649,7 @@ export function ProductFoldersPanel() {
       model_no: `${draft.model_number || draft.sku_code}-V${nextIdx}`,
       spec: '标准规格',
       color_name: '默认色',
-      color_hex: '#E5A93C',
+      color_hex: '#111315',
       price: '',
       notes: '',
     };
@@ -564,7 +662,9 @@ export function ProductFoldersPanel() {
   ) => {
     if (!draft) return;
     patchDraft({
-      variants: draft.variants.map((v) => (v.id === id ? { ...v, ...patch } : v)),
+      variants: draft.variants.map((v) =>
+        v.id === id ? { ...v, ...patch } : v
+      ),
     });
   };
 
@@ -586,25 +686,28 @@ export function ProductFoldersPanel() {
           setArchive((previous) => ({
             ...(previous?.skuId === activeSku.id ? previous : {}),
             skuId: activeSku.id,
-            rows: [artifact, ...(previous?.skuId === activeSku.id ? previous.rows.filter((row) => row.id !== artifact.id) : [])],
+            rows: [
+              artifact,
+              ...(previous?.skuId === activeSku.id
+                ? previous.rows.filter((row) => row.id !== artifact.id)
+                : []),
+            ],
           }));
         }
         setMediaFilter('all');
-        setNotice({ type: 'info', text: '外部素材已归档，等待人工审校' });
+        setNotice({ type: 'info', text: '外部素材已归档' });
         return;
       }
       for (const file of files) {
-        const isImg = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
+        const isImg =
+          file.type.startsWith('image/') && file.type !== 'image/svg+xml';
         const isVid = file.type.startsWith('video/');
         if (uploadTarget === 'video' && !isVid && !isImg) {
-          setNotice({ type: 'error', text: '视频目录仅支持 MP4 / WebM 视频文件' });
+          setNotice({ type: 'error', text: '仅支持 MP4 / WebM 视频' });
           continue;
         }
         if (uploadTarget !== 'video' && !isImg) {
-          setNotice({
-            type: 'error',
-            text: '图片目录请上传 PNG / JPG / WEBP 格式文件',
-          });
+          setNotice({ type: 'error', text: '请上传 PNG / JPG / WEBP 图片' });
           continue;
         }
         const dataUrl = await readFileAsDataUrl(file);
@@ -626,10 +729,18 @@ export function ProductFoldersPanel() {
     if (!activeSku || exportingDelivery) return;
     setExportingDelivery(true);
     try {
-      await downloadSkuZip(activeSku.id, activeSku.sku_code, 'delivery', deliveryProfile || undefined);
-      setNotice({ type: 'info', text: '正式交付包已导出' });
+      await downloadSkuZip(
+        activeSku.id,
+        activeSku.sku_code,
+        'delivery',
+        deliveryProfile || undefined
+      );
+      setNotice({ type: 'info', text: '交付包已导出' });
     } catch (error) {
-      setNotice({ type: 'error', text: error instanceof Error ? error.message : '正式交付包导出失败' });
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '交付包导出失败',
+      });
     } finally {
       setExportingDelivery(false);
     }
@@ -651,7 +762,7 @@ export function ProductFoldersPanel() {
       setMediaFilter('outputs');
       setNotice({
         type: 'info',
-        text: `九宫格切分完成：已切出 ${result.total} 张独立单图并归档至「AI 产出」目录`,
+        text: `已切出 ${result.total} 张单图并归档`,
       });
     } catch (error) {
       setNotice({
@@ -660,6 +771,30 @@ export function ProductFoldersPanel() {
       });
     } finally {
       setSlicingItemId(null);
+    }
+  };
+
+  const handleRunComplianceAudit = async () => {
+    if (!activeSku || runningCompliance) return;
+    setRunningCompliance(true);
+    try {
+      const result = await runComplianceAudit(activeSku.id, {
+        marketplace: complianceMarket,
+        target_lang: activeSku.target_lang || 'de',
+      });
+      setComplianceResult(result);
+      await fetchState();
+      setNotice({
+        type: result.verdict === 'BLOCKED' ? 'error' : 'info',
+        text: `合规体检：${result.verdict}（通过 ${result.claim_counts.verified} · 待核 ${result.claim_counts.pending} · 拦截 ${result.claim_counts.blocked}）`,
+      });
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '合规体检失败',
+      });
+    } finally {
+      setRunningCompliance(false);
     }
   };
 
@@ -706,72 +841,80 @@ export function ProductFoldersPanel() {
     URL.revokeObjectURL(url);
   };
 
+  const activeRule =
+    editingRuleIdx !== null ? refRules[editingRuleIdx] ?? null : null;
+
   return (
     <div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Left Product Folder Tree */}
-      <aside className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#11131A] lg:col-span-3">
-        <div className="border-b border-white/[0.07] p-3.5">
+      {/* Slim Monochrome Left Rail */}
+      <aside className="flex flex-col rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] lg:col-span-3">
+        <div className="border-b border-[var(--ef-border)] p-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#F3F4F6]">
-              产品自动目录树
+            <span className="text-xs font-semibold text-[var(--ef-ink)]">
+              产品目录
             </span>
             <button
               type="button"
               onClick={() => setNewSkuModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#181B24] px-2 py-1 text-[11px] text-[#E5A93C] hover:border-[#E5A93C]/50"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
             >
               <Plus className="h-3 w-3" />
-              新建产品
+              新建
             </button>
           </div>
 
           <div className="relative mt-2.5">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7280]" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ef-ink-muted)]" />
             <input
               type="text"
               value={folderQuery}
               onChange={(e) => setFolderQuery(e.target.value)}
-              placeholder="搜 SKU / 型号 / 颜色..."
-              className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] py-1.5 pl-8 pr-2.5 text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:border-[#E5A93C] focus:outline-none"
+              placeholder="搜 SKU / 型号..."
+              className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="max-h-[70vh] space-y-1 overflow-y-auto p-2.5">
+        <div className="max-h-[70vh] space-y-1 overflow-y-auto p-2">
           {filteredSkus.map((sku) => {
             const active = activeSku?.id === sku.id;
-            const variantCount = sku.variants?.length || 0;
             const fileCount = countFilesForSku(sku);
             return (
               <button
                 key={sku.id}
                 type="button"
                 onClick={() => setSelectedSkuId(sku.id)}
-                className={`w-full rounded-xl border p-2.5 text-left transition-colors ${
+                className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
                   active
-                    ? 'border-[#E5A93C] bg-[#E5A93C]/10'
-                    : 'border-transparent bg-transparent hover:border-white/[0.08] hover:bg-white/[0.02]'
+                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                    : 'bg-transparent text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]'
                 }`}
               >
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--ef-ink)'
+                        : 'var(--ef-border-strong)',
+                    }}
+                  />
                   {active ? (
-                    <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#E5A93C]" />
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink)]" />
                   ) : (
-                    <Folder className="mt-0.5 h-4 w-4 shrink-0 text-[#7C8496]" />
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono-tabular text-xs font-semibold text-[#F3F4F6]">
-                      {sku.sku_code}
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
+                        {sku.sku_code}
+                      </span>
+                      <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                        {fileCount}
+                      </span>
                     </div>
-                    <div className="mt-0.5 truncate text-[11px] text-[#9CA3AF]">
+                    <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
                       {sku.product_name}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 font-mono-tabular text-[10px] text-[#6B7280]">
-                      <span>{sku.model_number || '未设型号'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{variantCount} 规格</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{fileCount} 文件</span>
                     </div>
                   </div>
                 </div>
@@ -781,356 +924,356 @@ export function ProductFoldersPanel() {
         </div>
       </aside>
 
-      {/* Right Product Directory Workspace */}
-      <div className="space-y-5 lg:col-span-9">
+      {/* Right Gallery Workspace */}
+      <div className="space-y-4 lg:col-span-9">
         {!activeSku || !draft ? (
-          <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-[#11131A] text-center">
-            <FolderOpen className="h-7 w-7 text-[#E5A93C]" />
-            <p className="mt-3 text-sm font-medium text-[#F3F4F6]">
-              尚未选择或创建产品目录
+          <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-center">
+            <FolderOpen className="h-6 w-6 text-[var(--ef-ink-muted)]" />
+            <p className="mt-2.5 text-sm font-medium text-[var(--ef-ink)]">
+              暂无产品目录
             </p>
             <button
               type="button"
               onClick={() => setNewSkuModalOpen(true)}
-              className="mt-3 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#090A0D]"
+              className="mt-3 rounded-xl bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
             >
-              创建首个 SKU 产品目录
+              新建 SKU
             </button>
           </div>
         ) : (
           <>
-            {/* Directory Breadcrumb & Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#11131A] px-5 py-3.5">
+            {/* Compact Directory Header Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3">
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 font-mono-tabular text-xs text-[#7C8496]">
-                  <FolderOpen className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  <span>{activeSku.folder_path || `products/${activeSku.sku_code}`}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#D1D5DB]">{activeBrand?.name || '默认品牌'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#E5A93C]">
-                    {activeLocale.nameZh} ({activeLocale.direction.toUpperCase()})
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
+                    {activeSku.sku_code}
                   </span>
-                </div>
-                <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-[#F3F4F6]">
-                  <span className="truncate">{draft.product_name}</span>
-                  {isDirty && (
-                    <span className="text-[11px] font-normal text-[#E5A93C]">
-                      · 档案有未保存改动
-                    </span>
-                  )}
+                  <span className="truncate text-sm font-semibold text-[var(--ef-ink)]">
+                    {draft.product_name}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                    {activeBrand?.name || '默认品牌'} · {activeLocale.nameZh}
+                  </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-expanded={dossierOpen}
+                  onClick={() => setDossierOpen((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                >
+                  档案
+                  {dossierOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => openCanvasForSku(activeSku.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:border-white/25 hover:text-white"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <GitBranch className="h-3.5 w-3.5" />
-                  打开节点画布
+                  画布
                 </button>
                 <button
                   type="button"
                   onClick={() => openListingModal(activeSku.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
-                  <PackageCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  发起上架
+                  <PackageCheck className="h-3.5 w-3.5" />
+                  上架
                 </button>
                 <button
                   type="button"
                   onClick={handleExportDossier}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:border-white/25 hover:text-white"
+                  title="导出档案 JSON"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <FileJson className="h-3.5 w-3.5" />
-                  导出档案 JSON
+                  JSON
                 </button>
-                <button
-                  type="button"
-                  disabled={saving || !isDirty}
-                  onClick={() => void handleSaveProfile()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  保存资料修改
-                </button>
+                {isDirty && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveProfile()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                  >
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    保存
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Panel A: Product Dossier & Variants (Model / Spec / Color) */}
-            <section className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5">
-              <div className="mb-4 flex items-center justify-between border-b border-white/[0.06] pb-3">
-                <h2 className="text-xs font-semibold text-[#F3F4F6]">
-                  产品档案资料（自动同步保存）
-                </h2>
-                <span className="text-[11px] text-[#7C8496]">
-                  自动归类：货源原图 · 竞品参考 · AI 产出 · 视频 · Logo
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label
-                    htmlFor="product-sku-code"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    SKU 编号
-                  </label>
-                  <input
-                    id="product-sku-code"
-                    type="text"
-                    value={draft.sku_code}
-                    onChange={(e) => patchDraft({ sku_code: e.target.value })}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="product-model-number"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    产品型号（Model No.）
-                  </label>
-                  <input
-                    id="product-model-number"
-                    type="text"
-                    value={draft.model_number}
-                    onChange={(e) => patchDraft({ model_number: e.target.value })}
-                    placeholder="例如：AUR-G42-PRO"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="product-category"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    类目归属
-                  </label>
-                  <input
-                    id="product-category"
-                    type="text"
-                    value={draft.category}
-                    onChange={(e) => patchDraft({ category: e.target.value })}
-                    placeholder="例如：精品咖啡器具"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="product-supplier-url"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    货源 / 供应链链接
-                  </label>
-                  <div className="flex items-center gap-1">
+            {/* Collapsible Product Dossier & Variants Editor */}
+            {dossierOpen && (
+              <section className="space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label
+                      htmlFor="product-sku-code"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      SKU
+                    </label>
                     <input
-                      id="product-supplier-url"
+                      id="product-sku-code"
                       type="text"
-                      value={draft.supplier_url}
-                      onChange={(e) => patchDraft({ supplier_url: e.target.value })}
-                      placeholder="https://..."
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1.5 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      value={draft.sku_code}
+                      onChange={(e) => patchDraft({ sku_code: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     />
-                    {/^https?:\/\//i.test(draft.supplier_url) && (
-                      <a
-                        href={draft.supplier_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-lg border border-white/[0.1] bg-[#090A0D] p-1.5 text-[#7C8496] hover:text-white"
-                        title="访问货源链接"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="product-model-number"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      型号
+                    </label>
+                    <input
+                      id="product-model-number"
+                      type="text"
+                      value={draft.model_number}
+                      onChange={(e) =>
+                        patchDraft({ model_number: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="product-category"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      类目
+                    </label>
+                    <input
+                      id="product-category"
+                      type="text"
+                      value={draft.category}
+                      onChange={(e) => patchDraft({ category: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="product-supplier-url"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      货源链接
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        id="product-supplier-url"
+                        type="text"
+                        value={draft.supplier_url}
+                        onChange={(e) =>
+                          patchDraft({ supplier_url: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
+                      {/^https?:\/\//i.test(draft.supplier_url) && (
+                        <a
+                          href={draft.supplier_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg border border-[var(--ef-border)] p-1.5 text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                          title="访问货源链接"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="product-name"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      商品名称
+                    </label>
+                    <input
+                      id="product-name"
+                      type="text"
+                      value={draft.product_name}
+                      onChange={(e) =>
+                        patchDraft({ product_name: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="product-selling-points"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      核心卖点
+                    </label>
+                    <input
+                      id="product-selling-points"
+                      type="text"
+                      value={draft.selling_points_text}
+                      onChange={(e) =>
+                        patchDraft({ selling_points_text: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label
+                      htmlFor="product-notes"
+                      className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]"
+                    >
+                      备注
+                    </label>
+                    <textarea
+                      id="product-notes"
+                      rows={2}
+                      value={draft.notes}
+                      onChange={(e) => patchDraft({ notes: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    />
                   </div>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="product-name"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    商品名称
-                  </label>
-                  <input
-                    id="product-name"
-                    type="text"
-                    value={draft.product_name}
-                    onChange={(e) => patchDraft({ product_name: e.target.value })}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="product-selling-points"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    核心卖点（逗号分隔）
-                  </label>
-                  <input
-                    id="product-selling-points"
-                    type="text"
-                    value={draft.selling_points_text}
-                    onChange={(e) =>
-                      patchDraft({ selling_points_text: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-2 lg:col-span-4">
-                  <label
-                    htmlFor="product-notes"
-                    className="mb-1 block text-[11px] text-[#9CA3AF]"
-                  >
-                    产品备注与拍摄注意事项
-                  </label>
-                  <textarea
-                    id="product-notes"
-                    rows={2}
-                    value={draft.notes}
-                    onChange={(e) => patchDraft({ notes: e.target.value })}
-                    placeholder="记录包装配件、材质工艺、竞品规避点或认证标示..."
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Variants Table: Model / Spec / Color Swatch / Price */}
-              <div className="mt-5 border-t border-white/[0.06] pt-4">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <div className="text-xs font-medium text-[#D1D5DB]">
-                    型号 / 规格 / 颜色变体清单 ({draft.variants.length})
+                {/* Variants */}
+                <div className="border-t border-[var(--ef-border)] pt-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--ef-ink-secondary)]">
+                      规格变体 ({draft.variants.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddVariant}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] px-2 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      规格
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAddVariant}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1 text-[11px] text-[#E5A93C] hover:border-[#E5A93C]/50"
-                  >
-                    <Plus className="h-3 w-3" />
-                    添加规格/颜色
-                  </button>
-                </div>
-
-                {draft.variants.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-white/[0.09] bg-[#090A0D] py-5 text-center text-xs text-[#6B7280]">
-                    暂无细分规格，点击右上角「添加规格/颜色」记录不同型号、容量与色卡
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#090A0D]">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-white/[0.07] bg-[#141720] text-[11px] text-[#8B92A1]">
-                          <th className="px-3 py-2 font-medium">型号编码</th>
-                          <th className="px-3 py-2 font-medium">规格尺寸/参数</th>
-                          <th className="px-3 py-2 font-medium">配色名称与色卡</th>
-                          <th className="px-3 py-2 font-medium">参考售价</th>
-                          <th className="w-10 px-2 py-2 text-right font-medium">删</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {draft.variants.map((v) => (
-                          <tr key={v.id}>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="text"
-                                value={v.model_no}
-                                onChange={(e) =>
-                                  handleUpdateVariant(v.id, {
-                                    model_no: e.target.value,
-                                  })
-                                }
-                                className="w-32 rounded border border-white/[0.08] bg-[#11131A] px-2 py-1 font-mono-tabular text-[11px] text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="text"
-                                value={v.spec}
-                                onChange={(e) =>
-                                  handleUpdateVariant(v.id, { spec: e.target.value })
-                                }
-                                className="w-full min-w-[150px] rounded border border-white/[0.08] bg-[#11131A] px-2 py-1 text-[11px] text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="color"
-                                  value={v.color_hex || '#1E2026'}
-                                  onChange={(e) =>
-                                    handleUpdateVariant(v.id, {
-                                      color_hex: e.target.value,
-                                    })
-                                  }
-                                  className="h-6 w-7 shrink-0 cursor-pointer rounded border border-white/15 bg-transparent p-0"
-                                />
+                  {draft.variants.length > 0 && (
+                    <div className="overflow-x-auto rounded-xl border border-[var(--ef-border)]">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[11px] text-[var(--ef-ink-muted)]">
+                            <th className="px-3 py-1.5 font-medium">型号</th>
+                            <th className="px-3 py-1.5 font-medium">规格</th>
+                            <th className="px-3 py-1.5 font-medium">配色</th>
+                            <th className="px-3 py-1.5 font-medium">售价</th>
+                            <th className="w-8 px-2 py-1.5 text-right font-medium" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--ef-border)]">
+                          {draft.variants.map((v) => (
+                            <tr key={v.id}>
+                              <td className="px-2.5 py-1.5">
                                 <input
                                   type="text"
-                                  value={v.color_name}
+                                  value={v.model_no}
                                   onChange={(e) =>
                                     handleUpdateVariant(v.id, {
-                                      color_name: e.target.value,
+                                      model_no: e.target.value,
                                     })
                                   }
-                                  className="w-24 rounded border border-white/[0.08] bg-[#11131A] px-2 py-1 text-[11px] text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                                  className="w-28 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
                                 />
-                              </div>
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="text"
-                                value={v.price || ''}
-                                onChange={(e) =>
-                                  handleUpdateVariant(v.id, { price: e.target.value })
-                                }
-                                placeholder="$49.90"
-                                className="w-24 rounded border border-white/[0.08] bg-[#11131A] px-2 py-1 font-mono-tabular text-[11px] text-[#E5A93C] focus:border-[#E5A93C] focus:outline-none"
-                              />
-                            </td>
-                            <td className="px-2 py-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveVariant(v.id)}
-                                className="rounded p-1 text-[#6B7280] hover:text-[#FCA5A5]"
-                                title="删除规格行"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </section>
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <input
+                                  type="text"
+                                  value={v.spec}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(v.id, {
+                                      spec: e.target.value,
+                                    })
+                                  }
+                                  className="w-full min-w-[120px] rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                                />
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="color"
+                                    value={v.color_hex || '#111315'}
+                                    onChange={(e) =>
+                                      handleUpdateVariant(v.id, {
+                                        color_hex: e.target.value,
+                                      })
+                                    }
+                                    className="h-5 w-6 cursor-pointer rounded border border-[var(--ef-border)] bg-transparent p-0"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={v.color_name}
+                                    onChange={(e) =>
+                                      handleUpdateVariant(v.id, {
+                                        color_name: e.target.value,
+                                      })
+                                    }
+                                    className="w-20 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                                  />
+                                </div>
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <input
+                                  type="text"
+                                  value={v.price || ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(v.id, {
+                                      price: e.target.value,
+                                    })
+                                  }
+                                  placeholder="$49.90"
+                                  className="w-20 rounded border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveVariant(v.id)}
+                                  className="text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
 
-            {/* Panel B: Categorized Folder Media Browser & Upload */}
-            <section className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
-                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#090A0D] p-1">
+            {/* Gallery-First Folder Media Grid */}
+            <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] pb-3">
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
                   {(
                     [
-                      { id: 'all', label: `全部 (${folderCounts.all})` },
-                      { id: 'sources', label: `货源原图 (${folderCounts.sources})` },
+                      { id: 'all', label: `全部 ${folderCounts.all}` },
+                      { id: 'sources', label: `货源 ${folderCounts.sources}` },
                       {
                         id: 'competitors',
-                        label: `竞品参考 (${folderCounts.competitors})`,
+                        label: `竞品 ${folderCounts.competitors}`,
                       },
-                      { id: 'outputs', label: `AI 产出 (${folderCounts.outputs})` },
-                      { id: 'videos', label: `视频 (${folderCounts.videos})` },
-                      { id: 'logos', label: `Logo 贴图 (${folderCounts.logos})` },
-                      { id: 'history', label: `历史素材 (${folderCounts.history})` },
+                      { id: 'outputs', label: `产出 ${folderCounts.outputs}` },
+                      { id: 'videos', label: `视频 ${folderCounts.videos}` },
+                      { id: 'logos', label: `Logo ${folderCounts.logos}` },
+                      { id: 'history', label: `历史 ${folderCounts.history}` },
                     ] as const
                   ).map((tab) => (
                     <button
@@ -1138,10 +1281,10 @@ export function ProductFoldersPanel() {
                       type="button"
                       aria-pressed={mediaFilter === tab.id}
                       onClick={() => setMediaFilter(tab.id)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         mediaFilter === tab.id
-                          ? 'bg-[#1F2430] text-[#F3F4F6]'
-                          : 'text-[#7C8496] hover:text-[#D1D5DB]'
+                          ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]'
+                          : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                       }`}
                     >
                       {tab.label}
@@ -1149,53 +1292,65 @@ export function ProductFoldersPanel() {
                   ))}
                 </div>
 
-                {/* Upload into Sub-folder */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex max-w-full flex-wrap items-end gap-2">
-                    <div className="min-w-0">
-                      <label htmlFor="sku-delivery-profile" className="mb-1 block text-[10px] text-[#9CA3AF]">交付规格</label>
-                      <select
-                        id="sku-delivery-profile"
-                        value={deliveryProfile}
-                        disabled={exportingDelivery}
-                        aria-describedby={deliveryProfile === 'amazon_images' ? 'amazon-delivery-help' : undefined}
-                        onChange={(event) => setDeliveryProfile(event.target.value as DeliveryProfileId | '')}
-                        className="h-8 max-w-full rounded-lg border border-white/10 bg-[#090A0D] px-2 text-[11px] text-[#D1D5DB] focus-visible:border-[#E5A93C]"
-                      >
-                        <option value="">通用 · 已审校素材</option>
-                        <option value="amazon_images">Amazon 商品图</option>
-                        <option value="ozon_images">Ozon 商品图 · 3:4</option>
-                        <option value="tiktok_video">TikTok 竖版视频 · 9:16</option>
-                      </select>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={exportingDelivery}
-                      onClick={() => void handleExportDelivery()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-[11px] text-[#F3F4F6] hover:bg-white/10 disabled:opacity-60"
-                    >
-                      {exportingDelivery && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                      {exportingDelivery ? '正在打包…' : '导出正式交付包'}
-                    </button>
-                  </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    id="sku-delivery-profile"
+                    aria-label="交付规格"
+                    value={deliveryProfile}
+                    disabled={exportingDelivery}
+                    onChange={(event) =>
+                      setDeliveryProfile(
+                        event.target.value as DeliveryProfileId | ''
+                      )
+                    }
+                    className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                  >
+                    <option value="">通用交付</option>
+                    <option value="amazon_images">Amazon</option>
+                    <option value="ozon_images">Ozon 3:4</option>
+                    <option value="tiktok_video">TikTok 9:16</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={exportingDelivery}
+                    onClick={() => void handleExportDelivery()}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
+                  >
+                    {exportingDelivery && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    导出
+                  </button>
                   <select
                     value={uploadTarget}
                     aria-label="素材入库目录"
-                    onChange={(e) => setUploadTarget(e.target.value as UploadSubfolder)}
-                    className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] focus:border-[#E5A93C] focus:outline-none"
+                    onChange={(e) =>
+                      setUploadTarget(e.target.value as UploadSubfolder)
+                    }
+                    className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
                   >
-                    <option value="source">归类至：货源原图</option>
-                    <option value="competitor">归类至：竞品参考</option>
-                    <option value="logo">归类至：Logo / 贴图</option>
-                    <option value="video">归类至：产品视频</option>
-                    <option value="external">导入外部生成素材</option>
+                    <option value="source">货源原图</option>
+                    <option value="competitor">竞品参考</option>
+                    <option value="logo">Logo</option>
+                    <option value="video">产品视频</option>
+                    <option value="external">外部素材</option>
                   </select>
                   {uploadTarget === 'external' && (
-                    <select aria-label="外部素材来源" value={provider}
-                      onChange={(event) => setProvider(event.target.value as ExternalMediaProvider)}
-                      className="rounded-lg border border-white/10 bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB]">
-                      {Object.entries(EXTERNAL_MEDIA_PROVIDER_LABEL).map(([value, label]) =>
-                        <option key={value} value={value}>{label}</option>)}
+                    <select
+                      aria-label="外部素材来源"
+                      value={provider}
+                      onChange={(event) =>
+                        setProvider(event.target.value as ExternalMediaProvider)
+                      }
+                      className="h-8 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                    >
+                      {Object.entries(EXTERNAL_MEDIA_PROVIDER_LABEL).map(
+                        ([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        )
+                      )}
                     </select>
                   )}
                   <input
@@ -1216,48 +1371,48 @@ export function ProductFoldersPanel() {
                     type="button"
                     disabled={uploading}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#090A0D] whitespace-nowrap hover:bg-[#EEB854] disabled:opacity-50"
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--ef-primary)] px-3 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                   >
                     {uploading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Upload className="h-3.5 w-3.5" />
                     )}
-                    {uploading ? '写入目录中...' : '上传文件入库'}
+                    上传
                   </button>
-                  {(currentUser?.role === 'editor' || currentUser?.role === 'admin') && activeSku.source_images[0] && (
-                    <button type="button"
-                      onClick={() => setCompositeFor({ skuId: activeSku.id, sourceRef: activeSku.source_images[0] })}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-[11px] text-[#F3F4F6] hover:bg-white/10">
-                      <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                      合成商品场景
-                    </button>
-                  )}
+                  {(currentUser?.role === 'editor' ||
+                    currentUser?.role === 'admin') &&
+                    activeSku.source_images[0] && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCompositeFor({
+                            skuId: activeSku.id,
+                            sourceRef: activeSku.source_images[0],
+                          })
+                        }
+                        className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        合成
+                      </button>
+                    )}
                 </div>
-                {deliveryProfile === 'amazon_images' && (
-                  <p id="amazon-delivery-help" className="mt-2 text-xs text-[#9CA3AF]">
-                    主图上传前，请核对纯白背景、商品占比和类目要求。
-                  </p>
-                )}
               </div>
 
               {visibleEntries.length === 0 ? (
-                <div className="mt-4 flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] text-center text-xs text-[#6B7280]">
-                  <ImageIcon className="h-6 w-6 opacity-50" />
-                  <p className="mt-2">{mediaFilter === 'history' ? '暂无历史素材' : '当前子目录暂无文件'}</p>
-                  <p className="mt-0.5 text-[11px]">
-                    {mediaFilter === 'history' ? '重新策划或移除节点时，已有成品会保留在这里。'
-                      : '可通过右上角直接上传本地图片、Logo 或视频，AI 渲染产出也会自动归档到此目录'}
-                  </p>
+                <div className="mt-4 flex h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border)] text-xs text-[var(--ef-ink-muted)]">
+                  <ImageIcon className="h-5 w-5 opacity-40" />
+                  <span className="mt-1.5">暂无素材</span>
                 </div>
               ) : (
-                <div className="mt-4 grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                   {visibleEntries.map((item) => (
                     <div
                       key={item.id}
-                      className="group overflow-hidden rounded-xl border border-white/[0.08] bg-[#090A0D]"
+                      className="group overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
                     >
-                      <div className="relative aspect-square overflow-hidden bg-[#0D0F14]">
+                      <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
                         <SafeImage
                           src={item.url}
                           alt={item.label}
@@ -1265,18 +1420,17 @@ export function ProductFoldersPanel() {
                         />
                         <div
                           data-photo-scrim="true"
-                          className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#F3F4F6]"
+                          className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white"
                         >
                           {item.isVideo ? (
                             <span className="inline-flex items-center gap-1">
-                              <Film className="h-2.5 w-2.5 text-[#A5B4FC]" />
+                              <Film className="h-2.5 w-2.5" />
                               {item.folderLabel}
                             </span>
                           ) : (
                             item.folderLabel
                           )}
                         </div>
-
                         <div
                           data-photo-scrim="true"
                           className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
@@ -1284,8 +1438,8 @@ export function ProductFoldersPanel() {
                           <a
                             href={item.url}
                             download={`${activeSku.sku_code}_${item.folder}`}
-                            className="rounded bg-black/80 p-1 text-white hover:bg-[#E5A93C] hover:text-[#090A0D]"
-                            title="下载原文件"
+                            className="rounded-md bg-black/75 p-1 text-white hover:bg-black"
+                            title="下载"
                           >
                             <Download className="h-3 w-3" />
                           </a>
@@ -1299,8 +1453,8 @@ export function ProductFoldersPanel() {
                                   item.url
                                 )
                               }
-                              className="rounded bg-black/80 p-1 text-white hover:bg-[#EF4444]"
-                              title="从文件夹移除"
+                              className="rounded-md bg-black/75 p-1 text-white hover:bg-[#DC2626]"
+                              title="移除"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -1308,75 +1462,70 @@ export function ProductFoldersPanel() {
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-2 p-2.5">
-                        <div className="min-w-0">
-                          <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
-                            {item.label}
-                          </div>
-                          {item.reviewTarget && (
-                            <div className="mt-0.5 text-[10px] text-[#D1D5DB]">
-                            {item.sourceChanged ? '货源原图已变更' : item.mediaReview?.status === 'APPROVED' ? '审校通过'
-                                : item.mediaReview?.status === 'REJECTED' ? '已退回' : '待审校'}
-                            </div>
-                          )}
-                          {item.archivedAt && (
-                            <div className="mt-0.5 text-[10px] text-[#9CA3AF]">
-                              {item.mediaReview?.status === 'APPROVED' ? '历史审校通过'
-                                : item.mediaReview?.status === 'REJECTED' ? '历史审校退回' : '归档时无审校'}
-                              {' · '}<time dateTime={item.archivedAt}>{new Date(item.archivedAt).toLocaleDateString('zh-CN')}</time>
-                            </div>
-                          )}
-                          {!item.reviewTarget && item.qaScore !== undefined && item.qaScore !== null && (
-                            <div className="mt-0.5 font-mono-tabular text-[10px] text-[#86EFAC]">
-                              QA {item.qaScore.toFixed(1)} 分
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex items-center justify-between gap-1.5 p-2">
+                        <span className="truncate text-[11px] font-medium text-[var(--ef-ink)]">
+                          {item.label}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
                           {!item.isVideo && (
                             <button
                               type="button"
                               disabled={Boolean(slicingItemId)}
                               onClick={() => void handleSliceMediaCard(item)}
-                              title="将该图按 3×3 九宫格切分为 9 张独立单图并归档"
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-[#181B24] px-2 py-1 text-[10px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white disabled:opacity-50"
+                              title="3×3 切分"
+                              className="inline-flex h-6 items-center gap-0.5 rounded-md border border-[var(--ef-border)] px-1.5 text-[10px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
                             >
                               {slicingItemId === item.id ? (
-                                <Loader2 className="h-2.5 w-2.5 animate-spin text-[#E5A93C]" />
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
                               ) : (
-                                <Grid3X3 className="h-2.5 w-2.5 text-[#E5A93C]" />
+                                <Grid3X3 className="h-2.5 w-2.5" />
                               )}
-                              {slicingItemId === item.id ? '切分中…' : '切分 3×3'}
+                              切分
                             </button>
                           )}
                           {item.reviewTarget && (
-                            <button type="button" onClick={() => setReviewTarget(item.reviewTarget!)}
-                              className="shrink-0 rounded border border-white/10 px-2 py-1 text-[10px] text-[#D1D5DB] hover:text-white">
-                              素材审校
+                            <button
+                              type="button"
+                              onClick={() => setReviewTarget(item.reviewTarget!)}
+                              className="h-6 rounded-md border border-[var(--ef-border)] px-1.5 text-[10px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+                            >
+                              审校
                             </button>
                           )}
                           {item.taskId && !item.isVideo && (
                             <button
                               type="button"
                               onClick={() => openStudioForTask(item.taskId!)}
-                              className="inline-flex shrink-0 items-center gap-1 rounded bg-[#E5A93C]/15 px-2 py-1 text-[10px] font-medium text-[#E5A93C] hover:bg-[#E5A93C]/25"
+                              className="inline-flex h-6 items-center gap-0.5 rounded-md bg-[var(--ef-primary)] px-1.5 text-[10px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                             >
-                              <Sparkles className="h-2.5 w-2.5" />
                               精修
                             </button>
                           )}
                         </div>
                       </div>
-                      {item.supportsVideoFrame && !item.sourceChanged && item.mediaReview?.status === 'APPROVED' && item.reviewTarget
-                        && pausedVideos.length > 0 && (currentUser?.role === 'admin' || currentUser?.role === 'editor') && (
-                          <div className="px-2.5 pb-2.5">
-                            <button type="button" disabled={!archiveCurrent}
+
+                      {item.supportsVideoFrame &&
+                        !item.sourceChanged &&
+                        item.mediaReview?.status === 'APPROVED' &&
+                        item.reviewTarget &&
+                        pausedVideos.length > 0 &&
+                        (currentUser?.role === 'admin' ||
+                          currentUser?.role === 'editor') && (
+                          <div className="px-2 pb-2">
+                            <button
+                              type="button"
+                              disabled={!archiveCurrent}
                               onClick={() => {
                                 if (item.reviewTarget && item.mediaReview?.id) {
-                                  setVideoFrame({ artifact: item.reviewTarget, imageUrl: item.url, reviewId: item.mediaReview.id });
+                                  setVideoFrame({
+                                    artifact: item.reviewTarget,
+                                    imageUrl: item.url,
+                                    reviewId: item.mediaReview.id,
+                                  });
                                 }
                               }}
-                              className="min-h-8 w-full rounded border border-white/10 px-2 text-[11px] text-[#D1D5DB] hover:bg-white/10 hover:text-white disabled:opacity-50">
+                              className="h-7 w-full rounded-lg border border-[var(--ef-border)] text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
+                            >
                               用作视频首帧
                             </button>
                           </div>
@@ -1387,146 +1536,102 @@ export function ProductFoldersPanel() {
               )}
             </section>
 
-            {/* Panel C: Lovart-Style Rule-Annotated Reference Board */}
+            {/* Quiet Single-Line Pre-Listing Compliance Bar */}
             <section
-              data-testid="reference-rules-board"
-              className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5"
+              data-testid="sku-compliance-audit-section"
+              className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
-                <div>
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#F3F4F6]">
-                    <ShieldCheck className="h-4 w-4 text-[#E5A93C]" />
-                    <span>参考规则板（Lovart 风格使用契约）</span>
-                    <span className="rounded-full bg-[#E5A93C]/15 px-2 py-0.5 font-mono-tabular text-[10px] text-[#E5A93C]">
-                      {refRules.length} 条契约
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#8B92A1]">
-                    为每张货源图或竞品参考图声明「角色、何时挂载、严禁复制边界」，防止 AI 盲抄竞品文字与 Logo；保存后自动注入 AI 副驾驶 <span className="font-mono-tabular text-[#E5A93C]">@参考规则板</span>。
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  <span className="font-semibold text-[var(--ef-ink)]">
+                    上新合规体检
+                  </span>
+                  {complianceResult && (
+                    <>
+                      <span
+                        data-testid="folder-compliance-verdict"
+                        className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] font-semibold text-[var(--ef-ink)]"
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{
+                            backgroundColor:
+                              complianceResult.verdict === 'PASS'
+                                ? '#16A34A'
+                                : complianceResult.verdict === 'BLOCKED'
+                                  ? '#DC2626'
+                                  : 'var(--ef-accent)',
+                          }}
+                        />
+                        {complianceResult.verdict}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                        已验真 {complianceResult.claim_counts.verified} · 待核{' '}
+                        {complianceResult.claim_counts.pending} · 拦截{' '}
+                        {complianceResult.claim_counts.blocked}
+                      </span>
+                    </>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="合规体检目标平台"
+                    value={complianceMarket}
+                    onChange={(e) =>
+                      setComplianceMarket(
+                        e.target.value as 'auto' | 'ozon' | 'amazon' | 'tiktok'
+                      )
+                    }
+                    className="h-7 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] text-[var(--ef-ink)]"
+                  >
+                    <option value="auto">自动</option>
+                    <option value="amazon">Amazon</option>
+                    <option value="ozon">Ozon 3:4</option>
+                    <option value="tiktok">TikTok</option>
+                  </select>
                   <button
                     type="button"
-                    onClick={handleAutoPopulateRefRules}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white"
+                    data-testid="folder-run-compliance-btn"
+                    disabled={runningCompliance}
+                    onClick={() => void handleRunComplianceAudit()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
-                    按素材自动建规
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddEmptyRefRule}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    新增规则
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingRefRules || !refRulesDirty}
-                    onClick={() => void handleSaveRefRules()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
-                  >
-                    {savingRefRules ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {runningCompliance ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <Save className="h-3.5 w-3.5" />
+                      <ShieldCheck className="h-3 w-3" />
                     )}
-                    保存参考规则板
+                    体检
                   </button>
                 </div>
               </div>
 
-              {refRules.length === 0 ? (
-                <div className="mt-4 rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] px-4 py-6 text-center text-xs text-[#7C8496]">
-                  尚未给当前 SKU 建立参考规则契约。点击右上角「按素材自动建规」即可一键为所有货源图/竞品图生成防侵权、防变形的使用规则。
-                </div>
-              ) : (
-                <div className="mt-4 space-y-2.5">
-                  {refRules.map((rule, idx) => (
+              {complianceResult && complianceResult.checks.length > 0 && (
+                <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+                  {complianceResult.checks.map((chk) => (
                     <div
-                      key={`${rule.url}_${idx}`}
-                      className="grid grid-cols-1 gap-2.5 rounded-xl border border-white/[0.08] bg-[#090A0D] p-3 lg:grid-cols-12 lg:items-center"
+                      key={chk.id}
+                      className="flex items-start gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
                     >
-                      <div className="flex items-center gap-2.5 lg:col-span-3">
-                        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#141720]">
-                          {/^https?:\/\/|^\/|^data:image\//i.test(rule.url) ? (
-                            <SafeImage
-                              src={rule.url}
-                              alt={rule.role}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-[#7C8496]">
-                              <ImageIcon className="h-4 w-4" />
-                            </div>
-                          )}
+                      <span
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            chk.severity === 'pass'
+                              ? '#16A34A'
+                              : chk.severity === 'blocked'
+                                ? '#DC2626'
+                                : 'var(--ef-accent)',
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-medium text-[var(--ef-ink)]">
+                          {chk.title}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <label className="mb-1 block text-[10px] text-[#8B92A1]">
-                            参考角色
-                          </label>
-                          <select
-                            aria-label={`参考规则角色 ${idx + 1}`}
-                            value={rule.role}
-                            onChange={(e) =>
-                              handlePatchRefRule(idx, {
-                                role: e.target.value as ReferenceBoardRule['role'],
-                              })
-                            }
-                            className="w-full rounded-lg border border-white/[0.1] bg-[#11131A] px-2 py-1 text-[11px] font-medium text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                          >
-                            {REFERENCE_ROLE_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">
+                          {chk.detail}
                         </div>
-                      </div>
-
-                      <div className="lg:col-span-4">
-                        <label className="mb-1 block text-[10px] text-[#8B92A1]">
-                          允许何时挂载（Attach When）
-                        </label>
-                        <input
-                          type="text"
-                          aria-label={`允许挂载场景 ${idx + 1}`}
-                          value={rule.attach_when}
-                          onChange={(e) =>
-                            handlePatchRefRule(idx, { attach_when: e.target.value })
-                          }
-                          placeholder="例：所有生图任务必挂以锁真主体几何"
-                          className="w-full rounded-lg border border-white/[0.1] bg-[#11131A] px-2.5 py-1.5 text-[11px] text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="lg:col-span-4">
-                        <label className="mb-1 block text-[10px] font-medium text-rose-500">
-                          严禁复制边界（Never Use For）
-                        </label>
-                        <input
-                          type="text"
-                          aria-label={`严禁复制边界 ${idx + 1}`}
-                          value={rule.never_use_for}
-                          onChange={(e) =>
-                            handlePatchRefRule(idx, { never_use_for: e.target.value })
-                          }
-                          placeholder="例：严禁抄袭竞品价格、文案与商标"
-                          className="w-full rounded-lg border border-rose-500/25 bg-[#11131A] px-2.5 py-1.5 text-[11px] text-[#F3F4F6] focus:border-rose-400 focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="flex justify-end lg:col-span-1">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRefRule(idx)}
-                          title="删除该参考规则"
-                          className="rounded-lg border border-white/[0.08] p-1.5 text-[#7C8496] hover:border-rose-500/40 hover:text-[#FCA5A5]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
                     </div>
                   ))}
@@ -1534,7 +1639,183 @@ export function ProductFoldersPanel() {
               )}
             </section>
 
-            {/* Panel D: LibTV + TapNow Video Storyboard & 3s Hook A/B Lab */}
+            {/* Reference Rules Board (Stitch Screen 5 Thumbnail-First Gallery) */}
+            <section
+              data-testid="reference-rules-board"
+              className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ef-ink)]">
+                  <span>参考规则板</span>
+                  <span className="font-mono-tabular text-[11px] font-normal text-[var(--ef-ink-muted)]">
+                    {refRules.length}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAutoPopulateRefRules}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    自动建规
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddEmptyRefRule}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    新增
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingRefRules || !refRulesDirty}
+                    onClick={() => void handleSaveRefRules()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
+                  >
+                    {savingRefRules ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    保存
+                  </button>
+                </div>
+              </div>
+
+              {refRules.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--ef-border)] py-6 text-center text-xs text-[var(--ef-ink-muted)]">
+                  暂无参考规则
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {refRules.map((rule, idx) => {
+                      const selected = editingRuleIdx === idx;
+                      return (
+                        <button
+                          key={`${rule.url}_${idx}`}
+                          type="button"
+                          onClick={() =>
+                            setEditingRuleIdx(selected ? null : idx)
+                          }
+                          className={`group relative aspect-[4/5] overflow-hidden rounded-xl border bg-[var(--ef-surface-subtle)] text-left transition-colors ${
+                            selected
+                              ? 'border-[1.5px] border-[var(--ef-ink)]'
+                              : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+                          }`}
+                        >
+                          {/^https?:\/\/|^\/|^data:image\//i.test(rule.url) ? (
+                            <SafeImage
+                              src={rule.url}
+                              alt={rule.role}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-[var(--ef-ink-muted)]">
+                              <ImageIcon className="h-5 w-5" />
+                            </div>
+                          )}
+                          <span className="absolute bottom-2 left-2 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]">
+                            {roleShortLabel(rule.role)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Click-to-Edit Inline Rule Inspector */}
+                  {activeRule && editingRuleIdx !== null && (
+                    <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 lg:grid-cols-12 lg:items-end">
+                      <div className="lg:col-span-3">
+                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                          参考角色
+                        </label>
+                        <select
+                          aria-label={`参考规则角色 ${editingRuleIdx + 1}`}
+                          value={activeRule.role}
+                          onChange={(e) =>
+                            handlePatchRefRule(editingRuleIdx, {
+                              role: e.target.value as ReferenceBoardRule['role'],
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1.5 text-xs text-[var(--ef-ink)]"
+                        >
+                          {REFERENCE_ROLE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="lg:col-span-4">
+                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                          允许挂载
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`允许挂载场景 ${editingRuleIdx + 1}`}
+                          value={activeRule.attach_when}
+                          onChange={(e) =>
+                            handlePatchRefRule(editingRuleIdx, {
+                              attach_when: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div className="lg:col-span-4">
+                        <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                          严禁边界
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`严禁复制边界 ${editingRuleIdx + 1}`}
+                          value={activeRule.never_use_for}
+                          onChange={(e) =>
+                            handlePatchRefRule(editingRuleIdx, {
+                              never_use_for: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center justify-end gap-1 lg:col-span-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRefRule(editingRuleIdx)}
+                          title="删除规则"
+                          className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="关闭规则编辑"
+                          onClick={() => setEditingRuleIdx(null)}
+                          className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            {/* LibTV 4-Axis Continuity Ledger */}
+            <section data-testid="product-continuity-ledger-section">
+              <ContinuityLedgerPanel
+                sku={activeSku}
+                brand={activeBrand}
+                onNotice={setNotice}
+                onLedgerChange={() => void fetchState()}
+              />
+            </section>
+
+            {/* Video Director & 4-Track Timeline */}
             <section data-testid="product-video-storyboard-section">
               <VideoStoryboardPanel
                 sku={activeSku}
@@ -1546,8 +1827,10 @@ export function ProductFoldersPanel() {
           </>
         )}
       </div>
+
       {compositeFor && (
-        <ProductCompositeDialog {...compositeFor}
+        <ProductCompositeDialog
+          {...compositeFor}
           onClose={() => setCompositeFor(null)}
           onSaved={(artifact) => {
             setCompositeFor(null);
@@ -1555,25 +1838,34 @@ export function ProductFoldersPanel() {
             setArchive((previous) => ({
               ...(previous?.skuId === artifact.sku_id ? previous : {}),
               skuId: artifact.sku_id,
-              rows: [artifact, ...(previous?.skuId === artifact.sku_id ? previous.rows.filter((row) => row.id !== artifact.id) : [])],
+              rows: [
+                artifact,
+                ...(previous?.skuId === artifact.sku_id
+                  ? previous.rows.filter((row) => row.id !== artifact.id)
+                  : []),
+              ],
             }));
             setMediaFilter('outputs');
-            setNotice({ type: 'info', text: '合成图已入库，等待素材审校' });
+            setNotice({ type: 'info', text: '合成图已入库' });
           }}
         />
       )}
       {videoFrame && videoFrame.artifact.skuId === activeSkuId && (
-        <ArtifactVideoDialog {...videoFrame} videos={pausedVideos} blockedReason={frameBlockedReason}
+        <ArtifactVideoDialog
+          {...videoFrame}
+          videos={pausedVideos}
+          blockedReason={frameBlockedReason}
           onClose={() => setVideoFrame(null)}
           onApproved={() => {
             setVideoFrame(null);
             void fetchState();
-            setNotice({ type: 'info', text: '视频首帧已批准，任务已入队' });
+            setNotice({ type: 'info', text: '视频首帧已批准' });
           }}
         />
       )}
       {reviewTarget && (
-        <MediaReviewDialog target={reviewTarget}
+        <MediaReviewDialog
+          target={reviewTarget}
           canReview={Boolean(currentUser && currentUser.role !== 'viewer')}
           onClose={() => setReviewTarget(null)}
           onReviewed={() => {

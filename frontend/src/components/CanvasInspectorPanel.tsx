@@ -47,6 +47,7 @@ import type {
 } from '../types/workbench';
 import type { CustomNodeData } from './CanvasExtraNodes';
 import type { NodeVariableBinding } from './CanvasExtraNodes';
+import { AutoLinkPromptInput } from './Canvas/AutoLinkPromptInput';
 import { SafeImage } from './SafeImage';
 import { taskStatusLabel } from '../utils/statusLabel';
 import {
@@ -65,12 +66,12 @@ import {
 } from '../utils/workflowGraph';
 
 const EDGE_COLORS = [
-  '#E5A93C',
-  '#38BDF8',
-  '#22C55E',
-  '#A78BFA',
-  '#EF4444',
+  '#2563EB',
+  '#111315',
   '#64748B',
+  '#16A34A',
+  '#6366F1',
+  '#DC2626',
 ];
 
 const EDGE_TYPES: Array<{ id: string; label: string }> = [
@@ -173,6 +174,11 @@ export function CanvasInspectorPanel({
     setEngineDrawerOpen,
     setNotice,
   } = useWorkbenchStore();
+
+  const activeBrand = useMemo(
+    () => brands.find((item) => item.id === sku.brand_id) ?? brands[0] ?? null,
+    [brands, sku.brand_id]
+  );
 
   const [tab, setTab] = useState<'params' | 'chat' | 'comfy'>(initialTab);
   useEffect(() => {
@@ -334,16 +340,16 @@ export function CanvasInspectorPanel({
     const strokeColor =
       typeof selectedEdge.style?.stroke === 'string'
         ? selectedEdge.style.stroke
-        : '#E5A93C';
+        : '#2563EB';
     const edgeLabel = typeof selectedEdge.label === 'string' ? selectedEdge.label : '';
     const edgeType = selectedEdge.type || 'smoothstep';
 
     return (
-      <aside className="absolute inset-x-2 bottom-16 top-14 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-4 sm:w-[328px]">
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
+      <aside className="absolute inset-x-2 bottom-16 top-16 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-[4.5rem] sm:w-[328px]">
+        <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
           <div>
-            <div className="text-xs font-semibold text-[#F3F4F6]">编辑连线</div>
-            <div className="mt-0.5 font-mono-tabular text-[10px] text-[#7C8496]">
+            <div className="text-xs font-semibold text-[var(--ef-ink)]">编辑连线</div>
+            <div className="mt-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
               {selectedEdge.id}
             </div>
           </div>
@@ -351,7 +357,7 @@ export function CanvasInspectorPanel({
             type="button"
             aria-label="关闭连线检查器"
             onClick={onClose}
-            className="rounded-lg p-1 text-[#7C8496] hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -359,7 +365,7 @@ export function CanvasInspectorPanel({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
           <div>
-            <label className="mb-1 block text-[11px] text-[#7C8496]">连线标签</label>
+            <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">连线标签</label>
             <input
               type="text"
               value={edgeLabel}
@@ -367,19 +373,19 @@ export function CanvasInspectorPanel({
                 onUpdateEdge(selectedEdge.id, { label: e.target.value })
               }
               placeholder="如：通过质检 / 首帧串联"
-              className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#7C8496]">起点节点</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">起点节点</label>
               <select
                 value={selectedEdge.source}
                 onChange={(e) =>
                   onUpdateEdge(selectedEdge.id, { source: e.target.value })
                 }
-                className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
               >
                 {allNodes.map((n) => (
                   <option key={n.id} value={n.id}>
@@ -389,13 +395,13 @@ export function CanvasInspectorPanel({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#7C8496]">终点节点</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">终点节点</label>
               <select
                 value={selectedEdge.target}
                 onChange={(e) =>
                   onUpdateEdge(selectedEdge.id, { target: e.target.value })
                 }
-                className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
               >
                 {allNodes.map((n) => (
                   <option key={n.id} value={n.id}>
@@ -406,9 +412,9 @@ export function CanvasInspectorPanel({
             </div>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-[#38BDF8]/20 bg-[#38BDF8]/[0.04] p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#BAE6FD]">
-              <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
+          <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink)]">
+              <Plus className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
               在连线中插入节点
             </div>
             {insertableModules.length > 0 ? (
@@ -417,7 +423,7 @@ export function CanvasInspectorPanel({
                   aria-label="选择插入连线的节点"
                   value={insertModuleKey}
                   onChange={(event) => setInsertModuleKey(event.target.value)}
-                  className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-[11px] text-[#F3F4F6]"
+                  className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-2 text-[11px] text-[var(--ef-ink)]"
                 >
                   <option value="">选择兼容节点…</option>
                   {insertableModules.map((module) => (
@@ -440,7 +446,7 @@ export function CanvasInspectorPanel({
                       setInsertingNode(false);
                     }
                   }}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-2 text-[11px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/15 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ef-primary)] px-3 py-2 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {insertingNode ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -451,24 +457,24 @@ export function CanvasInspectorPanel({
                 </button>
               </>
             ) : (
-              <p className="text-[10px] leading-5 text-[#6B7280]">
-                当前连线两端没有同类型直通节点；仍可拖拽节点后手动重新连线。
+              <p className="text-[10px] text-[var(--ef-ink-muted)]">
+                无兼容直通节点
               </p>
             )}
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[11px] text-[#7C8496]">曲线样式</label>
+            <label className="mb-1.5 block text-[11px] text-[var(--ef-ink-muted)]">曲线样式</label>
             <div className="grid grid-cols-2 gap-1.5">
               {EDGE_TYPES.map((et) => (
                 <button
                   key={et.id}
                   type="button"
                   onClick={() => onUpdateEdge(selectedEdge.id, { type: et.id })}
-                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                     edgeType === et.id
-                      ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#FDE68A]'
-                      : 'border-white/[0.08] bg-[#090A0D] text-[#9CA3AF]'
+                      ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                   }`}
                 >
                   {et.label}
@@ -478,7 +484,7 @@ export function CanvasInspectorPanel({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[11px] text-[#7C8496]">连线颜色</label>
+            <label className="mb-1.5 block text-[11px] text-[var(--ef-ink-muted)]">连线颜色</label>
             <div className="flex items-center gap-2">
               {EDGE_COLORS.map((c) => (
                 <button
@@ -486,7 +492,7 @@ export function CanvasInspectorPanel({
                   type="button"
                   onClick={() => onUpdateEdge(selectedEdge.id, { strokeColor: c })}
                   className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                    strokeColor === c ? 'scale-110 border-white' : 'border-transparent'
+                    strokeColor === c ? 'scale-110 border-[var(--ef-accent)]' : 'border-transparent'
                   }`}
                   style={{ backgroundColor: c }}
                 />
@@ -494,24 +500,24 @@ export function CanvasInspectorPanel({
             </div>
           </div>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/[0.08] bg-[#090A0D] px-3 py-2.5">
-            <span className="text-xs text-[#D1D5DB]">流动数据动画</span>
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5">
+            <span className="text-xs text-[var(--ef-ink)]">流动数据动画</span>
             <input
               type="checkbox"
               checked={Boolean(selectedEdge.animated)}
               onChange={(e) =>
                 onUpdateEdge(selectedEdge.id, { animated: e.target.checked })
               }
-              className="accent-[#E5A93C]"
+              className="accent-[#2563EB]"
             />
           </label>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-white/[0.07] p-3.5">
+        <div className="flex items-center gap-2 border-t border-[var(--ef-border)] p-3.5">
           <button
             type="button"
             onClick={() => onReverseEdge(selectedEdge.id)}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#191C26] px-3 py-2 text-xs text-[#D1D5DB] hover:text-white"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
             反转方向
@@ -519,7 +525,7 @@ export function CanvasInspectorPanel({
           <button
             type="button"
             onClick={() => onDeleteEdge(selectedEdge.id)}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/20"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/10 px-3 py-2 text-xs font-medium text-[#DC2626] hover:bg-[#DC2626]/15"
           >
             <Trash2 className="h-3.5 w-3.5" />
             删除
@@ -865,12 +871,12 @@ export function CanvasInspectorPanel({
   };
 
   return (
-    <aside className="absolute inset-x-2 bottom-16 top-14 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#13151C]/96 backdrop-blur-md shadow-[0_20px_56px_rgba(0,0,0,0.65)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-4 sm:w-[356px]">
+    <aside className="absolute inset-x-2 bottom-16 top-16 z-30 flex w-auto flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:left-auto sm:bottom-24 sm:right-4 sm:top-[4.5rem] sm:w-[356px]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
+      <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
         <div className="min-w-0">
-          <div className="truncate text-xs font-semibold text-[#F3F4F6]">{nodeTitle}</div>
-          <div className="mt-0.5 font-mono-tabular text-[10px] text-[#7C8496]">
+          <div className="truncate text-xs font-semibold text-[var(--ef-ink)]">{nodeTitle}</div>
+          <div className="mt-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
             {selectedNode.type}
             {inspectorTask ? ` · #${inspectorTask.slot_index}` : ''}
           </div>
@@ -880,7 +886,7 @@ export function CanvasInspectorPanel({
             type="button"
             onClick={() => onCommentNode(selectedNode.id)}
             title="节点协作批注"
-            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <MessageSquareText className="h-3.5 w-3.5" />
           </button>
@@ -888,7 +894,7 @@ export function CanvasInspectorPanel({
             type="button"
             onClick={() => onDuplicateNode(selectedNode.id)}
             title="复制节点"
-            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <Copy className="h-3.5 w-3.5" />
           </button>
@@ -896,7 +902,7 @@ export function CanvasInspectorPanel({
             type="button"
             onClick={() => onDeleteNode(selectedNode.id)}
             title="删除节点"
-            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-[#EF4444]/15 hover:text-[#FCA5A5]"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -904,7 +910,7 @@ export function CanvasInspectorPanel({
             type="button"
             aria-label="关闭节点检查器"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -913,17 +919,17 @@ export function CanvasInspectorPanel({
 
       {/* Preview for RenderTask nodes */}
       {inspectorTask && (
-        <div className="relative h-40 w-full shrink-0 overflow-hidden border-b border-white/[0.07] bg-[#090A0D]">
+        <div className="relative h-40 w-full shrink-0 overflow-hidden border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
           <SafeImage
             src={inspectorTask.output_url}
             alt={inspectorTask.title}
             fallbackLabel="尚未出图"
             videoControls
           />
-          <div data-photo-scrim="true" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3.5 pb-2 pt-5 text-xs">
-            <span className="text-[#E5E7EB]">{taskStatusLabel(inspectorTask.status)}</span>
+          <div data-photo-scrim="true" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3.5 pb-2 pt-5 text-xs">
+            <span className="text-white/90">{taskStatusLabel(inspectorTask.status)}</span>
             {inspectorTask.qa_score !== null && (
-              <span className="font-mono-tabular font-semibold text-[#E5A93C]">
+              <span className="font-mono-tabular font-semibold text-white">
                 QA {inspectorTask.qa_score.toFixed(1)}
               </span>
             )}
@@ -931,46 +937,46 @@ export function CanvasInspectorPanel({
         </div>
       )}
 
-      {/* TapNow Tabs: Params | Node Chat | ComfyUI JSON */}
-      <div className="flex border-b border-white/[0.07] px-4">
+      {/* Tabs: Params | Node Chat | ComfyUI JSON */}
+      <div className="flex border-b border-[var(--ef-border)] px-4">
         <button
           type="button"
           onClick={() => setTab('params')}
-          className={`relative mr-5 inline-flex items-center gap-1 py-2.5 text-xs font-medium ${
-            tab === 'params' ? 'text-[#F3F4F6]' : 'text-[#7C8496] hover:text-white'
+          className={`relative mr-5 inline-flex items-center gap-1 py-2.5 text-xs font-medium transition-colors ${
+            tab === 'params' ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           参数设置
           {tab === 'params' && (
-            <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#E5A93C]" />
+            <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ef-ink)]" />
           )}
         </button>
         <button
           type="button"
           onClick={() => setTab('chat')}
-          className={`relative mr-5 inline-flex items-center gap-1 py-2.5 text-xs font-medium ${
-            tab === 'chat' ? 'text-[#FDE68A]' : 'text-[#7C8496] hover:text-white'
+          className={`relative mr-5 inline-flex items-center gap-1 py-2.5 text-xs font-medium transition-colors ${
+            tab === 'chat' ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
           节点对话
           {tab === 'chat' && (
-            <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#E5A93C]" />
+            <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ef-ink)]" />
           )}
         </button>
         {inspectorTask && (
           <button
             type="button"
             onClick={() => setTab('comfy')}
-            className={`relative inline-flex items-center gap-1 py-2.5 text-xs font-medium ${
-              tab === 'comfy' ? 'text-[#F3F4F6]' : 'text-[#7C8496] hover:text-white'
+            className={`relative inline-flex items-center gap-1 py-2.5 text-xs font-medium transition-colors ${
+              tab === 'comfy' ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
             }`}
           >
             <Code2 className="h-3.5 w-3.5" />
             JSON
             {tab === 'comfy' && (
-              <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#E5A93C]" />
+              <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ef-ink)]" />
             )}
           </button>
         )}
@@ -981,13 +987,13 @@ export function CanvasInspectorPanel({
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-xs">
             {(patchHistoryLoading || patchHistory.length > 0) && (
-              <div className="rounded-xl border border-[#38BDF8]/20 bg-[#38BDF8]/[0.04] p-2.5">
+              <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#7DD3FC]">
-                    <History className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ef-ink)]">
+                    <History className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
                     AI 补丁历史
                   </span>
-                  <span className="font-mono-tabular text-[9px] text-[#6B7280]">
+                  <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                     {patchHistoryLoading ? '加载中' : patchHistory.length}
                   </span>
                 </div>
@@ -996,24 +1002,24 @@ export function CanvasInspectorPanel({
                     {patchHistory.slice(0, 6).map((event) => (
                       <div
                         key={event.id}
-                        className="flex items-center justify-between gap-2 rounded-md bg-[#090A0D] px-2 py-1"
+                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1"
                       >
                         <span
                           className={`text-[9px] font-medium ${
                             event.action === 'APPLIED'
-                              ? 'text-[#86EFAC]'
-                              : 'text-[#FCA5A5]'
+                              ? 'text-[#16A34A]'
+                              : 'text-[#DC2626]'
                           }`}
                         >
                           {event.action === 'APPLIED' ? '已应用' : '已撤销'}
                         </span>
                         <span
-                          className="truncate font-mono-tabular text-[8px] text-[#6B7280]"
+                          className="truncate font-mono-tabular text-[8px] text-[var(--ef-ink-muted)]"
                           title={event.patch_id}
                         >
                           {event.patch_id}
                         </span>
-                        <span className="shrink-0 font-mono-tabular text-[8px] text-[#6B7280]">
+                        <span className="shrink-0 font-mono-tabular text-[8px] text-[var(--ef-ink-muted)]">
                           {new Date(event.created_at).toLocaleTimeString(
                             'zh-CN',
                             { hour: '2-digit', minute: '2-digit' }
@@ -1026,7 +1032,7 @@ export function CanvasInspectorPanel({
                               onClick={() =>
                                 void handleRevertHistoryEvent(event)
                               }
-                              className="shrink-0 rounded border border-[#EF4444]/25 px-1.5 py-0.5 text-[8px] text-[#FCA5A5] hover:bg-[#EF4444]/10"
+                              className="shrink-0 rounded border border-[#DC2626]/30 px-1.5 py-0.5 text-[8px] text-[#DC2626] hover:bg-[#DC2626]/10"
                             >
                               撤销
                             </button>
@@ -1044,7 +1050,7 @@ export function CanvasInspectorPanel({
                     key={chip}
                     type="button"
                     onClick={() => void handleSendChat(chip)}
-                    className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-[#FDE68A]"
+                    className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
                   >
                     {chip}
                   </button>
@@ -1076,40 +1082,40 @@ export function CanvasInspectorPanel({
                   key={m.id}
                   className={`rounded-xl p-3 text-xs leading-relaxed ${
                     m.role === 'user'
-                      ? 'ml-6 bg-[#E5A93C]/15 text-[#FDE68A]'
-                      : 'mr-3 border border-white/[0.08] bg-[#090A0D] text-[#E5E7EB]'
+                      ? 'ml-6 bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'mr-3 border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
                   }`}
                 >
                   <div>{m.content}</div>
                   {m.role === 'assistant' && patchEntries.length > 0 && (
-                    <div className="mt-2.5 space-y-2 border-t border-white/[0.07] pt-2">
+                    <div className="mt-2.5 space-y-2 border-t border-[var(--ef-border)] pt-2">
                       {m.summary && (
-                        <div className="text-[11px] text-[#9CA3AF]">{m.summary}</div>
+                        <div className="text-[11px] text-[var(--ef-ink-secondary)]">{m.summary}</div>
                       )}
-                      <div className="space-y-1 rounded-lg border border-[#38BDF8]/20 bg-[#38BDF8]/[0.04] p-2">
+                      <div className="space-y-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2">
                         <div className="flex items-center justify-between text-[10px]">
-                          <span className="inline-flex items-center gap-1 font-medium text-[#7DD3FC]">
-                            <Braces className="h-3 w-3" />
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--ef-ink)]">
+                            <Braces className="h-3 w-3 text-[var(--ef-accent)]" />
                             变更预览
                           </span>
-                          <span className="font-mono-tabular text-[9px] text-[#6B7280]">
-                            {patchEntries.length} 个字段
+                          <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
+                            {patchEntries.length} 字段
                           </span>
                         </div>
                         {patchEntries.map((entry) => (
                           <div
                             key={entry.label}
-                            className="rounded-md bg-[#090A0D] px-2 py-1.5"
+                            className="rounded-md bg-[var(--ef-surface-subtle)] px-2 py-1.5"
                           >
-                            <div className="font-mono-tabular text-[9px] text-[#9CA3AF]">
+                            <div className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                               {entry.label}
                             </div>
                             <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-start gap-1 text-[10px] leading-relaxed">
-                              <span className="break-words text-[#FCA5A5] line-through decoration-[#EF4444]/50">
+                              <span className="break-words text-[#DC2626] line-through">
                                 {String(entry.before ?? '∅')}
                               </span>
-                              <span className="text-[#6B7280]">→</span>
-                              <span className="break-words text-[#86EFAC]">
+                              <span className="text-[var(--ef-ink-muted)]">→</span>
+                              <span className="break-words text-[#16A34A]">
                                 {String(entry.after ?? '∅')}
                               </span>
                             </div>
@@ -1117,8 +1123,8 @@ export function CanvasInspectorPanel({
                         ))}
                       </div>
                       {m.patch_state === 'conflict' && (
-                        <div className="rounded-md border border-[#E5A93C]/25 bg-[#E5A93C]/8 px-2 py-1.5 text-[9px] leading-relaxed text-[#FDE68A]">
-                          字段在补丁生成后已被修改。建议重新请求建议；如确认覆盖，可点击“确认覆盖”。
+                        <div className="rounded-md border border-[#DC2626]/30 bg-[#DC2626]/10 px-2 py-1.5 text-[10px] text-[#DC2626]">
+                          字段已变化，请重新生成或点击“确认覆盖”。
                         </div>
                       )}
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1132,7 +1138,7 @@ export function CanvasInspectorPanel({
                               m.patch_state === 'conflict'
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                         >
                           {m.patch_state === 'applied' ? (
                             <Check className="h-3 w-3" />
@@ -1158,7 +1164,7 @@ export function CanvasInspectorPanel({
                                   m.patch_state === 'conflict'
                                 )
                               }
-                              className="rounded-lg border border-white/[0.12] bg-[#191C26] px-2.5 py-1 text-[11px] text-[#F3F4F6] hover:border-[#E5A93C]/50"
+                              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                             >
                               应用并重跑
                             </button>
@@ -1167,7 +1173,7 @@ export function CanvasInspectorPanel({
                           <button
                             type="button"
                             onClick={() => void handleRevertChatPatch(m)}
-                            className="rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/10 px-2.5 py-1 text-[11px] text-[#FCA5A5] hover:bg-[#EF4444]/15"
+                            className="rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/10 px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#DC2626]/15"
                           >
                             撤销修改
                           </button>
@@ -1180,14 +1186,14 @@ export function CanvasInspectorPanel({
             })}
 
             {chatBusy && (
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#090A0D] px-3 py-2 text-[11px] text-[#9CA3AF]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
-                正在分析节点上下文...
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-accent)]" />
+                分析中...
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-white/[0.07] p-3">
+          <div className="flex items-center gap-2 border-t border-[var(--ef-border)] p-3">
             <input
               type="text"
               value={chatInput}
@@ -1198,14 +1204,14 @@ export function CanvasInspectorPanel({
                   void handleSendChat();
                 }
               }}
-              placeholder="直接对当前节点下达调整指令..."
-              className="flex-1 rounded-xl border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:border-[#E5A93C] focus:outline-none"
+              placeholder="输入调整指令..."
+              className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             />
             <button
               type="button"
               disabled={!chatInput.trim() || chatBusy}
               onClick={() => void handleSendChat()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#E5A93C] text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
@@ -1227,13 +1233,13 @@ export function CanvasInspectorPanel({
                 );
                 setNotice({ type: 'info', text: '已复制 JSON' });
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#191C26] px-2.5 py-1 text-[11px] text-[#D1D5DB] hover:text-white"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
             >
               <Copy className="h-3 w-3" />
               复制 JSON
             </button>
           </div>
-          <pre className="overflow-auto rounded-xl border border-white/[0.07] bg-[#090A0D] p-3 font-mono-tabular text-[11px] leading-relaxed text-[#D1D5DB]">
+          <pre className="overflow-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[11px] leading-relaxed text-[var(--ef-ink)]">
             {JSON.stringify(
               inspectorTask.prompt_payload.comfy_workflow_json || {
                 workflow_key: inspectorTask.workflow_key,
@@ -1253,18 +1259,18 @@ export function CanvasInspectorPanel({
             {inspectorTask ? (
               <>
                 {inspectorTask.qa_feedback && (
-                  <div className="rounded-xl border border-white/[0.07] bg-[#090A0D] p-2.5 text-[11px] leading-relaxed text-[#9CA3AF]">
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
                     {inspectorTask.qa_feedback}
                   </div>
                 )}
 
                 {selectedNode.type === 'renderNode' && (
-                  <div className="rounded-xl border border-[#22C55E]/25 bg-[#22C55E]/[0.05] p-3">
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-[#E5E7EB]">
+                      <span className="font-medium text-[var(--ef-ink)]">
                         Planner 字段映射
                       </span>
-                      <span className="font-mono-tabular text-[9px] text-[#86EFAC]">
+                      <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                         plan → render
                       </span>
                     </div>
@@ -1284,7 +1290,7 @@ export function CanvasInspectorPanel({
                         return (
                           <label
                             key={key}
-                            className="flex cursor-pointer items-center justify-between rounded-lg bg-[#090A0D] px-2.5 py-1.5 text-[10px] text-[#D1D5DB]"
+                            className="flex cursor-pointer items-center justify-between rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[10px] text-[var(--ef-ink)]"
                           >
                             <span>{label}</span>
                             <input
@@ -1298,7 +1304,7 @@ export function CanvasInspectorPanel({
                                   },
                                 })
                               }
-                              className="accent-[#22C55E]"
+                              className="accent-[#2563EB]"
                             />
                           </label>
                         );
@@ -1307,13 +1313,13 @@ export function CanvasInspectorPanel({
                   </div>
                 )}
 
-                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5">
+                <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[#E5E7EB]">类型与模型</span>
+                    <span className="font-medium text-[var(--ef-ink)]">类型与模型</span>
                     <button
                       type="button"
                       onClick={() => setEngineDrawerOpen(true, 'engine')}
-                      className="text-[10px] text-[#E5A93C] hover:underline"
+                      className="text-[10px] font-medium text-[var(--ef-accent)] hover:underline"
                     >
                       {engineConfig.execution_engine === 'comfyui_api'
                         ? 'ComfyUI'
@@ -1339,7 +1345,7 @@ export function CanvasInspectorPanel({
                             : '1:1'
                         );
                       }}
-                      className="rounded-lg border border-white/[0.09] bg-[#13151C] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                     >
                       <option value="main">主图重打光</option>
                       <option value="scene">场景图</option>
@@ -1354,7 +1360,7 @@ export function CanvasInspectorPanel({
                           e.target.value as '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
                         )
                       }
-                      className="rounded-lg border border-white/[0.09] bg-[#13151C] px-2 py-1.5 font-mono-tabular text-[11px] text-[#F3F4F6]"
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
                     >
                       {draftTaskType === 'video' ? (
                         <>
@@ -1375,7 +1381,7 @@ export function CanvasInspectorPanel({
                   <select
                     value={draftModelId}
                     onChange={(e) => setDraftModelId(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#13151C] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                    className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   >
                     {(draftTaskType === 'video'
                       ? VIDEO_MODEL_OPTIONS
@@ -1390,9 +1396,9 @@ export function CanvasInspectorPanel({
                   </select>
                   {draftTaskType === 'video' ? (
                     <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
-                      <div className="text-[11px] text-[#9CA3AF]">
+                      <div className="text-[11px] text-[var(--ef-ink-muted)]">
                         {engineConfig.execution_engine === 'comfyui_api'
-                          ? (customVideo ? '规格由自定义工作流决定'
+                          ? (customVideo ? '自定义工作流'
                             : draftAspectRatio === '9:16' ? '576 × 1024' : '1024 × 576')
                           : '时长'}
                       </div>
@@ -1403,10 +1409,10 @@ export function CanvasInspectorPanel({
                             type="button"
                             onClick={() => setDraftVideoDuration(d)}
                             aria-pressed={draftVideoDuration === d}
-                            className={`rounded border px-2 py-0.5 font-mono-tabular text-[10px] ${
+                            className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-medium transition-colors ${
                               draftVideoDuration === d
-                                ? 'border-[#E5A93C] bg-[#E5A93C]/15 text-[#E5A93C]'
-                                : 'border-white/[0.08] text-[#9CA3AF]'
+                                ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)]'
                             }`}
                           >
                             {d}
@@ -1416,17 +1422,17 @@ export function CanvasInspectorPanel({
                     </div>
                   ) : (
                     <div className="flex items-center justify-between pt-0.5">
-                      <span className="text-[11px] text-[#7C8496]">画质</span>
+                      <span className="text-[11px] text-[var(--ef-ink-muted)]">画质</span>
                       <div className="flex gap-1">
                         {(['1K', '2K', '4K'] as const).map((sz) => (
                           <button
                             key={sz}
                             type="button"
                             onClick={() => setDraftImageSize(sz)}
-                            className={`rounded border px-2 py-0.5 font-mono-tabular text-[10px] ${
+                            className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-medium transition-colors ${
                               draftImageSize === sz
-                                ? 'border-[#E5A93C] bg-[#E5A93C]/15 text-[#E5A93C]'
-                                : 'border-white/[0.08] text-[#9CA3AF]'
+                                ? 'border-transparent bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)]'
                             }`}
                           >
                             {sz}
@@ -1438,39 +1444,41 @@ export function CanvasInspectorPanel({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">
-                    英文视觉提示词 (Prompt)
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                    提示词 (支持 @ 引用)
                   </label>
-                  <textarea
+                  <AutoLinkPromptInput
                     rows={3}
                     value={draftPrompt}
-                    onChange={(e) => setDraftPrompt(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                    onChange={setDraftPrompt}
+                    skuCode={sku.sku_code}
+                    brandName={activeBrand?.name}
+                    ariaLabel="英文视觉提示词"
                   />
                 </div>
 
                 {draftTaskType === 'video' && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">运镜</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">运镜</label>
                     <input
                       type="text"
                       aria-label="运镜"
                       value={draftCamera}
                       onChange={(e) => setDraftCamera(e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                     />
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">留白区</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">留白区</label>
                     <select
                       value={draftSafeArea}
                       onChange={(e) =>
                         setDraftSafeArea(e.target.value as SafeAreaPosition)
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-xs text-[var(--ef-ink)]"
                     >
                       <option value="left">左侧</option>
                       <option value="right">右侧</option>
@@ -1480,17 +1488,17 @@ export function CanvasInspectorPanel({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">Seed</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">Seed</label>
                     <input
                       type="number"
                       value={draftSeed}
                       onChange={(e) => setDraftSeed(Number(e.target.value))}
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)]"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5">
+                <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                   <div className="grid grid-cols-2 gap-1.5">
                     <select
                       value={draftCopyLang}
@@ -1504,7 +1512,7 @@ export function CanvasInspectorPanel({
                           setDraftSafeArea('right');
                         }
                       }}
-                      className="rounded-lg border border-white/[0.09] bg-[#13151C] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                     >
                       {SUPPORTED_LANGUAGES.map((l) => (
                         <option key={l.code} value={l.code}>
@@ -1515,7 +1523,7 @@ export function CanvasInspectorPanel({
                     <select
                       value={draftCopyStyle}
                       onChange={(e) => setDraftCopyStyle(e.target.value as CopyStyleKey)}
-                      className="rounded-lg border border-white/[0.09] bg-[#13151C] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                     >
                       {COPY_STYLE_PRESETS.map((st) => (
                         <option key={st.key} value={st.key}>
@@ -1528,7 +1536,7 @@ export function CanvasInspectorPanel({
                     type="button"
                     disabled={translating}
                     onClick={() => void handleTranslateRenderTask()}
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/10 py-1.5 text-[11px] font-medium text-[#FDE68A] hover:bg-[#E5A93C]/20 disabled:opacity-50"
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                   >
                     {translating ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1540,28 +1548,28 @@ export function CanvasInspectorPanel({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">主标题</label>
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">主标题</label>
                   <input
                     type="text"
                     dir={getLanguageConfig(draftCopyLang).direction}
                     value={draftCopyTitle}
                     onChange={(e) => setDraftCopyTitle(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-xs text-[#F3F4F6]"
+                    className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">副标题</label>
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">副标题</label>
                   <input
                     type="text"
                     dir={getLanguageConfig(draftCopyLang).direction}
                     value={draftCopySub}
                     onChange={(e) => setDraftCopySub(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-xs text-[#F3F4F6]"
+                    className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </div>
                 {draftBackTrans && (
-                  <div className="flex items-start gap-1.5 rounded-lg bg-[#090A0D] p-2 text-[11px] text-[#9CA3AF]">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#22C55E]" />
+                  <div className="flex items-start gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 text-[11px] text-[var(--ef-ink-secondary)]">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
                     <span>{draftBackTrans}</span>
                   </div>
                 )}
@@ -1570,22 +1578,22 @@ export function CanvasInspectorPanel({
               /* Non-RenderNode Dify/LangFlow/n8n/Custom Parameters */
               <>
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">节点名称</label>
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">节点名称</label>
                   <input
                     type="text"
                     value={selectedNode.data.label || ''}
                     onChange={(e) =>
                       onUpdateNodeData(selectedNode.id, { label: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6]"
+                    className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[#E5E7EB]">输入变量契约</span>
-                    <span className="font-mono-tabular text-[9px] text-[#7C8496]">
-                      {incomingConnections.length} 个上游
+                    <span className="font-medium text-[var(--ef-ink)]">输入变量契约</span>
+                    <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
+                      {incomingConnections.length} 上游
                     </span>
                   </div>
                   {incomingConnections.length > 0 ? (
@@ -1597,14 +1605,14 @@ export function CanvasInspectorPanel({
                         return (
                           <div
                             key={edge.id}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-[#13151C] px-2.5 py-1.5 font-mono-tabular text-[10px]"
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-[10px]"
                           >
-                            <span className="truncate text-[#D1D5DB]">
+                            <span className="truncate text-[var(--ef-ink)]">
                               {source?.data.label ||
                                 source?.type ||
                                 edge.source}
                             </span>
-                            <span className="shrink-0 text-[#86EFAC]">
+                            <span className="shrink-0 text-[#16A34A]">
                               {edge.sourceHandle || 'out'} →{' '}
                               {edge.targetHandle || 'in'}
                             </span>
@@ -1613,22 +1621,22 @@ export function CanvasInspectorPanel({
                       })}
                     </div>
                   ) : selectedNode.type === 'sourceNode' ? (
-                    <p className="mt-2 text-[10px] leading-relaxed text-[#8B92A1]">
-                      货源输入节点作为画布起点，无需上游连线。
+                    <p className="mt-1.5 text-[10px] text-[var(--ef-ink-muted)]">
+                      画布起点
                     </p>
                   ) : (
-                    <p className="mt-2 text-[10px] leading-relaxed text-[#F59E0B]">
-                      当前节点没有输入连线。运行时可能缺少必要变量。
+                    <p className="mt-1.5 text-[10px] text-[var(--ef-ink-muted)]">
+                      未连接上游节点
                     </p>
                   )}
                 </div>
 
                 {selectedNode.type === 'sourceNode' && (
                   <>
-                    <div className="rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.05] p-3">
+                    <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
                       <div className="flex items-center justify-between">
-                        <span className="font-medium text-[#E5E7EB]">货源与竞品素材</span>
-                        <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                        <span className="font-medium text-[var(--ef-ink)]">货源与竞品素材</span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           {sku.source_images.length} 原图 · {sku.competitor_images.length} 竞品
                         </span>
                       </div>
@@ -1637,7 +1645,7 @@ export function CanvasInspectorPanel({
                           type="button"
                           disabled={uploadingInspectorSlot !== null}
                           onClick={() => sourceInspectorInputRef.current?.click()}
-                          className="group relative aspect-square overflow-hidden rounded-lg border border-white/[0.09] bg-[#090A0D] text-left hover:border-[#38BDF8]/60 disabled:opacity-60"
+                          className="group relative aspect-square overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-left hover:border-[var(--ef-accent)] disabled:opacity-60"
                         >
                           <SafeImage
                             src={sku.source_images[0] || sku.cutout_image_url}
@@ -1657,7 +1665,7 @@ export function CanvasInspectorPanel({
                           type="button"
                           disabled={uploadingInspectorSlot !== null}
                           onClick={() => competitorInspectorInputRef.current?.click()}
-                          className="group relative aspect-square overflow-hidden rounded-lg border border-white/[0.09] bg-[#090A0D] text-left hover:border-[#E5A93C]/60 disabled:opacity-60"
+                          className="group relative aspect-square overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-left hover:border-[var(--ef-accent)] disabled:opacity-60"
                         >
                           <SafeImage
                             src={sku.competitor_images[0]}
@@ -1700,25 +1708,25 @@ export function CanvasInspectorPanel({
                       <button
                         type="button"
                         onClick={() => openProductFolder(sku.id)}
-                        className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#13151C] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] hover:text-white"
+                        className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                       >
-                        <FolderOpen className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        <FolderOpen className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         打开完整产品素材目录
                       </button>
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5 text-[11px]">
+                    <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-[11px]">
                       <div className="flex items-center justify-between">
-                        <span className="font-medium text-[#E5E7EB]">{sku.product_name}</span>
-                        <span className="font-mono-tabular text-[#7C8496]">{sku.sku_code}</span>
+                        <span className="font-medium text-[var(--ef-ink)]">{sku.product_name}</span>
+                        <span className="font-mono-tabular text-[var(--ef-ink-muted)]">{sku.sku_code}</span>
                       </div>
-                      <p className="mt-1 line-clamp-3 leading-relaxed text-[#9CA3AF]">
-                        {sku.selling_points.join(' · ') || '尚未填写产品卖点'}
+                      <p className="mt-1 line-clamp-2 text-[var(--ef-ink-secondary)]">
+                        {sku.selling_points.join(' · ') || '暂无卖点'}
                       </p>
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                         目标市场语种
                       </label>
                       <select
@@ -1730,7 +1738,7 @@ export function CanvasInspectorPanel({
                             sku.copy_style || 'luxury_minimal'
                           )
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         {SUPPORTED_LANGUAGES.map((language) => (
                           <option key={language.code} value={language.code}>
@@ -1740,7 +1748,7 @@ export function CanvasInspectorPanel({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                         商品图规范
                       </label>
                       <select
@@ -1760,7 +1768,7 @@ export function CanvasInspectorPanel({
                             }
                           })();
                         }}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         <option value="general">通用商品图</option>
                         <option value="ozon_product_image">
@@ -1768,8 +1776,8 @@ export function CanvasInspectorPanel({
                         </option>
                       </select>
                       {sku.marketplace_profile === 'ozon_product_image' && (
-                        <p className="mt-1 text-[10px] leading-relaxed text-[#E5A93C]">
-                          主营图按 3:4 生成；竞品只借版式，文案在底部安全区后贴。
+                        <p className="mt-1 text-[10px] text-[var(--ef-accent)]">
+                          3:4 主体构图 · 底部安全区后贴俄语
                         </p>
                       )}
                     </div>
@@ -1777,13 +1785,13 @@ export function CanvasInspectorPanel({
                 )}
 
                 {selectedNode.type === 'brandNode' && (
-                  <div className="space-y-2 rounded-xl border border-[#E5A93C]/25 bg-[#E5A93C]/[0.05] p-3">
+                  <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-[#E5E7EB]">品牌基因</span>
+                      <span className="font-medium text-[var(--ef-ink)]">品牌基因</span>
                       <button
                         type="button"
                         onClick={() => setEngineDrawerOpen(true, 'engine')}
-                        className="text-[10px] text-[#E5A93C] hover:underline"
+                        className="text-[10px] font-medium text-[var(--ef-accent)] hover:underline"
                       >
                         管理品牌库
                       </button>
@@ -1791,7 +1799,7 @@ export function CanvasInspectorPanel({
                     <select
                       value={sku.brand_id}
                       onChange={(event) => void bindSkuBrand(sku.id, event.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                     >
                       {brands.map((brand) => (
                         <option key={brand.id} value={brand.id}>
@@ -1812,18 +1820,16 @@ export function CanvasInspectorPanel({
                             ].map((color) => (
                               <span
                                 key={color}
-                                className="h-7 flex-1 rounded-md border border-white/15"
+                                className="h-7 flex-1 rounded-md border border-black/10"
                                 style={{ backgroundColor: color }}
                               />
                             ))}
                           </div>
-                          <p className="text-[10px] leading-relaxed text-[#9CA3AF]">
-                            布光：{brand.lighting_style}
-                            <br />
-                            镜头：{brand.camera_lens}
+                          <p className="text-[10px] text-[var(--ef-ink-secondary)]">
+                            {brand.lighting_style} · {brand.camera_lens}
                           </p>
-                          <p className="line-clamp-3 text-[10px] leading-relaxed text-[#6B7280]">
-                            负面约束：{brand.negative_prompts}
+                          <p className="line-clamp-2 text-[10px] text-[var(--ef-ink-muted)]">
+                            {brand.negative_prompts}
                           </p>
                         </>
                       );
@@ -1832,44 +1838,44 @@ export function CanvasInspectorPanel({
                 )}
 
                 {selectedNode.type === 'plannerNode' && (
-                  <div className="space-y-2 rounded-xl border border-[#E5A93C]/25 bg-[#E5A93C]/[0.05] p-3">
+                  <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-[#E5E7EB]">VLM 策划控制</span>
-                      <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                      <span className="font-medium text-[var(--ef-ink)]">VLM 策划控制</span>
+                      <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                         {getLanguageConfig(sku.target_lang).code.toUpperCase()}
                       </span>
                     </div>
-                    <p className="text-[11px] leading-relaxed text-[#9CA3AF]">
-                      {sku.competitor_layout_analysis ||
-                        '尚未拉片。执行后将分析货源图、竞品图与品牌基因，并生成 10 个标准生产任务。'}
-                    </p>
+                    {sku.competitor_layout_analysis && (
+                      <p className="line-clamp-3 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                        {sku.competitor_layout_analysis}
+                      </p>
+                    )}
                     {sku.marketplace_profile === 'ozon_product_image' && (
                       <>
-                        <div className="rounded-lg border border-[#22C55E]/20 bg-[#22C55E]/[0.05] px-2.5 py-2 text-[10px] leading-relaxed text-[#BBF7D0]">
-                          已启用 Ozon 商品图规范。底图无文字，3:4、单一主体、产品占
-                          65%–80%；卖点必须能追溯到货源图或产品资料。
+                        <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[10px] text-[var(--ef-ink-secondary)]">
+                          Ozon 规范 · 3:4 无字底图 · 65%–80% 主体占比
                         </div>
                         {(sku.claim_evidence?.length || 0) > 0 && (
-                          <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#090A0D] p-2">
+                          <div className="space-y-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2">
                             {sku.claim_evidence?.map((claim, index) => (
                               <div
                                 key={`${claim.claim}_${index}`}
-                                className="flex items-start justify-between gap-2 rounded-md border border-white/[0.06] px-2 py-1.5"
+                                className="flex items-start justify-between gap-2 rounded-md border border-[var(--ef-border)] px-2 py-1.5"
                               >
                                 <div className="min-w-0">
-                                  <p className="truncate text-[10px] text-[#E5E7EB]">
+                                  <p className="truncate text-[10px] text-[var(--ef-ink)]">
                                     {claim.claim}
                                   </p>
-                                  <p className="mt-0.5 text-[9px] text-[#7C8496]">
+                                  <p className="mt-0.5 text-[9px] text-[var(--ef-ink-muted)]">
                                     {claim.status === 'model_checked'
                                       ? `依据：${claim.evidence || '已核对'}`
-                                      : '待人工核对货源依据'}
+                                      : '待人工核对'}
                                   </p>
                                 </div>
                                 {claim.status !== 'model_checked' && (
                                   <button
                                     type="button"
-                                    title="确认该卖点可由货源图或产品资料证明"
+                                    title="确认卖点依据"
                                     onClick={() => {
                                       const claims = (sku.claim_evidence || []).map(
                                         (item, itemIndex) =>
@@ -1885,7 +1891,7 @@ export function CanvasInspectorPanel({
                                         claim_evidence: claims,
                                       });
                                     }}
-                                    className="shrink-0 text-[#22C55E] hover:text-[#86EFAC]"
+                                    className="shrink-0 text-[#16A34A] hover:opacity-80"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1908,7 +1914,7 @@ export function CanvasInspectorPanel({
                             setPlanningFromInspector(false);
                           }
                         }}
-                        className="rounded-lg border border-white/[0.1] bg-[#13151C] px-2.5 py-2 text-[11px] font-medium text-[#E5E7EB] disabled:opacity-50"
+                        className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                       >
                         仅规划 10 格
                       </button>
@@ -1927,7 +1933,7 @@ export function CanvasInspectorPanel({
                             setPlanningFromInspector(false);
                           }
                         }}
-                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-2 text-[11px] font-semibold text-[#090A0D] disabled:opacity-50"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-2 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                       >
                         {planningFromInspector ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -1943,7 +1949,7 @@ export function CanvasInspectorPanel({
                 {selectedNode.type === 'triggerNode' && (
                   <>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">触发方式</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">触发方式</label>
                       <select
                         value={selectedNode.data.triggerMode || 'manual'}
                         onChange={(e) =>
@@ -1951,7 +1957,7 @@ export function CanvasInspectorPanel({
                             triggerMode: e.target.value as 'manual' | 'webhook' | 'schedule',
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         <option value="manual">手动触发</option>
                         <option value="webhook">Webhook 触发</option>
@@ -1960,14 +1966,14 @@ export function CanvasInspectorPanel({
                     </div>
                     {selectedNode.data.triggerMode === 'schedule' && (
                       <div>
-                        <label className="mb-1 block text-[11px] text-[#7C8496]">Cron 表达式</label>
+                        <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">Cron 表达式</label>
                         <input
                           type="text"
                           value={selectedNode.data.cronExpr || '0 9 * * *'}
                           onChange={(e) =>
                             onUpdateNodeData(selectedNode.id, { cronExpr: e.target.value })
                           }
-                          className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                          className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                         />
                       </div>
                     )}
@@ -1977,13 +1983,13 @@ export function CanvasInspectorPanel({
                 {selectedNode.type === 'llmNode' && (
                   <>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">推理模型</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">推理模型</label>
                       <select
                         value={selectedNode.data.modelId || VLM_MODEL_OPTIONS[0].id}
                         onChange={(e) =>
                           onUpdateNodeData(selectedNode.id, { modelId: e.target.value })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         {VLM_MODEL_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -1993,18 +1999,22 @@ export function CanvasInspectorPanel({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">System Prompt</label>
-                      <textarea
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        System Prompt (@ 引用)
+                      </label>
+                      <AutoLinkPromptInput
                         rows={3}
                         value={selectedNode.data.systemPrompt || ''}
-                        onChange={(e) =>
-                          onUpdateNodeData(selectedNode.id, { systemPrompt: e.target.value })
+                        onChange={(nextVal) =>
+                          onUpdateNodeData(selectedNode.id, { systemPrompt: nextVal })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 text-xs text-[#F3F4F6]"
+                        skuCode={sku.sku_code}
+                        brandName={activeBrand?.name}
+                        ariaLabel="LLM System Prompt"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">User Template</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">User Template</label>
                       <textarea
                         rows={3}
                         value={selectedNode.data.userTemplate || ''}
@@ -2012,7 +2022,7 @@ export function CanvasInspectorPanel({
                           onUpdateNodeData(selectedNode.id, { userTemplate: e.target.value })
                         }
                         placeholder="{{sku.product_name}} ..."
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                       />
                     </div>
                   </>
@@ -2021,25 +2031,25 @@ export function CanvasInspectorPanel({
                 {selectedNode.type === 'conditionNode' && (
                   <div className="space-y-2.5">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">判断字段</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">判断字段</label>
                       <input
                         type="text"
                         value={selectedNode.data.field || 'qa_score'}
                         onChange={(e) =>
                           onUpdateNodeData(selectedNode.id, { field: e.target.value })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="mb-1 block text-[11px] text-[#7C8496]">运算符</label>
+                        <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">运算符</label>
                         <select
                           value={selectedNode.data.operator || '>='}
                           onChange={(e) =>
                             onUpdateNodeData(selectedNode.id, { operator: e.target.value })
                           }
-                          className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                          className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                         >
                           <option value=">=">&gt;=</option>
                           <option value="<=">&lt;=</option>
@@ -2049,14 +2059,14 @@ export function CanvasInspectorPanel({
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-[#7C8496]">阈值</label>
+                        <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">阈值</label>
                         <input
                           type="text"
                           value={selectedNode.data.value || '8.0'}
                           onChange={(e) =>
                             onUpdateNodeData(selectedNode.id, { value: e.target.value })
                           }
-                          className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                          className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                         />
                       </div>
                     </div>
@@ -2065,7 +2075,7 @@ export function CanvasInspectorPanel({
 
                 {selectedNode.type === 'codeNode' && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                       转换脚本 (JavaScript)
                     </label>
                     <textarea
@@ -2074,14 +2084,14 @@ export function CanvasInspectorPanel({
                       onChange={(e) =>
                         onUpdateNodeData(selectedNode.id, { codeBody: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 font-mono text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 font-mono text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                     />
                   </div>
                 )}
 
                 {selectedNode.type === 'mergeNode' && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">聚合策略</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">聚合策略</label>
                     <select
                       value={selectedNode.data.mergeMode || 'combine'}
                       onChange={(e) =>
@@ -2089,7 +2099,7 @@ export function CanvasInspectorPanel({
                           mergeMode: e.target.value as 'append' | 'combine' | 'wait_all',
                         })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                     >
                       <option value="combine">Combine 合并字段</option>
                       <option value="append">Append 追加列表</option>
@@ -2108,7 +2118,7 @@ export function CanvasInspectorPanel({
                             method: e.target.value as 'GET' | 'POST' | 'PUT' | 'PATCH',
                           })
                         }
-                        className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                       >
                         <option value="GET">GET</option>
                         <option value="POST">POST</option>
@@ -2122,11 +2132,11 @@ export function CanvasInspectorPanel({
                           onUpdateNodeData(selectedNode.id, { endpointUrl: e.target.value })
                         }
                         placeholder="https://..."
-                        className="col-span-2 rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className="col-span-2 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                         鉴权环境变量名
                       </label>
                       <input
@@ -2136,7 +2146,7 @@ export function CanvasInspectorPanel({
                           onUpdateNodeData(selectedNode.id, { authEnvVar: e.target.value })
                         }
                         placeholder="N8N_WEBHOOK_TOKEN"
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)]"
                       />
                     </div>
                   </>
@@ -2145,16 +2155,18 @@ export function CanvasInspectorPanel({
                 {(selectedNode.type === 'promptNode' ||
                   selectedNode.type === 'customNode') && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
-                      指令 / 节点配置内容
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      指令内容 (@ 引用)
                     </label>
-                    <textarea
+                    <AutoLinkPromptInput
                       rows={5}
                       value={selectedNode.data.promptText || ''}
-                      onChange={(e) =>
-                        onUpdateNodeData(selectedNode.id, { promptText: e.target.value })
+                      onChange={(nextVal) =>
+                        onUpdateNodeData(selectedNode.id, { promptText: nextVal })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 text-xs text-[#F3F4F6]"
+                      skuCode={sku.sku_code}
+                      brandName={activeBrand?.name}
+                      ariaLabel="节点指令配置内容"
                     />
                   </div>
                 )}
@@ -2162,7 +2174,7 @@ export function CanvasInspectorPanel({
                 {selectedNode.type === 'translateNode' && (
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">目标语种</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">目标语种</label>
                       <select
                         value={selectedNode.data.targetLang || sku.target_lang || 'en'}
                         onChange={(e) =>
@@ -2170,7 +2182,7 @@ export function CanvasInspectorPanel({
                             targetLang: e.target.value as SupportedLanguageCode,
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         {SUPPORTED_LANGUAGES.map((l) => (
                           <option key={l.code} value={l.code}>
@@ -2180,7 +2192,7 @@ export function CanvasInspectorPanel({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">文案风格</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">文案风格</label>
                       <select
                         value={selectedNode.data.copyStyle || sku.copy_style || 'luxury_minimal'}
                         onChange={(e) =>
@@ -2188,7 +2200,7 @@ export function CanvasInspectorPanel({
                             copyStyle: e.target.value as CopyStyleKey,
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                       >
                         {COPY_STYLE_PRESETS.map((st) => (
                           <option key={st.key} value={st.key}>
@@ -2202,7 +2214,7 @@ export function CanvasInspectorPanel({
 
                 {selectedNode.type === 'exportNode' && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">同步目标</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">同步目标</label>
                     <select
                       value={selectedNode.data.exportProvider || 'shopify'}
                       onChange={(e) =>
@@ -2210,7 +2222,7 @@ export function CanvasInspectorPanel({
                           exportProvider: e.target.value as OAuthProviderId,
                         })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                      className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)]"
                     >
                       <option value="shopify">Shopify</option>
                       <option value="github">GitHub</option>
@@ -2221,17 +2233,17 @@ export function CanvasInspectorPanel({
                 )}
 
                 {supportsVariableBindings && (
-                  <div className="space-y-2 rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.05] p-2.5">
+                  <div className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#E5E7EB]">
-                        <Braces className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink)]">
+                        <Braces className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         变量引用
                       </span>
                       <button
                         type="button"
                         disabled={upstreamNodes.length === 0}
                         onClick={addVariableBinding}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-2 py-1 text-[10px] text-[#7DD3FC] disabled:opacity-40"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-40"
                       >
                         <Plus className="h-3 w-3" />
                         添加上游字段
@@ -2239,13 +2251,12 @@ export function CanvasInspectorPanel({
                     </div>
 
                     {upstreamNodes.length === 0 ? (
-                      <p className="rounded-lg bg-[#090A0D] px-2.5 py-2 text-[10px] leading-relaxed text-[#6B7280]">
-                        先连接上游节点，才能选取其输出字段。
+                      <p className="rounded-lg bg-[var(--ef-surface)] px-2.5 py-2 text-[10px] text-[var(--ef-ink-muted)]">
+                        请先连接上游节点
                       </p>
                     ) : variableBindings.length === 0 ? (
-                      <p className="rounded-lg bg-[#090A0D] px-2.5 py-2 text-[10px] leading-relaxed text-[#7C8496]">
-                        尚未绑定变量。映射后可在 Prompt、HTTP URL 或 Code
-                        节点中使用 {'{{变量名}}'}。
+                      <p className="rounded-lg bg-[var(--ef-surface)] px-2.5 py-2 text-[10px] text-[var(--ef-ink-muted)]">
+                        暂无变量绑定
                       </p>
                     ) : (
                       <div className="space-y-2">
@@ -2258,10 +2269,10 @@ export function CanvasInspectorPanel({
                           return (
                             <div
                               key={binding.id}
-                              className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#090A0D] p-2"
+                              className="space-y-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2"
                             >
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono-tabular text-[9px] text-[#6B7280]">
+                                <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                                   {String(index + 1).padStart(2, '0')}
                                 </span>
                                 <input
@@ -2281,10 +2292,10 @@ export function CanvasInspectorPanel({
                                     );
                                     updateVariableBindings(next);
                                   }}
-                                  className="min-w-0 flex-1 rounded-md border border-white/[0.08] bg-[#13151C] px-2 py-1 font-mono-tabular text-[10px] text-[#F3F4F6]"
+                                  className="min-w-0 flex-1 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink)]"
                                   placeholder="变量名"
                                 />
-                                <label className="flex shrink-0 items-center gap-1 text-[9px] text-[#7C8496]">
+                                <label className="flex shrink-0 items-center gap-1 text-[9px] text-[var(--ef-ink-muted)]">
                                   <input
                                     type="checkbox"
                                     checked={binding.required}
@@ -2300,7 +2311,7 @@ export function CanvasInspectorPanel({
                                         )
                                       )
                                     }
-                                    className="accent-[#38BDF8]"
+                                    className="accent-[#2563EB]"
                                   />
                                   必填
                                 </label>
@@ -2316,7 +2327,7 @@ export function CanvasInspectorPanel({
                                       text: `已复制 ${variableReferenceToken(binding.key)}`,
                                     });
                                   }}
-                                  className="rounded p-1 text-[#7C8496] hover:bg-white/5 hover:text-white"
+                                  className="rounded p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                                 >
                                   <Copy className="h-3 w-3" />
                                 </button>
@@ -2330,7 +2341,7 @@ export function CanvasInspectorPanel({
                                       )
                                     )
                                   }
-                                  className="rounded p-1 text-[#7C8496] hover:bg-[#EF4444]/10 hover:text-[#FCA5A5]"
+                                  className="rounded p-1 text-[var(--ef-ink-muted)] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
                                 >
                                   <Trash2 className="h-3 w-3" />
                                 </button>
@@ -2358,7 +2369,7 @@ export function CanvasInspectorPanel({
                                     )
                                   );
                                 }}
-                                className="w-full rounded-md border border-white/[0.08] bg-[#13151C] px-2 py-1 text-[10px] text-[#D1D5DB]"
+                                className="w-full rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[10px] text-[var(--ef-ink)]"
                               >
                                 {upstreamNodes.map((node) => (
                                   <option key={node.id} value={node.id}>
@@ -2382,7 +2393,7 @@ export function CanvasInspectorPanel({
                                     )
                                   )
                                 }
-                                className="w-full rounded-md border border-white/[0.08] bg-[#13151C] px-2 py-1 font-mono-tabular text-[10px] text-[#D1D5DB]"
+                                className="w-full rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink)]"
                                 placeholder="tasks[0].prompt_payload.positive_prompt"
                               />
                               <datalist id={listId}>
@@ -2400,32 +2411,25 @@ export function CanvasInspectorPanel({
                         })}
                       </div>
                     )}
-
-                    {variableBindings.length > 0 && (
-                      <p className="font-mono-tabular text-[9px] leading-relaxed text-[#6B7280]">
-                        Prompt / HTTP URL 用 {'{{key}}'} · Condition 直接填 key ·
-                        Code 可读 input.key 或 input.variables.key
-                      </p>
-                    )}
                   </div>
                 )}
 
                 {/* Live Execution Output Panel */}
                 {selectedNode.data.runState &&
                   selectedNode.data.runState.status !== 'idle' && (
-                    <div className="space-y-1.5 rounded-xl border border-white/[0.09] bg-[#090A0D] p-2.5">
+                    <div className="space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                       <div className="flex items-center justify-between text-[11px]">
                         <span
                           className={`font-medium ${
                             selectedNode.data.runState.status === 'error'
-                              ? 'text-[#FCA5A5]'
+                              ? 'text-[#DC2626]'
                               : selectedNode.data.runState.status === 'running'
-                              ? 'text-[#FDE68A]'
-                              : 'text-[#86EFAC]'
+                              ? 'text-[var(--ef-accent)]'
+                              : 'text-[#16A34A]'
                           }`}
                         >
                           {selectedNode.data.runState.status === 'running'
-                            ? '正在执行...'
+                            ? '执行中...'
                             : selectedNode.data.runState.status === 'error'
                             ? '执行失败'
                             : `最近运行 · ${selectedNode.data.runState.durationMs ?? 0}ms`}
@@ -2446,7 +2450,7 @@ export function CanvasInspectorPanel({
                                 void navigator.clipboard.writeText(text);
                                 setNotice({ type: 'info', text: '已复制节点运行输出' });
                               }}
-                              className="inline-flex items-center gap-1 text-[10px] text-[#9CA3AF] hover:text-white"
+                              className="inline-flex items-center gap-1 text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
                             >
                               <Copy className="h-3 w-3" />
                               复制输出
@@ -2454,13 +2458,13 @@ export function CanvasInspectorPanel({
                           )}
                       </div>
                       {selectedNode.data.runState.error && (
-                        <div className="text-[11px] text-[#FCA5A5]">
+                        <div className="text-[11px] text-[#DC2626]">
                           {selectedNode.data.runState.error}
                         </div>
                       )}
                       {selectedNode.data.runState.output !== undefined &&
                         selectedNode.data.runState.output !== null && (
-                          <pre className="max-h-44 overflow-auto rounded-lg bg-[#13151C] p-2 font-mono-tabular text-[10px] leading-relaxed text-[#D1D5DB] whitespace-pre-wrap break-words">
+                          <pre className="max-h-44 overflow-auto rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2 font-mono-tabular text-[10px] leading-relaxed text-[var(--ef-ink)] whitespace-pre-wrap break-words">
                             {typeof selectedNode.data.runState.output === 'string'
                               ? selectedNode.data.runState.output
                               : JSON.stringify(selectedNode.data.runState.output, null, 2)}
@@ -2473,20 +2477,20 @@ export function CanvasInspectorPanel({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center gap-2 border-t border-white/[0.07] p-3.5">
+          <div className="flex items-center gap-2 border-t border-[var(--ef-border)] p-3.5">
             {inspectorTask ? (
               <>
                 <button
                   type="button"
                   onClick={() => void handleSaveRenderTask(false)}
-                  className="rounded-lg border border-white/[0.1] bg-[#191C26] px-3 py-2 text-xs font-medium text-[#D1D5DB] hover:text-white"
+                  className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                 >
                   保存
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleSaveRenderTask(true)}
-                  className="flex-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                  className="flex-1 rounded-lg bg-[var(--ef-primary)] px-3 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
                   保存并重跑
                 </button>
@@ -2494,7 +2498,7 @@ export function CanvasInspectorPanel({
                   <button
                     type="button"
                     onClick={() => openStudioForTask(inspectorTask.id)}
-                    className="rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/12 px-3 py-2 text-xs font-medium text-[#E5A93C] hover:bg-[#E5A93C]/22"
+                    className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                   >
                     精修台
                   </button>
@@ -2506,7 +2510,7 @@ export function CanvasInspectorPanel({
                   type="button"
                   disabled={selectedNode.data.runState?.status === 'running'}
                   onClick={() => onExecuteNode(selectedNode.id)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/12 px-3 py-2 text-xs font-medium text-[#86EFAC] hover:bg-[#22C55E]/20 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                 >
                   {selectedNode.data.runState?.status === 'running' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2518,7 +2522,7 @@ export function CanvasInspectorPanel({
                 <button
                   type="button"
                   onClick={onPersistNow}
-                  className="flex-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                  className="flex-1 rounded-lg bg-[var(--ef-primary)] px-3 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
                   保存节点到画布
                 </button>

@@ -217,14 +217,14 @@ const STATUS_LABELS: Record<ListingReleaseStatus, string> = {
   REJECTED: '已驳回',
 };
 
-const STATUS_TONES: Record<ListingReleaseStatus, string> = {
-  FROZEN: 'border-[#60A5FA]/25 bg-[#60A5FA]/10 text-[#BFDBFE]',
-  APPROVED: 'border-[#E5A93C]/25 bg-[#E5A93C]/10 text-[#FCD34D]',
-  SUBMITTING: 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]',
-  CONFIRMED: 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]',
-  SIMULATED: 'border-[#A78BFA]/25 bg-[#A78BFA]/10 text-[#DDD6FE]',
-  UNKNOWN: 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]',
-  REJECTED: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
+const STATUS_DOTS: Record<ListingReleaseStatus, string> = {
+  FROZEN: 'bg-[#2563EB]',
+  APPROVED: 'bg-[#16A34A]',
+  SUBMITTING: 'bg-[#2563EB]',
+  CONFIRMED: 'bg-[#16A34A]',
+  SIMULATED: 'bg-[#2563EB]',
+  UNKNOWN: 'bg-[#DC2626]',
+  REJECTED: 'bg-[var(--ef-ink-muted)]',
 };
 
 function requiresRestoreReview(release: ListingRelease | null): boolean {
@@ -1076,44 +1076,43 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
       <div className="space-y-4">
         <form
           onSubmit={freeze}
-          className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
+          className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5"
         >
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-[#F3F4F6]">创建上架申请</h2>
-              <p className="mt-1 text-[11px] leading-5 text-[#7C8496]">
-                先冻结完整内容，再由另一名成员批准；冻结后任何字段变化都会被拒绝。
-              </p>
-            </div>
-            <FileLock2 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[var(--ef-ink)]">创建上架申请</h2>
+            <FileLock2 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
           </div>
 
           <div role="status">
             {(data?.publisher_mode === 'ozon' || data?.publisher_mode === 'external') && (
-              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#86EFAC]">
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3 py-2.5 text-[11px] leading-5 text-[var(--ef-verified)]">
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {data.publisher_mode === 'ozon' ? '已配置 Ozon 直连。' : '已配置上架网关。'}
-                {target
-                  ? `授权店铺 ${target.store_ref} · ${target.market}${target.currency ? ` · ${target.currency}` : ''}`
-                  : data.listing_writes_enabled === false ? '上架写入已暂停，仍可查看台账和核对回执。'
-                    : data.external_execution_allowed ? '提交前核对授权版本与独立批准。' : '当前工作区缺少可用的店铺提交配置。'}
+                <span>
+                  {data.publisher_mode === 'ozon' ? '已配置 Ozon 直连。' : '已配置上架网关。'}
+                  {target
+                    ? `授权店铺 ${target.store_ref} · ${target.market}${target.currency ? ` · ${target.currency}` : ''}`
+                    : data.listing_writes_enabled === false ? '上架写入已暂停，仍可查看台账和核对回执。'
+                      : data.external_execution_allowed ? '提交前核对授权版本与独立批准。' : '当前工作区缺少可用的店铺提交配置。'}
+                </span>
               </div>
             )}
             {(data?.publisher_mode === 'simulated' || data?.publisher_mode === 'unavailable') && (
-              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A78BFA]/20 bg-[#A78BFA]/[0.07] px-3 py-2.5 text-[11px] leading-5 text-[#DDD6FE]">
-                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {data.listing_writes_enabled === false
-                  ? '上架写入已暂停，仍可查看台账和核对回执。'
-                  : data.publisher_mode === 'unavailable'
-                  ? '生产提交网关未配置，当前只能准备和审批草稿。'
-                  : '当前为本地模拟，提交结果只记录在工作台。'}
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
+                <span>
+                  {data.listing_writes_enabled === false
+                    ? '上架写入已暂停，仍可查看台账和核对回执。'
+                    : data.publisher_mode === 'unavailable'
+                    ? '生产提交网关未配置，当前只能准备和审批草稿。'
+                    : '当前为本地模拟，提交结果只记录在工作台。'}
+                </span>
               </div>
             )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">候选 SKU</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">候选 SKU</span>
               <select
                 value={sku?.id || ''}
                 onChange={(event) => {
@@ -1121,7 +1120,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   setOzonOfferId('');
                   setListingDescription(null);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               >
                 {skus.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -1132,7 +1131,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             </label>
             {(platform === 'ozon' || requiresPreparation || Boolean(preparationText)) && (
               <label className="block">
-                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">{platform === 'ozon' ? 'Ozon 商家货号' : '商家货号'}</span>
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">{platform === 'ozon' ? 'Ozon 商家货号' : '商家货号'}</span>
                 <input
                   value={ozonOfferId}
                   onChange={(event) => {
@@ -1140,23 +1139,23 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     setPreflightResult(null);
                   }}
                   placeholder="offer_id"
-                  className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                  className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] outline-none focus:border-[var(--ef-accent)]"
                 />
               </label>
             )}
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">上架标题</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">上架标题</span>
               <input
                 value={title}
                 onChange={(event) => {
                   setTitle(event.target.value);
                   setPreflightResult(null);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">售价</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">售价</span>
               <input
                 aria-label="上架售价"
                 type="number"
@@ -1169,11 +1168,11 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   setPreflightResult(null);
                 }}
                 placeholder="必填"
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">币种</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">币种</span>
               <input
                 value={currency}
                 maxLength={3}
@@ -1182,18 +1181,18 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   setCurrency(event.target.value.toUpperCase());
                   setPreflightResult(null);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs uppercase text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs uppercase text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">平台</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">平台</span>
               <select
                 value={platform}
                 onChange={(event) => {
                   targetFieldsSet.current = true;
                   setPlatform(event.target.value);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               >
                 <option value="ozon">Ozon</option>
                 <option value="amazon">Amazon</option>
@@ -1201,7 +1200,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               </select>
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">市场</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">市场</span>
               <input
                 value={market}
                 maxLength={16}
@@ -1210,11 +1209,11 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   setMarket(event.target.value.toUpperCase());
                   setPreflightResult(null);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs uppercase text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs uppercase text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">店铺引用</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">店铺引用</span>
               <input
                 value={storeRef}
                 onChange={(event) => {
@@ -1222,7 +1221,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   setStoreRef(event.target.value);
                   setPreflightResult(null);
                 }}
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
               />
             </label>
             {platform === 'ozon' && (
@@ -1230,7 +1229,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 <div className="sm:col-span-2 border-t border-[var(--ef-border)] pt-3.5">
                   <label className="block">
                     <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-                      Ozon 类目搜索（只读查询官方类目树）
+                      Ozon 类目搜索
                     </span>
                     <div className="flex gap-2">
                       <input
@@ -1241,13 +1240,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           setOzonLookupError('');
                         }}
                         placeholder="输入俄文或英文品类关键词，如 шарф / scarf"
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#11141B] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                        className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                       />
                       <button
                         type="button"
                         onClick={() => void lookupOzon()}
                         disabled={ozonSearching}
-                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.09] disabled:opacity-50"
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                       >
                         {ozonSearching ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1261,7 +1260,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   {ozonLookupError && (
                     <p
                       role="alert"
-                      className="mt-2 rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-2.5 py-1.5 text-[11px] text-[#FCA5A5]"
+                      className="mt-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ef-blocked)]"
                     >
                       {ozonLookupError}
                     </p>
@@ -1269,7 +1268,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   {ozonResults && (
                     <div className="mt-2 space-y-1">
                       {ozonResults.length === 0 ? (
-                        <p className="text-[11px] text-[#6B7280]">未找到匹配类目，可尝试更换关键词或手动填写 ID。</p>
+                        <p className="text-[11px] text-[var(--ef-ink-muted)]">未找到匹配类目，可更换关键词或手动填写 ID。</p>
                       ) : (
                         <div className="max-h-36 space-y-1 overflow-auto">
                           {ozonResults.map((match) => (
@@ -1281,12 +1280,12 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                 setOzonTypeId(String(match.type_id));
                                 setPreflightResult(null);
                               }}
-                              className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#11141B] px-2.5 py-1.5 text-left text-[11px] hover:border-[#E5A93C]/40 hover:bg-white/[0.04]"
+                              className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:border-[var(--ef-accent)] hover:bg-[var(--ef-accent-tint)]"
                             >
-                              <span className="min-w-0 truncate text-[#E5E7EB]">
+                              <span className="min-w-0 truncate text-[var(--ef-ink)]">
                                 {match.path.length > 0 ? match.path.join(' / ') : match.type_name}
                               </span>
-                              <span className="shrink-0 font-mono-tabular text-[10px] text-[#9CA3AF]">
+                              <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                                 类目 {match.description_category_id} · 类型 {match.type_id}
                               </span>
                             </button>
@@ -1297,7 +1296,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   )}
                 </div>
                 <label className="block">
-                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                  <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                     Ozon 类目 ID
                   </span>
                   <input
@@ -1309,11 +1308,11 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       setPreflightResult(null);
                     }}
                     placeholder="直连提交时必填"
-                    className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                    className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                  <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                     Ozon 类型 ID
                   </span>
                   <input
@@ -1325,11 +1324,11 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       setPreflightResult(null);
                     }}
                     placeholder="直连提交时必填"
-                    className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                    className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                   />
                 </label>
-                <div className="sm:col-span-2 rounded-xl bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#E5E7EB]">
+                <div className="sm:col-span-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ef-ink)]">
                     <input
                       type="checkbox"
                       aria-label="在 Ozon 后台手动上传图片"
@@ -1338,20 +1337,20 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                         setImagesManual(event.target.checked);
                         setPreflightResult(null);
                       }}
-                      className="h-4 w-4 rounded accent-[#E5A93C]"
+                      className="h-4 w-4 rounded accent-[var(--ef-primary)]"
                     />
-                    <span>在 Ozon 后台手动上传图片（无需公网 HTTPS 图床）</span>
+                    <span>在 Ozon 后台手动上传图片</span>
                   </label>
                   {imagesManual && (
-                    <p className="mt-1 pl-6 text-[11px] leading-5 text-[#9CA3AF]">
-                      API 仅创建商品卡，建卡后请在 Ozon Seller 后台上传图片并核对。
+                    <p className="mt-1 pl-6 text-[11px] text-[var(--ef-ink-muted)]">
+                      建卡后请在 Ozon Seller 后台上传图片并核对。
                     </p>
                   )}
                 </div>
                 <div className="sm:col-span-2 border-t border-[var(--ef-border)] pt-3.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">包装尺寸与重量</span>
-                    <span className="text-[10px] text-[#6B7280]">
+                    <span className="text-[10px] text-[var(--ef-ink-muted)]">
                       {target?.platform === 'ozon' ? '正式导入必填' : '模拟时可留空'}
                     </span>
                   </div>
@@ -1362,7 +1361,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       { name: 'height', label: '包装高度 (mm)', value: ozonHeight, setValue: setOzonHeight },
                       { name: 'weight', label: '包装重量 (g)', value: ozonWeight, setValue: setOzonWeight },
                     ].map(({ name, label, value, setValue }) => (
-                      <label key={name} className="block min-w-0 text-[11px] text-[#AEB5C2]">
+                      <label key={name} className="block min-w-0 text-[11px] text-[var(--ef-ink-secondary)]">
                         <span>{label}</span>
                         <input
                           name={name}
@@ -1373,14 +1372,14 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                             setValue(event.target.value);
                             setPreflightResult(null);
                           }}
-                          className="mt-1 min-h-11 w-full rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-base text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60 sm:min-h-9 sm:text-xs"
+                          className="mt-1 min-h-10 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)] sm:min-h-9"
                         />
                       </label>
                     ))}
                   </div>
-                  <div className="mt-3 text-[11px] text-[#AEB5C2]">
+                  <div className="mt-3 text-[11px] text-[var(--ef-ink-secondary)]">
                     <label htmlFor={vatId}>Ozon VAT 比例{target?.platform === 'ozon' ? '（必填）' : ''}</label>
-                    <p id={vatHelpId} className="mt-1 leading-5 text-[#9CA3AF]">填写店铺确认的 0 到 1 之间的小数。</p>
+                    <p id={vatHelpId} className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">0 到 1 之间的小数</p>
                     <input
                       id={vatId}
                       name="vat"
@@ -1393,7 +1392,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                         setOzonVat(event.target.value);
                         setPreflightResult(null);
                       }}
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-white/[0.09] bg-[#11141B] px-2.5 font-mono-tabular text-base text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60 sm:min-h-9 sm:text-xs"
+                      className="mt-1 min-h-10 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)] sm:min-h-9"
                     />
                   </div>
                 </div>
@@ -1410,7 +1409,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                         type="button"
                         onClick={() => void loadRequiredOzonAttributes()}
                         disabled={ozonAttrsLoading}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.12] bg-white/[0.05] px-2.5 text-[11px] text-[#E5E7EB] hover:bg-white/[0.09] disabled:opacity-50"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                       >
                         {ozonAttrsLoading ? (
                           <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1422,7 +1421,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       <button
                         type="button"
                         onClick={addManualOzonAttribute}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.12] px-2.5 text-[11px] text-[#D1D5DB] hover:bg-white/[0.05]"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
                         <Plus className="h-3 w-3" aria-hidden="true" />
                         手动添加属性
@@ -1432,7 +1431,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   {ozonAttrsError && (
                     <p
                       role="alert"
-                      className="mt-2 rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-2.5 py-1.5 text-[11px] text-[#FCA5A5]"
+                      className="mt-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ef-blocked)]"
                     >
                       {ozonAttrsError}
                     </p>
@@ -1442,20 +1441,21 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       {ozonAttributes.map((row, idx) => (
                         <div
                           key={row.key}
-                          className="rounded-lg border border-white/[0.07] bg-[#11141B] p-2.5"
+                          className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
-                              <span className="truncate font-medium text-[#E5E7EB]">
+                              <span className="truncate font-medium text-[var(--ef-ink)]">
                                 {row.name}
                               </span>
                               {row.attributeId && (
-                                <span className="font-mono-tabular text-[10px] text-[#6B7280]">
+                                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                                   #{row.attributeId}
                                 </span>
                               )}
                               {row.isRequired && (
-                                <span className="rounded bg-[#E5A93C]/15 px-1.5 py-0.5 text-[9px] text-[#FCD34D]">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--ef-ink-secondary)]">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
                                   必填
                                 </span>
                               )}
@@ -1468,7 +1468,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                   prev.filter((item) => item.key !== row.key)
                                 )
                               }
-                              className="rounded p-1 text-[#6B7280] hover:bg-white/[0.06] hover:text-[#FCA5A5]"
+                              className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-blocked)]"
                             >
                               <Trash2 className="h-3 w-3" aria-hidden="true" />
                             </button>
@@ -1482,7 +1482,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                 updateAttributeRow(row.key, { attributeId: event.target.value })
                               }
                               placeholder="属性 ID"
-                              className="h-8 rounded-md border border-white/[0.09] bg-[#0D1016] px-2 font-mono-tabular text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                              className="h-8 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                             />
                             <input
                               aria-label={`属性值 ${row.name || idx + 1}`}
@@ -1493,8 +1493,8 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                   dictionaryValueId: '',
                                 })
                               }
-                              placeholder="填写属性值（如有字典可下方查询）"
-                              className="h-8 rounded-md border border-white/[0.09] bg-[#0D1016] px-2.5 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                              placeholder="填写属性值"
+                              className="h-8 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                             />
                           </div>
                           {row.dictionaryId > 0 && (
@@ -1510,13 +1510,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                     })
                                   }
                                   placeholder="搜索官方字典值关键词"
-                                  className="h-7 min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#0D1016] px-2 text-[11px] text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                                  className="h-7 min-w-0 flex-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[11px] text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => void lookupAttributeDictionary(row)}
                                   disabled={row.dictSearching}
-                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/[0.12] bg-white/[0.05] px-2 text-[11px] text-[#E5E7EB] hover:bg-white/[0.09] disabled:opacity-50"
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                                 >
                                   {row.dictSearching ? (
                                     <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1527,7 +1527,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                 </button>
                               </div>
                               {row.dictError && (
-                                <p className="text-[10px] text-[#FCA5A5]">{row.dictError}</p>
+                                <p className="text-[10px] text-[var(--ef-blocked)]">{row.dictError}</p>
                               )}
                               {row.dictOptions && row.dictOptions.length > 0 && (
                                 <div className="flex max-h-24 flex-wrap gap-1 overflow-auto">
@@ -1542,7 +1542,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                                           dictOptions: null,
                                         })
                                       }
-                                      className="rounded border border-white/[0.1] bg-[#0D1016] px-2 py-0.5 text-[10px] text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white"
+                                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-accent)] hover:text-[var(--ef-ink)]"
                                     >
                                       {opt.value} (#{opt.id})
                                     </button>
@@ -1559,63 +1559,60 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               </>
             )}
             <label className="block sm:col-span-2">
-              <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">申请备注</span>
+              <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">申请备注</span>
               <input
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
-                placeholder="为什么现在上架"
-                className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                placeholder="选填"
+                className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
               />
             </label>
           </div>
 
-          <details open={requiresPreparation || undefined} className="mt-4 rounded-xl border border-white/[0.09] px-3 py-2.5">
-            <summary className="cursor-pointer text-xs font-medium text-[#E5E7EB]">商品准备包</summary>
+          <details open={requiresPreparation || undefined} className="mt-4 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5">
+            <summary className="cursor-pointer text-xs font-medium text-[var(--ef-ink)]">商品准备包</summary>
             <div className="mt-3 space-y-3">
-              <p className="text-[11px] leading-5 text-[#AEB5C2]">
-                关联商品证据、两家报价、文案出处和审校通过的归档图片。核对后提交给独立审核人。
-              </p>
               <label className="block">
-                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">{platform === 'ozon' ? '俄语上架描述' : '上架描述'}</span>
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">{platform === 'ozon' ? '俄语上架描述' : '上架描述'}</span>
                 <textarea
                   rows={3}
                   value={listingDescription ?? (platform === 'ozon' ? sku?.localized_copy?.ru?.selling_points ?? [] : sku?.selling_points ?? []).join('\n')}
                   onChange={(event) => setListingDescription(event.target.value)}
                   placeholder="每行一条卖点"
-                  className="w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                  className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                 />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">准备包 JSON</span>
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">准备包 JSON</span>
                 <textarea
                   rows={5}
                   value={preparationText}
                   onChange={(event) => setPreparationText(event.target.value)}
                   spellCheck={false}
-                  className="w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 font-mono text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                  className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                 />
               </label>
-              {artifactLoadError && <p role="status" className="text-[11px] text-[#FDE68A]">{artifactLoadError}</p>}
+              {artifactLoadError && <p role="status" className="text-[11px] text-[var(--ef-blocked)]">{artifactLoadError}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button" onClick={prepareTemplate}
                   disabled={!sku || Boolean(preparationText.trim()) || !artifactsLoaded}
-                  className="rounded-lg border border-white/[0.12] px-3 py-2 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+                  className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:opacity-50"
                 >生成当前 SKU 模板</button>
                 <button
                   type="button" onClick={() => void reviewPreparation()}
                   disabled={!sku || reviewingPreparation}
-                  className="rounded-lg border border-[#E5A93C]/35 px-3 py-2 text-xs text-[#FCD34D] hover:bg-[#E5A93C]/10 disabled:opacity-50"
+                  className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                 >{reviewingPreparation ? '正在核对…' : '核对准备包'}</button>
               </div>
               <div role="status" className="text-[11px] leading-5" aria-atomic="true">
                 {currentPreparationResult?.status === 'READY_FOR_REVIEW' && (
-                  <p className="text-[#86EFAC]">待独立审核 · 已核对 {currentPreparationResult.media.length} 张归档图</p>
+                  <p className="text-[var(--ef-verified)]">待独立审核 · 已核对 {currentPreparationResult.media.length} 张归档图</p>
                 )}
                 {currentPreparationResult?.status === 'HOLD' && (
-                  <div className="text-[#FDE68A]">
-                    <p>暂停冻结 · 请补齐以下项目</p>
-                    <ul className="list-disc pl-5">
+                  <div className="text-[var(--ef-ink)]">
+                    <p className="font-medium">暂停冻结 · 请补齐以下项目</p>
+                    <ul className="list-disc pl-5 text-[var(--ef-ink-secondary)]">
                       {currentPreparationResult.issues.map((code) => <li key={code}>{preparationIssue(code)}</li>)}
                     </ul>
                   </div>
@@ -1630,8 +1627,8 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               role="status"
               className={`mt-4 rounded-xl border px-3 py-2.5 text-[11px] leading-5 ${
                 preflightResult.ok
-                  ? 'border-[#22C55E]/25 bg-[#22C55E]/[0.08] text-[#86EFAC]'
-                  : 'border-[#F59E0B]/30 bg-[#F59E0B]/[0.08] text-[#FDE68A]'
+                  ? 'border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] text-[var(--ef-verified)]'
+                  : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
               }`}
             >
               {preflightResult.ok ? (
@@ -1642,10 +1639,10 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               ) : (
                 <div>
                   <div className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-blocked)]" aria-hidden="true" />
                     <span>预检发现 {preflightResult.errors.length} 项待补齐或修正：</span>
                   </div>
-                  <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[var(--ef-ink-secondary)]">
                     {preflightResult.errors.map((code) => (
                       <li key={code}>{preflightErrorLabel(code)}</li>
                     ))}
@@ -1655,55 +1652,52 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-4">
-            <p className="text-[10px] text-[#AEB5C2]">冻结草稿与已核对的商品证据。</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void runPreflight()}
-                disabled={preflighting || !sku}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] px-3 text-xs font-medium text-[#D1D5DB] hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {preflighting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                提交前预检
-              </button>
-              <button
-                type="submit"
-                disabled={busy === 'freeze' || !sku || currentPreparationResult?.status === 'HOLD'}
-                className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
-              >
-                {busy === 'freeze' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <FileLock2 className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                冻结上架草稿
-              </button>
-            </div>
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--ef-border)] pt-4">
+            <button
+              type="button"
+              onClick={() => void runPreflight()}
+              disabled={preflighting || !sku}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {preflighting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              提交前预检
+            </button>
+            <button
+              type="submit"
+              disabled={busy === 'freeze' || !sku || currentPreparationResult?.status === 'HOLD'}
+              className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-4 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-wait disabled:opacity-60"
+            >
+              {busy === 'freeze' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileLock2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              冻结上架草稿
+            </button>
           </div>
         </form>
 
         {error && (
           <p
             role="alert"
-            className="rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2.5 text-xs text-[#FCA5A5]"
+            className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2.5 text-xs text-[var(--ef-blocked)]"
           >
             {error}
           </p>
         )}
 
-        <div className="rounded-2xl border border-white/[0.08] bg-[#11141B]">
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-            <h2 className="text-xs font-semibold text-[#E5E7EB]">最近申请</h2>
+        <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)]">
+          <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
+            <h2 className="text-xs font-semibold text-[var(--ef-ink)]">最近申请</h2>
             <button
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 text-[10px] text-[#7C8496] hover:text-white"
+              className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)] transition-colors hover:text-[var(--ef-ink)]"
             >
               <RefreshCw
                 className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`}
@@ -1713,15 +1707,15 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             </button>
           </div>
           {initialReleaseId && selectedId === initialReleaseId && !loading && !error && !selected && (
-            <p role="status" className="px-4 py-2 text-xs text-[#FCD34D]">找不到原申请。请返回运营智能刷新建议。</p>
+            <p role="status" className="px-4 py-2 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
           )}
           <div className="max-h-64 overflow-auto p-2">
             {loading && !releases.length ? (
-              <p className="px-2 py-6 text-center text-[11px] text-[#6B7280]">
+              <p className="px-2 py-6 text-center text-[11px] text-[var(--ef-ink-muted)]">
                 正在读取上架申请…
               </p>
             ) : !releases.length ? (
-              <p className="px-2 py-6 text-center text-[11px] text-[#6B7280]">
+              <p className="px-2 py-6 text-center text-[11px] text-[var(--ef-ink-muted)]">
                 暂无上架申请
               </p>
             ) : (
@@ -1731,24 +1725,23 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   type="button"
                   aria-pressed={selected?.id === release.id}
                   onClick={() => setSelectedId(release.id)}
-                  className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+                  className={`mb-1 flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                     selected?.id === release.id
-                      ? 'bg-white/[0.07]'
-                      : 'hover:bg-white/[0.035]'
+                      ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                      : 'border-transparent hover:bg-[var(--ef-surface-subtle)]'
                   }`}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[11px] font-medium text-[#E5E7EB]">
+                    <span className="block truncate text-[11px] font-medium text-[var(--ef-ink)]">
                       {releaseSku(release)} · {releaseTitle(release)}
                     </span>
-                    <span className="mt-0.5 block text-[10px] text-[#6B7280]">
+                    <span className="mt-0.5 block font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                       {release.platform.toUpperCase()} · {release.market} ·{' '}
                       {new Date(release.created_at).toLocaleString('zh-CN')}
                     </span>
                   </span>
-                  <span
-                    className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] ${STATUS_TONES[release.status]}`}
-                  >
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                    <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOTS[release.status]}`} aria-hidden="true" />
                     {listingStatusLabel(release)}
                   </span>
                 </button>
@@ -1758,37 +1751,36 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
         </div>
       </div>
 
-      <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+      <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">审批与提交</h2>
+          <ShieldCheck className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[var(--ef-ink)]">审批与提交</h2>
         </div>
         {!selected ? (
-          <div className="mt-4 flex min-h-72 items-center justify-center rounded-xl border border-dashed border-white/[0.08] px-6 text-center text-[11px] leading-6 text-[#596273]">
-            选择或创建一份申请后，在这里完成独立批准、拒绝、提交和未知态复核。
+          <div className="mt-4 flex min-h-72 items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] px-6 text-center text-xs text-[var(--ef-ink-muted)]">
+            选择或创建一份上架申请
           </div>
         ) : (
           <div className="mt-4 space-y-4">
-            <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-4">
+            <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="text-sm font-semibold text-[#F3F4F6]">
+                  <p className="text-sm font-semibold text-[var(--ef-ink)]">
                     {releaseSku(selected)} · {releaseTitle(selected)}
                   </p>
-                  <p className="mt-1 text-[10px] text-[#6B7280]">
+                  <p className="mt-1 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                     {selected.platform.toUpperCase()} / {selected.store_ref} /{' '}
                     {selected.market}
                   </p>
                   {selected.platform === 'ozon' && typeof selected.frozen.offer_id === 'string' &&
                     selected.frozen.offer_id && (
-                    <p className="mt-1 break-all text-[10px] text-[#AEB5C2]">
+                    <p className="mt-1 break-all font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
                       Ozon 商家货号 · {selected.frozen.offer_id}
                     </p>
                   )}
                 </div>
-                <span
-                  className={`rounded-md border px-2 py-1 text-[10px] ${STATUS_TONES[selected.status]}`}
-                >
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                  <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOTS[selected.status]}`} aria-hidden="true" />
                   {listingStatusLabel(selected)}
                 </span>
               </div>
@@ -1803,10 +1795,10 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 ).map((step) => (
                   <li
                     key={step.label}
-                    className={`rounded-lg px-2 py-1 text-center font-medium ${
+                    className={`rounded-lg border px-2 py-1 text-center font-medium ${
                       step.done
-                        ? 'bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
-                        : 'bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
+                        ? 'border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] text-[var(--ef-verified)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
                     }`}
                   >
                     {step.label}
@@ -1814,27 +1806,27 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 ))}
               </ol>
               <dl className="mt-4 grid grid-cols-2 gap-2 text-[10px]">
-                <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">冻结哈希</dt>
-                  <dd className="mt-1 font-mono-tabular text-[#D1D5DB]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
+                  <dt className="text-[var(--ef-ink-muted)]">冻结哈希</dt>
+                  <dd className="mt-1 font-mono-tabular text-[var(--ef-ink)]">
                     {shortSha(selected.preview_sha256)}
                   </dd>
                 </div>
-                <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">提交尝试</dt>
-                  <dd className="mt-1 font-mono-tabular text-[#D1D5DB]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
+                  <dt className="text-[var(--ef-ink-muted)]">提交尝试</dt>
+                  <dd className="mt-1 font-mono-tabular text-[var(--ef-ink)]">
                     {selected.attempts} 次
                   </dd>
                 </div>
-                <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">批准人</dt>
-                  <dd className="mt-1 truncate text-[#D1D5DB]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
+                  <dt className="text-[var(--ef-ink-muted)]">批准人</dt>
+                  <dd className="mt-1 truncate text-[var(--ef-ink)]">
                     {selected.approved_by || '尚未批准'}
                   </dd>
                 </div>
-                <div className="rounded-lg bg-white/[0.035] p-2.5">
-                  <dt className="text-[#6B7280]">批准有效期</dt>
-                  <dd className="mt-1 text-[#D1D5DB]">
+                <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
+                  <dt className="text-[var(--ef-ink-muted)]">批准有效期</dt>
+                  <dd className="mt-1 font-mono-tabular text-[var(--ef-ink)]">
                     {selected.approval_expires_at
                       ? new Date(selected.approval_expires_at).toLocaleString('zh-CN')
                       : '—'}
@@ -1844,51 +1836,51 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               {Boolean(selected.frozen.images_manual) && (
                 <p
                   data-testid="listing-images-manual-badge"
-                  className="mt-3 rounded-lg border border-[#60A5FA]/25 bg-[#60A5FA]/[0.08] px-3 py-2 text-[11px] text-[#BFDBFE]"
+                  className="mt-3 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-2 text-[11px] text-[var(--ef-accent)]"
                 >
                   图片模式：Ozon Seller 后台手动上传（冻结时未附带图片链接）
                 </p>
               )}
-              <details className="mt-3 rounded-lg border border-white/[0.09] px-3 py-2">
-                <summary className="cursor-pointer text-xs text-[#D1D5DB]">
+              <details className="mt-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-[var(--ef-ink-secondary)]">
                   查看冻结内容
                 </summary>
-                <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-[10px] leading-5 text-[#7C8496]">
+                <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono-tabular text-[10px] leading-5 text-[var(--ef-ink-muted)]">
                   {JSON.stringify(selected.frozen, null, 2)}
                 </pre>
               </details>
               {selected.preparation && (
-                <details className="mt-3 rounded-lg border border-white/[0.09] px-3 py-2">
-                  <summary className="cursor-pointer text-xs text-[#D1D5DB]">
+                <details className="mt-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-medium text-[var(--ef-ink-secondary)]">
                     查看商品证据与 {selected.preparation.media.length} 张归档图
                   </summary>
-                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-5 text-[#AEB5C2]">
+                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono-tabular text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
                     {JSON.stringify({ ...selected.preparation.input, media: selected.preparation.media }, null, 2)}
                   </pre>
                 </details>
               )}
               {selected.note && (
-                <p className="mt-3 text-[11px] leading-5 text-[#9CA3AF]">
+                <p className="mt-3 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
                   备注：{selected.note}
                 </p>
               )}
               {selected.rejection_reason && (
-                <p className="mt-3 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] text-[#FCA5A5]">
+                <p className="mt-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] text-[var(--ef-blocked)]">
                   驳回原因：{selected.rejection_reason}
                 </p>
               )}
               {submissionReceipt?.reference && (
-                <p className="mt-3 break-all text-[11px] text-[#AEB5C2]">
+                <p className="mt-3 break-all font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
                   提交回执编号 · {submissionReceipt.reference}
                 </p>
               )}
               {submissionReceipt?.reason && (
-                <p className="mt-1 text-[11px] text-[#FCA5A5]">导入回执 · {submissionReceipt.reason}</p>
+                <p className="mt-1 text-[11px] text-[var(--ef-blocked)]">导入回执 · {submissionReceipt.reason}</p>
               )}
               {selectedApprovalExpired && (
                 <div
                   data-testid="listing-approval-expired"
-                  className="mt-3 flex gap-2 rounded-lg border border-[#F59E0B]/30 bg-[#F59E0B]/[0.08] px-3 py-2 text-[11px] leading-5 text-[#FDE68A]"
+                  className="mt-3 flex gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] leading-5 text-[var(--ef-blocked)]"
                 >
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
@@ -1897,15 +1889,15 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 </div>
               )}
               {showOzonReadback && (
-                <section aria-label="Ozon 商品身份回读" className="mt-3 space-y-2 rounded-xl border border-white/[0.09] p-3">
+                <section aria-label="Ozon 商品身份回读" className="mt-3 space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-[#E5E7EB]">Ozon 商品身份回读</h3>
+                    <h3 className="text-xs font-semibold text-[var(--ef-ink)]">Ozon 商品身份回读</h3>
                     {canReview && (
                       <button
                         type="button"
                         onClick={() => void observeOzonIdentity()}
                         disabled={observingIdentity || resolving}
-                        className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/[0.12] px-3 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                       >
                         {observingIdentity && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                         {observingIdentity ? '正在查询…' : '查询并保存回读'}
@@ -1913,29 +1905,29 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     )}
                   </div>
                   {identityError?.releaseId === selected.id && (
-                    <p role="alert" className="text-[11px] leading-5 text-[#FCA5A5]">{identityError.message}</p>
+                    <p role="alert" className="text-[11px] leading-5 text-[var(--ef-blocked)]">{identityError.message}</p>
                   )}
-                  <div role="status" className="space-y-1 text-[11px] leading-5 text-[#AEB5C2]">
+                  <div role="status" className="space-y-1 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
                     {latestIdentity ? (
                       <>
-                        <p className={latestIdentity.status === 'MATCHED' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                        <p className={latestIdentity.status === 'MATCHED' ? 'font-medium text-[var(--ef-verified)]' : 'font-medium text-[var(--ef-ink)]'}>
                           {READBACK_STATUS_LABELS[latestIdentity.status]}
                           {latestIdentity.reason && READBACK_REASON_LABELS[latestIdentity.reason]
                             ? ` · ${READBACK_REASON_LABELS[latestIdentity.reason]}` : ''}
                         </p>
-                        {latestIdentity.product_id && <p>返回的商品 ID · {latestIdentity.product_id}</p>}
-                        {latestIdentity.platform_sku && <p>平台 SKU · {latestIdentity.platform_sku}</p>}
+                        {latestIdentity.product_id && <p className="font-mono-tabular">返回的商品 ID · {latestIdentity.product_id}</p>}
+                        {latestIdentity.platform_sku && <p className="font-mono-tabular">平台 SKU · {latestIdentity.platform_sku}</p>}
                         {latestIdentity.status === 'MATCHED' && (
-                          <p className={latestSale?.status === 'IN_SALE' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                          <p className={latestSale?.status === 'IN_SALE' ? 'text-[var(--ef-verified)]' : 'text-[var(--ef-ink-secondary)]'}>
                             {latestSale ? SALE_STATUS_LABELS[latestSale.status] : '在售状态待查询'}
                             {latestSale?.reason && READBACK_REASON_LABELS[latestSale.reason]
                               ? ` · ${READBACK_REASON_LABELS[latestSale.reason]}` : ''}
                           </p>
                         )}
                         {saleNotes && <p>{saleNotes}</p>}
-                        <p><time dateTime={latestIdentity.observed_at}>{new Date(latestIdentity.observed_at).toLocaleString('zh-CN')}</time></p>
+                        <p className="font-mono-tabular text-[var(--ef-ink-muted)]"><time dateTime={latestIdentity.observed_at}>{new Date(latestIdentity.observed_at).toLocaleString('zh-CN')}</time></p>
                         <details>
-                          <summary className="cursor-pointer text-[#D1D5DB]">查看回读来源</summary>
+                          <summary className="cursor-pointer text-[var(--ef-ink-secondary)]">查看回读来源</summary>
                           <p className="break-all font-mono-tabular">{latestIdentity.source_ref}</p>
                           {latestIdentity.source_sha256 && (
                             <p className="break-all font-mono-tabular">SHA-256 · {latestIdentity.source_sha256}</p>
@@ -1951,21 +1943,21 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           )}
                         </details>
                         {lastMatchedIdentity && latestIdentity.status !== 'MATCHED' && (
-                          <p>上次匹配 · 商品 ID {lastMatchedIdentity.product_id} · 平台 SKU {lastMatchedIdentity.platform_sku}</p>
+                          <p className="font-mono-tabular">上次匹配 · 商品 ID {lastMatchedIdentity.product_id} · 平台 SKU {lastMatchedIdentity.platform_sku}</p>
                         )}
                       </>
-                    ) : <p>尚无独立回读记录。</p>}
+                    ) : <p className="text-[var(--ef-ink-muted)]">尚无独立回读记录。</p>}
                   </div>
                 </section>
               )}
               {selected.status === 'SUBMITTING' && (
-                <p role="status" className="mt-3 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs text-[#FDE68A]">
+                <p role="status" className="mt-3 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)]">
                   正在等待平台响应。可点击「只读复核」更新状态。
                 </p>
               )}
               {selected.status === 'UNKNOWN' && (
                 <div className="mt-3 space-y-3">
-                  <div className="flex gap-2 rounded-lg border border-[#EF4444]/20 bg-[#EF4444]/[0.06] px-3 py-2 text-[11px] leading-5 text-[#FCA5A5]">
+                  <div className="flex gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] leading-5 text-[var(--ef-blocked)]">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
                       {restoreReview
@@ -1976,7 +1968,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     </span>
                   </div>
                   {missingRestoredImportTask && latestIdentity?.status === 'NOT_FOUND' && (
-                    <p className="text-xs leading-5 text-[#AEB5C2]">请从来源台账或卖家后台查找原导入任务回执，再确认是否未创建。</p>
+                    <p className="text-xs leading-5 text-[var(--ef-ink-secondary)]">请从来源台账或卖家后台查找原导入任务回执，再确认是否未创建。</p>
                   )}
                   {canReview && <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1986,7 +1978,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                         setResolveOpen((current) => !current);
                       }}
                       aria-expanded={resolveOpen}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-3 text-xs font-semibold text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15"
+                      className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-semibold text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
                     >
                       {resolveOpen ? (
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1995,19 +1987,16 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       )}
                       记录核对结果
                     </button>
-                    <span className="text-[10px] leading-4 text-[#6B7280]">
-                      系统不会重发；这里只记录你在平台后台核对到的事实。
-                    </span>
                   </div>}
                   {canReview && resolveOpen && (
                     <form
                       onSubmit={recordResolution}
-                      className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0D1016] p-3.5"
+                      className="space-y-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3.5"
                     >
                       <fieldset>
-                        <legend className="text-[11px] text-[#AEB5C2]">核对结果</legend>
+                        <legend className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">核对结果</legend>
                         <div className="mt-2 flex flex-wrap gap-3">
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E5E7EB]">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink)]">
                             <input
                               type="radio"
                               name="listing-resolve-status"
@@ -2015,11 +2004,11 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                               aria-label="已创建"
                               checked={resolveStatus === 'CONFIRMED'}
                               onChange={() => setResolveStatus('CONFIRMED')}
-                              className="accent-[#E5A93C]"
+                              className="accent-[var(--ef-primary)]"
                             />
                             已创建（平台有商品 ID）
                           </label>
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E5E7EB]">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink)]">
                             <input
                               type="radio"
                               name="listing-resolve-status"
@@ -2027,7 +2016,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                               aria-label="未创建"
                               checked={resolveStatus === 'REJECTED'}
                               onChange={() => setResolveStatus('REJECTED')}
-                              className="accent-[#E5A93C]"
+                              className="accent-[var(--ef-primary)]"
                             />
                             {isOzonRelease ? '未创建（导入任务失败）' : '未创建（平台没有这份商品）'}
                           </label>
@@ -2035,7 +2024,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                       </fieldset>
                       {resolveStatus === 'CONFIRMED' ? (
                         <label className="block">
-                          <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                          <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                             平台商品 ID（必填）
                           </span>
                           <input
@@ -2045,17 +2034,17 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                             maxLength={200}
                             onChange={(event) => setResolveExternalRef(event.target.value)}
                             placeholder="例如 Ozon product_id / 平台商品编号"
-                            className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                            className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 font-mono-tabular text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                           />
                           {!confirmedProductId && (
-                            <span className="mt-1 block text-[10px] text-[#F59E0B]">
+                            <span className="mt-1 block text-[10px] text-[var(--ef-blocked)]">
                               {isOzonRelease ? '完成商品身份回读后自动填入匹配的 ID' : '已创建必须填平台商品 ID'}
                             </span>
                           )}
                         </label>
                       ) : (
                         <label className="block">
-                          <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                          <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                             核对到的事实 / 拒绝原因（必填）
                           </span>
                           <textarea
@@ -2065,22 +2054,22 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                             value={resolveReason}
                             onChange={(event) => setResolveReason(event.target.value)}
                             placeholder="例如平台返回库存同步失败，未创建商品"
-                            className="w-full resize-none rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                            className="w-full resize-none rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                           />
                           {!resolveReason.trim() && (
-                            <span className="mt-1 block text-[10px] text-[#F59E0B]">
+                            <span className="mt-1 block text-[10px] text-[var(--ef-blocked)]">
                               未创建必须填原因
                             </span>
                           )}
                           {isOzonRelease && (
-                            <span className="mt-1 block text-[10px] text-[#AEB5C2]">
+                            <span className="mt-1 block text-[10px] text-[var(--ef-ink-muted)]">
                               需要商品查询为空，且本次提交对应的 Ozon 导入任务有失败回执。
                             </span>
                           )}
                         </label>
                       )}
                       <label className="block">
-                        <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                        <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                           备注（选填）
                         </span>
                         <input
@@ -2088,14 +2077,14 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           value={resolveNote}
                           maxLength={200}
                           onChange={(event) => setResolveNote(event.target.value)}
-                          className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                          className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                         />
                       </label>
                       {resolveError && (
                         <p
                           role="alert"
                           data-testid="listing-resolve-error"
-                          className="rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#FCA5A5]"
+                          className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] text-[var(--ef-blocked)]"
                         >
                           {resolveError}
                         </p>
@@ -2104,7 +2093,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                         <button
                           type="submit"
                           disabled={!canRecordResolution || resolving || observingIdentity}
-                          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-4 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {resolving ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -2117,7 +2106,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                           type="button"
                           onClick={() => setResolveOpen(false)}
                           disabled={resolving}
-                          className="inline-flex h-9 items-center rounded-lg border border-white/[0.1] px-3 text-xs text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:opacity-50"
+                          className="inline-flex h-9 items-center rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
                         >
                           取消
                         </button>
@@ -2131,26 +2120,26 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             {selected.status === 'FROZEN' && (
               <div className="space-y-2.5">
                 {selected.preparation && (
-                  <label className="flex items-start gap-2 text-xs leading-5 text-[#D1D5DB]">
+                  <label className="flex items-start gap-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
                     <input
                       type="checkbox"
                       checked={reviewedReleaseId === selected.id}
                       onChange={(event) => setReviewedReleaseId(event.target.checked ? selected.id : '')}
                       disabled={isCreator}
-                      className="mt-1 accent-[#E5A93C]"
+                      className="mt-1 accent-[var(--ef-primary)]"
                     />
                     我已核对素材权利、实物和最终上架文案的出处
                   </label>
                 )}
                 <label className="block">
-                  <span className="mb-1.5 block text-[11px] text-[#AEB5C2]">
+                  <span className="mb-1.5 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                     批准备注
                   </span>
                   <textarea
                     value={reviewNote}
                     onChange={(event) => setReviewNote(event.target.value)}
                     rows={2}
-                    className="w-full resize-none rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 py-2 text-xs text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                    className="w-full resize-none rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                   />
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -2159,7 +2148,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     onClick={approve}
                     disabled={isCreator || busy === 'approve' || Boolean(selected.preparation && reviewedReleaseId !== selected.id)}
                     title={isCreator ? '申请人不能批准自己的申请' : undefined}
-                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#22C55E] px-4 text-xs font-semibold text-[#07140A] hover:bg-[#4ADE80] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-4 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {busy === 'approve' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2172,7 +2161,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     type="button"
                     onClick={reject}
                     disabled={busy === 'reject'}
-                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#EF4444]/30 px-3 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/10 disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 text-xs font-medium text-[var(--ef-blocked)] transition-opacity hover:opacity-85 disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                     驳回
@@ -2183,7 +2172,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   value={rejectReason}
                   onChange={(event) => setRejectReason(event.target.value)}
                   placeholder="驳回时必须填写原因"
-                  className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#EF4444]/50"
+                  className="h-9 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-blocked)]"
                 />
               </div>
             )}
@@ -2196,13 +2185,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     value={rejectReason}
                     onChange={(event) => setRejectReason(event.target.value)}
                     placeholder="如需撤回/驳回该已批准申请，请填写原因"
-                    className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/[0.09] bg-[#0D1016] px-3 text-xs text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#EF4444]/50"
+                    className="h-9 min-w-[200px] flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-blocked)]"
                   />
                   <button
                     type="button"
                     onClick={reject}
                     disabled={busy === 'reject'}
-                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#EF4444]/30 px-3 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/10 disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 text-xs font-medium text-[var(--ef-blocked)] transition-opacity hover:opacity-85 disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                     驳回申请
@@ -2212,13 +2201,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             )}
 
             {releaseActionError?.releaseId === selected.id && (
-              <p role="alert" className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <p role="alert" className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-xs text-[var(--ef-blocked)]">
                 {releaseActionError.message}
               </p>
             )}
-            <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
+            <div className="flex flex-wrap gap-2 border-t border-[var(--ef-border)] pt-4">
               {selected.status === 'APPROVED' && submissionBlocked && (
-                <p role="status" className="basis-full text-xs leading-5 text-[#FDE68A]">
+                <p role="status" className="basis-full text-xs leading-5 text-[var(--ef-ink-secondary)]">
                   该申请缺少可用的店铺写入授权。核对授权后，补齐准备包并重新冻结、审批。
                 </p>
               )}
@@ -2228,7 +2217,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   onClick={submit}
                   disabled={busy === 'submit' || selectedApprovalExpired || submissionBlocked}
                   title={selectedApprovalExpired ? '24 小时批准有效期已过，请重新冻结并审批' : undefined}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ef-primary)] px-4 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {busy === 'submit' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2242,7 +2231,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 type="button"
                 onClick={refresh}
                 disabled={busy === 'refresh'}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/[0.1] px-3 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
               >
                 {busy === 'refresh' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2254,7 +2243,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               <button
                 type="button"
                 onClick={loadSelectedIntoForm}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/[0.1] px-3 text-xs text-[#D1D5DB] hover:bg-white/[0.05]"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 载入到创建表单
@@ -2264,7 +2253,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   type="button"
                   onClick={() => void inspectOzonCard()}
                   disabled={ozonCardLoading}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#60A5FA]/30 bg-[#60A5FA]/[0.08] px-3 text-xs text-[#BFDBFE] hover:bg-[#60A5FA]/15 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                 >
                   {ozonCardLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -2276,7 +2265,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
               )}
               {onPriceRequest && selected.platform === 'ozon' && selected.status === 'CONFIRMED' && (
                 <button type="button" onClick={() => onPriceRequest(selected.id)}
-                  className="inline-flex min-h-10 items-center rounded-lg border border-[#E5A93C]/30 px-3 text-xs text-[#FCD34D] hover:bg-[#E5A93C]/10">
+                  className="inline-flex h-9 items-center rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]">
                   打开商品改价
                 </button>
               )}
@@ -2284,7 +2273,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             {ozonCardError && (
               <p
                 role="alert"
-                className="rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#FCA5A5]"
+                className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] text-[var(--ef-blocked)]"
               >
                 {ozonCardError}
               </p>
@@ -2295,33 +2284,33 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
             {inspectedCard && (
               <div
                 data-testid="listing-ozon-card-result"
-                className="rounded-xl border border-white/[0.08] bg-[#0D1016] p-3 text-[11px] leading-5"
+                className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 text-[11px] leading-5"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#AEB5C2]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--ef-ink-muted)]">
                   <span>Ozon 商品卡回读</span>
                   <span className="break-all font-mono-tabular">{inspectedCard.offer_id}</span>
                 </div>
                 {!inspectedCard.card.found ? (
-                  <p className="mt-1.5 text-[#FDE68A]">
+                  <p className="mt-1.5 text-[var(--ef-ink-secondary)]">
                     没有取得可核对的商品卡。
                   </p>
                 ) : (
                   <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                    <div className="text-[#D1D5DB]">
+                    <div className="text-[var(--ef-ink-secondary)]">
                       Ozon product_id：
-                      <span className="font-mono-tabular font-semibold text-white">
+                      <span className="font-mono-tabular font-semibold text-[var(--ef-ink)]">
                         {inspectedCard.card.product_id_exact ?? (Number.isSafeInteger(inspectedCard.card.product_id)
                           ? inspectedCard.card.product_id : '—')}
                       </span>
                     </div>
                     {inspectedPictures?.actual_count == null && inspectedPictures?.status !== 'IDENTITY_MISMATCH' && (
-                      <div className="text-[#D1D5DB]">商品卡记录 · {inspectedCard.card.images_count} 张</div>
+                      <div className="text-[var(--ef-ink-secondary)]">商品卡记录 · {inspectedCard.card.images_count} 张</div>
                     )}
                     <div
                       className={
                         inspectedCard.card.dimensions_complete
-                          ? 'text-[#86EFAC]'
-                          : 'text-[#FDE68A]'
+                          ? 'text-[var(--ef-verified)]'
+                          : 'text-[var(--ef-blocked)]'
                       }
                     >
                       包装尺寸：
@@ -2332,8 +2321,8 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     <div
                       className={
                         inspectedCard.card.weight_complete
-                          ? 'text-[#86EFAC]'
-                          : 'text-[#FDE68A]'
+                          ? 'text-[var(--ef-verified)]'
+                          : 'text-[var(--ef-blocked)]'
                       }
                     >
                       包装重量：
@@ -2344,13 +2333,13 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   </div>
                 )}
                 {inspectedPictures && (
-                  <div className="mt-2 border-t border-white/[0.08] pt-2">
-                    <p className={inspectedPictures.status === 'COUNT_MATCHED' ? 'text-[#86EFAC]' : 'text-[#FDE68A]'}>
+                  <div className="mt-2 border-t border-[var(--ef-border)] pt-2">
+                    <p className={inspectedPictures.status === 'COUNT_MATCHED' ? 'font-medium text-[var(--ef-verified)]' : 'font-medium text-[var(--ef-ink)]'}>
                       {PICTURE_STATUS_LABELS[inspectedPictures.status]}
                     </p>
-                    {pictureCounts && <p className="text-[#AEB5C2]">{pictureCounts}</p>}
+                    {pictureCounts && <p className="font-mono-tabular text-[var(--ef-ink-secondary)]">{pictureCounts}</p>}
                     {inspectedPictures.observed_at && (
-                      <time dateTime={inspectedPictures.observed_at} className="text-[#AEB5C2]">
+                      <time dateTime={inspectedPictures.observed_at} className="font-mono-tabular text-[var(--ef-ink-muted)]">
                         {new Date(inspectedPictures.observed_at).toLocaleString('zh-CN')}
                       </time>
                     )}

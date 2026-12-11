@@ -138,6 +138,12 @@ def default_document() -> dict:
             "default_image_size": "1K",
             "default_video_duration": "5s",
             "default_video_aspect": "16:9",
+            "routing_policy": getattr(settings, "compute_routing_policy", "local_batch"),
+            "image_mode_preference": "inherit",
+            "video_mode_preference": "inherit",
+            "nano_banana_model": getattr(settings, "nano_banana_model", "gemini-nano-banana-3"),
+            "cloud_video_provider": "gemini_video",
+            "cloud_video_model": getattr(settings, "gemini_video_model", "gemini-omni-1.2-flash"),
             "last_ping_ok": None,
             "last_ping_message": "还没有测试 ComfyUI",
             "workflows": _workflows(),
@@ -507,6 +513,16 @@ def _upgrade_builtin_workflow_metadata(workspace: dict, base: dict) -> None:
         }
     ):
         engine["default_vlm_model"] = settings.local_vlm_model
+    base_engine = base.get("engineConfig") if isinstance(base.get("engineConfig"), dict) else {}
+    for additive_key, fallback_val in (
+        ("routing_policy", base_engine.get("routing_policy", "local_batch")),
+        ("image_mode_preference", base_engine.get("image_mode_preference", "inherit")),
+        ("video_mode_preference", base_engine.get("video_mode_preference", "inherit")),
+        ("nano_banana_model", base_engine.get("nano_banana_model", "gemini-nano-banana-3")),
+        ("cloud_video_provider", base_engine.get("cloud_video_provider", "gemini_video")),
+        ("cloud_video_model", base_engine.get("cloud_video_model", "gemini-omni-1.2-flash")),
+    ):
+        engine.setdefault(additive_key, fallback_val)
 
 
 def load() -> dict:

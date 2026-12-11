@@ -30,13 +30,16 @@ import {
   Activity,
   Aperture,
   ArrowLeft,
+  AtSign,
   Blocks,
   BookmarkPlus,
   Bot,
   Check,
   Clapperboard,
   Clock,
+  Cloud,
   CloudUpload,
+  Cpu,
   Eye,
   EyeOff,
   FileJson,
@@ -92,6 +95,7 @@ import type {
   WorkflowRun,
   WorkflowValidationResult,
 } from '../types/workbench';
+import { AutoLinkPromptInput } from './Canvas/AutoLinkPromptInput';
 import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { CanvasAgentPanel } from './CanvasAgentPanel';
 import {
@@ -316,6 +320,8 @@ function NodeCanvasInner() {
   const [dryRunPlan, setDryRunPlan] = useState<DryRunPreviewPlan | null>(null);
   const [dryRunRunning, setDryRunRunning] = useState(false);
   const [opticsPanelOpen, setOpticsPanelOpen] = useState(false);
+  const [autoLinkComposerOpen, setAutoLinkComposerOpen] = useState(false);
+  const [autoLinkDraft, setAutoLinkDraft] = useState('');
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
 
@@ -436,6 +442,7 @@ function NodeCanvasInner() {
     (nodeId: string, tab: 'params' | 'chat' | 'comfy' = 'params') => {
       setIsAgentPanelOpen(false);
       setOpticsPanelOpen(false);
+      setAutoLinkComposerOpen(false);
       setSelectedEdgeId(null);
       setSelectedNodeId(nodeId);
       setInspectorInitialTab(tab);
@@ -1288,6 +1295,149 @@ function NodeCanvasInner() {
     );
   }, [opticsTargetNode, skuTaskMap]);
 
+  const computeBadge = useMemo(() => {
+    const policy = engineConfig.routing_policy;
+    const imgMode = (
+      engineConfig.effective_image_mode ||
+      engineConfig.image_mode_preference ||
+      ''
+    ).toLowerCase();
+    const vidMode = (
+      engineConfig.effective_video_mode ||
+      engineConfig.video_mode_preference ||
+      ''
+    ).toLowerCase();
+    const isCloudImg =
+      imgMode === 'nano_banana' ||
+      imgMode === 'gemini_image' ||
+      imgMode === 'serverless' ||
+      ((imgMode === '' || imgMode === 'inherit') &&
+        engineConfig.execution_engine === 'gemini_cloud');
+    const isCloudVid =
+      vidMode === 'gemini_video' ||
+      vidMode === 'kling_api' ||
+      vidMode === 'seedance_api' ||
+      vidMode === 'serverless';
+
+    if (policy === 'hybrid_draft_local_final_cloud') {
+      return {
+        tier: 'hybrid' as const,
+        shortLabel: 'ComfyUI 本地 ¥0 · 云端终渲',
+        detailLabel:
+          engineConfig.cost_transparency?.active_summary ||
+          `混合路由：初稿 ComfyUI 本地 ¥0，终渲 ${engineConfig.nano_banana_model || 'Nano Banana'} / ${engineConfig.cloud_video_provider || 'Kling'} 云端`,
+        localTag: 'ComfyUI 本地 ¥0',
+        cloudTag: 'Nano Banana / Kling 云端',
+      };
+    }
+    if (policy === 'cloud_flagship' || isCloudImg) {
+      return {
+        tier: 'cloud' as const,
+        shortLabel: 'Nano Banana / Kling 云端',
+        detailLabel:
+          engineConfig.cost_transparency?.active_summary ||
+          `云端按量计费：${engineConfig.nano_banana_model || engineConfig.default_image_model || 'Nano Banana'} · 视频 ${engineConfig.cloud_video_provider || 'Kling'}`,
+        localTag: 'ComfyUI 本地待命 ¥0',
+        cloudTag: 'Nano Banana / Kling 云端',
+      };
+    }
+    return {
+      tier: 'local' as const,
+      shortLabel: 'ComfyUI 本地 ¥0',
+      detailLabel:
+        engineConfig.cost_transparency?.active_summary ||
+        (isCloudVid
+          ? '图像 ComfyUI 本地 ¥0 · 视频云端按量计费'
+          : '本地免费算力：ComfyUI 本地 ¥0 · 零云端扣费'),
+      localTag: 'ComfyUI 本地 ¥0',
+      cloudTag: isCloudVid ? 'Kling / 云端视频按量' : 'Nano Banana / Kling 云端待命',
+    };
+  }, [engineConfig]);
+
+  const handleOpenAutoLinkComposer = useCallback(() => {
+    const nextOpen = !autoLinkComposerOpen;
+    if (nextOpen) {
+      let seed = '';
+      if (opticsTargetNode?.type === 'renderNode' && opticsTargetNode.data.taskId) {
+        const linked = skuTaskMap.get(opticsTargetNode.data.taskId);
+        seed = linked?.prompt_payload.positive_prompt || '';
+      } else if (opticsTargetNode) {
+        seed =
+          opticsTargetNode.data.promptText ||
+          opticsTargetNode.data.systemPrompt ||
+          '';
+      }
+      setAutoLinkDraft(seed);
+      setOpticsPanelOpen(false);
+      setIsAgentPanelOpen(false);
+      setInspectorOpen(false);
+      setSelectedEdgeId(null);
+    }
+    setAutoLinkComposerOpen(nextOpen);
+  }, [autoLinkComposerOpen, opticsTargetNode, skuTaskMap]);
+
+  const handleApplyAutoLinkDraft = useCallback(async () => {
+    if (!activeSku) return;
+    const target = opticsTargetNode;
+    if (!target) {
+      setNotice({
+        type: 'error',
+        text: '当前画布为空，请先添加生成或提示词节点',
+      });
+      return;
+    }
+    const trimmed = autoLinkDraft.trim();
+    if (!trimmed) return;
+    takeSnapshot();
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    let targetLabel =
+      target.data.label || NODE_TYPE_LABELS[target.type || ''] || target.id;
+
+    if (target.type === 'renderNode' && target.data.taskId) {
+      const linked = skuTaskMap.get(target.data.taskId);
+      if (linked) {
+        targetLabel = linked.title || targetLabel;
+        await updateTask(linked.id, { positive_prompt: trimmed });
+      }
+    }
+
+    const nextNodes = currentNodes.map((n) => {
+      if (n.id !== target.id) return n;
+      if (n.type === 'llmNode') {
+        return {
+          ...n,
+          data: { ...n.data, promptText: trimmed, systemPrompt: trimmed },
+        };
+      }
+      return { ...n, data: { ...n.data, promptText: trimmed } };
+    });
+
+    rfSetNodes(nextNodes);
+    await saveCanvasJson(
+      activeSku.id,
+      serializeCanvasSnapshot(activeSku.id, nextNodes, currentEdges)
+    );
+    setAutoLinkComposerOpen(false);
+    setNotice({
+      type: 'info',
+      text: `已通过 AutoLink @ 将提示词与资产锁写入节点「${targetLabel}」`,
+    });
+  }, [
+    activeSku,
+    autoLinkDraft,
+    getEdges,
+    getNodes,
+    opticsTargetNode,
+    rfSetNodes,
+    saveCanvasJson,
+    serializeCanvasSnapshot,
+    setNotice,
+    skuTaskMap,
+    takeSnapshot,
+    updateTask,
+  ]);
+
   const handleDryRunPreview = useCallback(async () => {
     if (!activeSku || dryRunRunning) return;
     const currentNodes = getNodes();
@@ -1621,8 +1771,8 @@ function NodeCanvasInner() {
       data: {
         ...node.data,
         nodeType: node.type,
-        inspectorOpen: inspectorOpen || opticsPanelOpen,
-        isSelected: !opticsPanelOpen && node.id === selectedNodeId,
+        inspectorOpen: inspectorOpen || opticsPanelOpen || autoLinkComposerOpen,
+        isSelected: !opticsPanelOpen && !autoLinkComposerOpen && node.id === selectedNodeId,
         commentCount: commentCountByNode[node.id] || 0,
         onSelectNode: selectNodeHandler,
         onOpenInspector: openInspectorHandler,
@@ -1641,6 +1791,7 @@ function NodeCanvasInner() {
     [
       inspectorOpen,
       opticsPanelOpen,
+      autoLinkComposerOpen,
       selectedNodeId,
       commentCountByNode,
       selectNodeHandler,
@@ -1755,7 +1906,7 @@ function NodeCanvasInner() {
       const isActive =
         targetTask?.status === 'RENDERING' || targetTask?.status === 'QA_CHECK';
       const stroke = isActive
-        ? '#E5A93C'
+        ? '#2563EB'
         : e.strokeColor || defaultEdgeColor(e.sourceHandle);
       return {
         id: e.id,
@@ -1804,7 +1955,7 @@ function NodeCanvasInner() {
           style: {
             ...(e.style || {}),
             stroke: isActive
-              ? '#E5A93C'
+              ? '#2563EB'
               : userStroke || defaultEdgeColor(e.sourceHandle),
           },
         };
@@ -2054,7 +2205,7 @@ function NodeCanvasInner() {
             target: plannerNode.id,
             targetHandle: 'brand-in',
             type: 'smoothstep',
-            style: { stroke: '#E5A93C' },
+            style: { stroke: '#64748B' },
           });
         } else if (mod.nodeType === 'triggerNode' && plannerNode) {
           autoEdges.push({
@@ -2074,7 +2225,7 @@ function NodeCanvasInner() {
             target: newNodeId,
             targetHandle: 'translate-in',
             type: 'smoothstep',
-            style: { stroke: '#E5A93C' },
+            style: { stroke: '#64748B' },
           });
         } else if (
           (mod.nodeType === 'exportNode' || mod.nodeType === 'httpNode') &&
@@ -2481,14 +2632,14 @@ function NodeCanvasInner() {
 
   if (!activeSku) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#090A0D] text-sm text-[#8B92A1]">
+      <div className="flex h-full items-center justify-center bg-[var(--ef-bg)] text-sm text-[var(--ef-ink-muted)]">
         暂无 SKU 工程，请先在批量矩阵新建 SKU。
       </div>
     );
   }
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden bg-[#090A0D]">
+    <div className="relative flex h-full w-full overflow-hidden bg-[var(--ef-canvas-bg)]">
       {/* Infinite TapNow React Flow Canvas OR Wire-Free Agent Storyboard OR Structured Storyboard Table */}
       {canvasViewMode === 'canvas' ? (
         <div
@@ -2517,6 +2668,7 @@ function NodeCanvasInner() {
               setInspectorOpen(true);
               setIsAgentPanelOpen(false);
               setOpticsPanelOpen(false);
+              setAutoLinkComposerOpen(false);
             }}
             onPaneClick={() => {
               setSelectedNodeId(null);
@@ -2545,35 +2697,35 @@ function NodeCanvasInner() {
             <MiniMap
               position="bottom-right"
               className="hidden lg:block"
-              style={{ width: 148, height: 92, marginBottom: 80, marginRight: 12 }}
+              style={{ width: 148, height: 92, marginBottom: 76, marginRight: 16 }}
               nodeColor={(n) => {
-                if (n.type === 'plannerNode' || n.type === 'llmNode') return '#E5A93C';
-                if (n.type === 'translateNode' || n.type === 'conditionNode') return '#F59E0B';
-                if (n.type === 'brandNode') return '#D97706';
-                if (n.type === 'promptNode' || n.type === 'codeNode') return '#A78BFA';
-                if (n.type === 'triggerNode') return '#22C55E';
+                if (n.type === 'plannerNode' || n.type === 'llmNode') return '#2563EB';
+                if (n.type === 'translateNode' || n.type === 'conditionNode') return '#64748B';
+                if (n.type === 'brandNode') return '#475569';
+                if (n.type === 'promptNode' || n.type === 'codeNode') return '#6366F1';
+                if (n.type === 'triggerNode') return '#16A34A';
                 if (
                   n.type === 'exportNode' ||
                   n.type === 'sourceNode' ||
                   n.type === 'httpNode' ||
                   n.type === 'mergeNode'
                 ) {
-                  return '#38BDF8';
+                  return '#94A3B8';
                 }
-                return '#2A303E';
+                return '#CBD5E1';
               }}
             />
           </ReactFlow>
 
           {nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-              <div className="pointer-events-auto flex flex-col items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#13151C]/92 px-6 py-5 text-center backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.45)]">
-                <div className="text-sm font-medium text-[#F3F4F6]">画布为空</div>
+              <div className="pointer-events-auto flex flex-col items-center gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-6 py-5 text-center shadow-[var(--ef-shadow-float)]">
+                <div className="text-sm font-semibold text-[var(--ef-ink)]">画布为空</div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => setIsNlBuilderOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-3.5 py-2 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EEB854]"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-primary-hover)]"
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5" />
                     AI 对话建流
@@ -2584,16 +2736,16 @@ function NodeCanvasInner() {
                       setLeftDockTab('nodes');
                       setNodeLibSubTab('modules');
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#191C26] px-3.5 py-2 text-xs font-medium text-[#E5E7EB] whitespace-nowrap shrink-0 transition-colors hover:border-white/25"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ef-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-hover)]"
                   >
-                    <Plus className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    <Plus className="h-3.5 w-3.5" />
                     节点库
                   </button>
                   {past.length > 0 && (
                     <button
                       type="button"
                       onClick={handleUndo}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] px-3 py-2 text-xs font-medium text-[#D1D5DB] whitespace-nowrap shrink-0 hover:bg-white/[0.06]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] px-3 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                     >
                       <Undo2 className="h-3.5 w-3.5" />
                       撤销
@@ -2610,24 +2762,31 @@ function NodeCanvasInner() {
           className="h-full w-full overflow-y-auto bg-[var(--ef-bg)] px-4 pb-28 pt-20 sm:px-6"
         >
           <div className="mx-auto max-w-[1360px] space-y-4">
-            {/* Wire-Free Agent Storyboard Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3.5 shadow-[var(--ef-shadow-card)]">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ef-ink)]">
-                    <Clapperboard className="h-4 w-4 text-[#E5A93C]" />
-                    Agent 故事板 · 无连线视觉分镜流
-                  </span>
-                  <span className="rounded-md bg-[var(--ef-accent-tint)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-accent)]">
-                    {activeSku.sku_code}
-                  </span>
-                  <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
-                    预估 ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  按执行拓扑自动排布 {storyboardOrderedNodes.length} 个创作节点，屏蔽复杂连线，选中任意卡片即可一键注入光学布光或跳转精修台。
-                </p>
+            {/* Wire-Free Agent Storyboard Compact Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 shadow-[var(--ef-shadow-card)]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ef-ink)]">
+                  <Clapperboard className="h-4 w-4 text-[var(--ef-ink-secondary)]" />
+                  Agent 故事板
+                </span>
+                <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-ink)]">
+                  {activeSku.sku_code}
+                </span>
+                <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                  {storyboardOrderedNodes.length} 节点 · ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      computeBadge.tier === 'local'
+                        ? 'bg-[#16A34A]'
+                        : computeBadge.tier === 'cloud'
+                        ? 'bg-[#2563EB]'
+                        : 'bg-[#64748B]'
+                    }`}
+                  />
+                  {computeBadge.shortLabel}
+                </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <button
@@ -2637,29 +2796,29 @@ function NodeCanvasInner() {
                     setInspectorOpen(false);
                     setOpticsPanelOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-1.5 text-xs font-medium text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
                 >
-                  <Aperture className="h-3.5 w-3.5" />
-                  调镜头与布光
+                  <Aperture className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                  镜头布光
                 </button>
                 <button
                   type="button"
                   onClick={() => setCanvasViewMode('canvas')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                 >
-                  <Workflow className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  返回 DAG 节点图
+                  <Workflow className="h-3.5 w-3.5" />
+                  返回 DAG
                 </button>
               </div>
             </div>
 
             {storyboardOrderedNodes.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] py-16 text-center">
-                <p className="text-sm font-medium text-[var(--ef-ink)]">当前工程尚无工作流节点</p>
+                <p className="text-sm font-medium text-[var(--ef-ink)]">暂无节点</p>
                 <button
                   type="button"
                   onClick={() => setIsNlBuilderOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827]"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" />
                   AI 对话生成分镜流
@@ -2693,16 +2852,6 @@ function NodeCanvasInner() {
                       ? 'VLM Director'
                       : '');
                   const opticsBadge = node.data.customFields?.opticsSummary;
-                  const promptSnippet =
-                    linkedTask?.prompt_payload.positive_prompt ||
-                    node.data.promptText ||
-                    node.data.systemPrompt ||
-                    node.data.codeBody ||
-                    (node.type === 'sourceNode'
-                      ? `主商品：${activeSku.product_name}（${activeSku.source_images.length} 张货源图）`
-                      : node.type === 'brandNode'
-                      ? `${activeBrand?.name || 'BrandDNA'} · ${activeBrand?.lighting_style || '棚拍柔光'} · ${activeBrand?.camera_lens || '50mm'}`
-                      : '点击「切换节点精修」微调参数与上游绑定');
                   const previewUrl =
                     linkedTask?.output_url ||
                     (node.type === 'sourceNode'
@@ -2716,27 +2865,33 @@ function NodeCanvasInner() {
                       onClick={() => setSelectedNodeId(node.id)}
                       className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] transition-all ${
                         isSelected
-                          ? 'border-[#E5A93C] ring-2 ring-[#E5A93C]/30'
+                          ? 'border-[var(--ef-accent)] ring-2 ring-[#2563EB]/20'
                           : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                       }`}
                     >
-                      {/* Card Header */}
-                      <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="inline-flex h-5 min-w-[26px] shrink-0 items-center justify-center rounded-md bg-[#E5A93C] px-1.5 font-mono-tabular text-[10px] font-bold text-[#111827]">
+                      {/* Clean 1-Line Card Header */}
+                      <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`inline-flex h-5 min-w-[24px] shrink-0 items-center justify-center rounded-md px-1.5 font-mono-tabular text-[10px] font-semibold ${
+                              isSelected
+                                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                                : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)]'
+                            }`}
+                          >
                             #{dryStep?.step ?? idx + 1}
                           </span>
                           <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
                             {nodeTitle}
                           </span>
                         </div>
-                        <span className="shrink-0 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           {typeBadge}
                         </span>
                       </div>
 
-                      {/* Visual Preview Thumbnail */}
-                      <div className="relative h-36 w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                      {/* Image-First Visual Preview */}
+                      <div className="relative mx-2.5 h-44 overflow-hidden rounded-xl bg-[var(--ef-surface-subtle)]">
                         {previewUrl ? (
                           <SafeImage src={previewUrl} alt={nodeTitle} />
                         ) : node.type === 'brandNode' && activeBrand ? (
@@ -2749,7 +2904,7 @@ function NodeCanvasInner() {
                               ].map((hex, cIdx) => (
                                 <span
                                   key={`${hex}-${cIdx}`}
-                                  className="h-8 w-8 rounded-xl border border-black/10 shadow-xs"
+                                  className="h-8 w-8 rounded-xl border border-black/10 shadow-sm"
                                   style={{ backgroundColor: hex }}
                                 />
                               ))}
@@ -2761,24 +2916,18 @@ function NodeCanvasInner() {
                         ) : (
                           <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[var(--ef-ink-muted)]">
                             {linkedTask?.task_type === 'video' ? (
-                              <Film className="h-6 w-6 text-[#6366F1]" />
+                              <Film className="h-5 w-5" />
                             ) : node.type === 'plannerNode' || node.type === 'llmNode' ? (
-                              <Sparkles className="h-6 w-6 text-[#E5A93C]" />
+                              <Sparkles className="h-5 w-5" />
                             ) : (
-                              <Workflow className="h-6 w-6 opacity-55" />
+                              <Workflow className="h-5 w-5 opacity-55" />
                             )}
                             <span className="text-[11px]">
-                              {linkedTask ? '待渲染或生成中' : typeBadge}
+                              {linkedTask ? '待渲染' : typeBadge}
                             </span>
                           </div>
                         )}
 
-                        {/* Estimated Cost & QA Overlay */}
-                        <div className="absolute right-2 top-2 flex items-center gap-1">
-                          <span className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-ink)] shadow-xs">
-                            ~{est.credits} 积分 · ~{est.seconds}s
-                          </span>
-                        </div>
                         {linkedTask?.qa_score != null && (
                           <span
                             data-photo-scrim="true"
@@ -2789,27 +2938,19 @@ function NodeCanvasInner() {
                         )}
                       </div>
 
-                      {/* Badges + Inline Prompt Snippet */}
-                      <div className="flex flex-1 flex-col gap-2 p-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {modelBadge && (
-                            <span className="max-w-full truncate rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
-                              {modelBadge}
-                            </span>
-                          )}
-                          {opticsBadge && (
-                            <span className="max-w-full truncate rounded-md border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ef-accent)]">
-                              {opticsBadge}
-                            </span>
-                          )}
+                      {/* Minimal Metadata + Footer Actions */}
+                      <div className="flex flex-1 flex-col gap-2 p-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="truncate font-mono-tabular text-[var(--ef-ink-muted)]">
+                            {opticsBadge || modelBadge || `~${est.seconds}s`}
+                          </span>
+                          <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-muted)]">
+                            ~{est.credits}分/{est.seconds}s
+                          </span>
                         </div>
-                        <p className="line-clamp-3 flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
-                          {promptSnippet}
-                        </p>
 
-                        {/* Card Footer Actions */}
                         <div
-                          className="flex items-center gap-1.5 pt-1"
+                          className="flex items-center gap-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -2821,16 +2962,16 @@ function NodeCanvasInner() {
                               setInspectorInitialTab('params');
                               setOpticsPanelOpen(false);
                             }}
-                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
                           >
-                            <SlidersHorizontal className="h-3 w-3 text-[#E5A93C]" />
+                            <SlidersHorizontal className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
                             切换节点精修
                           </button>
                           {linkedTask?.output_url ? (
                             <button
                               type="button"
                               onClick={() => openStudioForTask(linkedTask.id)}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] transition-colors hover:bg-[#EEB854]"
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                             >
                               <Paintbrush className="h-3 w-3" />
                               去精修台
@@ -2839,7 +2980,7 @@ function NodeCanvasInner() {
                             <button
                               type="button"
                               onClick={() => void enqueueTask(linkedTask.id)}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/12 px-2.5 py-1.5 text-[11px] font-medium text-[#22C55E] transition-colors hover:bg-[#22C55E]/20"
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)]"
                             >
                               <Play className="h-3 w-3" />
                               单节点运行
@@ -2848,9 +2989,9 @@ function NodeCanvasInner() {
                             <button
                               type="button"
                               onClick={() => void handleExecuteSingleNode(node.id)}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                             >
-                              <Zap className="h-3 w-3 text-[#E5A93C]" />
+                              <Zap className="h-3 w-3" />
                               试跑
                             </button>
                           )}
@@ -2873,26 +3014,26 @@ function NodeCanvasInner() {
         />
       )}
 
-      {/* TapNow Airy Top Canvas Control Bar */}
-      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:left-4 sm:right-36 sm:top-3 sm:pb-0">
-        {/* Group 1: Back to Matrix + SKU Switcher */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)]">
+      {/* Monochrome Floating Canvas Header (2 crisp pills matching Lovart × TapNow) */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
+        {/* Left Floating Pill: Matrix Back + SKU Selector + Dual-Mode Segmented Control */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
           <button
             type="button"
             onClick={() => setActiveView('matrix')}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-medium text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             矩阵
           </button>
 
-          <span className="h-3.5 w-[1px] bg-[var(--ef-border-strong)]" aria-hidden="true" />
+          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
 
           <select
             aria-label="切换画布 SKU 工程"
             value={activeSku.id}
             onChange={(e) => setSelectedSkuId(e.target.value)}
-            className="max-w-[132px] truncate bg-transparent text-xs font-medium text-[var(--ef-ink)] focus:outline-none sm:max-w-[164px]"
+            className="max-w-[104px] truncate bg-transparent px-1 text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none xl:max-w-[128px]"
           >
             {skus.map((s) => (
               <option key={s.id} value={s.id}>
@@ -2900,68 +3041,105 @@ function NodeCanvasInner() {
               </option>
             ))}
           </select>
+
+          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+
+          <div
+            role="group"
+            aria-label="画布与分镜表视图切换"
+            className="flex shrink-0 items-center gap-0.5"
+          >
+            <button
+              type="button"
+              data-testid="mode-dag-btn"
+              aria-pressed={canvasViewMode === 'canvas'}
+              title="经典 DAG 节点图"
+              onClick={() => setCanvasViewMode('canvas')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                canvasViewMode === 'canvas'
+                  ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <Workflow className="h-3 w-3" />
+              经典 DAG
+            </button>
+            <button
+              type="button"
+              data-testid="mode-agent-storyboard-btn"
+              aria-pressed={canvasViewMode === 'agent_storyboard'}
+              onClick={() => setCanvasViewMode('agent_storyboard')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                canvasViewMode === 'agent_storyboard'
+                  ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <Clapperboard className="h-3 w-3" />
+              Agent 故事板
+            </button>
+            <button
+              type="button"
+              aria-pressed={canvasViewMode === 'storyboard'}
+              title="分镜剧本表"
+              onClick={() => setCanvasViewMode('storyboard')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                canvasViewMode === 'storyboard'
+                  ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <Table2 className="h-3 w-3" />
+              分镜表
+            </button>
+          </div>
         </div>
 
-        {/* Group 2: TapNow Dual-Mode Switch (经典 DAG 节点图 ↔ Agent 故事板 + 分镜表) */}
-        <div
-          role="group"
-          aria-label="画布与分镜表视图切换"
-          className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
-        >
+        {/* Right Floating Pill: Compute + Safety Valve + Tools + Publish */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
           <button
             type="button"
-            data-testid="mode-dag-btn"
-            aria-pressed={canvasViewMode === 'canvas'}
-            onClick={() => setCanvasViewMode('canvas')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              canvasViewMode === 'canvas'
-                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
+            data-testid="canvas-compute-transparency-badge"
+            onClick={() => setEngineDrawerOpen(true, 'engine')}
+            title={`${computeBadge.detailLabel}（点击切换算力通道）`}
+            className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
-            <Workflow className="h-3.5 w-3.5" />
-            经典 DAG 节点图
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                computeBadge.tier === 'local'
+                  ? 'bg-[#16A34A]'
+                  : computeBadge.tier === 'cloud'
+                  ? 'bg-[#2563EB]'
+                  : 'bg-[#64748B]'
+              }`}
+            />
+            {computeBadge.tier === 'cloud' ? (
+              <Cloud className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" />
+            ) : (
+              <Cpu className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" />
+            )}
+            <span>{computeBadge.shortLabel}</span>
+            <span
+              data-testid="workflow-cost-estimate"
+              className="text-[var(--ef-ink-muted)]"
+              title={`共 ${workflowEstimate.nodeCount} 节点：~${workflowEstimate.credits} 积分 / ~${workflowEstimate.seconds}s`}
+            >
+              {computeBadge.tier === 'local'
+                ? `~${workflowEstimate.seconds}s`
+                : `~${workflowEstimate.credits}分`}
+            </span>
           </button>
-          <button
-            type="button"
-            data-testid="mode-agent-storyboard-btn"
-            aria-pressed={canvasViewMode === 'agent_storyboard'}
-            onClick={() => setCanvasViewMode('agent_storyboard')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              canvasViewMode === 'agent_storyboard'
-                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <Clapperboard className="h-3.5 w-3.5" />
-            Agent 故事板
-          </button>
-          <button
-            type="button"
-            aria-pressed={canvasViewMode === 'storyboard'}
-            title="分镜剧本表"
-            onClick={() => setCanvasViewMode('storyboard')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              canvasViewMode === 'storyboard'
-                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <Table2 className="h-3.5 w-3.5" />
-            分镜表
-          </button>
-        </div>
 
-        {/* Group 3: TapNow Dry-Run Safety Valve + Live Estimated Cost Badge */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+
           <button
             type="button"
             data-testid="dry-run-toggle"
             aria-pressed={dryRunMode === 'manual_preview'}
             title={
               dryRunMode === 'manual_preview'
-                ? '已开启手动预演安全阀：运行工作流仅校验拓扑与预估消耗，0 扣费'
-                : '当前为自动执行模式，点击可切换为手动预演（Dry-Run 0 扣费）'
+                ? '已开启手动预演：仅校验拓扑与消耗，0 扣费'
+                : '自动执行模式，点击切换手动预演'
             }
             onClick={() => {
               const next: DryRunMode =
@@ -2971,36 +3149,26 @@ function NodeCanvasInner() {
                 setDryRunPlan(null);
               }
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               dryRunMode === 'manual_preview'
-                ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
-                : 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#22C55E]'
+                ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] font-semibold'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            {dryRunMode === 'manual_preview' ? '手动预演 · 0 扣费' : '自动执行'}
+            {dryRunMode === 'manual_preview' ? '预演·0扣费' : '自动'}
           </button>
-          <span
-            data-testid="workflow-cost-estimate"
-            className="whitespace-nowrap px-1.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]"
-            title={`共 ${workflowEstimate.nodeCount} 个节点实时预估`}
-          >
-            预估 ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
-          </span>
-        </div>
 
-        {/* Group 4: TapNow Canvas Tools (Edge Visibility + Cinema Optics + Save as Template) */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
           {canvasViewMode === 'canvas' && (
             <button
               type="button"
               data-testid="toggle-hide-edges"
               aria-pressed={hideEdges}
               onClick={() => setHideEdges((v) => !v)}
-              title={hideEdges ? '恢复显示节点连线' : '暂时隐藏连线以获得清爽画布视野'}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              title={hideEdges ? '显示连线' : '隐藏连线'}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 hideEdges
-                  ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] font-semibold'
+                  ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)] font-semibold'
                   : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
               }`}
             >
@@ -3009,7 +3177,7 @@ function NodeCanvasInner() {
               ) : (
                 <EyeOff className="h-3.5 w-3.5" />
               )}
-              {hideEdges ? '显示连线' : '隐藏连线'}
+              {hideEdges ? '显线' : '隐线'}
             </button>
           )}
 
@@ -3021,6 +3189,7 @@ function NodeCanvasInner() {
               const next = !opticsPanelOpen;
               setOpticsPanelOpen(next);
               if (next) {
+                setAutoLinkComposerOpen(false);
                 setIsAgentPanelOpen(false);
                 setInspectorOpen(false);
                 setSelectedEdgeId(null);
@@ -3029,14 +3198,30 @@ function NodeCanvasInner() {
                 );
               }
             }}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               opticsPanelOpen
-                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
+                ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
                 : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
           >
             <Aperture className="h-3.5 w-3.5" />
-            镜头与 3D 布光
+            光学
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-autolink-composer"
+            aria-pressed={autoLinkComposerOpen}
+            onClick={handleOpenAutoLinkComposer}
+            title="AutoLink @ 提示词编排"
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              autoLinkComposerOpen
+                ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <AtSign className="h-3.5 w-3.5" />
+            AutoLink
           </button>
 
           <button
@@ -3044,64 +3229,59 @@ function NodeCanvasInner() {
             data-testid="save-as-template-btn"
             disabled={savingTemplate || nodes.length === 0}
             onClick={() => void handleSaveAsTemplate()}
-            title="将当前画布节点与连线打包保存为可复用流程模板"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
+            title="存为流程模板"
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
           >
             {savingTemplate ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <BookmarkPlus className="h-3.5 w-3.5 text-[#E5A93C]" />
+              <BookmarkPlus className="h-3.5 w-3.5" />
             )}
-            存为流程模板
+            存模板
           </button>
-        </div>
 
-        {/* Group 5: Workflow Publish & Validation Strip */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+
           <span
-            className={`inline-flex items-center gap-1 px-1.5 py-1 font-mono-tabular text-[10px] ${
-              !activeSku.workflow_version
-                ? 'text-[#F59E0B]'
-                : activeSku.workflow_has_unpublished_changes
-                ? 'text-[#F59E0B]'
-                : 'text-[#22C55E]'
-            }`}
+            className="inline-flex items-center gap-1.5 px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)] whitespace-nowrap"
             title={
               activeSku.workflow_published_at
                 ? `最近发布于 ${new Date(
                     activeSku.workflow_published_at
                   ).toLocaleString()}`
-                : '该工作流尚未发布'
+                : '尚未发布'
             }
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 !activeSku.workflow_version
-                  ? 'bg-[#E5A93C]'
+                  ? 'bg-[#868C98]'
                   : activeSku.workflow_has_unpublished_changes
-                  ? 'bg-[#F59E0B]'
-                  : 'bg-[#22C55E]'
+                  ? 'bg-[#2563EB]'
+                  : 'bg-[#16A34A]'
               }`}
             />
             {!activeSku.workflow_version
               ? '未发布'
               : activeSku.workflow_has_unpublished_changes
-              ? `草稿 · v${activeSku.workflow_version}`
-              : `已发布 v${activeSku.workflow_version}`}
+              ? `v${activeSku.workflow_version}·草稿`
+              : `v${activeSku.workflow_version}`}
           </span>
+
           <button
             type="button"
             disabled={workflowPublishing}
             onClick={() => void handleWorkflowValidation(false)}
-            className="rounded-lg px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
+            className="rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
           >
             校验
           </button>
+
           <button
             type="button"
             disabled={workflowPublishing}
             onClick={() => void handleWorkflowValidation(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854] disabled:opacity-45"
+            className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-3 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
           >
             {workflowPublishing ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -3110,50 +3290,36 @@ function NodeCanvasInner() {
             )}
             发布
           </button>
+
           {activeSku.workflow_version > 0 &&
             activeSku.workflow_has_unpublished_changes && (
               <button
                 type="button"
                 onClick={() => void handleDiscardWorkflowDraft()}
-                className="rounded-lg px-2 py-1 text-[10px] text-[var(--ef-ink-muted)] hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
+                className="rounded-full px-2 py-1 text-[10px] text-[var(--ef-ink-muted)] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
               >
                 放弃修改
               </button>
             )}
         </div>
-
-        {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && (
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedNodeId(null);
-              setSelectedEdgeId(null);
-              setOpticsPanelOpen(false);
-              setIsAgentPanelOpen(true);
-            }}
-            className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-accent-tint)] sm:hidden"
-          >
-            <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
-            Design Agent
-          </button>
-        )}
       </div>
 
-      {/* Top-Right Design Agent Trigger (Desktop) */}
-      {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && (
-        <div className="pointer-events-none absolute right-4 top-3 z-20 hidden items-center gap-2 sm:flex">
+      {/* Bottom-Right Floating Design Agent Trigger */}
+      {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && !autoLinkComposerOpen && (
+        <div className="pointer-events-none absolute bottom-4 right-4 z-20">
           <button
             type="button"
             onClick={() => {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
               setOpticsPanelOpen(false);
+              setAutoLinkComposerOpen(false);
               setIsAgentPanelOpen(true);
             }}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-accent-tint)]"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-semibold text-[var(--ef-ink)] whitespace-nowrap shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
           >
-            <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
-            Design Agent
+            <Bot className="h-4 w-4 text-[var(--ef-ink)]" />
+            <span className="hidden sm:inline">Design Agent</span>
           </button>
         </div>
       )}
@@ -3161,7 +3327,7 @@ function NodeCanvasInner() {
       {/* Left Floating Rail + Modular Node Library Drawer */}
       {canvasViewMode === 'canvas' && (
       <div className="pointer-events-none absolute inset-x-2 top-14 z-30 flex items-start gap-2.5 md:inset-x-auto md:left-4 md:top-[4.5rem] md:z-20">
-        <div className="pointer-events-auto hidden flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md md:flex">
+        <div className="pointer-events-auto hidden flex-col gap-1 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)] md:flex">
           {(
             [
               { id: 'nodes', icon: Blocks, label: '节点模块库' },
@@ -3180,8 +3346,8 @@ function NodeCanvasInner() {
                 onClick={() => setLeftDockTab(active ? null : item.id)}
                 className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                   active
-                    ? 'bg-[#E5A93C] text-[#090A0D]'
-                    : 'text-[#8B92A1] hover:bg-white/[0.06] hover:text-white'
+                    ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                    : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -3191,10 +3357,10 @@ function NodeCanvasInner() {
         </div>
 
         {leftDockTab && (
-          <aside className="pointer-events-auto flex max-h-[calc(100vh-190px)] w-[288px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13151C]/94 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.5)]">
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-3.5 py-2.5">
+          <aside className="pointer-events-auto flex max-h-[calc(100vh-190px)] w-[288px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]">
+            <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-3.5 py-2.5">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-[#F3F4F6]">
+                <span className="text-xs font-semibold text-[var(--ef-ink)]">
                   {leftDockTab === 'nodes'
                     ? '节点模块库'
                     : leftDockTab === 'assets'
@@ -3206,7 +3372,7 @@ function NodeCanvasInner() {
                 {leftDockTab === 'nodes' && (
                   <InfoTip
                     align="left"
-                    content="拖拽模块到画布任意位置或点「+」快速接入。选中节点可唤出 Lovart 浮栏与 TapNow 右侧对话/参数面板；点击连线可编辑颜色、曲线与流向。"
+                    content="拖拽或点击「+」添加节点；点击连线编辑曲线与流向。"
                   />
                 )}
               </div>
@@ -3215,7 +3381,7 @@ function NodeCanvasInner() {
                   <button
                     type="button"
                     onClick={() => setEditingNodeModule('new')}
-                    className="inline-flex items-center gap-0.5 rounded-md border border-[#E5A93C]/40 bg-[#E5A93C]/12 px-2 py-0.5 text-[10px] font-medium text-[#FDE68A] hover:bg-[#E5A93C]/22"
+                    className="inline-flex items-center gap-0.5 rounded-full bg-[var(--ef-primary)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                     title="新建自定义节点模块"
                   >
                     <Plus className="h-3 w-3" />
@@ -3225,7 +3391,7 @@ function NodeCanvasInner() {
                 <button
                   type="button"
                   onClick={() => setLeftDockTab(null)}
-                  className="rounded p-0.5 text-[#7C8496] hover:text-white"
+                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -3235,14 +3401,14 @@ function NodeCanvasInner() {
             <div className="flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
               {leftDockTab === 'nodes' && (
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.07] bg-[#090A0D] p-1">
+                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-1">
                     <button
                       type="button"
                       onClick={() => setNodeLibSubTab('modules')}
                       className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors ${
                         nodeLibSubTab === 'modules'
-                          ? 'bg-[#191C26] text-[#F3F4F6]'
-                          : 'text-[#7C8496] hover:text-[#D1D5DB]'
+                          ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-sm'
+                          : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                       }`}
                     >
                       节点 ({nodeModules.length})
@@ -3252,8 +3418,8 @@ function NodeCanvasInner() {
                       onClick={() => setNodeLibSubTab('blueprints')}
                       className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors ${
                         nodeLibSubTab === 'blueprints'
-                          ? 'bg-[#191C26] text-[#F3F4F6]'
-                          : 'text-[#7C8496] hover:text-[#D1D5DB]'
+                          ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-sm'
+                          : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                       }`}
                     >
                       模板 ({BUILTIN_WORKFLOW_BLUEPRINTS.length})
@@ -3263,13 +3429,13 @@ function NodeCanvasInner() {
                   {nodeLibSubTab === 'modules' ? (
                     <>
                       <div className="relative">
-                        <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#6B7280]" />
+                        <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
                         <input
                           type="text"
                           value={nodeSearch}
                           onChange={(e) => setNodeSearch(e.target.value)}
                           placeholder="搜索节点..."
-                          className="w-full rounded-lg border border-white/[0.08] bg-[#090A0D] py-1.5 pl-8 pr-2.5 text-[11px] text-[#F3F4F6] placeholder-[#6B7280] focus:border-[#E5A93C] focus:outline-none"
+                          className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-1.5 pl-8 pr-2.5 text-[11px] text-[var(--ef-ink)] placeholder-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
                         />
                       </div>
 
@@ -3277,10 +3443,10 @@ function NodeCanvasInner() {
                         <button
                           type="button"
                           onClick={() => setNodeCategory('all')}
-                          className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                             nodeCategory === 'all'
-                              ? 'bg-[#E5A93C] text-[#090A0D]'
-                              : 'bg-[#090A0D] text-[#8B92A1] hover:text-white'
+                              ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                              : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                           }`}
                         >
                           全部
@@ -3290,10 +3456,10 @@ function NodeCanvasInner() {
                             key={cat.id}
                             type="button"
                             onClick={() => setNodeCategory(cat.id)}
-                            className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                            className={`rounded-full px-2.5 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                               nodeCategory === cat.id
-                                ? 'bg-[#E5A93C] text-[#090A0D]'
-                                : 'bg-[#090A0D] text-[#8B92A1] hover:text-white'
+                                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                                : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                             }`}
                           >
                             {cat.shortLabel}
@@ -3323,24 +3489,21 @@ function NodeCanvasInner() {
                                 key={mod.key}
                                 draggable
                                 onDragStart={(e) => handleModuleDragStart(e, mod)}
-                                className="group rounded-xl border border-white/[0.08] bg-[#090A0D] p-2 transition-colors hover:border-[#E5A93C]/50 cursor-grab active:cursor-grabbing"
+                                className="group rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)] cursor-grab active:cursor-grabbing"
                               >
                                 <div className="flex items-center justify-between gap-1.5">
                                   <div className="flex min-w-0 items-center gap-1.5">
-                                    <GripVertical className="h-3.5 w-3.5 shrink-0 text-[#4B5563] group-hover:text-[#9CA3AF]" />
+                                    <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="truncate font-medium text-[#F3F4F6]">
+                                        <span className="truncate font-medium text-[var(--ef-ink)]">
                                           {mod.name}
                                         </span>
-                                        <span
-                                          className="shrink-0 font-mono-tabular text-[9px]"
-                                          style={{ color: mod.accentColor || '#E5A93C' }}
-                                        >
+                                        <span className="shrink-0 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                                           {mod.badge}
                                         </span>
                                       </div>
-                                      <div className="truncate text-[10px] text-[#7C8496]">
+                                      <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
                                         {mod.subtitle}
                                       </div>
                                     </div>
@@ -3353,7 +3516,7 @@ function NodeCanvasInner() {
                                         setEditingNodeModule(mod);
                                       }}
                                       title="编辑模块"
-                                      className="hidden h-6 w-6 items-center justify-center rounded-md text-[#7C8496] hover:bg-white/[0.08] hover:text-white group-hover:flex"
+                                      className="hidden h-6 w-6 items-center justify-center rounded-md text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] group-hover:flex"
                                     >
                                       <Pencil className="h-3 w-3" />
                                     </button>
@@ -3364,7 +3527,7 @@ function NodeCanvasInner() {
                                         void deleteNodeModule(mod.key);
                                       }}
                                       title="删除模块"
-                                      className="hidden h-6 w-6 items-center justify-center rounded-md text-[#7C8496] hover:bg-[#EF4444]/15 hover:text-[#FCA5A5] group-hover:flex"
+                                      className="hidden h-6 w-6 items-center justify-center rounded-md text-[var(--ef-ink-muted)] hover:bg-[#DC2626]/10 hover:text-[#DC2626] group-hover:flex"
                                     >
                                       <Trash2 className="h-3 w-3" />
                                     </button>
@@ -3373,7 +3536,7 @@ function NodeCanvasInner() {
                                       disabled={busy}
                                       title={`添加「${mod.name}」到画布`}
                                       onClick={() => void handleAddBuiltInModule(mod)}
-                                      className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.1] bg-[#191C26] text-[#E5A93C] transition-colors hover:bg-[#E5A93C] hover:text-[#090A0D] disabled:opacity-50"
+                                      className="flex h-6 w-6 items-center justify-center rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-primary)] hover:text-[var(--ef-primary-ink)] hover:border-transparent disabled:opacity-50"
                                     >
                                       {busy ? (
                                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -3395,16 +3558,16 @@ function NodeCanvasInner() {
                         return (
                           <div
                             key={bp.id}
-                            className="space-y-2 rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5"
+                            className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                           >
                             <div className="flex items-center justify-between gap-1.5">
                               <div className="flex min-w-0 items-center gap-1">
-                                <span className="truncate font-medium text-[#F3F4F6]">
+                                <span className="truncate font-medium text-[var(--ef-ink)]">
                                   {bp.name}
                                 </span>
                                 <InfoTip content={bp.description} />
                               </div>
-                              <span className="shrink-0 font-mono-tabular text-[10px] text-[#E5A93C]">
+                              <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                                 {bp.badge}
                               </span>
                             </div>
@@ -3413,7 +3576,7 @@ function NodeCanvasInner() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleApplyBlueprint(bp.id, 'replace')}
-                                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-2 py-1.5 text-[11px] font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:opacity-50"
+                                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                               >
                                 {busy ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -3426,7 +3589,7 @@ function NodeCanvasInner() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleApplyBlueprint(bp.id, 'append')}
-                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#191C26] px-2.5 py-1.5 text-[11px] font-medium text-[#D1D5DB] transition-colors hover:text-white disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:text-[var(--ef-ink)] disabled:opacity-50"
                               >
                                 <Plus className="h-3 w-3" />
                                 追加
@@ -3443,10 +3606,10 @@ function NodeCanvasInner() {
               {leftDockTab === 'assets' && (
                 <>
                   <div>
-                    <div className="mb-1.5 text-[11px] text-[#7C8496]">
-                      当前商品货源原图
+                    <div className="mb-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                      商品货源原图
                     </div>
-                    <div className="aspect-square overflow-hidden rounded-xl border border-white/[0.08] bg-[#090A0D]">
+                    <div className="aspect-square overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
                       <SafeImage
                         src={activeSku.cutout_image_url || activeSku.source_images[0]}
                         alt={activeSku.product_name}
@@ -3455,14 +3618,14 @@ function NodeCanvasInner() {
                   </div>
                   {activeBrand && activeBrand.moodboard_urls.length > 0 && (
                     <div>
-                      <div className="mb-1.5 text-[11px] text-[#7C8496]">
-                        Flux Redux 品牌情绪板
+                      <div className="mb-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                        品牌情绪板
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         {activeBrand.moodboard_urls.map((url, idx) => (
                           <div
                             key={`${activeBrand.id}_dock_${idx}`}
-                            className="aspect-square overflow-hidden rounded-lg border border-white/[0.08] bg-[#090A0D]"
+                            className="aspect-square overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]"
                           >
                             <SafeImage src={url} alt={`情绪板 ${idx + 1}`} />
                           </div>
@@ -3475,16 +3638,16 @@ function NodeCanvasInner() {
 
               {leftDockTab === 'workflows' && (
                 <div className="space-y-2.5">
-                  <div className="rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/8 p-2.5">
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-[#F3F4F6]">当前渲染引擎</span>
-                      <span className="font-mono-tabular text-[10px] text-[#E5A93C]">
+                      <span className="font-medium text-[var(--ef-ink)]">当前渲染引擎</span>
+                      <span className="font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
                         {engineConfig.execution_engine === 'comfyui_api'
                           ? 'ComfyUI API'
                           : '云端引擎'}
                       </span>
                     </div>
-                    <div className="mt-1 truncate font-mono-tabular text-[10px] text-[#9CA3AF]">
+                    <div className="mt-1 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                       {engineConfig.execution_engine === 'comfyui_api'
                         ? engineConfig.server_url
                         : `${engineConfig.default_image_model}`}
@@ -3492,7 +3655,7 @@ function NodeCanvasInner() {
                     <button
                       type="button"
                       onClick={() => setEngineDrawerOpen(true)}
-                      className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                      className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                     >
                       <Server className="h-3 w-3" />
                       配置 ComfyUI 与模型
@@ -3502,26 +3665,26 @@ function NodeCanvasInner() {
                   {engineConfig.workflows.map((wf) => (
                     <div
                       key={wf.workflow_key}
-                      className="rounded-xl border border-white/[0.07] bg-[#090A0D] p-2.5"
+                      className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-medium text-[#F3F4F6]">
+                        <span className="truncate font-medium text-[var(--ef-ink)]">
                           {wf.name}
                         </span>
-                        <span className="shrink-0 font-mono-tabular text-[10px] text-[#7C8496]">
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           {wf.mode === 'video' ? '视频' : '生图'}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between font-mono-tabular text-[10px] text-[#E5A93C]">
+                      <div className="mt-0.5 flex items-center justify-between font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
                         <span>{wf.workflow_key}</span>
                         {wf.custom_json && (
-                          <span className="text-[#86EFAC]">自定义 JSON</span>
+                          <span className="text-[#16A34A]">自定义 JSON</span>
                         )}
                       </div>
-                      <div className="mt-1 truncate font-mono-tabular text-[10px] text-[#9CA3AF]">
+                      <div className="mt-1 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                         {wf.default_model}
                       </div>
-                      <div className="mt-0.5 font-mono-tabular text-[10px] text-[#6B7280]">
+                      <div className="mt-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                         {wf.width}×{wf.height} · {wf.steps} steps · CFG {wf.cfg}
                       </div>
                     </div>
@@ -3537,21 +3700,21 @@ function NodeCanvasInner() {
                     onClick={() => setSelectedSkuId(s.id)}
                     className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition-colors ${
                       s.id === activeSku.id
-                        ? 'border-[#E5A93C]/60 bg-[#E5A93C]/10'
-                        : 'border-white/[0.07] bg-[#090A0D] hover:border-white/20'
+                        ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] hover:border-[var(--ef-border-strong)]'
                     }`}
                   >
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-white/[0.08]">
+                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)]">
                       <SafeImage
                         src={s.cutout_image_url || s.source_images[0]}
                         alt={s.product_name}
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="font-mono-tabular text-[11px] text-[#E5A93C]">
+                      <div className="font-mono-tabular text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                         {s.sku_code}
                       </div>
-                      <div className="truncate text-xs text-[#F3F4F6]">
+                      <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
                         {s.product_name}
                       </div>
                     </div>
@@ -3563,7 +3726,7 @@ function NodeCanvasInner() {
       </div>
       )}
 
-      {/* TapNow Bottom Floating Socratic Multi-Turn Workflow Architect + Mini Toolbar & Command Dock */}
+      {/* Bottom Floating Panels + Monochrome Command Dock */}
       <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex flex-col items-center gap-2 px-2 sm:bottom-4 sm:px-4">
         {/* Socratic Multi-Turn Workflow Architect Panel */}
         {isNlBuilderOpen && (
@@ -3583,27 +3746,19 @@ function NodeCanvasInner() {
         {workflowValidationOpen && workflowValidation && (
           <section
             aria-label="工作流发布校验"
-            className="pointer-events-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-white/[0.1] bg-[#11141B]/96 backdrop-blur-md shadow-[0_20px_60px_rgba(0,0,0,0.62)]"
+            className="pointer-events-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full ${
-                    workflowValidation.valid
-                      ? 'bg-[#22C55E]/15 text-[#86EFAC]'
-                      : 'bg-[#EF4444]/15 text-[#FCA5A5]'
+                  className={`h-2 w-2 rounded-full ${
+                    workflowValidation.valid ? 'bg-[#16A34A]' : 'bg-[#DC2626]'
                   }`}
-                >
-                  {workflowValidation.valid ? (
-                    <Check className="h-3 w-3" />
-                  ) : (
-                    <X className="h-3 w-3" />
-                  )}
-                </span>
-                <span className="text-xs font-semibold text-[#F3F4F6]">
+                />
+                <span className="text-xs font-semibold text-[var(--ef-ink)]">
                   {workflowValidation.valid ? '工作流校验通过' : '工作流发布校验'}
                 </span>
-                <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                   {workflowValidation.issues.filter(
                     (issue) => issue.severity === 'error'
                   ).length}{' '}
@@ -3618,7 +3773,7 @@ function NodeCanvasInner() {
                 type="button"
                 onClick={() => setWorkflowValidationOpen(false)}
                 aria-label="关闭发布校验"
-                className="rounded-md p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+                className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -3633,26 +3788,26 @@ function NodeCanvasInner() {
                     onClick={() => {
                       if (issue.node_id) selectNodeHandler(issue.node_id);
                     }}
-                    className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/[0.04] disabled:cursor-default"
+                    className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--ef-surface-subtle)] disabled:cursor-default"
                   >
                     <span
                       className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
                         issue.severity === 'error'
-                          ? 'bg-[#EF4444]'
-                          : 'bg-[#E5A93C]'
+                          ? 'bg-[#DC2626]'
+                          : 'bg-[#2563EB]'
                       }`}
                     />
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block text-[11px] ${
                           issue.severity === 'error'
-                            ? 'text-[#FCA5A5]'
-                            : 'text-[#FDE68A]'
+                            ? 'text-[#DC2626]'
+                            : 'text-[var(--ef-ink)]'
                         }`}
                       >
                         {issue.message}
                       </span>
-                      <span className="mt-0.5 block font-mono-tabular text-[9px] text-[#6B7280]">
+                      <span className="mt-0.5 block font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                         {issue.code}
                         {issue.node_id ? ` · ${issue.node_id}` : ''}
                       </span>
@@ -3661,7 +3816,7 @@ function NodeCanvasInner() {
                 ))}
               </div>
             ) : (
-              <div className="px-4 py-4 text-[11px] text-[#86EFAC]">
+              <div className="px-4 py-3.5 text-[11px] text-[#16A34A]">
                 节点、端口、数据依赖和生成任务均已通过发布前检查。
               </div>
             )}
@@ -3671,22 +3826,22 @@ function NodeCanvasInner() {
         {workflowTraceOpen && (
           <section
             aria-label="工作流运行记录"
-            className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-white/[0.1] bg-[#11141B]/96 backdrop-blur-md shadow-[0_20px_60px_rgba(0,0,0,0.62)]"
+            className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
           >
-            <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-2.5">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--ef-border)] px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <Activity className="h-3.5 w-3.5 shrink-0 text-[#22C55E]" />
-                <span className="text-xs font-semibold text-[#F3F4F6]">
+                <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-secondary)]" />
+                <span className="text-xs font-semibold text-[var(--ef-ink)]">
                   工作流运行记录
                 </span>
-                <span className="truncate font-mono-tabular text-[10px] text-[#7C8496]">
+                <span className="truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                   {workflowTraceMode === 'current'
                     ? `${workflowTrace.filter((entry) => entry.status === 'ok').length}/${
                         workflowTrace.length
                       } 成功 · ${
                         workflowTraceVersion ? `v${workflowTraceVersion}` : '草稿'
                       }`
-                    : workflowTraceMode === 'history' ? `${workflowHistory.length} 条持久化记录` : ''}
+                    : workflowTraceMode === 'history' ? `${workflowHistory.length} 条记录` : ''}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -3694,8 +3849,8 @@ function NodeCanvasInner() {
                   type="button"
                   disabled={workflowHistoryLoading}
                   onClick={() => void loadWorkflowHistory()}
-                  title="刷新持久化运行历史"
-                  className="rounded-md p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
+                  title="刷新运行历史"
+                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
                 >
                   <RotateCcw
                     className={`h-3.5 w-3.5 ${
@@ -3707,22 +3862,22 @@ function NodeCanvasInner() {
                   type="button"
                   onClick={() => setWorkflowTraceOpen(false)}
                   aria-label="关闭运行记录"
-                  className="rounded-md p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="flex border-b border-white/[0.07] px-2 pt-1.5">
+            <div className="flex border-b border-[var(--ef-border)] px-2 pt-1">
               <button
                 type="button"
                 aria-pressed={workflowTraceMode === 'current'}
                 onClick={() => setWorkflowTraceMode('current')}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
                   workflowTraceMode === 'current'
-                    ? 'border-[#22C55E] text-[#F3F4F6]'
-                    : 'border-transparent text-[#7C8496] hover:text-[#D1D5DB]'
+                    ? 'border-[var(--ef-ink)] text-[var(--ef-ink)]'
+                    : 'border-transparent text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <Zap className="h-3 w-3" />
@@ -3734,14 +3889,14 @@ function NodeCanvasInner() {
                 onClick={() => setWorkflowTraceMode('history')}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
                   workflowTraceMode === 'history'
-                    ? 'border-[#38BDF8] text-[#F3F4F6]'
-                    : 'border-transparent text-[#7C8496] hover:text-[#D1D5DB]'
+                    ? 'border-[var(--ef-ink)] text-[var(--ef-ink)]'
+                    : 'border-transparent text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <History className="h-3 w-3" />
                 历史运行
                 {workflowHistory.length > 0 && (
-                  <span className="rounded-full bg-white/[0.07] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[#9CA3AF]">
+                  <span className="rounded-full bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[var(--ef-ink-secondary)]">
                     {workflowHistory.length}
                   </span>
                 )}
@@ -3752,8 +3907,8 @@ function NodeCanvasInner() {
                 onClick={() => setWorkflowTraceMode('httpReceipts')}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
                   workflowTraceMode === 'httpReceipts'
-                    ? 'border-[#E5A93C] text-[#F3F4F6]'
-                    : 'border-transparent text-[#7C8496] hover:text-[#D1D5DB]'
+                    ? 'border-[var(--ef-ink)] text-[var(--ef-ink)]'
+                    : 'border-transparent text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <FileText className="h-3 w-3" aria-hidden="true" />
@@ -3770,23 +3925,21 @@ function NodeCanvasInner() {
                   onSelect={selectTraceNode}
                 />
               ) : (
-                <div className="px-4 py-8 text-center text-[11px] text-[#7C8496]">
-                  当前还没有运行轨迹。执行“试运行工作流”后，这里会展示节点状态与耗时。
+                <div className="px-4 py-8 text-center text-[11px] text-[var(--ef-ink-muted)]">
+                  暂无运行轨迹
                 </div>
               )
             ) : (
               <div className="grid min-h-48 grid-cols-[220px_minmax(0,1fr)]">
-                <div className="max-h-64 overflow-y-auto border-r border-white/[0.07] p-1.5">
+                <div className="max-h-64 overflow-y-auto border-r border-[var(--ef-border)] p-1.5">
                   {workflowHistoryLoading && workflowHistory.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 px-3 py-8 text-[10px] text-[#7C8496]">
+                    <div className="flex items-center justify-center gap-2 px-3 py-8 text-[10px] text-[var(--ef-ink-muted)]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      正在加载
+                      加载中
                     </div>
                   ) : workflowHistory.length === 0 ? (
-                    <div className="px-3 py-8 text-center text-[10px] leading-5 text-[#7C8496]">
+                    <div className="px-3 py-8 text-center text-[10px] text-[var(--ef-ink-muted)]">
                       暂无持久化运行记录
-                      <br />
-                      完成一次试运行后会自动保存
                     </div>
                   ) : (
                     workflowHistory.map((run) => {
@@ -3799,42 +3952,34 @@ function NodeCanvasInner() {
                           onClick={() => setSelectedWorkflowRunId(run.id)}
                           className={`mb-1 w-full rounded-lg border px-2.5 py-2 text-left transition-colors ${
                             active
-                              ? 'border-[#38BDF8]/35 bg-[#38BDF8]/10'
-                              : 'border-transparent hover:bg-white/[0.04]'
+                              ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                              : 'border-transparent hover:bg-[var(--ef-surface-subtle)]'
                           }`}
                         >
                           <span className="flex items-center justify-between gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10px] font-medium ${
-                                run.status === 'COMPLETED'
-                                  ? 'text-[#86EFAC]'
-                                  : run.status === 'FAILED'
-                                  ? 'text-[#FCA5A5]'
-                                  : 'text-[#FDE68A]'
-                              }`}
-                            >
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--ef-ink)]">
                               <span
                                 className={`h-1.5 w-1.5 rounded-full ${
                                   run.status === 'COMPLETED'
-                                    ? 'bg-[#22C55E]'
+                                    ? 'bg-[#16A34A]'
                                     : run.status === 'FAILED'
-                                    ? 'bg-[#EF4444]'
-                                    : 'bg-[#E5A93C]'
+                                    ? 'bg-[#DC2626]'
+                                    : 'bg-[#2563EB]'
                                 }`}
                               />
                               {workflowRunStatusLabel(run.status)}
                             </span>
-                            <span className="font-mono-tabular text-[9px] text-[#6B7280]">
+                            <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                               {run.execution_source === 'legacy' ? '历史记录' : run.workflow_version
                                 ? `v${run.workflow_version}`
                                 : '草稿'}
                             </span>
                           </span>
-                          <span className="mt-1 flex items-center justify-between gap-2 font-mono-tabular text-[9px] text-[#7C8496]">
+                          <span className="mt-1 flex items-center justify-between gap-2 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                             <span>{formatWorkflowTimestamp(run.started_at)}</span>
                             <span>{formatWorkflowDuration(workflowRunDurationMs(run))}</span>
                           </span>
-                          <span className="mt-1 block text-[9px] text-[#6B7280]">
+                          <span className="mt-1 block text-[9px] text-[var(--ef-ink-muted)]">
                             {run.success_count}/{run.node_count} 成功
                             {run.error_count > 0 ? ` · ${run.error_count} 失败` : ''}
                             {run.skipped_count > 0
@@ -3849,15 +3994,15 @@ function NodeCanvasInner() {
                 <div className="min-w-0">
                   {selectedWorkflowRun ? (
                     <>
-                      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-border)] px-3 py-2">
                         <div className="min-w-0">
-                          <div className="truncate text-[10px] font-medium text-[#E5E7EB]">
+                          <div className="truncate text-[10px] font-medium text-[var(--ef-ink)]">
                             {workflowRunStatusLabel(selectedWorkflowRun.status)} ·{' '}
                             {selectedWorkflowRun.execution_source === 'legacy' ? '历史运行' : selectedWorkflowRun.workflow_version
                               ? `工作流 v${selectedWorkflowRun.workflow_version}`
                               : '草稿运行'}
                           </div>
-                          <div className="mt-0.5 truncate font-mono-tabular text-[9px] text-[#6B7280]">
+                          <div className="mt-0.5 truncate font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                             {formatWorkflowTimestamp(selectedWorkflowRun.started_at)}
                             {' → '}
                             {formatWorkflowTimestamp(selectedWorkflowRun.finished_at)}
@@ -3873,14 +4018,14 @@ function NodeCanvasInner() {
                                   selectedWorkflowRun
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded-md border border-[#22C55E]/30 bg-[#22C55E]/10 px-2 py-1 text-[9px] font-medium text-[#86EFAC] hover:bg-[#22C55E]/18 disabled:opacity-40"
+                              className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
                               title={`跳过 ${selectedRunResumeInfo.completedNodeIds.length} 个已完成节点`}
                             >
                               <Play className="h-2.5 w-2.5" />
                               断点续跑
                             </button>
                           )}
-                          <span className="rounded-full border border-white/[0.07] bg-white/[0.04] px-2 py-0.5 font-mono-tabular text-[9px] text-[#9CA3AF]">
+                          <span className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[9px] text-[var(--ef-ink-secondary)]">
                             {selectedWorkflowRun.success_count}/
                             {selectedWorkflowRun.node_count}
                           </span>
@@ -3892,17 +4037,14 @@ function NodeCanvasInner() {
                           onSelect={selectTraceNode}
                         />
                       ) : (
-                        <div className="px-4 py-8 text-center text-[10px] leading-5 text-[#7C8496]">
-                          该运行尚未保存节点轨迹
-                          {selectedWorkflowRun.status === 'RUNNING'
-                            ? '，工作流可能仍在执行'
-                            : ''}
+                        <div className="px-4 py-8 text-center text-[10px] text-[var(--ef-ink-muted)]">
+                          暂无节点轨迹
                         </div>
                       )}
                     </>
                   ) : (
-                    <div className="px-4 py-8 text-center text-[10px] text-[#7C8496]">
-                      选择左侧运行记录查看节点轨迹
+                    <div className="px-4 py-8 text-center text-[10px] text-[var(--ef-ink-muted)]">
+                      选择左侧记录查看轨迹
                     </div>
                   )}
                 </div>
@@ -3916,16 +4058,29 @@ function NodeCanvasInner() {
           <section
             data-testid="dry-run-preview-banner"
             aria-label="手动预演执行顺序与消耗预估"
-            className="pointer-events-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-float)]"
+            className="pointer-events-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-float)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2">
-              <div className="flex items-center gap-2 text-xs">
-                <ShieldCheck className="h-4 w-4 text-[#F59E0B]" />
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ef-accent)]" />
                 <span className="font-semibold text-[var(--ef-ink)]">
-                  手动预演就绪（0 扣费）
+                  手动预演（0 扣费）
                 </span>
-                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
-                  全图 {dryRunPlan.order.length} 节点 · 预估 ~{dryRunPlan.totalCredits} 积分 / ~{dryRunPlan.totalSeconds}s
+                <span
+                  data-testid="dry-run-compute-split"
+                  className="inline-flex items-center gap-1.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]"
+                >
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 font-medium">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                    {computeBadge.localTag}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 font-medium">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
+                    {computeBadge.cloudTag}
+                  </span>
+                </span>
+                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                  {dryRunPlan.order.length} 节点 · ~{dryRunPlan.totalCredits}分/{dryRunPlan.totalSeconds}s
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -3936,22 +4091,22 @@ function NodeCanvasInner() {
                     setDryRunPlan(null);
                     void handleRunWorkflowGraph(undefined, 'draft', true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-3 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                 >
                   <Zap className="h-3 w-3" />
-                  切换自动执行并开跑
+                  立即执行
                 </button>
                 <button
                   type="button"
                   aria-label="关闭手动预演预览"
                   onClick={() => setDryRunPlan(null)}
-                  className="rounded-md p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
+                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto px-3.5 py-2">
               {dryRunPlan.order.map((nid, idx) => {
                 const info = dryRunPlan.perNode[nid];
                 if (!info) return null;
@@ -3960,9 +4115,9 @@ function NodeCanvasInner() {
                     key={nid}
                     type="button"
                     onClick={() => selectNodeHandler(nid)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--ef-ink)] transition-colors hover:border-[var(--ef-accent)]"
                   >
-                    <span className="rounded bg-[#E5A93C] px-1 font-mono-tabular text-[10px] font-bold text-[#111827]">
+                    <span className="rounded bg-[var(--ef-primary)] px-1 font-mono-tabular text-[10px] font-bold text-[var(--ef-primary-ink)]">
                       #{info.step}
                     </span>
                     <span className="max-w-[120px] truncate font-medium">
@@ -3996,11 +4151,11 @@ function NodeCanvasInner() {
           }}
         />
 
-        {/* Compact Unified Command Dock */}
+        {/* Sleek Monochrome Floating Command Dock */}
         <div
           role="toolbar"
           aria-label="画布快捷操作栏"
-          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.1] bg-[#13151C]/94 p-1.5 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.6)] sm:flex-wrap sm:overflow-visible"
+          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:flex-wrap sm:overflow-visible"
         >
           <button
             type="button"
@@ -4008,39 +4163,39 @@ function NodeCanvasInner() {
               setLeftDockTab('nodes');
               setNodeLibSubTab('modules');
             }}
-            title="打开内置节点模块库"
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+            title="节点模块库"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               leftDockTab === 'nodes'
-                ? 'bg-[#E5A93C]/18 text-[#FDE68A]'
-                : 'text-[#D1D5DB] hover:bg-white/[0.06] hover:text-white'
+                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
           >
-            <Plus className="h-3.5 w-3.5 text-[#E5A93C]" />
+            <Plus className="h-3.5 w-3.5" />
             节点库
           </button>
 
           <button
             type="button"
             onClick={() => setIsNlBuilderOpen((v) => !v)}
-            title="苏格拉底式多轮对话创建工作流"
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+            title="AI 对话建流"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               isNlBuilderOpen
-                ? 'bg-[#E5A93C] text-[#090A0D] font-semibold'
-                : 'text-[#FDE68A] hover:bg-[#E5A93C]/15'
+                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] font-semibold'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
             AI 建流
           </button>
 
-          <span className="mx-0.5 h-4 w-[1px] bg-white/[0.09]" aria-hidden="true" />
+          <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
 
           <button
             type="button"
             disabled={past.length === 0}
             onClick={handleUndo}
             title="撤销 (Ctrl/Cmd + Z)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#D1D5DB] transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -4049,7 +4204,7 @@ function NodeCanvasInner() {
             disabled={future.length === 0}
             onClick={handleRedo}
             title="重做 (Ctrl/Cmd + Shift + Z)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#D1D5DB] transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
@@ -4058,37 +4213,37 @@ function NodeCanvasInner() {
             disabled={nodes.length === 0}
             onClick={handleAutoArrange}
             title="自动整理对齐画布节点"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#D1D5DB] transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <LayoutGrid className="h-3.5 w-3.5 text-[#E5A93C]" />
+            <LayoutGrid className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={() => importJsonInputRef.current?.click()}
-            title="导入画布 JSON 配置"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#D1D5DB] transition-colors hover:bg-white/[0.06] hover:text-white"
+            title="导入画布 JSON"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
-            <Upload className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <Upload className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={handleExportCanvasJson}
-            title="导出画布 JSON 配置"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#D1D5DB] transition-colors hover:bg-white/[0.06] hover:text-white"
+            title="导出画布 JSON"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
-            <FileJson className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <FileJson className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             disabled={nodes.length === 0 && edges.length === 0}
             onClick={handleClearCanvas}
-            title="清空画布（可撤销）"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#FCA5A5] transition-colors hover:bg-[#EF4444]/15 disabled:cursor-not-allowed disabled:opacity-35"
+            title="清空画布"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-muted)] transition-colors hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
 
-          <span className="mx-0.5 h-4 w-[1px] bg-white/[0.09]" aria-hidden="true" />
+          <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
 
           <button
             type="button"
@@ -4096,13 +4251,13 @@ function NodeCanvasInner() {
             onClick={() => void handleRunWorkflowGraph()}
             title={
               dryRunMode === 'manual_preview'
-                ? '手动预演模式：仅校验拓扑与展示顺序消耗，0 扣费'
-                : '在后台运行当前草稿，可在运行记录中查看进度'
+                ? '手动预演：仅校验拓扑与消耗，0 扣费'
+                : '运行当前草稿工作流'
             }
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
               dryRunMode === 'manual_preview'
-                ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B] hover:bg-[#F59E0B]/25'
-                : 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#86EFAC] hover:bg-[#22C55E]/22'
+                ? 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]'
             }`}
           >
             {runningFlow || dryRunRunning ? (
@@ -4116,9 +4271,12 @@ function NodeCanvasInner() {
           </button>
 
           {activeSku.workflow_has_published_inputs && (
-            <button type="button" disabled={runningFlow}
+            <button
+              type="button"
+              disabled={runningFlow}
               onClick={() => void handleRunWorkflowGraph(undefined, 'published')}
-              className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-[#D1D5DB] hover:bg-white/10 disabled:opacity-50">
+              className="rounded-full border border-[var(--ef-border)] px-3 py-1 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+            >
               运行发布版
             </button>
           )}
@@ -4128,8 +4286,8 @@ function NodeCanvasInner() {
               type="button"
               disabled={cancellingFlow}
               onClick={() => void handleCancelWorkflowGraph()}
-              title="停止调度后续节点，并保存当前运行轨迹"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#F97316]/35 bg-[#F97316]/10 px-2.5 py-1.5 text-xs font-medium text-[#FDBA74] whitespace-nowrap shrink-0 transition-colors hover:bg-[#F97316]/18 disabled:opacity-50"
+              title="停止运行"
+              className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/30 bg-[#DC2626]/10 px-2.5 py-1 text-xs font-medium text-[#DC2626] whitespace-nowrap shrink-0 transition-colors hover:bg-[#DC2626]/15 disabled:opacity-50"
             >
               {cancellingFlow ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4148,17 +4306,17 @@ function NodeCanvasInner() {
               }
               setWorkflowTraceOpen((value) => !value);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               workflowTraceOpen
-                ? 'bg-white/[0.08] text-[#F3F4F6]'
-                : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+                ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
-            title="查看本轮节点执行顺序、耗时和失败原因"
+            title="运行记录"
           >
             <Activity className="h-3.5 w-3.5" />
             运行记录
             {workflowTrace.length > 0 && (
-              <span className="font-mono-tabular text-[10px] text-[#86EFAC]">
+              <span className="font-mono-tabular text-[10px] text-[#16A34A]">
                 {workflowTrace.filter((entry) => entry.status === 'ok').length}/
                 {workflowTrace.length}
               </span>
@@ -4180,7 +4338,7 @@ function NodeCanvasInner() {
                 setPlanning(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EEB854] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-3.5 py-1 text-xs font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
           >
             {planning ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4195,7 +4353,7 @@ function NodeCanvasInner() {
           <button
             type="button"
             onClick={() => void triggerVideos(activeSku.id)}
-            className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-[#A5B4FC] whitespace-nowrap shrink-0 transition-colors hover:bg-[#6366F1]/15"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <Play className="h-3.5 w-3.5" />
             视频
@@ -4204,8 +4362,8 @@ function NodeCanvasInner() {
           <button
             type="button"
             onClick={() => void handlePersistCanvas()}
-            title="保存画布拓扑到服务端"
-            className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-[#D1D5DB] whitespace-nowrap shrink-0 transition-colors hover:bg-white/[0.06] hover:text-white"
+            title="保存画布"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <Save className="h-3.5 w-3.5" />
             保存
@@ -4241,13 +4399,13 @@ function NodeCanvasInner() {
         />
       )}
 
-      {/* Right Floating TapNow Cinema Optics & 3D Lighting Panel */}
+      {/* Right Floating TapNow Cinema Optics & 3D Lighting Panel (guaranteed zero overlap with Dry-Run banner & bottom dock) */}
       {opticsPanelOpen && (
         <div
-          className={`pointer-events-none absolute right-4 top-[4.25rem] z-30 flex w-[324px] max-w-[calc(100vw-24px)] flex-col ${
-            dryRunPlan || workflowValidationOpen || workflowTraceOpen
-              ? 'bottom-[11.25rem]'
-              : 'bottom-[5.25rem]'
+          className={`pointer-events-none absolute right-4 top-[4.5rem] z-30 flex w-[332px] max-w-[calc(100vw-24px)] flex-col ${
+            dryRunPlan || workflowValidationOpen || workflowTraceOpen || isNlBuilderOpen
+              ? 'bottom-[13.5rem]'
+              : 'bottom-[5.5rem]'
           }`}
         >
           <CinemaOpticsPanel
@@ -4261,8 +4419,74 @@ function NodeCanvasInner() {
         </div>
       )}
 
+      {/* Right Floating AutoLink @ Quick Prompt Composer (overflow-visible so @ mention popover never clips above footer) */}
+      {autoLinkComposerOpen && !opticsPanelOpen && (
+        <section
+          data-testid="canvas-autolink-composer"
+          aria-label="画布 AutoLink @ 智能提示词面板"
+          className="pointer-events-auto absolute right-4 top-[4.5rem] z-30 flex w-[348px] max-w-[calc(100vw-24px)] flex-col overflow-visible rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+        >
+          <div className="flex items-center justify-between gap-2 rounded-t-2xl border-b border-[var(--ef-border)] px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+                <AtSign className="h-3.5 w-3.5 text-[var(--ef-accent)]" />
+                AutoLink @
+              </div>
+              <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
+                {opticsTargetLabel || '首个生成节点'}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭 AutoLink 面板"
+              onClick={() => setAutoLinkComposerOpen(false)}
+              className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5 overflow-visible p-3.5">
+            <AutoLinkPromptInput
+              value={autoLinkDraft}
+              onChange={setAutoLinkDraft}
+              rows={4}
+              skuCode={activeSku.sku_code}
+              brandName={activeBrand?.name}
+              ariaLabel="画布 AutoLink 提示词输入"
+            />
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[10px]">
+              <span className="text-[var(--ef-ink-muted)]">算力</span>
+              <span className="font-mono-tabular font-semibold text-[var(--ef-ink)]">
+                {computeBadge.shortLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-[var(--ef-border)] px-3.5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setAutoLinkComposerOpen(false)}
+              className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-autolink-apply-btn"
+              disabled={!autoLinkDraft.trim()}
+              onClick={() => void handleApplyAutoLinkDraft()}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              写入节点
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Right Floating Lovart / Jaaz ChatCanvas Design Agent & Checkup Panel */}
-      {isAgentPanelOpen && !selectedEdge && !inspectorOpen && !opticsPanelOpen && (
+      {isAgentPanelOpen && !selectedEdge && !inspectorOpen && !opticsPanelOpen && !autoLinkComposerOpen && (
         <CanvasAgentPanel
           sku={activeSku}
           onSelectTask={selectTaskHandler}

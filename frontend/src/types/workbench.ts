@@ -110,6 +110,100 @@ export interface VideoStoryboardAssetLock {
   never_use_for?: string;
 }
 
+export interface VideoBreakdownNarrativeBeat {
+  index: number;
+  start_sec: number;
+  end_sec: number;
+  phase: string;
+  beat_title: string;
+  visual_goal: string;
+  hook_mechanism: string;
+}
+
+export interface VideoBreakdownCameraCue {
+  beat_index: number;
+  shot_size: string;
+  movement: string;
+  lens_hint: string;
+  transition: string;
+}
+
+export interface VideoBreakdownActionSegment {
+  beat_index: number;
+  subject_action: string;
+  prop_interaction: string;
+  pacing_bpm: number;
+}
+
+export interface VideoBreakdownAudioCue {
+  beat_index: number;
+  voiceover_cue: string;
+  sfx: string;
+  music_energy: string;
+  original_audio_decibel: number;
+}
+
+export interface VideoBreakdownResult {
+  source_ref: string;
+  notes?: string;
+  duration_sec: number;
+  narrative_beats: VideoBreakdownNarrativeBeat[];
+  camera_choreography: VideoBreakdownCameraCue[];
+  action_segments: VideoBreakdownActionSegment[];
+  audio_cues: VideoBreakdownAudioCue[];
+  analyzed_at?: string;
+}
+
+export interface TimelineVideoClip {
+  id: string;
+  shot_id: string;
+  label: string;
+  start_sec: number;
+  duration_sec: number;
+  locked?: boolean;
+}
+
+export interface TimelineVoiceoverClip {
+  id: string;
+  shot_id: string;
+  text: string;
+  lang: string;
+  voice_id: string;
+  start_sec: number;
+  duration_sec: number;
+  gain_db: number;
+}
+
+export interface TimelineMusicClip {
+  id: string;
+  label: string;
+  start_sec: number;
+  duration_sec: number;
+  gain_db: number;
+  bpm?: number;
+  ducking_enabled?: boolean;
+}
+
+export interface TimelineSubtitleClip {
+  id: string;
+  shot_id: string;
+  text: string;
+  start_sec: number;
+  duration_sec: number;
+  safe_zone: string;
+}
+
+export interface VideoTimelineConfig {
+  video_track: TimelineVideoClip[];
+  voiceover_track: TimelineVoiceoverClip[];
+  music_track: TimelineMusicClip[];
+  subtitle_track: TimelineSubtitleClip[];
+  original_audio_decibel: number;
+  mute_enforced: boolean;
+  subtitle_safe_zone: string;
+  updated_at?: string;
+}
+
 export interface VideoStoryboard {
   id: string;
   platform: VideoStoryboardPlatform;
@@ -123,7 +217,158 @@ export interface VideoStoryboard {
   hooks_ab: VideoHookVariant[];
   shots: VideoStoryboardShot[];
   asset_locks: VideoStoryboardAssetLock[];
+  breakdown?: VideoBreakdownResult | null;
+  timeline?: VideoTimelineConfig | null;
   updated_at?: string;
+}
+
+export type DirectPolishOperation = 'clean_texture' | 'remove_bg' | 'upscale_4k';
+
+export interface SliceGridCustomOptions {
+  row_splits?: number[];
+  col_splits?: number[];
+  auto_trim_borders?: boolean;
+  padding_px?: number;
+  save_to_folder?: 'output' | 'source' | null;
+}
+
+export type SliceGridOptions = SliceGridCustomOptions;
+
+export interface DirectPolishRequest {
+  operation: DirectPolishOperation;
+  image_url: string;
+  sku_id?: string | null;
+  task_id?: string | null;
+  prefer_cloud?: boolean;
+  strict_cloud?: boolean;
+}
+
+export interface DirectPolishSummary {
+  url: string;
+  width: number;
+  height: number;
+  sha256: string;
+  source_sha256: string;
+  changed: boolean;
+  has_alpha: boolean;
+  engine_used: string;
+  operation: DirectPolishOperation;
+  artifact_id?: string | null;
+}
+
+export type DirectPolishResult = DirectPolishSummary;
+
+export interface ContinuityCharacterAsset {
+  id: string;
+  name: string;
+  role: string;
+  three_view_urls: string[];
+  micro_features: string[];
+  wardrobe_lock: string;
+  voice_id: string;
+  voice_tone: string;
+}
+
+export interface ContinuitySceneTwin {
+  id: string;
+  name: string;
+  view1_url: string;
+  view2_url: string;
+  empty_plate_locked: boolean;
+  lighting_notes: string;
+}
+
+export interface ContinuityProductLock {
+  primary_ref_token: string;
+  source_url: string;
+  geometry_notes: string;
+  anti_text_leak_clause: string;
+  anti_text_leak_enforced: boolean;
+  master_sha256?: string;
+}
+
+export interface ContinuityLookDev {
+  lighting: string;
+  lens: string;
+  palette: string[];
+  texture: string;
+  kelvin: number;
+}
+
+export interface ContinuityLedger {
+  characters: ContinuityCharacterAsset[];
+  scene_twins: ContinuitySceneTwin[];
+  product_lock: ContinuityProductLock;
+  look_dev: ContinuityLookDev;
+  updated_at?: string;
+}
+
+export interface ContinuityLedgerResponse {
+  sku_id: string;
+  persisted: boolean;
+  ledger: ContinuityLedger;
+}
+
+export interface RippleSuggestedFix {
+  label: string;
+  action_kind: 'reshoot_shot' | 'deduce_bridge' | 'update_continuity' | 'open_compliance' | string;
+  payload: Record<string, unknown>;
+}
+
+export interface RippleAlert {
+  id: string;
+  severity: 'high' | 'medium' | 'low';
+  category: 'claim_drift' | 'optics_drift' | 'product_lock' | 'bridge_continuity' | string;
+  impacted_shot_ids: string[];
+  impacted_task_ids: string[];
+  reason: string;
+  suggested_fix?: RippleSuggestedFix | null;
+}
+
+export interface RippleCheckRequest {
+  selling_points?: string[];
+  modified_shot_ids?: string[];
+  changed_claims?: Array<{ claim: string; status: string }>;
+}
+
+export interface RippleCheckResponse {
+  sku_id: string;
+  checked_at: string;
+  total_alerts: number;
+  high_count: number;
+  alerts: RippleAlert[];
+}
+
+export type ComplianceVerdict = 'PASS' | 'WARN' | 'BLOCKED';
+export type ClaimVerificationStatus = 'verified' | 'pending' | 'blocked';
+
+export interface ComplianceClaimCounts {
+  verified: number;
+  pending: number;
+  blocked: number;
+}
+
+export interface ComplianceCheckItem {
+  id: string;
+  category: 'claim' | 'marketplace' | 'localization' | 'anti_text_leak' | 'audio_safety' | string;
+  severity: 'pass' | 'warn' | 'blocked';
+  title: string;
+  detail: string;
+  suggestion?: string;
+  marketplace?: string;
+  target_lang?: string;
+  expansion_ratio?: number;
+}
+
+export interface ComplianceAuditResult {
+  sku_id: string;
+  marketplace: string;
+  target_lang: string;
+  verdict: ComplianceVerdict;
+  claim_counts: ComplianceClaimCounts;
+  checks: ComplianceCheckItem[];
+  summary?: string;
+  checked_at: string;
 }
 
 export interface GridSliceCell {
@@ -140,7 +385,7 @@ export interface ProductClaimEvidence {
   claim: string;
   evidence: string;
   localized_claim: string;
-  status: 'model_checked' | 'manual_review';
+  status: 'model_checked' | 'manual_review' | 'verified' | 'pending' | 'blocked';
 }
 
 export interface EditableTextLayer {
@@ -270,6 +515,43 @@ export interface ComfyWorkflowTemplate {
   updated_at: string;
 }
 
+export type ComputeRoutingPolicy =
+  | 'local_batch'
+  | 'cloud_flagship'
+  | 'hybrid_draft_local_final_cloud';
+
+export type ImageEngineMode =
+  | 'offline'
+  | 'local'
+  | 'serverless'
+  | 'nano_banana'
+  | 'gemini_image';
+
+export type VideoEngineMode =
+  | 'offline'
+  | 'local'
+  | 'serverless'
+  | 'gemini_video'
+  | 'kling_api'
+  | 'seedance_api';
+
+export type CloudVideoProvider = 'gemini_video' | 'kling_api' | 'seedance_api';
+
+export type NanoBananaModelId =
+  | 'gemini-nano-banana-3'
+  | 'gemini-nano-banana-2.1'
+  | 'gemini-3.1-flash-image';
+
+export interface ComputeCostTransparency {
+  billing_mode: 'local_free' | 'cloud_metered' | 'hybrid';
+  local_cost_label: string;
+  cloud_image_estimate: string;
+  cloud_video_estimate: string;
+  active_summary: string;
+  effective_image_mode?: string;
+  effective_video_mode?: string;
+}
+
 export interface ComfyEngineConfig {
   execution_engine: ExecutionEngine;
   server_url: string;
@@ -281,6 +563,15 @@ export interface ComfyEngineConfig {
   default_image_size: '1K' | '2K' | '4K';
   default_video_duration: '5s' | '8s' | '10s';
   default_video_aspect: '16:9' | '9:16';
+  routing_policy?: ComputeRoutingPolicy;
+  image_mode_preference?: 'inherit' | ImageEngineMode;
+  video_mode_preference?: 'inherit' | VideoEngineMode;
+  nano_banana_model?: NanoBananaModelId | string;
+  cloud_video_provider?: CloudVideoProvider;
+  cloud_video_model?: string;
+  effective_image_mode?: string;
+  effective_video_mode?: string;
+  cost_transparency?: ComputeCostTransparency;
   last_ping_ok?: boolean | null;
   last_ping_message?: string;
   last_ping_at?: string;
@@ -553,6 +844,8 @@ export interface SkuProject {
   competitor_images: string[];
   reference_rules?: ReferenceBoardRule[];
   video_storyboard?: VideoStoryboard | null;
+  continuity_ledger?: ContinuityLedger | null;
+  compliance_audit?: ComplianceAuditResult | null;
   competitor_layout_analysis?: string;
   product_material_features?: string;
   canvas_json: CanvasJson;

@@ -1,8 +1,18 @@
 import type {
+  ComplianceAuditResult,
+  ContinuityLedger,
+  ContinuityLedgerResponse,
+  DirectPolishRequest,
+  DirectPolishResult,
   GridSliceCell,
+  RippleCheckRequest,
+  RippleCheckResponse,
+  SupportedLanguageCode,
+  VideoBreakdownResult,
   VideoStoryboard,
   VideoStoryboardPlatform,
   VideoStoryboardShot,
+  VideoTimelineConfig,
 } from '../types/workbench';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
@@ -49,12 +59,18 @@ export interface SliceGridRequest {
   sku_id?: string | null;
   save_to_folder?: 'output' | 'source' | null;
   padding_px?: number;
+  row_splits?: number[];
+  col_splits?: number[];
+  auto_trim_borders?: boolean;
 }
 
 export interface SliceGridResponse {
   rows: number;
   cols: number;
   total: number;
+  row_splits?: number[];
+  col_splits?: number[];
+  auto_trim_borders?: boolean;
   cells: GridSliceCell[];
 }
 
@@ -176,4 +192,141 @@ export async function reshootVideoStoryboardShot(
     }
   );
   return parseJsonResponse<ReshootShotResponse>(res, '单镜重拍失败');
+}
+
+export async function directPolishImage(
+  payload: DirectPolishRequest
+): Promise<DirectPolishResult> {
+  const res = await fetch(`${API_BASE}/api/media/direct-polish`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse<DirectPolishResult>(res, '2D 图像一键精修失败');
+}
+
+export async function fetchContinuityLedger(
+  skuId: string,
+  signal?: AbortSignal
+): Promise<ContinuityLedgerResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/continuity-ledger`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAuthHeaders(false),
+      signal,
+    }
+  );
+  return parseJsonResponse<ContinuityLedgerResponse>(res, '读取四维连续性资产账本失败');
+}
+
+export async function saveContinuityLedger(
+  skuId: string,
+  ledger: Partial<ContinuityLedger>
+): Promise<ContinuityLedgerResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/continuity-ledger`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ ledger }),
+    }
+  );
+  return parseJsonResponse<ContinuityLedgerResponse>(res, '保存四维连续性资产账本失败');
+}
+
+export async function runRippleCheck(
+  skuId: string,
+  payload: RippleCheckRequest = {}
+): Promise<RippleCheckResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/ripple-check`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<RippleCheckResponse>(res, '跨镜一致性 Ripple 校验失败');
+}
+
+export interface VideoBreakdownRequest {
+  source_ref: string;
+  notes?: string;
+  duration_sec?: number;
+  merge_into_storyboard?: boolean;
+}
+
+export interface VideoBreakdownResponse {
+  sku_id: string;
+  breakdown: VideoBreakdownResult;
+  merged: boolean;
+  storyboard: VideoStoryboard | null;
+}
+
+export async function breakdownVideoStoryboard(
+  skuId: string,
+  payload: VideoBreakdownRequest
+): Promise<VideoBreakdownResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/video-storyboard/breakdown`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<VideoBreakdownResponse>(res, '竞品四维拉片解析失败');
+}
+
+export interface VideoTimelineResponse {
+  sku_id: string;
+  timeline: VideoTimelineConfig;
+  storyboard: VideoStoryboard | null;
+}
+
+export async function saveVideoStoryboardTimeline(
+  skuId: string,
+  payload: Partial<VideoTimelineConfig>
+): Promise<VideoTimelineResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/video-storyboard/timeline`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<VideoTimelineResponse>(res, '保存四轨时间线配置失败');
+}
+
+export interface ComplianceAuditRequest {
+  marketplace?: 'ozon' | 'amazon' | 'tiktok' | 'auto' | string;
+  target_lang?: SupportedLanguageCode | string;
+}
+
+export async function runComplianceAudit(
+  skuId: string,
+  payload: ComplianceAuditRequest = {}
+): Promise<ComplianceAuditResult> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/compliance-audit`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<ComplianceAuditResult>(res, '跨平台上新合规体检失败');
+}
+
+export function getProposalHtmlUrl(skuId: string): string {
+  return `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/proposal-html`;
 }

@@ -1,4 +1,15 @@
-import { Moon, PackageCheck, Plus, Search, Settings, Sparkles, Sun, Users, Wifi, WifiOff } from 'lucide-react';
+import {
+  Moon,
+  PackageCheck,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 import {
   useWorkbenchStore,
   type WorkbenchView,
@@ -37,6 +48,7 @@ export function TopBar({
   const setNewSkuModalOpen = useWorkbenchStore((s) => s.setNewSkuModalOpen);
   const setCollabDrawerOpen = useWorkbenchStore((s) => s.setCollabDrawerOpen);
   const setAuthModalOpen = useWorkbenchStore((s) => s.setAuthModalOpen);
+  const setEngineDrawerOpen = useWorkbenchStore((s) => s.setEngineDrawerOpen);
   const isCopilotOpen = useWorkbenchStore((s) => s.isCopilotOpen);
   const setCopilotOpen = useWorkbenchStore((s) => s.setCopilotOpen);
   const currentUser = useWorkbenchStore((s) => s.currentUser);
@@ -48,6 +60,7 @@ export function TopBar({
   const evolutionProposals = useWorkbenchStore((s) => s.evolutionProposals);
   const sseConnected = useWorkbenchStore((s) => s.sseConnected);
   const queue = useWorkbenchStore((s) => s.queue);
+  const engineConfig = useWorkbenchStore((s) => s.engineConfig);
 
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
   const pendingEvolutionCount = evolutionProposals.filter(
@@ -56,20 +69,74 @@ export function TopBar({
   const onlineCount = Math.max(1, onlinePresence.length);
   const inFlightJobs = queue.activeJobs + queue.queuedJobs;
 
+  const routingPolicy = engineConfig.routing_policy;
+  const billingMode = engineConfig.cost_transparency?.billing_mode;
+  const imagePref = engineConfig.image_mode_preference;
+  const isCloudTier =
+    routingPolicy === 'cloud_flagship' ||
+    billingMode === 'cloud_metered' ||
+    imagePref === 'nano_banana' ||
+    imagePref === 'gemini_image';
+  const isHybridTier =
+    !isCloudTier &&
+    (routingPolicy === 'hybrid_draft_local_final_cloud' ||
+      billingMode === 'hybrid');
+
+  const computeBadge = isCloudTier
+    ? {
+        label: '云端增补',
+        dotClass: 'bg-[var(--ef-accent)]',
+        title:
+          engineConfig.cost_transparency?.active_summary ||
+          '云端旗舰路由（点击管理算力）',
+      }
+    : isHybridTier
+    ? {
+        label: '本地+云端',
+        dotClass: 'bg-[var(--ef-accent)]',
+        title:
+          engineConfig.cost_transparency?.active_summary ||
+          '混合算力路由（点击管理算力）',
+      }
+    : {
+        label: '本地就绪',
+        dotClass: 'bg-[var(--ef-verified)]',
+        title:
+          engineConfig.cost_transparency?.active_summary ||
+          '本地免费算力优先（点击管理算力）',
+      };
+
   return (
-    <header className="sticky top-0 z-30 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--ef-border)] bg-[var(--ef-glass)] px-3 py-1 backdrop-blur-md transition-colors sm:gap-x-4 sm:px-6 sm:py-0">
-      {/* Zone 1: Brand & Workspace Scope */}
+    <header className="sticky top-0 z-30 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--ef-border)] bg-[var(--ef-glass)] px-3 py-1 backdrop-blur-md transition-colors sm:gap-x-3.5 sm:px-5 sm:py-0 lg:px-6">
+      {/* Zone 1: Monochrome Brand Mark & Workspace Scope */}
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
           onClick={() => setActiveView('matrix')}
-          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-[14px] font-semibold tracking-tight text-[var(--ef-ink)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A93C] sm:text-[15px]"
+          className="font-display inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-[14px] font-semibold tracking-[-0.02em] text-[var(--ef-ink)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] sm:text-[15px]"
         >
           <span
             aria-hidden="true"
-            className="h-2 w-2 rounded-full bg-[#E5A93C] shadow-[0_0_0_3px_var(--ef-accent-tint)]"
-          />
-          EcomFlow Studio
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              className="h-3.5 w-3.5"
+              aria-hidden="true"
+            >
+              <rect
+                x="4.25"
+                y="4.25"
+                width="7.5"
+                height="7.5"
+                rx="1.75"
+                stroke="currentColor"
+                strokeWidth="1.75"
+              />
+            </svg>
+          </span>
+          <span>EcomFlow Studio</span>
         </button>
 
         {currentUser && workspaces.length > 0 && (
@@ -79,7 +146,7 @@ export function TopBar({
               aria-label="切换工作区"
               value={currentWorkspaceId || workspaces[0]?.id || ''}
               onChange={(event) => void setCurrentWorkspace(event.target.value)}
-              className="max-w-40 appearance-none rounded-lg border border-transparent bg-[var(--ef-surface-subtle)] py-1 pl-2.5 pr-6 text-[11px] font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)] focus:border-[#E5A93C]/60"
+              className="max-w-36 appearance-none rounded-lg border border-transparent bg-transparent py-1 pl-2 pr-5 text-xs font-medium text-[var(--ef-ink-secondary)] outline-none transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus:border-[var(--ef-accent)]"
             >
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
@@ -89,7 +156,7 @@ export function TopBar({
             </select>
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute right-2 text-[9px] text-[var(--ef-ink-muted)]"
+              className="pointer-events-none absolute right-1.5 text-[9px] text-[var(--ef-ink-muted)]"
             >
               ▾
             </span>
@@ -97,10 +164,10 @@ export function TopBar({
         )}
       </div>
 
-      {/* Zone 2: Core Workflow Navigation (3 Quietly Separated Groups) */}
+      {/* Zone 2: Minimal Navigation Tabs with Crisp 2px Ink Underline */}
       <nav
         aria-label="主工作台视图"
-        className="order-3 flex w-full items-center gap-1 overflow-x-auto border-t border-[var(--ef-divider)] sm:order-none sm:w-auto sm:gap-1.5 sm:border-0"
+        className="order-3 flex w-full items-center gap-1 overflow-x-auto border-t border-[var(--ef-divider)] sm:order-none sm:w-auto sm:gap-1 sm:border-0"
       >
         {currentUser && workspaces.length > 0 && (
           <select
@@ -117,11 +184,11 @@ export function TopBar({
           </select>
         )}
         {NAV_GROUPS.map((group, groupIndex) => (
-          <div key={groupIndex} className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <div key={groupIndex} className="flex shrink-0 items-center gap-0.5">
             {groupIndex > 0 && (
               <span
                 aria-hidden="true"
-                className="mx-1 hidden h-3.5 w-px bg-[var(--ef-border-strong)] sm:inline-block"
+                className="mx-1 hidden h-3 w-px bg-[var(--ef-border-strong)] sm:inline-block"
               />
             )}
             {group.map((item) => {
@@ -131,17 +198,17 @@ export function TopBar({
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93C] sm:py-3.5 ${
+                  className={`ef-spring relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ef-accent)] sm:py-3.5 ${
                     isActive
                       ? 'font-semibold text-[var(--ef-ink)]'
-                      : 'font-medium text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                      : 'font-medium text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                   }`}
                 >
                   {item.label}
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-2.5 bottom-0 h-[2.5px] rounded-full bg-[#E5A93C]"
+                      className="absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-[var(--ef-ink)]"
                     />
                   )}
                 </button>
@@ -151,37 +218,52 @@ export function TopBar({
         ))}
       </nav>
 
-      {/* Zone 3: Quiet Utility Controls + Single Primary CTA */}
+      {/* Zone 3: Quiet Monochrome Controls + Single Solid Monochrome Primary CTA */}
       <div className="order-2 ml-auto flex shrink-0 items-center gap-1 sm:order-none sm:gap-1.5">
+        <button
+          type="button"
+          onClick={() => setEngineDrawerOpen(true, 'engine')}
+          title={computeBadge.title}
+          aria-label={`当前算力模式：${computeBadge.label}`}
+          className="hidden h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] xl:inline-flex"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${computeBadge.dotClass}`}
+          />
+          <span>{computeBadge.label}</span>
+        </button>
+
         <div
           aria-live="polite"
           title={
             sseConnected
-              ? `实时同步已连接，执行 ${queue.activeJobs}，排队 ${queue.queuedJobs}`
-              : '实时同步正在重连，页面数据可能稍有延迟'
+              ? `实时同步 · 执行 ${queue.activeJobs} · 排队 ${queue.queuedJobs}`
+              : '实时同步重连中'
           }
-          className={`hidden h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] whitespace-nowrap lg:inline-flex ${
-            !sseConnected
-              ? 'bg-[#F59E0B]/10 text-[#B45309] dark:text-[#FCD34D]'
-              : inFlightJobs > 0
-              ? 'bg-[#22C55E]/10 text-[#15803D] dark:text-[#86EFAC]'
-              : 'text-[var(--ef-ink-muted)]'
-          }`}
+          className="hidden h-7 items-center gap-1.5 rounded-full px-2 text-[11px] whitespace-nowrap text-[var(--ef-ink-muted)] lg:inline-flex"
         >
           {sseConnected ? (
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                inFlightJobs > 0 ? 'animate-pulse bg-[#22C55E]' : 'bg-[#22C55E]/80'
+                inFlightJobs > 0
+                  ? 'animate-pulse bg-[var(--ef-accent)]'
+                  : 'bg-[var(--ef-verified)]'
               }`}
               aria-hidden="true"
             />
           ) : (
-            <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+            <WifiOff
+              className="h-3.5 w-3.5 text-[var(--ef-blocked)]"
+              aria-hidden="true"
+            />
           )}
           {!sseConnected ? (
-            <span>重连中</span>
+            <span className="text-[var(--ef-blocked)]">重连中</span>
           ) : inFlightJobs > 0 ? (
-            <span className="font-mono-tabular font-medium">{inFlightJobs} 任务</span>
+            <span className="font-mono-tabular font-medium text-[var(--ef-ink)]">
+              {inFlightJobs}
+            </span>
           ) : (
             <Wifi className="sr-only h-3 w-3" aria-hidden="true" />
           )}
@@ -191,9 +273,9 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            title="全局快捷命令 (⌘K / Ctrl+K)"
+            title="快捷命令 (⌘K)"
             aria-label="打开快捷命令面板"
-            className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
+            className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="font-mono-tabular text-[10px]">⌘K</span>
@@ -203,29 +285,26 @@ export function TopBar({
         <button
           type="button"
           onClick={() => setCopilotOpen(!isCopilotOpen)}
-          title="唤出全局 AI 副驾驶 (⌘J / Ctrl+J)"
+          title="AI 助手 (⌘J)"
           aria-label="打开 AI 副驾驶"
           aria-pressed={isCopilotOpen}
-          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition-colors ${
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
             isCopilotOpen
-              ? 'border-[#E5A93C] bg-[#E5A93C]/18 text-[var(--ef-accent)]'
-              : 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] hover:bg-[#E5A93C]/20'
+              ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+              : 'border-transparent text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
           }`}
         >
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">AI 助手</span>
-          <span className="hidden font-mono-tabular text-[10px] opacity-75 xl:inline">
-            ⌘J
-          </span>
         </button>
 
         {onToggleTheme && (
           <button
             type="button"
             onClick={onToggleTheme}
-            title={theme === 'light' ? '切换到深色专注模式' : '切换到浅色通透模式'}
+            title={theme === 'light' ? '深色模式' : '浅色模式'}
             aria-label={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             {theme === 'light' ? (
               <Moon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -238,7 +317,7 @@ export function TopBar({
         <button
           type="button"
           onClick={() => setCollabDrawerOpen(true)}
-          title={`团队协作 · ${onlineCount} 人在线`}
+          title={`协作 · ${onlineCount} 在线`}
           aria-label="团队协作"
           className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
         >
@@ -256,13 +335,13 @@ export function TopBar({
           onClick={() => setActiveView('settings')}
           title={
             pendingEvolutionCount > 0
-              ? `设置与管理 · ${pendingEvolutionCount} 条待审进化提案`
+              ? `设置 · ${pendingEvolutionCount} 待审`
               : '设置与管理'
           }
           aria-label="设置与管理"
-          className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 transition-colors ${
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2 transition-colors ${
             activeView === 'settings'
-              ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+              ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
               : 'text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
           }`}
         >
@@ -278,8 +357,8 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenListingModal}
-            title="上架发布：冻结 → 批准 → 提交 → 复核"
-            className="hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
+            title="上架发布"
+            className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] sm:inline-flex"
           >
             <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
             <span>上架</span>
@@ -291,8 +370,7 @@ export function TopBar({
           onClick={() => setAuthModalOpen(true)}
           title={currentUser ? `${currentUser.name} (${currentUser.email})` : '账号登录'}
           aria-label="账号与权限"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-[#111827] ring-1 ring-[var(--ef-border-strong)] transition-opacity hover:opacity-90"
-          style={{ backgroundColor: currentUser?.avatar_color || '#E5A93C' }}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[11px] font-semibold text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
         >
           {(currentUser?.name || 'U').slice(0, 1)}
         </button>
@@ -306,7 +384,7 @@ export function TopBar({
             }
             setNewSkuModalOpen(true);
           }}
-          className="ml-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] transition-colors duration-150 hover:bg-[#EEB854] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A93C]/60 sm:ml-1 sm:gap-1.5 sm:px-3.5 sm:text-xs"
+          className="ef-spring ml-1 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-primary-ink)] shadow-[var(--ef-shadow-sm)] hover:bg-[var(--ef-primary-hover)] active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           新建 SKU

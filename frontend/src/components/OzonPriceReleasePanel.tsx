@@ -6,11 +6,11 @@ import {
 } from '../api/listing';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 
-const panel = 'min-w-0 rounded-xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5';
-const field = 'mt-1.5 min-h-10 w-full rounded-lg border border-white/[0.12] bg-[#0D1016] px-3 py-2 text-sm text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none disabled:opacity-50';
-const primary = 'min-h-10 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#F5BA4B] disabled:opacity-45';
-const secondary = 'min-h-10 rounded-lg border border-white/[0.14] px-3 py-2 text-xs text-[#E5E7EB] hover:bg-white/5 disabled:opacity-45';
-const muted = 'text-xs leading-5 text-[#9CA3AF]';
+const panel = 'min-w-0 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5';
+const field = 'mt-1.5 min-h-10 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none disabled:opacity-50';
+const primary = 'min-h-10 rounded-xl bg-[var(--ef-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45';
+const secondary = 'min-h-10 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45';
+const muted = 'text-xs leading-5 text-[var(--ef-ink-muted)]';
 
 const statusLabels: Record<string, string> = {
   FROZEN: '待独立审批', APPROVED: '已批准', SUBMITTING: '等待 Ozon 回执',
@@ -42,16 +42,16 @@ function priceLabel(release: OzonPriceRelease): string {
 
 function PricePair({ before, after, currency }: { before: string; after: string; currency: string }) {
   return (
-    <div className="relative rounded-lg bg-[#0D1016] p-3">
-      <ArrowRight aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+    <div className="relative rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+      <ArrowRight aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[var(--ef-ink-muted)]" />
       <dl className="grid grid-cols-2 gap-8">
         <div>
           <dt className={muted}>原售价</dt>
-          <dd className="mt-1 break-words text-sm tabular-nums text-[#F3F4F6]">{before} {currency}</dd>
+          <dd className="mt-1 break-words font-mono-tabular text-sm text-[var(--ef-ink-secondary)]">{before} {currency}</dd>
         </div>
         <div>
           <dt className={muted}>冻结新售价</dt>
-          <dd className="mt-1 break-words text-sm font-semibold tabular-nums text-[#F5BA4B]">{after} {currency}</dd>
+          <dd className="mt-1 break-words font-mono-tabular text-sm font-semibold text-[var(--ef-ink)]">{after} {currency}</dd>
         </div>
       </dl>
     </div>
@@ -191,32 +191,31 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
 
   const feedback = (area: 'form' | 'ledger') => feedbackArea === area && (
     <>
-      <div role="status" className="mt-3 text-xs leading-5 text-[#D1D5DB]">{busy ? '正在处理…' : status}</div>
-      {error && <p role="alert" className="mt-2 rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">{error}</p>}
+      <div role="status" className="mt-3 text-xs leading-5 text-[var(--ef-ink-secondary)]">{busy ? '正在处理…' : status}</div>
+      {error && <p role="alert" className="mt-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-xs text-[var(--ef-blocked)]">{error}</p>}
     </>
   );
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <section className={panel} aria-labelledby={fieldId + '-heading'}>
-        <h2 id={fieldId + '-heading'} className="flex items-center gap-2 text-base font-semibold text-[#F3F4F6]">
-          <CircleDollarSign className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" /> Ozon 改价申请
+        <h2 id={fieldId + '-heading'} className="flex items-center gap-2 text-sm font-semibold text-[var(--ef-ink)]">
+          <CircleDollarSign className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" /> Ozon 改价申请
         </h2>
-        <p className={`mt-2 ${muted}`}>先读取同一商品的基础售价，再冻结新售价交由另一位成员审批。</p>
         {!initialLoading && !enabled && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs leading-5 text-[#FCD34D]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
             <span>当前工作区未启用 Ozon 改价写入。</span>
             <button
               type="button"
               onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
-              className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-medium hover:bg-[#F59E0B]/25"
+              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
             >
               前往设置配置
             </button>
           </div>
         )}
         <form onSubmit={freeze} className="mt-4 space-y-4">
-          <label className="block text-xs text-[#E5E7EB]" htmlFor={fieldId + '-listing'}>
+          <label className="block text-xs font-medium text-[var(--ef-ink-secondary)]" htmlFor={fieldId + '-listing'}>
             已核对的 Ozon 商品
           </label>
           <select id={fieldId + '-listing'} value={listingId} disabled={busy} className={field + ' !mt-0'}
@@ -236,19 +235,19 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
             读取 Ozon 售价
           </button>
           {quote && (
-            <div className="space-y-3 rounded-lg border border-white/10 p-3">
+            <div className="space-y-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
               <div>
-                <p className="text-xs text-[#E5E7EB]">读取的基础售价 <strong className="ml-1 text-sm tabular-nums">{quote.price} {quote.currency_code}</strong></p>
-                <p className={`mt-1 break-all ${muted}`}>商品 ID {quote.product_id} · {quote.store_ref}</p>
-                <p className={`mt-1 ${muted}`}>{new Date(quote.observed_at).toLocaleString('zh-CN')} 读取</p>
+                <p className="text-xs text-[var(--ef-ink-secondary)]">基础售价 <strong className="ml-1 font-mono-tabular text-sm text-[var(--ef-ink)]">{quote.price} {quote.currency_code}</strong></p>
+                <p className={`mt-1 break-all font-mono-tabular ${muted}`}>商品 ID {quote.product_id} · {quote.store_ref}</p>
+                <p className={`mt-1 font-mono-tabular ${muted}`}>{new Date(quote.observed_at).toLocaleString('zh-CN')} 读取</p>
               </div>
               {canWrite && enabled && (
                 <>
-                  <label htmlFor={fieldId + '-new'} className="block text-xs text-[#E5E7EB]">新售价（{quote.currency_code}）</label>
+                  <label htmlFor={fieldId + '-new'} className="block text-xs font-medium text-[var(--ef-ink-secondary)]">新售价（{quote.currency_code}）</label>
                   <input id={fieldId + '-new'} type="text" inputMode="decimal" required maxLength={15}
-                    pattern="[0-9]{1,12}([.][0-9]{1,2})?" className={field + ' !mt-1'} value={newPrice} disabled={busy}
+                    pattern="[0-9]{1,12}([.][0-9]{1,2})?" className={field + ' !mt-1 font-mono-tabular'} value={newPrice} disabled={busy}
                     aria-describedby={fieldId + '-price-help'} onChange={(event) => setNewPrice(event.target.value)} />
-                  <p id={fieldId + '-price-help'} className={muted}>请输入大于 0、最多两位小数的售价。</p>
+                  <p id={fieldId + '-price-help'} className={muted}>大于 0，最多两位小数</p>
                   <button type="submit" className={primary} disabled={busy}>冻结改价申请</button>
                 </>
               )}
@@ -260,24 +259,24 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
 
       <section className={panel} aria-labelledby={fieldId + '-ledger'}>
         <div className="flex items-center justify-between gap-3">
-          <h2 id={fieldId + '-ledger'} className="text-base font-semibold text-[#F3F4F6]">改价台账</h2>
+          <h2 id={fieldId + '-ledger'} className="text-sm font-semibold text-[var(--ef-ink)]">改价台账</h2>
           <button type="button" className={secondary} onClick={() => setReload((count) => count + 1)}>刷新台账</button>
         </div>
-        {listError && <p role="alert" className="mt-3 text-xs leading-5 text-[#FCA5A5]">{listError}</p>}
+        {listError && <p role="alert" className="mt-3 text-xs leading-5 text-[var(--ef-blocked)]">{listError}</p>}
         {initialReleaseId && selectedId === initialReleaseId && !initialLoading && !listError && !selected && (
-          <p role="status" className="mt-3 text-xs text-[#FCD34D]">找不到原申请。请返回运营智能刷新建议。</p>
+          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
         )}
         {initialLoading && <p role="status" className={`mt-3 ${muted}`}>正在读取改价台账…</p>}
         {!initialLoading && !items.length && !listError && <p className={`mt-3 ${muted}`}>暂无改价申请。</p>}
         {items.length > 0 && (
-          <ul className="mt-3 max-h-54 space-y-1 overflow-auto">
+          <ul className="mt-3 max-h-54 space-y-1.5 overflow-auto">
             {items.map((release) => (
               <li key={release.id}>
                 <button type="button" disabled={busy} aria-pressed={release.id === selectedId}
                   onClick={() => { setSelectedId(release.id); setReviewedId(''); setRejectReason(''); setError(''); }}
-                  className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] px-3 py-2 text-left text-xs text-[#E5E7EB] hover:bg-white/[0.05] aria-pressed:border-[#E5A93C]/40 aria-pressed:bg-[#E5A93C]/10">
-                  <span className="min-w-0 break-words">{release.offer_id} · {release.new_price} {release.currency_code}</span>
-                  <span className="shrink-0 text-[#D1D5DB]">{priceLabel(release)}</span>
+                  className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-left text-xs text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] aria-pressed:border-[var(--ef-accent)] aria-pressed:bg-[var(--ef-accent-tint)]">
+                  <span className="min-w-0 break-words font-mono-tabular font-medium">{release.offer_id} · {release.new_price} {release.currency_code}</span>
+                  <span className="shrink-0 text-[var(--ef-ink-muted)]">{priceLabel(release)}</span>
                 </button>
               </li>
             ))}
@@ -285,21 +284,21 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
         )}
 
         {selected && (
-          <article aria-label="改价申请详情" className="mt-4 space-y-3 border-t border-white/[0.09] pt-4">
-            <h3 className="break-words text-sm font-semibold text-[#F3F4F6]">{selected.offer_id}</h3>
-            <p className={`break-all ${muted}`}>商品 ID {selected.product_id} · {selected.store_ref} · {selected.market}</p>
+          <article aria-label="改价申请详情" className="mt-4 space-y-3 border-t border-[var(--ef-border)] pt-4">
+            <h3 className="break-words font-mono-tabular text-sm font-semibold text-[var(--ef-ink)]">{selected.offer_id}</h3>
+            <p className={`break-all font-mono-tabular ${muted}`}>商品 ID {selected.product_id} · {selected.store_ref} · {selected.market}</p>
             <PricePair before={selected.preparation.before.price} after={selected.new_price} currency={selected.currency_code} />
             <p className={muted}>{priceLabel(selected)} · 提交 {selected.attempts} 次</p>
             {selected.rejection_reason && <p className={muted}>驳回原因 {selected.rejection_reason}</p>}
             {selected.readback?.latest && (
-              <p className="rounded-lg border border-white/10 px-3 py-2 text-xs text-[#E5E7EB]">
-                最近回读 {selected.readback.latest.price} {selected.currency_code} ·
+              <p className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)]">
+                最近回读 <span className="font-mono-tabular font-medium">{selected.readback.latest.price} {selected.currency_code}</span> ·
                 {' '}{selected.readback.latest.status === 'MATCHED' ? '与冻结新价一致' : '尚未匹配冻结新价'}
               </p>
             )}
-            <details className="rounded-lg border border-white/10 px-3 py-2">
-              <summary className="cursor-pointer text-xs text-[#D1D5DB]">查看冻结与审计记录</summary>
-              <dl className="mt-2 grid gap-2 break-all text-xs leading-5 text-[#D1D5DB]">
+            <details className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--ef-ink-secondary)]">查看冻结与审计记录</summary>
+              <dl className="mt-2 grid gap-2 break-all font-mono-tabular text-xs leading-5 text-[var(--ef-ink-secondary)]">
                 <div><dt className={muted}>冻结摘要</dt><dd>{selected.preview_sha256}</dd></div>
                 <div><dt className={muted}>申请人</dt><dd>{selected.created_by}</dd></div>
                 {selected.approved_by && <div><dt className={muted}>审批人</dt><dd>{selected.approved_by}</dd></div>}
@@ -309,15 +308,15 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
             </details>
             {selected.status === 'FROZEN' && canReview && (
               user?.id === selected.created_by ? <p className={muted}>请由另一位成员独立批准。</p> : (
-                <label className="flex items-start gap-2 text-xs leading-5 text-[#E5E7EB]">
-                  <input type="checkbox" className="mt-1 accent-[#E5A93C]" checked={reviewedId === selected.id}
+                <label className="flex items-start gap-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
+                  <input type="checkbox" className="mt-1 accent-[var(--ef-primary)]" checked={reviewedId === selected.id}
                     onChange={(event) => setReviewedId(event.target.checked ? selected.id : '')} />
                   已核对店铺、商品 ID、原售价和冻结新售价
                 </label>
               )
             )}
             {canReview && ['FROZEN', 'APPROVED'].includes(selected.status) && (
-              <label className="block text-xs text-[#D1D5DB]">驳回原因
+              <label className="block text-xs font-medium text-[var(--ef-ink-secondary)]">驳回原因
                 <input type="text" value={rejectReason} maxLength={1000} disabled={busy}
                   className={field} onChange={(event) => setRejectReason(event.target.value)} />
               </label>
@@ -340,8 +339,6 @@ export function OzonPriceReleasePanel({ initialListingId, initialReleaseId }: {
                 <button type="button" className={primary} disabled={busy}
                   onClick={() => change('resolve')}>确认已核对新价</button>}
             </div>
-            {selected.status === 'UNKNOWN' &&
-              <p className={muted}>回执仍需核对。可读取 Ozon 基础售价，系统不会重复提交。</p>}
             {feedback('ledger')}
           </article>
         )}

@@ -12,7 +12,14 @@ export interface CopilotTraceStep {
 }
 
 export interface CopilotPinnedRef {
-  kind: 'sku' | 'studio_task' | 'canvas_node' | 'brand' | 'reference_board';
+  kind:
+    | 'sku'
+    | 'studio_task'
+    | 'canvas_node'
+    | 'brand'
+    | 'reference_board'
+    | 'continuity_ledger'
+    | 'compliance_audit';
   label: string;
   id?: string;
 }
@@ -30,6 +37,12 @@ export type CopilotActionKind =
   | 'open_engine_settings'
   | 'open_listing_modal'
   | 'open_video_storyboard'
+  | 'open_continuity_ledger'
+  | 'run_compliance_audit'
+  | 'run_ripple_check'
+  | 'export_proposal_html'
+  | 'open_proposal_html'
+  | 'direct_polish'
   | 'slice_grid'
   | 'distill_brand_skill'
   | 'studio_add_element'

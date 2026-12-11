@@ -314,8 +314,8 @@ export function AssetLibraryView() {
                 onClick={() => setAssetHubTab(tab.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-[#E5A93C] text-[#090A0D]'
-                    : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
+                    ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                    : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -340,21 +340,21 @@ export function AssetLibraryView() {
           <div className="mx-auto w-full max-w-6xl space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8B92A1]" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ef-ink-muted)]" />
                 <input
                   type="text"
                   aria-label="搜索素材库"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="筛选 SKU、标签或素材名..."
-                  className="w-64 rounded-lg border border-white/[0.1] bg-[#13151C] py-1.5 pl-8 pr-3 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                  className="w-64 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                 />
               </div>
 
               <div
                 role="tablist"
                 aria-label="素材类型筛选"
-                className="flex items-center gap-1 rounded-lg bg-[#13151C] p-1"
+                className="flex items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5"
               >
                 {(
                   [
@@ -372,10 +372,10 @@ export function AssetLibraryView() {
                     role="tab"
                     aria-selected={typeFilter === tab.id}
                     onClick={() => setTypeFilter(tab.id)}
-                    className={`rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`rounded-lg px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                       typeFilter === tab.id
-                        ? 'bg-[#1F2430] text-[#F3F4F6]'
-                        : 'text-[#8B92A1] hover:text-[#D1D5DB]'
+                        ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
                     {tab.label}
@@ -388,9 +388,9 @@ export function AssetLibraryView() {
               {filteredAssets.map((asset) => (
                 <div
                   key={asset.id}
-                  className="group overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151C]"
+                  className="group overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] transition-colors hover:border-[var(--ef-border-strong)]"
                 >
-                  <div className="relative aspect-square overflow-hidden bg-[#090A0D]">
+                  <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
                     <SafeImage
                       src={asset.url}
                       alt={asset.label}
@@ -399,20 +399,21 @@ export function AssetLibraryView() {
                     <a
                       href={asset.url}
                       download={`${asset.sku_code || 'asset'}_${asset.id}`}
-                      className="absolute right-2 top-2 rounded-md bg-black/75 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[#E5A93C] hover:text-[#090A0D]"
+                      data-photo-scrim="true"
+                      className="absolute right-2 top-2 rounded-lg bg-black/75 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black"
                       title="下载原文件"
                     >
                       <Download className="h-3.5 w-3.5" />
                     </a>
                   </div>
                   <div className="p-3">
-                    <div className="truncate text-xs font-medium text-[#F3F4F6]">
+                    <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
                       {asset.label}
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#7C8496]">
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                       {asset.sku_code && (
                         <>
-                          <span className="font-mono-tabular text-[#D1D5DB]">
+                          <span className="font-mono-tabular text-[var(--ef-ink-secondary)]">
                             {asset.sku_code}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -445,9 +446,9 @@ export function AssetLibraryView() {
             {statePagination?.has_more && (
               <div
                 role="status"
-                className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#11131A] px-4 py-3 text-[11px] text-[#7C8496]"
+                className="flex items-center justify-between rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-[11px] text-[var(--ef-ink-muted)]"
               >
-                <span>
+                <span className="font-mono-tabular">
                   已加载 {skus.length}/{statePagination.total} 个 SKU 的目录素材
                 </span>
                 <button
@@ -461,7 +462,7 @@ export function AssetLibraryView() {
                       setLoadingMoreAssets(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-3 py-1.5 font-medium text-[#FDE68A] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
                 >
                   {loadingMoreAssets && (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -479,11 +480,11 @@ export function AssetLibraryView() {
         {assetHubTab === 'research' && (
           <div className="mx-auto w-full max-w-6xl space-y-5">
             {/* Research Input Bar */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-4">
+            <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
                 <div className="md:col-span-5">
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">
-                    产品关键词 / 品类词（中英文皆可）
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    产品关键词 / 品类词
                   </label>
                   <input
                     type="text"
@@ -492,18 +493,18 @@ export function AssetLibraryView() {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !researching) void handleRunResearch();
                     }}
-                    placeholder="例如：手摇咖啡磨豆机 / MagSafe aluminum charger / 便携榨汁杯"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:border-[#E5A93C] focus:outline-none"
+                    placeholder="手摇咖啡磨豆机 / MagSafe aluminum charger"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
                 <div className="md:col-span-3">
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">
-                    目标国家与市场
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    目标市场
                   </label>
                   <select
                     value={market}
                     onChange={(e) => setMarket(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   >
                     {MARKET_OPTIONS.map((m) => (
                       <option key={m} value={m}>
@@ -513,13 +514,13 @@ export function AssetLibraryView() {
                   </select>
                 </div>
                 <div className="md:col-span-2">
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">
-                    重点调研渠道
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    调研渠道
                   </label>
                   <select
                     value={platform}
                     onChange={(e) => setPlatform(e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   >
                     {PLATFORM_OPTIONS.map((p) => (
                       <option key={p} value={p}>
@@ -533,35 +534,32 @@ export function AssetLibraryView() {
                     type="button"
                     disabled={researching}
                     onClick={() => void handleRunResearch()}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-2 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:opacity-50"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                   >
                     {researching ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
-                    {researching ? '检索公开页面...' : '检索公开页面'}
+                    {researching ? '检索中...' : '检索公开页面'}
                   </button>
                 </div>
               </div>
             </div>
 
             {researchReports.length === 0 ? (
-              <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-[#11131A]/60 px-6 text-center">
-                <Globe className="h-7 w-7 text-[#E5A93C]/70" />
-                <div className="mt-3 text-sm font-medium text-[#F3F4F6]">
-                  输入产品关键词，自动调研竞品与货源并提取可抓图链接
+              <div className="flex h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-6 text-center">
+                <Globe className="h-6 w-6 text-[var(--ef-ink-muted)]" />
+                <div className="mt-3 text-sm font-medium text-[var(--ef-ink)]">
+                  输入关键词，检索竞品与货源链接
                 </div>
-                <p className="mt-1 max-w-md text-xs leading-relaxed text-[#7C8496]">
-                  只收录这次公开检索返回的页面。摘要里没有的价格和差评会标明缺失，不会补写店铺地址。
-                </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 {/* Left History List */}
                 <div className="space-y-2 lg:col-span-3">
-                  <div className="text-[11px] font-medium text-[#7C8496]">
-                    历史调研报告 ({researchReports.length})
+                  <div className="text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                    历史报告 ({researchReports.length})
                   </div>
                   {researchReports.map((rep) => (
                     <div
@@ -569,18 +567,18 @@ export function AssetLibraryView() {
                       onClick={() => setActiveReportId(rep.id)}
                       className={`group flex cursor-pointer items-start justify-between gap-2 rounded-xl border p-3 transition-colors ${
                         activeReport?.id === rep.id
-                          ? 'border-[#E5A93C] bg-[#E5A93C]/10'
-                          : 'border-white/[0.08] bg-[#11131A] hover:border-white/20'
+                          ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface)] hover:border-[var(--ef-border-strong)]'
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-[#F3F4F6]">
+                        <div className="truncate text-xs font-semibold text-[var(--ef-ink)]">
                           {rep.keyword}
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-[#7C8496]">
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--ef-ink-muted)]">
                           {rep.market}
                         </div>
-                        <div className="mt-1 font-mono-tabular text-[10px] text-[#9CA3AF]">
+                        <div className="mt-1 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
                           {rep.links.length} 条链接 · {rep.selling_points.length} 卖点
                         </div>
                       </div>
@@ -590,7 +588,7 @@ export function AssetLibraryView() {
                           e.stopPropagation();
                           void deleteResearchReport(rep.id);
                         }}
-                        className="rounded p-1 text-[#6B7280] opacity-0 group-hover:opacity-100 hover:text-[#FCA5A5]"
+                        className="rounded p-1 text-[var(--ef-ink-muted)] opacity-0 transition-opacity group-hover:opacity-100 hover:text-[var(--ef-blocked)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -601,67 +599,69 @@ export function AssetLibraryView() {
                 {/* Right Report Detail + Selectable Links Handoff */}
                 {activeReport && (
                   <div className="space-y-4 lg:col-span-9">
-                    <div className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5">
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.07] pb-3.5">
+                    <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-5 shadow-[var(--ef-shadow-card)]">
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ef-border)] pb-3.5">
                         <div>
-                          <div className="text-base font-semibold text-[#F3F4F6]">
+                          <div className="text-base font-semibold text-[var(--ef-ink)]">
                             {activeReport.keyword}
                           </div>
-                          <div className="mt-0.5 text-xs text-[#7C8496]">
+                          <div className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
                             {activeReport.market} · {activeReport.platform}
                           </div>
                         </div>
-                        <div className="rounded-lg border border-white/[0.08] bg-[#090A0D] px-3 py-1.5 text-xs">
-                          <span className="text-[#7C8496]">主流价位带：</span>
-                          <span className="font-mono-tabular font-medium text-[#E5A93C]">
+                        <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs">
+                          <span className="text-[var(--ef-ink-muted)]">主流价位带：</span>
+                          <span className="font-mono-tabular font-semibold text-[var(--ef-ink)]">
                             {activeReport.price_band}
                           </span>
                         </div>
                       </div>
 
-                      <p className="mt-3.5 text-xs leading-relaxed text-[#D1D5DB]">
+                      <p className="mt-3.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                         {activeReport.summary}
                       </p>
 
                       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div className="rounded-xl border border-white/[0.06] bg-[#090A0D] p-3.5">
-                          <div className="text-xs font-semibold text-[#F3F4F6]">
-                            高转化视觉趋势
+                        <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3.5">
+                          <div className="text-xs font-semibold text-[var(--ef-ink)]">
+                            视觉趋势
                           </div>
-                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#9CA3AF]">
+                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                             {activeReport.visual_trends.map((item, idx) => (
                               <li key={idx}>· {item}</li>
                             ))}
                           </ul>
                         </div>
 
-                        <div className="rounded-xl border border-white/[0.06] bg-[#090A0D] p-3.5">
-                          <div className="text-xs font-semibold text-[#F3F4F6]">
-                            竞品差评与用户痛点
+                        <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3.5">
+                          <div className="text-xs font-semibold text-[var(--ef-ink)]">
+                            用户痛点
                           </div>
-                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#9CA3AF]">
+                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                             {activeReport.pain_points.map((item, idx) => (
                               <li key={idx}>· {item}</li>
                             ))}
                           </ul>
                         </div>
 
-                        <div className="rounded-xl border border-white/[0.06] bg-[#090A0D] p-3.5">
-                          <div className="text-xs font-semibold text-[#E5A93C]">
-                            可导入 SKU 的差异化核心卖点
+                        <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3.5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                            核心卖点
                           </div>
-                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#E5E7EB]">
+                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                             {activeReport.selling_points.map((item, idx) => (
                               <li key={idx}>· {item}</li>
                             ))}
                           </ul>
                         </div>
 
-                        <div className="rounded-xl border border-white/[0.06] bg-[#090A0D] p-3.5">
-                          <div className="text-xs font-semibold text-[#86EFAC]">
-                            摄影、留白与视频落地建议
+                        <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3.5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" aria-hidden="true" />
+                            落地建议
                           </div>
-                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#9CA3AF]">
+                          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
                             {activeReport.recommendations.map((item, idx) => (
                               <li key={idx}>· {item}</li>
                             ))}
@@ -671,15 +671,10 @@ export function AssetLibraryView() {
                     </div>
 
                     {/* Extracted Grounded Links -> One-Click Handoff to Batch Extractor */}
-                    <div className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
-                        <div>
-                          <div className="text-sm font-semibold text-[#F3F4F6]">
-                            已提取竞品与货源参考链接 ({activeReport.links.length})
-                          </div>
-                          <div className="mt-0.5 text-xs text-[#7C8496]">
-                            勾选目标链接，自动送入批量媒体提取器抓取页面高清图与产品视频
-                          </div>
+                    <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-5 shadow-[var(--ef-shadow-card)]">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-3.5">
+                        <div className="text-sm font-semibold text-[var(--ef-ink)]">
+                          参考链接 ({activeReport.links.length})
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -693,7 +688,7 @@ export function AssetLibraryView() {
                                 );
                               }
                             }}
-                            className="rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
+                            className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                           >
                             {checkedLinks.size === activeReport.links.length
                               ? '取消全选'
@@ -708,20 +703,20 @@ export function AssetLibraryView() {
                                 sellingPoints: activeReport.selling_points,
                               })
                             }
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                           >
-                            批量提取选中链接图片/视频 ({checkedLinks.size})
+                            批量提取图片/视频 ({checkedLinks.size})
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
 
                       {activeReport.links.length === 0 ? (
-                        <div className="py-6 text-center text-xs text-[#7C8496]">
-                          本次搜索未返回可直连的外部页面，你也可以直接切换到「链接批量提图/视频」粘贴目标竞品或 1688 链接。
+                        <div className="py-6 text-center text-xs text-[var(--ef-ink-muted)]">
+                          暂无可直连外部页面，可前往「链接提图/视频」手动粘贴链接。
                         </div>
                       ) : (
-                        <div className="mt-3 divide-y divide-white/[0.06]">
+                        <div className="mt-3 divide-y divide-[var(--ef-divider)]">
                           {activeReport.links.map((link) => {
                             const checked = checkedLinks.has(link.url);
                             return (
@@ -735,22 +730,22 @@ export function AssetLibraryView() {
                                     return next;
                                   });
                                 }}
-                                className="flex cursor-pointer items-start justify-between gap-3 py-2.5 hover:bg-white/[0.02]"
+                                className="flex cursor-pointer items-start justify-between gap-3 py-2.5 transition-colors hover:bg-[var(--ef-surface-subtle)]"
                               >
                                 <div className="flex min-w-0 items-start gap-2.5">
-                                  <div className="mt-0.5 text-[#E5A93C]">
+                                  <div className="mt-0.5 text-[var(--ef-accent)]">
                                     {checked ? (
                                       <CheckSquare className="h-4 w-4" />
                                     ) : (
-                                      <Square className="h-4 w-4 text-[#6B7280]" />
+                                      <Square className="h-4 w-4 text-[var(--ef-ink-muted)]" />
                                     )}
                                   </div>
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2 text-xs">
-                                      <span className="truncate font-medium text-[#F3F4F6]">
+                                      <span className="truncate font-medium text-[var(--ef-ink)]">
                                         {link.title}
                                       </span>
-                                      <span className="shrink-0 font-mono-tabular text-[10px] text-[#7C8496]">
+                                      <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                                         {link.category === 'supplier'
                                           ? '货源参考'
                                           : link.category === 'competitor'
@@ -758,11 +753,11 @@ export function AssetLibraryView() {
                                           : '评测/灵感'}
                                       </span>
                                     </div>
-                                    <div className="mt-0.5 truncate font-mono-tabular text-[11px] text-[#6B7280]">
+                                    <div className="mt-0.5 truncate font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                                       {link.url}
                                     </div>
                                     {link.reason && (
-                                      <div className="mt-0.5 text-[11px] text-[#9CA3AF]">
+                                      <div className="mt-0.5 text-[11px] text-[var(--ef-ink-secondary)]">
                                         {link.reason}
                                       </div>
                                     )}
@@ -773,7 +768,7 @@ export function AssetLibraryView() {
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
-                                  className="shrink-0 rounded-md border border-white/[0.08] p-1.5 text-[#7C8496] hover:text-white"
+                                  className="shrink-0 rounded-lg border border-[var(--ef-border)] p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                                   title="在新标签页打开原网页"
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" />
@@ -796,38 +791,32 @@ export function AssetLibraryView() {
            ============================================================ */}
         {assetHubTab === 'extractor' && (
           <div className="mx-auto w-full max-w-6xl space-y-5">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-4">
+            <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-medium text-[#F3F4F6]">
-                  粘贴一个或多个竞品详情页 / 货源页 / 独立站链接（每行 1 个，单次最多 8 个）
+                <label className="text-xs font-medium text-[var(--ef-ink)]">
+                  商品详情页 / 货源页链接（每行 1 个，最多 8 个）
                 </label>
-                <span className="text-[11px] text-[#7C8496]">
-                  自动解析页面主图、详情大图、OpenGraph、JSON-LD 及 MP4/WebM 视频
-                </span>
               </div>
               <textarea
                 rows={4}
                 value={urlsInput}
                 onChange={(e) => setUrlsInput(e.target.value)}
                 placeholder={'https://example.com/product/coffee-grinder\nhttps://example.com/collections/featured'}
-                className="mt-2.5 w-full rounded-xl border border-white/[0.1] bg-[#090A0D] p-3 font-mono-tabular text-xs leading-relaxed text-[#F3F4F6] placeholder-[#4B5563] focus:border-[#E5A93C] focus:outline-none"
+                className="mt-2.5 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 font-mono-tabular text-xs leading-relaxed text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
               />
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-[11px] text-[#7C8496]">
-                  服务端仅访问公开的 http/https 链接，自动拦截内网地址并过滤小尺寸图标与追踪像素。
-                </div>
+              <div className="mt-3 flex justify-end">
                 <button
                   type="button"
                   disabled={extracting}
                   onClick={() => void handleRunExtract()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                 >
                   {extracting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Link2 className="h-3.5 w-3.5" />
                   )}
-                  {extracting ? '正在解析提取页面媒体...' : '开始批量提取图片与视频'}
+                  {extracting ? '正在提取...' : '批量提取图片与视频'}
                 </button>
               </div>
             </div>
@@ -835,16 +824,16 @@ export function AssetLibraryView() {
             {/* Per-page extraction status */}
             {extractedPages.length > 0 && (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11131A] px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs shadow-[var(--ef-shadow-card)]">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-medium text-[#F3F4F6]">
-                      已解析 {extractedPages.length} 个链接 · 共发现{' '}
-                      <span className="font-mono-tabular text-[#E5A93C]">
+                    <span className="font-medium text-[var(--ef-ink)]">
+                      已解析 {extractedPages.length} 个链接 ·{' '}
+                      <span className="font-mono-tabular font-semibold">
                         {extractedPages.reduce((acc, p) => acc + p.items.length, 0)}
                       </span>{' '}
                       个素材
                     </span>
-                    <div className="flex items-center gap-1 rounded-lg bg-[#090A0D] p-0.5">
+                    <div className="flex items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
                       {(
                         [
                           { id: 'all', label: '全部' },
@@ -856,10 +845,10 @@ export function AssetLibraryView() {
                           key={f.id}
                           type="button"
                           onClick={() => setMediaFilter(f.id)}
-                          className={`rounded-md px-2.5 py-1 text-[11px] ${
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
                             mediaFilter === f.id
-                              ? 'bg-[#1F2430] text-white'
-                              : 'text-[#7C8496] hover:text-[#D1D5DB]'
+                              ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                              : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                           }`}
                         >
                           {f.label}
@@ -879,7 +868,7 @@ export function AssetLibraryView() {
                         );
                       }
                     }}
-                    className="rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1 text-[11px] text-[#D1D5DB] hover:text-white"
+                    className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                   >
                     {selectedMediaIds.size === allExtractedItems.length &&
                     allExtractedItems.length > 0
@@ -890,7 +879,7 @@ export function AssetLibraryView() {
 
                 {/* Show any page errors clearly */}
                 {extractedPages.some((p) => p.error) && (
-                  <div className="space-y-1.5 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/8 p-3 text-xs text-[#FDE68A]">
+                  <div className="space-y-1.5 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] p-3 text-xs text-[var(--ef-blocked)]">
                     {extractedPages
                       .filter((p) => p.error)
                       .map((p) => (
@@ -901,18 +890,13 @@ export function AssetLibraryView() {
                   </div>
                 )}
 
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-3">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-medium text-[#E5E7EB]">
-                        链接角色识别
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-[#6B7280]">
-                        域名和页面信号只提供建议；导入前可逐个修正，系统不会把不确定链接强行归为货源。
-                      </p>
-                    </div>
-                    <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[10px] text-[#7C8496]">
-                      自动识别 + 人工确认
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3.5 shadow-[var(--ef-shadow-card)]">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[var(--ef-ink)]">
+                      链接角色识别
+                    </p>
+                    <span className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 text-[10px] text-[var(--ef-ink-muted)]">
+                      人工确认
                     </span>
                   </div>
                   <div className="space-y-2">
@@ -927,18 +911,18 @@ export function AssetLibraryView() {
                       return (
                         <div
                           key={page.source_url}
-                          className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.06] bg-[#0D1016] px-3 py-2"
+                          className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[11px] font-medium text-[#D1D5DB]">
+                            <p className="truncate text-[11px] font-medium text-[var(--ef-ink)]">
                               {page.page_title || host}
                             </p>
-                            <p className="mt-0.5 truncate font-mono-tabular text-[9px] text-[#5F6878]">
+                            <p className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                               {page.source_url}
                             </p>
                           </div>
                           {page.role_reason && (
-                            <p className="max-w-72 text-[9px] leading-4 text-[#6B7280]">
+                            <p className="max-w-72 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                               {page.role_reason}
                               {page.role_confidence != null
                                 ? ` · ${Math.round(page.role_confidence * 100)}%`
@@ -958,13 +942,7 @@ export function AssetLibraryView() {
                                 [page.source_url]: event.target.value as AssetRole,
                               }))
                             }
-                            className={`h-8 rounded-md border bg-[#090A0D] px-2 text-[10px] outline-none ${
-                              role === 'source'
-                                ? 'border-[#22C55E]/40 text-[#86EFAC]'
-                                : role === 'competitor'
-                                ? 'border-[#60A5FA]/40 text-[#BFDBFE]'
-                                : 'border-[#F59E0B]/40 text-[#FCD34D]'
-                            }`}
+                            className="h-8 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                           >
                             <option value="source">{ROLE_LABELS.source}</option>
                             <option value="competitor">{ROLE_LABELS.competitor}</option>
@@ -981,6 +959,7 @@ export function AssetLibraryView() {
                   <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
                     {allExtractedItems.map((item) => {
                       const selected = selectedMediaIds.has(item.id);
+                      const role = pageRoles[item.source_page] || item.role || 'unknown';
                       return (
                         <div
                           key={item.id}
@@ -992,13 +971,13 @@ export function AssetLibraryView() {
                               return next;
                             });
                           }}
-                          className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-[#13151C] transition-colors ${
+                          className={`group relative cursor-pointer overflow-hidden rounded-2xl border bg-[var(--ef-surface)] transition-colors ${
                             selected
-                              ? 'border-[#E5A93C] ring-1 ring-[#E5A93C]/50'
-                              : 'border-white/[0.08] hover:border-white/25'
+                              ? 'border-[var(--ef-accent)] ring-1 ring-[var(--ef-accent)]'
+                              : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                           }`}
                         >
-                          <div className="relative aspect-square overflow-hidden bg-[#090A0D]">
+                          <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
                             {item.media_type === 'video' ? (
                               <video
                                 src={item.url}
@@ -1012,24 +991,28 @@ export function AssetLibraryView() {
                             )}
 
                             <div
+                              data-photo-scrim="true"
                               className={`absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-md border ${
                                 selected
-                                  ? 'border-[#E5A93C] bg-[#E5A93C] text-[#090A0D]'
-                                  : 'border-white/30 bg-black/60 text-transparent'
+                                  ? 'border-[var(--ef-accent)] bg-[var(--ef-accent)] text-white'
+                                  : 'border-white/40 bg-black/55 text-transparent'
                               }`}
                             >
                               <Check className="h-3.5 w-3.5" />
                             </div>
 
-                            <div className="pointer-events-none absolute right-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] text-[#E5E7EB]">
+                            <div
+                              data-photo-scrim="true"
+                              className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] text-white"
+                            >
                               {item.media_type === 'video' ? (
                                 <span className="inline-flex items-center gap-0.5">
-                                  <Film className="h-2.5 w-2.5 text-[#818CF8]" />
+                                  <Film className="h-2.5 w-2.5" />
                                   视频
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-0.5">
-                                  <ImageIcon className="h-2.5 w-2.5 text-[#E5A93C]" />
+                                  <ImageIcon className="h-2.5 w-2.5" />
                                   图片
                                 </span>
                               )}
@@ -1037,28 +1020,24 @@ export function AssetLibraryView() {
                           </div>
                           <div className="p-2.5">
                             <div className="flex items-center gap-1.5">
-                              <span
-                                className={`shrink-0 rounded px-1 py-0.5 text-[8px] ${
-                                  (pageRoles[item.source_page] || item.role) ===
-                                  'source'
-                                    ? 'bg-[#22C55E]/10 text-[#86EFAC]'
-                                    : (pageRoles[item.source_page] || item.role) ===
-                                      'competitor'
-                                    ? 'bg-[#60A5FA]/10 text-[#BFDBFE]'
-                                    : 'bg-[#F59E0B]/10 text-[#FCD34D]'
-                                }`}
-                              >
-                                {ROLE_LABELS[
-                                  pageRoles[item.source_page] ||
-                                    item.role ||
-                                    'unknown'
-                                ]}
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--ef-ink-secondary)]">
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    role === 'source'
+                                      ? 'bg-[#16A34A]'
+                                      : role === 'competitor'
+                                      ? 'bg-[#2563EB]'
+                                      : 'bg-[var(--ef-ink-muted)]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                {ROLE_LABELS[role]}
                               </span>
-                              <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
+                              <div className="truncate text-[11px] font-medium text-[var(--ef-ink)]">
                                 {item.alt || '页面提取素材'}
                               </div>
                             </div>
-                            <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[#6B7280]">
+                            <div className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                               {(() => {
                                 try {
                                   return new URL(item.source_page).hostname;
@@ -1076,11 +1055,11 @@ export function AssetLibraryView() {
 
                 {/* Batch Import Controls Bar */}
                 {allExtractedItems.length > 0 && (
-                  <div className="rounded-2xl border border-[#E5A93C]/35 bg-[#11131A] p-4">
+                  <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)]">
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
                       <div className="md:col-span-4">
-                        <label className="mb-1 block text-[11px] text-[#7C8496]">
-                          导入目标动作（已勾选 {selectedMediaIds.size} 项）
+                        <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                          导入目标（已选 {selectedMediaIds.size}）
                         </label>
                         <select
                           value={importMode}
@@ -1094,7 +1073,7 @@ export function AssetLibraryView() {
                                 | 'auto_roles'
                             )
                           }
-                          className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                          className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                         >
                           <option value="auto_roles">
                             按已确认角色自动分货源/竞品并绑定指定 SKU
@@ -1116,13 +1095,13 @@ export function AssetLibraryView() {
                         importMode === 'attach_competitor' ||
                         importMode === 'auto_roles') && (
                         <div className="md:col-span-5">
-                          <label className="mb-1 block text-[11px] text-[#7C8496]">
-                            选择目标 SKU 工程
+                          <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                            目标 SKU
                           </label>
                           <select
                             value={targetSkuId}
                             onChange={(e) => setTargetSkuId(e.target.value)}
-                            className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                            className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                           >
                             {skus.map((s) => (
                               <option key={s.id} value={s.id}>
@@ -1136,26 +1115,26 @@ export function AssetLibraryView() {
                       {importMode === 'create_sku' && (
                         <>
                           <div className="md:col-span-2">
-                            <label className="mb-1 block text-[11px] text-[#7C8496]">
+                            <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                               SKU 编号
                             </label>
                             <input
                               type="text"
                               value={newSkuCode}
                               onChange={(e) => setNewSkuCode(e.target.value)}
-                              className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                              className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                             />
                           </div>
                           <div className="md:col-span-3">
-                            <label className="mb-1 block text-[11px] text-[#7C8496]">
-                              商品名称（按上方链接角色归档，至少需 1 张货源）
+                            <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                              商品名称
                             </label>
                             <input
                               type="text"
                               value={newProductName}
                               onChange={(e) => setNewProductName(e.target.value)}
                               placeholder="填写商品名称..."
-                              className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                              className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                             />
                           </div>
                         </>
@@ -1166,7 +1145,7 @@ export function AssetLibraryView() {
                           type="button"
                           disabled={importing || selectedMediaIds.size === 0}
                           onClick={() => void handleImportSelected()}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                         >
                           {importing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1176,19 +1155,19 @@ export function AssetLibraryView() {
                             <Layers className="h-3.5 w-3.5" />
                           )}
                           {importing
-                            ? '正在下载并入库...'
+                            ? '正在入库...'
                             : `导入选中素材 (${selectedMediaIds.size})`}
                         </button>
                       </div>
                     </div>
 
                     {importMode === 'create_sku' && (
-                      <div className="mt-2.5 flex items-center gap-2 text-[11px] text-[#7C8496]">
+                      <div className="mt-2.5 flex items-center gap-2 text-[11px] text-[var(--ef-ink-muted)]">
                         <span>绑定品牌基因：</span>
                         <select
                           value={newBrandId}
                           onChange={(e) => setNewBrandId(e.target.value)}
-                          className="rounded-md border border-white/[0.1] bg-[#090A0D] px-2 py-1 text-[11px] text-[#D1D5DB]"
+                          className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
                         >
                           {brands.map((b) => (
                             <option key={b.id} value={b.id}>

@@ -3,13 +3,15 @@ import {
   Blocks,
   Bot,
   Brain,
-  CheckCircle2,
+  Cloud,
   CloudUpload,
   Copy,
   Cpu,
   Download,
   ExternalLink,
+  HardDrive,
   KeyRound,
+  Layers,
   Link2,
   Loader2,
   LogOut,
@@ -26,20 +28,29 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
   Wand2,
   Workflow,
-  XCircle,
 } from 'lucide-react';
 import {
   AGENT_PERSONA_PRESETS,
+  CLOUD_VIDEO_PROVIDER_OPTIONS,
+  COMPUTE_ROUTING_PRESETS,
   IMAGE_MODEL_OPTIONS,
+  IMAGE_MODE_PREFERENCE_OPTIONS,
+  NANO_BANANA_MODEL_OPTIONS,
   VIDEO_MODEL_OPTIONS,
+  VIDEO_MODE_PREFERENCE_OPTIONS,
   VLM_MODEL_OPTIONS,
 } from '../constants/models';
 import { NODE_MODULE_CATEGORIES } from '../constants/nodeModules';
 import {
+  fetchEngineHealth,
   fetchEngineRuntimeStatus,
+  testCloudEngineConnection,
   testVlmConnection,
+  type CloudTestProvider,
+  type EngineHealthResponse,
   type EngineRuntimeStatus,
 } from '../api/engine';
 import {
@@ -50,9 +61,12 @@ import type {
   AgentPersonaKey,
   AgentSkill,
   AgentThinkingLevel,
+  CloudVideoProvider,
   ComfyWorkflowTemplate,
+  ComputeRoutingPolicy,
   ConnectorType,
   ExecutionEngine,
+  ImageEngineMode,
   MemoryScope,
   MemoryTier,
   NodeModuleCategory,
@@ -61,9 +75,9 @@ import type {
   OAuthProviderId,
   SkillCategory,
   UserRole,
+  VideoEngineMode,
   WorkflowKey,
 } from '../types/workbench';
-import { InfoTip } from './InfoTip';
 import { NodeModuleEditorModal } from './NodeModuleEditorModal';
 
 const SAMPLER_OPTIONS = ['euler', 'euler_ancestral', 'dpmpp_2m', 'dpmpp_sde', 'uni_pc'];
@@ -77,29 +91,25 @@ const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
 
 const OAUTH_META: Record<
   OAuthProviderId,
-  { label: string; tip: string; defaultSecretEnv: string; defaultScopes: string }
+  { label: string; defaultSecretEnv: string; defaultScopes: string }
 > = {
   github: {
     label: 'GitHub',
-    tip: '将 SKU 档案与产出图片/视频清单以 JSON 推送至指定仓库路径，并支持 GitHub OAuth 登录。',
     defaultSecretEnv: 'GITHUB_CLIENT_SECRET',
     defaultScopes: 'read:user repo',
   },
   notion: {
     label: 'Notion',
-    tip: '在指定 Notion Parent Page 下自动同步带资产链接的商品视觉页面。',
     defaultSecretEnv: 'NOTION_CLIENT_SECRET',
     defaultScopes: 'read_content insert_content',
   },
   shopify: {
     label: 'Shopify',
-    tip: '通过 Shopify Admin API 自动创建带规格变体与主图的商品草稿。',
     defaultSecretEnv: 'SHOPIFY_CLIENT_SECRET',
     defaultScopes: 'read_products,write_products',
   },
   custom: {
     label: '自定义 OAuth',
-    tip: '对接 Dify / ERP / 企业自建 SSO 与自定义资产回传接口。',
     defaultSecretEnv: 'CUSTOM_OAUTH_CLIENT_SECRET',
     defaultScopes: 'openid profile',
   },
@@ -318,6 +328,24 @@ export function SettingsAdminView() {
   const [defaultVideoDuration, setDefaultVideoDuration] = useState<'5s' | '8s' | '10s'>(
     engineConfig.default_video_duration
   );
+  const [routingPolicy, setRoutingPolicy] = useState<ComputeRoutingPolicy>(
+    engineConfig.routing_policy ?? 'local_batch'
+  );
+  const [imageModePref, setImageModePref] = useState<'inherit' | ImageEngineMode>(
+    engineConfig.image_mode_preference ?? 'inherit'
+  );
+  const [videoModePref, setVideoModePref] = useState<'inherit' | VideoEngineMode>(
+    engineConfig.video_mode_preference ?? 'inherit'
+  );
+  const [nanoBananaModel, setNanoBananaModel] = useState<string>(
+    engineConfig.nano_banana_model ?? 'gemini-nano-banana-3'
+  );
+  const [cloudVideoProvider, setCloudVideoProvider] = useState<CloudVideoProvider>(
+    engineConfig.cloud_video_provider ?? 'gemini_video'
+  );
+  const [cloudVideoModel, setCloudVideoModel] = useState<string>(
+    engineConfig.cloud_video_model ?? 'gemini-omni-1.2-flash'
+  );
   const [agentPersona, setAgentPersona] = useState<AgentPersonaKey>(agentConfig.persona);
   const [agentModel, setAgentModel] = useState(agentConfig.model_id);
   const [agentThinking, setAgentThinking] = useState<AgentThinkingLevel>(
@@ -327,12 +355,25 @@ export function SettingsAdminView() {
   const [savingEngine, setSavingEngine] = useState(false);
   const [testingComfy, setTestingComfy] = useState(false);
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
+  const [engineHealth, setEngineHealth] = useState<EngineHealthResponse | null>(null);
   const [testingVlm, setTestingVlm] = useState(false);
   const [vlmProbe, setVlmProbe] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingCloudProvider, setTestingCloudProvider] =
+    useState<CloudTestProvider | null>(null);
+  const [cloudProbe, setCloudProbe] = useState<{
+    ok: boolean;
+    provider: string;
+    message: string;
+    metered_warning?: string;
+  } | null>(null);
 
   const loadRuntimeStatus = useCallback(async () => {
-    const status = await fetchEngineRuntimeStatus();
+    const [status, health] = await Promise.all([
+      fetchEngineRuntimeStatus(),
+      fetchEngineHealth(),
+    ]);
     if (status) setRuntimeStatus(status);
+    if (health) setEngineHealth(health);
   }, []);
 
   useEffect(() => {
@@ -351,6 +392,12 @@ export function SettingsAdminView() {
     setDefaultVideoModel(engineConfig.default_video_model);
     setDefaultImageSize(engineConfig.default_image_size);
     setDefaultVideoDuration(engineConfig.default_video_duration);
+    setRoutingPolicy(engineConfig.routing_policy ?? 'local_batch');
+    setImageModePref(engineConfig.image_mode_preference ?? 'inherit');
+    setVideoModePref(engineConfig.video_mode_preference ?? 'inherit');
+    setNanoBananaModel(engineConfig.nano_banana_model ?? 'gemini-nano-banana-3');
+    setCloudVideoProvider(engineConfig.cloud_video_provider ?? 'gemini_video');
+    setCloudVideoModel(engineConfig.cloud_video_model ?? 'gemini-omni-1.2-flash');
   }, [engineConfig]);
 
   useEffect(() => {
@@ -621,6 +668,12 @@ export function SettingsAdminView() {
         default_video_model: defaultVideoModel,
         default_image_size: defaultImageSize,
         default_video_duration: defaultVideoDuration,
+        routing_policy: routingPolicy,
+        image_mode_preference: imageModePref,
+        video_mode_preference: videoModePref,
+        nano_banana_model: nanoBananaModel,
+        cloud_video_provider: cloudVideoProvider,
+        cloud_video_model: cloudVideoModel.trim() || undefined,
       });
       await updateAgentConfig({
         persona: agentPersona,
@@ -628,8 +681,23 @@ export function SettingsAdminView() {
         thinking_level: agentThinking,
         system_prompt: agentPrompt,
       });
+      await loadRuntimeStatus();
     } finally {
       setSavingEngine(false);
+    }
+  };
+
+  const handleTestCloudProvider = async (provider: CloudTestProvider) => {
+    setTestingCloudProvider(provider);
+    try {
+      const result = await testCloudEngineConnection(provider);
+      setCloudProbe(result);
+      setNotice({
+        type: result.ok ? 'info' : 'error',
+        text: result.message,
+      });
+    } finally {
+      setTestingCloudProvider(null);
     }
   };
 
@@ -698,19 +766,26 @@ export function SettingsAdminView() {
     (s) => s.provider === selectedOAuthProvider
   );
 
+  const primaryBtnCls =
+    'ef-spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45';
+  const ghostBtnCls =
+    'ef-spring inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45';
+  const inputCls =
+    'rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none';
+  const selectCls =
+    'rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none';
+
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#090A0D] text-[#F3F4F6] md:flex-row">
-      {/* Admin Navigation (Horizontal Tabs on Mobile, Left Rail on Desktop) */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.07] bg-[#0D0F14] px-3 py-2 md:w-[224px] md:border-b-0 md:border-r md:p-3">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] md:flex-row">
+      {/* Admin Navigation (Horizontal Tabs on Mobile, Slim Left Rail on Desktop) */}
+      <aside className="flex w-full shrink-0 flex-col border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 md:w-[216px] md:border-b-0 md:border-r md:p-3">
         <div className="mb-1.5 flex items-center justify-between px-1 md:mb-3 md:px-2 md:pt-1">
-          <span className="text-xs font-semibold text-[#F3F4F6]">设置与管理</span>
-          <InfoTip
-            title="统一管理后台"
-            content="集中管理团队成员权限、可定制节点库、渲染引擎、ComfyUI 模板、外部 OAuth 与 MCP 插件。"
-          />
+          <span className="font-display text-xs font-semibold tracking-tight text-[var(--ef-ink)]">
+            设置与管理
+          </span>
         </div>
 
-        <nav className="flex gap-1 overflow-x-auto pb-0.5 md:block md:space-y-1 md:overflow-visible md:pb-0">
+        <nav className="flex gap-1 overflow-x-auto pb-0.5 md:block md:space-y-0.5 md:overflow-visible md:pb-0">
           {SIDEBAR_TABS.map((item) => {
             const Icon = item.icon;
             const active = engineDrawerTab === item.id;
@@ -734,16 +809,16 @@ export function SettingsAdminView() {
                 key={item.id}
                 type="button"
                 onClick={() => setEngineDrawerTab(item.id)}
-                className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors md:w-full ${
+                className={`ef-spring flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap md:w-full ${
                   active
-                    ? 'bg-[#191C26] text-[#F3F4F6]'
-                    : 'text-[#7C8496] hover:bg-white/[0.04] hover:text-[#D1D5DB]'
+                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                    : 'text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5 truncate">
                   <Icon
                     className={`h-3.5 w-3.5 shrink-0 ${
-                      active ? 'text-[#E5A93C]' : 'text-[#6B7280]'
+                      active ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)]'
                     }`}
                   />
                   <span className="truncate">{item.label}</span>
@@ -752,8 +827,8 @@ export function SettingsAdminView() {
                   <span
                     className={`shrink-0 font-mono-tabular text-[10px] ${
                       item.id === 'memory' && pendingEvo > 0
-                        ? 'text-[#E5A93C]'
-                        : 'text-[#6B7280]'
+                        ? 'text-[var(--ef-accent)]'
+                        : 'text-[var(--ef-ink-muted)]'
                     }`}
                   >
                     {countText}
@@ -764,26 +839,23 @@ export function SettingsAdminView() {
           })}
         </nav>
 
-        <div className="mt-auto hidden border-t border-white/[0.06] pt-3 md:block">
+        <div className="mt-auto hidden border-t border-[var(--ef-border)] pt-3 md:block">
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            className="flex w-full items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#13151C] px-2.5 py-2 text-left transition-colors hover:border-[#E5A93C]/40"
+            className="ef-spring flex w-full items-center gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-left hover:border-[var(--ef-border-strong)]"
           >
-            <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-[#090A0D]"
-              style={{ backgroundColor: currentUser?.avatar_color || '#E5A93C' }}
-            >
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ef-primary)] text-xs font-semibold text-[var(--ef-primary-ink)]">
               {(currentUser?.name || 'U').slice(0, 1)}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium text-[#F3F4F6]">
+              <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
                 {currentUser?.name || '未登录'}
               </div>
-              <div className="truncate text-[10px] text-[#7C8496]">
+              <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
                 {currentUser
                   ? ROLE_OPTIONS.find((r) => r.value === currentUser.role)?.label
-                  : '点击登录切换'}
+                  : '登录切换'}
               </div>
             </div>
           </button>
@@ -791,36 +863,30 @@ export function SettingsAdminView() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="mx-auto max-w-5xl space-y-5">
           {/* 1. Members & Multi-User RBAC */}
           {engineDrawerTab === 'members' && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    团队成员与权限
-                  </h2>
-                  <InfoTip
-                    title="角色权限矩阵"
-                    content="管理员：成员/设置/全部权限；编辑者：画布节点/精修/模块库编辑；审校员：查看并发表协作批注；只读访客：仅浏览。"
-                  />
-                </div>
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
+                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+                  团队成员与权限
+                </h2>
                 <div className="flex items-center gap-2">
                   {!adminClaimed && (
                     <button
                       type="button"
                       onClick={() => setAuthModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/10 px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-[#E5A93C]/20"
+                      className={primaryBtnCls}
                     >
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      认领管理员密码
+                      认领管理员
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen(true)}
-                    className="rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
+                    className={ghostBtnCls}
                   >
                     切换账号
                   </button>
@@ -828,18 +894,14 @@ export function SettingsAdminView() {
               </div>
 
               {isAdmin && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-medium text-[#D1D5DB]">
-                        工作区
-                      </div>
-                      <div className="mt-1 text-[11px] text-[#7C8496]">
-                        当前：
-                        {workspaces.find((item) => item.id === currentWorkspaceId)
-                          ?.name || '默认工作区'}
-                        。新工作区拥有独立的 SKU、品牌、资产和运行记录。
-                      </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-semibold text-[var(--ef-ink)]">工作区</span>
+                      <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                        {workspaces.find((item) => item.id === currentWorkspaceId)?.name ||
+                          '默认工作区'}
+                      </span>
                     </div>
                     <div className="flex w-full min-w-0 flex-1 flex-wrap justify-end gap-2 sm:w-auto sm:min-w-[280px]">
                       <input
@@ -848,13 +910,13 @@ export function SettingsAdminView() {
                         onChange={(event) => setNewWorkspaceName(event.target.value)}
                         placeholder="新工作区名称"
                         aria-label="新工作区名称"
-                        className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                        className={`min-w-0 flex-1 ${inputCls}`}
                       />
                       <button
                         type="button"
                         disabled={creatingWorkspace || !newWorkspaceName.trim()}
                         onClick={() => void handleCreateWorkspace()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                        className={primaryBtnCls}
                       >
                         <Plus className="h-3.5 w-3.5" />
                         新建工作区
@@ -865,20 +927,13 @@ export function SettingsAdminView() {
               )}
 
               {isAdmin && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
                   <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-medium text-[#D1D5DB]">
-                        不可变审计记录
-                      </div>
-                      <div className="mt-1 text-[11px] text-[#7C8496]">
-                        写请求自动追加到 PostgreSQL，数据库触发器禁止更新或删除。
-                      </div>
-                    </div>
+                    <span className="text-xs font-semibold text-[var(--ef-ink)]">审计日志</span>
                     <button
                       type="button"
                       onClick={() => void loadAuditEvents()}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB]"
+                      className={ghostBtnCls}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       刷新
@@ -886,19 +941,19 @@ export function SettingsAdminView() {
                   </div>
                   <div className="mt-3 space-y-1.5">
                     {auditEvents.length === 0 ? (
-                      <div className="rounded-lg bg-[#090A0D] px-3 py-3 text-[11px] text-[#6B7280]">
-                        暂无审计事件
+                      <div className="rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-[11px] text-[var(--ef-ink-muted)]">
+                        暂无记录
                       </div>
                     ) : (
                       auditEvents.slice(0, 8).map((event) => (
                         <div
                           key={event.id}
-                          className="flex items-center justify-between gap-3 rounded-lg bg-[#090A0D] px-3 py-2 text-[11px]"
+                          className="flex items-center justify-between gap-3 rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
                         >
-                          <span className="min-w-0 truncate text-[#B8BEC9]">
+                          <span className="min-w-0 truncate text-[var(--ef-ink-secondary)]">
                             {event.action} {event.target}
                           </span>
-                          <span className="shrink-0 font-mono-tabular text-[#6B7280]">
+                          <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-muted)]">
                             {event.status_code} ·{' '}
                             {new Date(event.created_at).toLocaleTimeString()}
                           </span>
@@ -910,152 +965,135 @@ export function SettingsAdminView() {
               )}
 
               {isAdmin && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-medium text-[#D1D5DB]">
-                        媒体资产生命周期
-                      </div>
-                      <div className="mt-1 text-[11px] text-[#7C8496]">
-                        扫描所有工作区引用后，清理超过 24 小时且未被 SKU、任务、精修、品牌或素材库引用的本地/S3 对象。
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                        孤立资产清理
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={scanningOrphans}
+                          onClick={() => void previewOrphanAssets()}
+                          className={ghostBtnCls}
+                        >
+                          {scanningOrphans ? '扫描中…' : '预览'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            cleaningOrphans || !orphanPreview || orphanPreview.count === 0
+                          }
+                          onClick={() => void cleanupOrphanAssets()}
+                          className="ef-spring inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[#DC2626] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {cleaningOrphans ? '清理中…' : '清理'}
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={scanningOrphans}
-                        onClick={() => void previewOrphanAssets()}
-                        className="rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB] disabled:opacity-45"
-                      >
-                        {scanningOrphans ? '扫描中…' : '预览孤立资产'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          cleaningOrphans || !orphanPreview || orphanPreview.count === 0
-                        }
-                        onClick={() => void cleanupOrphanAssets()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-200 disabled:opacity-40"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {cleaningOrphans ? '清理中…' : '确认清理'}
-                      </button>
-                    </div>
+                    {orphanPreview && (
+                      <div className="mt-2.5 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                        {orphanPreview.count} 项 ·{' '}
+                        {(orphanPreview.total_bytes / 1024 / 1024).toFixed(2)} MB
+                      </div>
+                    )}
                   </div>
-                  {orphanPreview && (
-                    <div className="mt-3 text-[11px] text-[#9CA3AF]">
-                      当前候选 {orphanPreview.count} 个，共{' '}
-                      {(orphanPreview.total_bytes / 1024 / 1024).toFixed(2)} MB
+
+                  <div
+                    className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+                    data-testid="admin-retention-panel"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                        数据保留策略
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          aria-label="数据保留天数"
+                          value={retentionDays}
+                          onChange={(e) => {
+                            const next = Number(e.target.value) || 30;
+                            setRetentionDays(next);
+                            setRetentionPreview(null);
+                          }}
+                          className={selectCls}
+                        >
+                          {[7, 30, 90, 180].map((days) => (
+                            <option key={days} value={days}>
+                              {days} 天
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={scanningRetention}
+                          onClick={() => void previewRetentionPolicy()}
+                          className={ghostBtnCls}
+                        >
+                          {scanningRetention ? '统计中…' : '预览'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            cleaningRetention ||
+                            !retentionPreview ||
+                            retentionPreview.prunable.total === 0
+                          }
+                          onClick={() => void cleanupRetentionRecords()}
+                          className="ef-spring inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[#DC2626] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {cleaningRetention ? '清理中…' : '清理'}
+                        </button>
+                      </div>
                     </div>
-                  )}
+                    {retentionPreview && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                        <span>
+                          可清理{' '}
+                          <strong className="text-[var(--ef-ink)]">
+                            {retentionPreview.prunable.total}
+                          </strong>
+                        </span>
+                        <span>
+                          工作流 {retentionPreview.prunable.workflow_runs}/
+                          {retentionPreview.totals.workflow_runs}
+                        </span>
+                        <span>
+                          采集 {retentionPreview.prunable.collection_jobs}/
+                          {retentionPreview.totals.collection_jobs}
+                        </span>
+                        <span>审计受保护 {retentionPreview.protected.audit_events}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
               {isAdmin && (
-                <div
-                  className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4"
-                  data-testid="admin-retention-panel"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-medium text-[#D1D5DB]">
-                        历史运行数据保留策略
-                      </div>
-                      <div className="mt-1 text-[11px] text-[#7C8496]">
-                        仅清理当前工作区超过保留窗口的终态工作流运行与电商采集任务；追加式审计、AI 补丁历史与经营快照永久受保护。
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="数据保留天数"
-                        value={retentionDays}
-                        onChange={(e) => {
-                          const next = Number(e.target.value) || 30;
-                          setRetentionDays(next);
-                          setRetentionPreview(null);
-                        }}
-                        className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                      >
-                        {[7, 30, 90, 180].map((days) => (
-                          <option key={days} value={days}>
-                            保留 {days} 天
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={scanningRetention}
-                        onClick={() => void previewRetentionPolicy()}
-                        className="rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-2 text-xs text-[#D1D5DB] disabled:opacity-45"
-                      >
-                        {scanningRetention ? '统计中…' : '预览保留统计'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          cleaningRetention ||
-                          !retentionPreview ||
-                          retentionPreview.prunable.total === 0
-                        }
-                        onClick={() => void cleanupRetentionRecords()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-200 disabled:opacity-40"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {cleaningRetention ? '清理中…' : '清理过期运行记录'}
-                      </button>
-                    </div>
-                  </div>
-                  {retentionPreview && (
-                    <div className="mt-3 space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0B0D12] px-3 py-2.5 text-[11px] text-[#9CA3AF]">
-                      <div>
-                        可清理终态记录{' '}
-                        <span className="font-mono-tabular text-[#FDE68A]">
-                          {retentionPreview.prunable.total}
-                        </span>{' '}
-                        条（工作流运行 {retentionPreview.prunable.workflow_runs}/
-                        {retentionPreview.totals.workflow_runs} · 采集任务{' '}
-                        {retentionPreview.prunable.collection_jobs}/
-                        {retentionPreview.totals.collection_jobs}）
-                      </div>
-                      <div className="text-[#6B7280]">
-                        受保护不清理：活跃工作流{' '}
-                        {retentionPreview.protected.active_workflow_runs} · 活跃采集{' '}
-                        {retentionPreview.protected.active_collection_jobs} · 审计事件{' '}
-                        {retentionPreview.protected.audit_events} · AI 补丁{' '}
-                        {retentionPreview.protected.ai_patch_events} · 经营快照{' '}
-                        {retentionPreview.protected.commerce_snapshots} · 智能简报{' '}
-                        {retentionPreview.protected.intel_reports}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Invite New Member Row (Admin) */}
-              {isAdmin && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
-                  <div className="mb-3 text-xs font-medium text-[#D1D5DB]">
-                    添加团队成员
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                  <div className="mb-3 text-xs font-semibold text-[var(--ef-ink)]">添加成员</div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
                     <input
                       type="text"
                       value={newMemberName}
                       onChange={(e) => setNewMemberName(e.target.value)}
-                      placeholder="成员姓名"
-                      className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      placeholder="姓名"
+                      className={inputCls}
                     />
                     <input
                       type="email"
                       value={newMemberEmail}
                       onChange={(e) => setNewMemberEmail(e.target.value)}
-                      placeholder="工作邮箱"
-                      className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none sm:col-span-2"
+                      placeholder="邮箱"
+                      className={`${inputCls} sm:col-span-2`}
                     />
                     <select
                       value={newMemberRole}
                       onChange={(e) => setNewMemberRole(e.target.value as UserRole)}
-                      className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      className={selectCls}
                     >
                       {ROLE_OPTIONS.map((r) => (
                         <option key={r.value} value={r.value}>
@@ -1067,8 +1105,8 @@ export function SettingsAdminView() {
                       type="password"
                       value={newMemberPass}
                       onChange={(e) => setNewMemberPass(e.target.value)}
-                      placeholder="初始密码(可选)"
-                      className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      placeholder="密码(可选)"
+                      className={inputCls}
                     />
                     <button
                       type="button"
@@ -1076,7 +1114,7 @@ export function SettingsAdminView() {
                         addingMember || !newMemberName.trim() || !newMemberEmail.trim()
                       }
                       onClick={() => void handleAddMember()}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                      className={primaryBtnCls}
                     >
                       <Plus className="h-3.5 w-3.5" />
                       添加
@@ -1086,39 +1124,36 @@ export function SettingsAdminView() {
               )}
 
               {/* Member Directory Table */}
-              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11131A]">
+              <div className="overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)]">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/[0.07] bg-[#0D0F14] text-[11px] text-[#7C8496]">
+                  <thead className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[11px] text-[var(--ef-ink-muted)]">
                     <tr>
                       <th className="px-4 py-2.5 font-medium">成员</th>
                       <th className="px-4 py-2.5 font-medium">角色</th>
-                      <th className="px-4 py-2.5 font-medium">在线 / 状态</th>
+                      <th className="px-4 py-2.5 font-medium">状态</th>
                       <th className="px-4 py-2.5 text-right font-medium">操作</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.05]">
+                  <tbody className="divide-y divide-[var(--ef-border)]">
                     {users.map((u) => {
                       const online = onlineUserIds.has(u.id);
                       return (
-                        <tr key={u.id} className="hover:bg-white/[0.02]">
+                        <tr key={u.id} className="hover:bg-[var(--ef-surface-subtle)]">
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2.5">
-                              <span
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-[#090A0D]"
-                                style={{ backgroundColor: u.avatar_color }}
-                              >
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-xs font-semibold text-[var(--ef-ink)]">
                                 {u.name.slice(0, 1)}
                               </span>
                               <div>
-                                <div className="font-medium text-[#F3F4F6]">
+                                <div className="font-medium text-[var(--ef-ink)]">
                                   {u.name}
                                   {currentUser?.id === u.id && (
-                                    <span className="ml-1.5 text-[10px] text-[#E5A93C]">
-                                      (当前)
+                                    <span className="ml-1.5 text-[10px] text-[var(--ef-accent)]">
+                                      当前
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] text-[#7C8496]">
+                                <div className="text-[11px] text-[var(--ef-ink-muted)]">
                                   {u.email}
                                   {u.title ? ` · ${u.title}` : ''}
                                 </div>
@@ -1134,7 +1169,7 @@ export function SettingsAdminView() {
                                     role: e.target.value as UserRole,
                                   })
                                 }
-                                className="rounded-md border border-white/[0.09] bg-[#090A0D] px-2 py-1 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                               >
                                 {ROLE_OPTIONS.map((r) => (
                                   <option key={r.value} value={r.value}>
@@ -1143,19 +1178,30 @@ export function SettingsAdminView() {
                                 ))}
                               </select>
                             ) : (
-                              <span className="text-[#D1D5DB]">
+                              <span className="text-[var(--ef-ink-secondary)]">
                                 {ROLE_OPTIONS.find((r) => r.value === u.role)?.label}
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-[11px] text-[#9CA3AF]">
-                            {online ? (
-                              <span className="text-[#22C55E]">在线</span>
-                            ) : u.status === 'disabled' ? (
-                              <span className="text-[#EF4444]">已停用</span>
-                            ) : (
-                              <span>{u.status === 'invited' ? '待激活' : '离线'}</span>
-                            )}
+                          <td className="px-4 py-3 text-[11px] text-[var(--ef-ink-secondary)]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  online
+                                    ? 'bg-[#16A34A]'
+                                    : u.status === 'disabled'
+                                    ? 'bg-[#DC2626]'
+                                    : 'bg-[var(--ef-ink-subtle)]'
+                                }`}
+                              />
+                              {online
+                                ? '在线'
+                                : u.status === 'disabled'
+                                ? '停用'
+                                : u.status === 'invited'
+                                ? '待激活'
+                                : '离线'}
+                            </span>
                           </td>
                           <td className="px-4 py-3 text-right">
                             {isAdmin && (
@@ -1168,14 +1214,14 @@ export function SettingsAdminView() {
                                         u.status === 'disabled' ? 'active' : 'disabled',
                                     })
                                   }
-                                  className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-[#9CA3AF] hover:text-white"
+                                  className="rounded-lg border border-[var(--ef-border)] px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
                                 >
                                   {u.status === 'disabled' ? '启用' : '停用'}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => void deleteWorkspaceUser(u.id)}
-                                  className="rounded-md p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-[#EF4444]"
+                                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
                                   aria-label={`移除 ${u.name}`}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -1190,80 +1236,77 @@ export function SettingsAdminView() {
                 </table>
               </div>
 
-              {/* Recent Audit Activity */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
-                <div className="mb-3 text-xs font-medium text-[#D1D5DB]">最近团队操作</div>
-                <div className="space-y-2 text-xs">
-                  {activityLog.slice(0, 8).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between border-b border-white/[0.05] pb-2 last:border-0 last:pb-0"
-                    >
-                      <div className="truncate text-[#9CA3AF]">
-                        <span className="font-medium text-[#F3F4F6]">
-                          {item.actor_name}
-                        </span>{' '}
-                        {item.action} ·{' '}
-                        <span className="text-[#E5A93C]">{item.target_label}</span>
+              {activityLog.length > 0 && (
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                  <div className="mb-2.5 text-xs font-semibold text-[var(--ef-ink)]">最近动态</div>
+                  <div className="space-y-2 text-xs">
+                    {activityLog.slice(0, 8).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2 last:border-0 last:pb-0"
+                      >
+                        <div className="truncate text-[var(--ef-ink-secondary)]">
+                          <span className="font-medium text-[var(--ef-ink)]">
+                            {item.actor_name}
+                          </span>{' '}
+                          {item.action} ·{' '}
+                          <span className="font-medium text-[var(--ef-ink)]">
+                            {item.target_label}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                          {new Date(item.created_at).toLocaleString('zh-CN', {
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
                       </div>
-                      <span className="shrink-0 font-mono-tabular text-[11px] text-[#6B7280]">
-                        {new Date(item.created_at).toLocaleString('zh-CN', {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
 
-          {/* 2. Node Module Library Management (Dify / LangFlow / n8n + Custom CRUD) */}
+          {/* 2. Node Module Library Management */}
           {engineDrawerTab === 'nodes' && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    节点模块库管理
-                  </h2>
-                  <InfoTip
-                    title="Dify / LangFlow / n8n 节点体系"
-                    content="支持新建自定义节点模块、编辑任意内置/自定义节点参数与端口，修改后立即同步至节点画布左侧模块库。"
-                  />
-                </div>
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
+                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+                  节点模块库
+                </h2>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={!canEditNodes}
                     onClick={() => void resetBuiltinNodeModules()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white disabled:opacity-45"
+                    className={ghostBtnCls}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    恢复默认
+                    重置
                   </button>
                   <button
                     type="button"
                     disabled={!canEditNodes}
                     onClick={() => setEditingNodeModule('new')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                    className={primaryBtnCls}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    新建节点模块
+                    新建模块
                   </button>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setNodeFilterCat('all')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                     nodeFilterCat === 'all'
-                      ? 'bg-[#191C26] text-[#F3F4F6]'
-                      : 'text-[#7C8496] hover:text-white'
+                      ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                   }`}
                 >
                   全部 ({nodeModules.length})
@@ -1273,10 +1316,10 @@ export function SettingsAdminView() {
                     key={cat.id}
                     type="button"
                     onClick={() => setNodeFilterCat(cat.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       nodeFilterCat === cat.id
-                        ? 'bg-[#191C26] text-[#F3F4F6]'
-                        : 'text-[#7C8496] hover:text-white'
+                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
                     {cat.label}
@@ -1292,25 +1335,19 @@ export function SettingsAdminView() {
                   .map((mod) => (
                     <div
                       key={mod.key}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11131A] px-4 py-3"
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: mod.accentColor || '#E5A93C' }}
-                          />
-                          <span className="truncate text-xs font-semibold text-[#F3F4F6]">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ef-ink-secondary)]" />
+                          <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
                             {mod.name}
                           </span>
-                          <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                             {mod.badge}
                           </span>
-                          {mod.description && (
-                            <InfoTip content={mod.description} title={mod.name} />
-                          )}
                         </div>
-                        <div className="mt-1 flex items-center gap-2 font-mono-tabular text-[10px] text-[#6B7280]">
+                        <div className="mt-1 flex items-center gap-2 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           <span>{mod.nodeType}</span>
                           <span>·</span>
                           <span>
@@ -1325,7 +1362,7 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => setEditingNodeModule(mod)}
-                            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                             aria-label={`编辑 ${mod.name}`}
                           >
                             <Pencil className="h-3.5 w-3.5" />
@@ -1333,7 +1370,7 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => void deleteNodeModule(mod.key)}
-                            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/[0.06] hover:text-[#EF4444]"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
                             aria-label={`删除 ${mod.name}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1346,19 +1383,13 @@ export function SettingsAdminView() {
             </>
           )}
 
-          {/* 2B. Installable & Optimizable Skills / Plugins */}
+          {/* 2B. Skills & Plugins */}
           {engineDrawerTab === 'skills' && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    技能与插件库
-                  </h2>
-                  <InfoTip
-                    title="可安装 · 可编辑 · 可 AI 进化"
-                    content="安装内置或自定义 SKILL 技能规范，自动注入 AI 视觉策划、多语排版与质检流程；点击 AI 优化可结合近期质检与记忆自动精炼指令。"
-                  />
-                </div>
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
+                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+                  技能与插件
+                </h2>
                 <button
                   type="button"
                   disabled={!canEditNodes}
@@ -1370,40 +1401,39 @@ export function SettingsAdminView() {
                     setSkillKeywords('');
                     setSkillInstructions('');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                  className={primaryBtnCls}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  新建 / 导入技能
+                  新建技能
                 </button>
               </div>
 
-              {/* Create / Edit Skill Inline Card */}
               {editingSkill && (
-                <div className="space-y-3 rounded-xl border border-[#E5A93C]/35 bg-[#11131A] p-4 text-xs">
+                <div className="space-y-3 rounded-2xl border border-[var(--ef-primary)] bg-[var(--ef-surface)] p-4 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#FDE68A]">
-                      {editingSkill === 'new' ? '新建技能 / 粘贴 SKILL.md' : `编辑技能：${editingSkill.name}`}
+                    <span className="font-semibold text-[var(--ef-ink)]">
+                      {editingSkill === 'new' ? '新建技能' : `编辑：${editingSkill.name}`}
                     </span>
                     <button
                       type="button"
                       onClick={() => setEditingSkill(null)}
-                      className="text-[#7C8496] hover:text-white"
+                      className="text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
                     >
                       取消
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <input
                       type="text"
                       value={skillName}
                       onChange={(e) => setSkillName(e.target.value)}
-                      placeholder="技能名称"
-                      className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      placeholder="名称"
+                      className={inputCls}
                     />
                     <select
                       value={skillCat}
                       onChange={(e) => setSkillCat(e.target.value as SkillCategory)}
-                      className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                      className={selectCls}
                     >
                       {SKILL_CATEGORIES.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -1415,25 +1445,25 @@ export function SettingsAdminView() {
                       type="text"
                       value={skillKeywords}
                       onChange={(e) => setSkillKeywords(e.target.value)}
-                      placeholder="触发关键词（逗号分隔）"
-                      className="rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      placeholder="关键词（逗号分隔）"
+                      className={inputCls}
                     />
                   </div>
                   <input
                     type="text"
                     value={skillDesc}
                     onChange={(e) => setSkillDesc(e.target.value)}
-                    placeholder="一句话简介"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                    placeholder="简介"
+                    className={`w-full ${inputCls}`}
                   />
                   <textarea
                     rows={4}
                     value={skillInstructions}
                     onChange={(e) => setSkillInstructions(e.target.value)}
-                    placeholder="可执行规则 / SKILL.md 指令内容..."
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 font-mono text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                    placeholder="SKILL.md 指令内容"
+                    className={`w-full font-mono-tabular ${inputCls}`}
                   />
-                  <div className="flex justify-end gap-2">
+                  <div className="flex justify-end">
                     <button
                       type="button"
                       disabled={!skillName.trim() || !skillInstructions.trim()}
@@ -1461,48 +1491,47 @@ export function SettingsAdminView() {
                         }
                         setEditingSkill(null);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                      className={primaryBtnCls}
                     >
                       <Save className="h-3.5 w-3.5" />
-                      保存技能
+                      保存
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Installed Skills */}
               <div className="space-y-2.5">
                 {skills.map((skill) => (
                   <div
                     key={skill.id}
-                    className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs"
+                    className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#F3F4F6]">{skill.name}</span>
-                          <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                          <span className="font-semibold text-[var(--ef-ink)]">
+                            {skill.name}
+                          </span>
+                          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                             v{skill.version}
                           </span>
-                          <span className="text-[10px] text-[#E5A93C]">
+                          <span className="rounded-md bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]">
                             {SKILL_CATEGORIES.find((c) => c.id === skill.category)?.label ||
                               skill.category}
                           </span>
                           {skill.optimized_count > 0 && (
-                            <span className="font-mono-tabular text-[10px] text-[#22C55E]">
-                              已进化 {skill.optimized_count} 次
+                            <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                              优化 {skill.optimized_count}
                             </span>
                           )}
-                          {skill.description && (
-                            <InfoTip title={skill.name} content={skill.description} />
-                          )}
                         </div>
-                        <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-[#090A0D] px-3 py-2 font-sans text-[11px] leading-relaxed text-[#9CA3AF]">
+                        <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
                           {skill.instructions}
                         </pre>
                         {lastOptLog?.id === skill.id && (
-                          <div className="mt-2 text-[11px] text-[#86EFAC]">
-                            优化日志：{lastOptLog.text}
+                          <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                            {lastOptLog.text}
                           </div>
                         )}
                       </div>
@@ -1523,26 +1552,27 @@ export function SettingsAdminView() {
                                 setOptimizingSkillId(null);
                               }
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/10 px-2.5 py-1 text-[11px] font-medium text-[#FDE68A] hover:bg-[#E5A93C]/20 disabled:opacity-50"
+                            className={ghostBtnCls}
                           >
                             {optimizingSkillId === skill.id ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
                             ) : (
                               <Wand2 className="h-3 w-3" />
                             )}
-                            AI 优化
+                            优化
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               void updateSkill(skill.id, { enabled: !skill.enabled })
                             }
-                            className={`rounded-lg border px-2 py-1 text-[11px] ${
-                              skill.enabled
-                                ? 'border-[#22C55E]/40 bg-[#22C55E]/10 text-[#86EFAC]'
-                                : 'border-white/[0.1] text-[#7C8496]'
-                            }`}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
                           >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                skill.enabled ? 'bg-[#16A34A]' : 'bg-[var(--ef-ink-subtle)]'
+                              }`}
+                            />
                             {skill.enabled ? '启用' : '停用'}
                           </button>
                           <button
@@ -1555,7 +1585,7 @@ export function SettingsAdminView() {
                               setSkillKeywords(skill.trigger_keywords.join(', '));
                               setSkillInstructions(skill.instructions);
                             }}
-                            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                             aria-label={`编辑 ${skill.name}`}
                           >
                             <Pencil className="h-3.5 w-3.5" />
@@ -1563,7 +1593,7 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => void deleteSkill(skill.id)}
-                            className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/[0.06] hover:text-[#EF4444]"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
                             aria-label={`卸载 ${skill.name}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1575,26 +1605,26 @@ export function SettingsAdminView() {
                 ))}
               </div>
 
-              {/* 1-Click Installable Skill Gallery */}
               {INSTALLABLE_SKILL_GALLERY.some(
                 (g) => !skills.some((s) => s.slug === g.slug)
               ) && (
-                <div className="space-y-2.5 pt-2">
-                  <div className="text-xs font-medium text-[#9CA3AF]">推荐技能市场</div>
+                <div className="space-y-2.5 pt-1">
+                  <div className="text-xs font-semibold text-[var(--ef-ink-secondary)]">
+                    技能市场
+                  </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {INSTALLABLE_SKILL_GALLERY.filter(
                       (g) => !skills.some((s) => s.slug === g.slug)
                     ).map((item) => (
                       <div
                         key={item.slug}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0D0F14] px-4 py-3 text-xs"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 font-medium text-[#F3F4F6]">
-                            <span className="truncate">{item.name}</span>
-                            <InfoTip title={item.name} content={item.description} />
+                          <div className="truncate font-medium text-[var(--ef-ink)]">
+                            {item.name}
                           </div>
-                          <div className="mt-0.5 text-[10px] text-[#7C8496]">
+                          <div className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">
                             {SKILL_CATEGORIES.find((c) => c.id === item.category)?.label}
                           </div>
                         </div>
@@ -1602,7 +1632,7 @@ export function SettingsAdminView() {
                           type="button"
                           disabled={!canEditNodes}
                           onClick={() => void createSkill(item)}
-                          className="shrink-0 rounded-lg border border-white/[0.12] bg-[#151822] px-3 py-1 text-[11px] font-medium text-[#F3F4F6] hover:border-[#E5A93C]/50 hover:text-[#FDE68A] disabled:opacity-45"
+                          className={ghostBtnCls}
                         >
                           安装
                         </button>
@@ -1614,19 +1644,13 @@ export function SettingsAdminView() {
             </>
           )}
 
-          {/* 2C. Layered Memory + Claude Dream Consolidation & Hermes Self-Evolution */}
+          {/* 2C. Layered Memory & Evolution */}
           {engineDrawerTab === 'memory' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    长期记忆与自我进化
-                  </h2>
-                  <InfoTip
-                    title="Dream 做梦整理 · Hermes 自我进化"
-                    content="做梦整理 (Dream) 汇总近期 QA 反馈、协作批注与项目经验，提炼去重后的长期记忆；Hermes 自我进化进一步基于真实缺陷提出技能升级或新技能提案，采纳后立即生效。"
-                  />
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-4">
+                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+                  记忆与进化
+                </h2>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1639,14 +1663,14 @@ export function SettingsAdminView() {
                         setRunningEvolution(null);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#A78BFA]/40 bg-[#A78BFA]/12 px-3 py-1.5 text-xs font-medium text-[#DDD6FE] hover:bg-[#A78BFA]/20 disabled:opacity-45"
+                    className={ghostBtnCls}
                   >
                     {runningEvolution === 'dream_consolidation' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Moon className="h-3.5 w-3.5" />
                     )}
-                    AI 记忆沉淀
+                    记忆沉淀
                   </button>
                   <button
                     type="button"
@@ -1659,46 +1683,45 @@ export function SettingsAdminView() {
                         setRunningEvolution(null);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                    className={primaryBtnCls}
                   >
                     {runningEvolution === 'hermes_evolution' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
-                    技能复盘优化
+                    技能复盘
                   </button>
                 </div>
               </div>
 
-              {/* Pending Evolution Proposals */}
               {evolutionProposals.some((p) => p.status === 'pending') && (
                 <div className="space-y-2.5">
-                  <div className="text-xs font-medium text-[#FDE68A]">
-                    待审核进化提案 ({evolutionProposals.filter((p) => p.status === 'pending').length})
+                  <div className="text-xs font-semibold text-[var(--ef-ink)]">
+                    待审核提案 ({evolutionProposals.filter((p) => p.status === 'pending').length})
                   </div>
                   {evolutionProposals
                     .filter((p) => p.status === 'pending')
                     .map((prop) => (
                       <div
                         key={prop.id}
-                        className="rounded-xl border border-[#E5A93C]/30 bg-[#11131A] p-4 text-xs"
+                        className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-xs"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-semibold text-[#F3F4F6]">
+                              <span className="font-semibold text-[var(--ef-ink)]">
                                 {prop.title}
                               </span>
-                              <span className="font-mono-tabular text-[10px] text-[#E5A93C]">
-                                {prop.kind === 'upgrade_skill' ? '升级已有技能' : '蒸馏新技能'}
+                              <span className="rounded-md bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                                {prop.kind === 'upgrade_skill' ? '升级技能' : '新技能'}
                               </span>
                             </div>
-                            <p className="mt-1 text-[11px] text-[#9CA3AF]">
+                            <p className="mt-1 text-[11px] text-[var(--ef-ink-muted)]">
                               {prop.rationale}
                             </p>
                             {prop.proposed_instructions && (
-                              <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-[#090A0D] px-3 py-2 font-sans text-[11px] text-[#D1D5DB]">
+                              <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] text-[var(--ef-ink-secondary)]">
                                 {prop.proposed_instructions}
                               </pre>
                             )}
@@ -1707,14 +1730,14 @@ export function SettingsAdminView() {
                             <button
                               type="button"
                               onClick={() => void applyEvolutionProposal(prop.id)}
-                              className="rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                              className={primaryBtnCls}
                             >
                               采纳
                             </button>
                             <button
                               type="button"
                               onClick={() => void dismissEvolutionProposal(prop.id)}
-                              className="rounded-lg border border-white/[0.1] px-2.5 py-1.5 text-[11px] text-[#9CA3AF] hover:text-white"
+                              className={ghostBtnCls}
                             >
                               忽略
                             </button>
@@ -1725,40 +1748,39 @@ export function SettingsAdminView() {
                 </div>
               )}
 
-              {/* Quick Write Memory */}
-              <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 sm:grid-cols-6">
+              <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 sm:grid-cols-6">
                 <input
                   type="text"
                   value={newMemTitle}
                   onChange={(e) => setNewMemTitle(e.target.value)}
-                  placeholder="记忆标题（如：欧洲站禁用花哨角标）"
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] sm:col-span-2"
+                  placeholder="标题"
+                  className={`${inputCls} sm:col-span-2`}
                 />
                 <select
                   value={newMemTier}
                   onChange={(e) => setNewMemTier(e.target.value as MemoryTier)}
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                  className={selectCls}
                 >
-                  <option value="semantic">语义记忆</option>
-                  <option value="procedural">流程经验</option>
-                  <option value="episodic">情景记录</option>
+                  <option value="semantic">语义</option>
+                  <option value="procedural">流程</option>
+                  <option value="episodic">情景</option>
                 </select>
                 <select
                   value={newMemScope}
                   onChange={(e) => setNewMemScope(e.target.value as MemoryScope)}
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                  className={selectCls}
                 >
                   <option value="global">全局</option>
-                  <option value="brand">品牌级</option>
-                  <option value="sku">SKU 级</option>
-                  <option value="locale">市场语种</option>
+                  <option value="brand">品牌</option>
+                  <option value="sku">SKU</option>
+                  <option value="locale">语种</option>
                 </select>
                 <input
                   type="text"
                   value={newMemContent}
                   onChange={(e) => setNewMemContent(e.target.value)}
-                  placeholder="具体可执行偏好或结论"
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6]"
+                  placeholder="内容"
+                  className={inputCls}
                 />
                 <button
                   type="button"
@@ -1775,31 +1797,30 @@ export function SettingsAdminView() {
                       setNewMemContent('');
                     }
                   }}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                  className={primaryBtnCls}
                 >
                   <Plus className="h-3.5 w-3.5" />
                   写入
                 </button>
               </div>
 
-              {/* Filter & Memory List */}
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
                     { id: 'all', label: `全部 (${memories.length})` },
-                    { id: 'semantic', label: '语义记忆' },
-                    { id: 'procedural', label: '流程经验' },
-                    { id: 'episodic', label: '情景记录' },
+                    { id: 'semantic', label: '语义' },
+                    { id: 'procedural', label: '流程' },
+                    { id: 'episodic', label: '情景' },
                   ] as const
                 ).map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setMemFilterTier(t.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    className={`rounded-full border px-3 py-1 text-xs font-medium ${
                       memFilterTier === t.id
-                        ? 'bg-[#191C26] text-[#F3F4F6]'
-                        : 'text-[#7C8496] hover:text-white'
+                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
                     {t.label}
@@ -1813,19 +1834,16 @@ export function SettingsAdminView() {
                   .map((mem) => (
                     <div
                       key={mem.id}
-                      className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11131A] px-4 py-3 text-xs"
+                      className="flex items-start justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#F3F4F6]">{mem.title}</span>
-                          <span className="font-mono-tabular text-[10px] text-[#7C8496]">
-                            {mem.tier} · {mem.scope}
-                          </span>
-                          <span className="font-mono-tabular text-[10px] text-[#E5A93C]">
-                            {Math.round(mem.confidence * 100)}%
+                          <span className="font-semibold text-[var(--ef-ink)]">{mem.title}</span>
+                          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                            {mem.tier} · {mem.scope} · {Math.round(mem.confidence * 100)}%
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-[#9CA3AF]">
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
                           {mem.content}
                         </p>
                       </div>
@@ -1837,8 +1855,8 @@ export function SettingsAdminView() {
                           }
                           className={`rounded-lg p-1.5 transition-colors ${
                             mem.pinned
-                              ? 'text-[#E5A93C]'
-                              : 'text-[#6B7280] hover:text-white'
+                              ? 'text-[var(--ef-accent)]'
+                              : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
                           }`}
                           aria-label="置顶记忆"
                         >
@@ -1848,7 +1866,7 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => void deleteMemory(mem.id)}
-                            className="rounded-lg p-1.5 text-[#7C8496] hover:text-[#EF4444]"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
                             aria-label="删除记忆"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1859,24 +1877,23 @@ export function SettingsAdminView() {
                   ))}
               </div>
 
-              {/* Evolution Cycle Log */}
               {evolutionHistory.length > 0 && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#11131A] p-4">
-                  <div className="mb-2.5 text-xs font-medium text-[#D1D5DB]">进化记录</div>
+                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                  <div className="mb-2.5 text-xs font-semibold text-[var(--ef-ink)]">进化记录</div>
                   <div className="space-y-2 text-xs">
                     {evolutionHistory.slice(0, 6).map((cyc) => (
                       <div
                         key={cyc.id}
-                        className="flex items-start justify-between gap-3 border-b border-white/[0.05] pb-2 last:border-0 last:pb-0"
+                        className="flex items-start justify-between gap-3 border-b border-[var(--ef-border)] pb-2 last:border-0 last:pb-0"
                       >
                         <div className="min-w-0 flex-1">
-                          <span className="font-mono-tabular text-[10px] text-[#A78BFA]">
+                          <span className="font-mono-tabular text-[10px] text-[var(--ef-accent)]">
                             {cyc.mode === 'dream_consolidation' ? 'DREAM' : 'HERMES'}
                           </span>
-                          <span className="ml-2 text-[#D1D5DB]">{cyc.summary}</span>
+                          <span className="ml-2 text-[var(--ef-ink-secondary)]">{cyc.summary}</span>
                         </div>
-                        <span className="shrink-0 font-mono-tabular text-[10px] text-[#7C8496]">
-                          +{cyc.memories_created} 记忆 / +{cyc.proposals_created} 提案
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                          +{cyc.memories_created} / +{cyc.proposals_created}
                         </span>
                       </div>
                     ))}
@@ -1886,54 +1903,235 @@ export function SettingsAdminView() {
             </>
           )}
 
-          {/* 3. Engine & AI Models */}
+          {/* 3. Engine & AI Models — Lovart Light × TapNow Dark Monochrome Compute Center */}
           {engineDrawerTab === 'engine' && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-4">
+                <h2 className="font-display text-base font-semibold text-[var(--ef-ink)]">
+                  渲染引擎与大模型
+                </h2>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    渲染引擎与大模型
-                  </h2>
-                  <InfoTip
-                    title="云端引擎 / ComfyUI 双引擎"
-                    content="可自由切换云端 Gemini/Veo 直出或自建 ComfyUI API 服务；所有 API Key 均通过服务端环境变量安全管理。"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadRuntimeStatus()}
+                    className={ghostBtnCls}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    刷新
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEngine}
+                    onClick={() => void handleSaveEngineAll()}
+                    className={primaryBtnCls}
+                  >
+                    {savingEngine ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    保存配置
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={savingEngine}
-                  onClick={() => void handleSaveEngineAll()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-50"
-                >
-                  {savingEngine ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  保存配置
-                </button>
               </div>
 
-              {/* Live Backend Runtime Status & Connectivity Diagnostics */}
-              {runtimeStatus && (
-                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          !runtimeStatus.preview_only && runtimeStatus.vlm.configured
-                            ? 'bg-[#22C55E]'
-                            : 'bg-[#F59E0B]'
+              {/* Compact Monochrome Status Strip */}
+              <div
+                data-testid="engine-cost-transparency-strip"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 text-xs"
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      routingPolicy === 'local_batch'
+                        ? 'bg-[#16A34A]'
+                        : 'bg-[var(--ef-accent)]'
+                    }`}
+                  />
+                  <span className="font-medium text-[var(--ef-ink)]">
+                    {routingPolicy === 'local_batch'
+                      ? '本地免费 ¥0'
+                      : routingPolicy === 'cloud_flagship'
+                      ? '云端旗舰'
+                      : '混合路由'}
+                  </span>
+                  <span className="text-[var(--ef-ink-muted)]">·</span>
+                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                    {routingPolicy === 'local_batch'
+                      ? 'ComfyUI / Local VLM'
+                      : routingPolicy === 'cloud_flagship'
+                      ? 'Nano Banana / Cloud Video'
+                      : '本地初稿 → 云端终渲'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                  <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
+                    IMG: {engineConfig.effective_image_mode || engineHealth?.runtime.image_renderer.mode || runtimeStatus?.image_renderer.mode || 'local'}
+                  </span>
+                  <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
+                    VID: {engineConfig.effective_video_mode || engineHealth?.runtime.video_renderer.mode || runtimeStatus?.video_renderer.mode || 'offline'}
+                  </span>
+                  {runtimeStatus && (
+                    <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
+                      {runtimeStatus.app_env}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 3-Way Hybrid Compute Routing Policy Cards */}
+              <section className="space-y-2.5" aria-label="混合算力路由策略">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                    <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+                      算力路由策略
+                    </h3>
+                  </div>
+                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                    本地 ¥0 · 云端按量
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {COMPUTE_ROUTING_PRESETS.map((preset) => {
+                    const selected = routingPolicy === preset.id;
+                    const dotClass =
+                      preset.tier === 'local_free'
+                        ? 'bg-[#16A34A]'
+                        : 'bg-[var(--ef-accent)]';
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`routing-policy-card-${preset.id}`}
+                        aria-pressed={selected}
+                        onClick={() => setRoutingPolicy(preset.id)}
+                        className={`ef-spring flex flex-col justify-between rounded-2xl border p-4 text-left ${
+                          selected
+                            ? 'border-[var(--ef-primary)] bg-[var(--ef-surface)] ring-1 ring-[var(--ef-primary)]'
+                            : 'border-[var(--ef-border)] bg-[var(--ef-surface)] hover:border-[var(--ef-border-strong)]'
                         }`}
-                      />
-                      <span className="font-semibold text-[#F3F4F6]">
-                        服务端实际运行状态
-                      </span>
-                      <span className="rounded-md bg-white/[0.05] px-2 py-0.5 font-mono-tabular text-[10px] text-[#9CA3AF]">
-                        {runtimeStatus.app_env}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+                            {preset.title}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                            <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                            {preset.tier === 'local_free'
+                              ? '¥0'
+                              : preset.tier === 'hybrid'
+                              ? '混合'
+                              : '按量'}
+                          </span>
+                        </div>
+                        <div className="mt-3 space-y-1 border-t border-[var(--ef-border)] pt-2.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--ef-ink-muted)]">初稿</span>
+                            <span>{preset.draftRoute}</span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--ef-ink-muted)]">终渲</span>
+                            <span>{preset.finalRoute}</span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Side-by-Side Local First-Class vs Cloud Additive Engine Cards */}
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* LEFT: Local First-Class Compute */}
+                <div
+                  data-testid="local-first-class-engines-card"
+                  className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
+                >
+                  <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <HardDrive className="h-3.5 w-3.5 text-[var(--ef-ink)]" />
+                      <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+                        本地算力
+                      </h3>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                      本地就绪 · ¥0
+                    </span>
+                  </div>
+
+                  {/* Local ComfyUI GPU */}
+                  <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Server className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        <span className="font-medium text-[var(--ef-ink)]">ComfyUI GPU</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            engineHealth?.local_first_class.local_comfyui.configured
+                              ? 'bg-[#16A34A]'
+                              : 'bg-[var(--ef-ink-subtle)]'
+                          }`}
+                        />
+                        {engineHealth?.local_first_class.local_comfyui.active
+                          ? '生效'
+                          : engineHealth?.local_first_class.local_comfyui.configured
+                          ? '本地就绪'
+                          : '未配置'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={serverUrl}
+                        onChange={(e) => setServerUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:8188"
+                        aria-label="ComfyUI 服务地址"
+                        className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={testingComfy}
+                        onClick={async () => {
+                          setTestingComfy(true);
+                          try {
+                            await testComfyServer(serverUrl.trim());
+                            await loadRuntimeStatus();
+                          } finally {
+                            setTestingComfy(false);
+                          }
+                        }}
+                        className={ghostBtnCls}
+                      >
+                        {testingComfy ? '测试中' : '测通'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      <span className="truncate">
+                        {engineConfig.last_ping_message || '未测试'}
+                      </span>
+                      <span className="shrink-0">
+                        GPU Lease:{' '}
+                        {engineHealth?.local_first_class.local_comfyui.gpu_lease_enabled !== false
+                          ? 'ON'
+                          : 'OFF'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Local VLM (Ollama / LM Studio) */}
+                  <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Cpu className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        <span className="font-medium text-[var(--ef-ink)]">本地 VLM</span>
+                      </div>
                       <button
                         type="button"
                         disabled={testingVlm}
@@ -1950,124 +2148,252 @@ export function SettingsAdminView() {
                             setTestingVlm(false);
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#191C26] px-2.5 py-1.5 text-[11px] text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white disabled:opacity-50"
+                        className={ghostBtnCls}
                       >
                         {testingVlm && <Loader2 className="h-3 w-3 animate-spin" />}
                         测试大模型连通
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void loadRuntimeStatus()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] px-2.5 py-1.5 text-[11px] text-[#9CA3AF] hover:text-white"
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                      <div className="truncate">
+                        <span className="text-[var(--ef-ink-muted)]">Planner </span>
+                        {engineHealth?.local_first_class.local_vlm.model || 'qwen3-1.7b'}
+                      </div>
+                      <div className="truncate">
+                        <span className="text-[var(--ef-ink-muted)]">QA </span>
+                        {engineHealth?.local_first_class.local_vlm.qa_model ||
+                          'qwen2.5-vl-3b-instruct'}
+                      </div>
+                    </div>
+                    <div className="truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      {engineHealth?.local_first_class.local_vlm.base_url ||
+                        'http://127.0.0.1:1234/v1'}
+                    </div>
+                    {vlmProbe && (
+                      <div
+                        role="status"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)]"
                       >
-                        <RotateCcw className="h-3 w-3" />
-                        刷新状态
-                      </button>
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            vlmProbe.ok ? 'bg-[#16A34A]' : 'bg-[#DC2626]'
+                          }`}
+                        />
+                        {vlmProbe.message}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Offline Preview */}
+                  <div className="flex items-center justify-between rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2.5">
+                    <span className="font-medium text-[var(--ef-ink)]">离线影棚预览</span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                      本地就绪
+                    </span>
+                  </div>
+                </div>
+
+                {/* RIGHT: Cloud-Additive Flagship Engines */}
+                <div
+                  data-testid="cloud-additive-engines-card"
+                  className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
+                >
+                  <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Cloud className="h-3.5 w-3.5 text-[var(--ef-ink)]" />
+                      <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+                        云端引擎
+                      </h3>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--ef-accent)]" />
+                      按量计费
+                    </span>
+                  </div>
+
+                  {/* Nano Banana Cloud Image */}
+                  <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        <span className="font-medium text-[var(--ef-ink)]">Nano Banana</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              engineHealth?.cloud_engines.nano_banana.configured
+                                ? 'bg-[#16A34A]'
+                                : 'bg-[var(--ef-ink-subtle)]'
+                            }`}
+                          />
+                          {engineHealth?.cloud_engines.nano_banana.configured
+                            ? '云端可用'
+                            : '未配置'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={testingCloudProvider === 'nano_banana'}
+                          onClick={() => void handleTestCloudProvider('nano_banana')}
+                          className={ghostBtnCls}
+                        >
+                          {testingCloudProvider === 'nano_banana' && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          探活
+                        </button>
+                      </div>
+                    </div>
+
+                    <select
+                      id="nano-banana-model-select"
+                      aria-label="Nano Banana 模型"
+                      value={nanoBananaModel}
+                      onChange={(e) => setNanoBananaModel(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                    >
+                      {NANO_BANANA_MODEL_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Cloud Video Matrix */}
+                  <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Video className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        <span className="font-medium text-[var(--ef-ink)]">云端视频</span>
+                      </div>
+                      <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                        Idempotency-Key
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {CLOUD_VIDEO_PROVIDER_OPTIONS.map((prov) => {
+                        const statusInfo = engineHealth?.cloud_engines[prov.id];
+                        const selected = cloudVideoProvider === prov.id;
+                        return (
+                          <div
+                            key={prov.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
+                              selected
+                                ? 'border-[var(--ef-primary)] bg-[var(--ef-surface)]'
+                                : 'border-[var(--ef-border)] bg-[var(--ef-surface)]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCloudVideoProvider(prov.id);
+                                setCloudVideoModel(statusInfo?.model || prov.defaultModel);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                              <span
+                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${
+                                  selected
+                                    ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)]'
+                                    : 'border-[var(--ef-border-strong)]'
+                                }`}
+                              >
+                                {selected && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--ef-primary-ink)]" />
+                                )}
+                              </span>
+                              <span className="truncate font-medium text-[var(--ef-ink)]">
+                                {prov.label}
+                              </span>
+                              <span className="truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                                {statusInfo?.model || prov.defaultModel}
+                              </span>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="inline-flex items-center gap-1 text-[10px] text-[var(--ef-ink-muted)]">
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    statusInfo?.configured
+                                      ? 'bg-[#16A34A]'
+                                      : 'bg-[var(--ef-ink-subtle)]'
+                                  }`}
+                                />
+                                {statusInfo?.configured ? '可用' : '未配置'}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={testingCloudProvider === prov.id}
+                                onClick={() => void handleTestCloudProvider(prov.id)}
+                                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-45"
+                              >
+                                {testingCloudProvider === prov.id ? '检测' : '探活'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <label
+                        htmlFor="cloud-video-model-input"
+                        className="shrink-0 text-[11px] text-[var(--ef-ink-muted)]"
+                      >
+                        模型 ID
+                      </label>
+                      <input
+                        id="cloud-video-model-input"
+                        type="text"
+                        value={cloudVideoModel}
+                        onChange={(e) => setCloudVideoModel(e.target.value)}
+                        placeholder="gemini-omni-1.2-flash / kling-v2-master / seedance-2.0"
+                        className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                      />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
-                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
-                        <span>大模型策划 / 转译</span>
-                        <span
-                          className={`font-medium ${
-                            runtimeStatus.vlm.configured ? 'text-[#22C55E]' : 'text-[#F59E0B]'
-                          }`}
-                        >
-                          {runtimeStatus.vlm.configured ? '已接入' : '离线规则'}
-                        </span>
-                      </div>
-                      <div className="mt-1 font-medium text-[#F3F4F6]">
-                        {runtimeStatus.vlm.label}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
-                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
-                        <span>图像渲染引擎</span>
-                        <span
-                          className={`font-medium ${
-                            runtimeStatus.image_renderer.configured
-                              ? 'text-[#22C55E]'
-                              : 'text-[#F59E0B]'
-                          }`}
-                        >
-                          {runtimeStatus.image_renderer.configured ? '真实出图' : '占位预览'}
-                        </span>
-                      </div>
-                      <div className="mt-1 font-medium text-[#F3F4F6]">
-                        {runtimeStatus.image_renderer.label}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-white/[0.07] bg-[#090A0D] p-3">
-                      <div className="flex items-center justify-between text-[11px] text-[#7C8496]">
-                        <span>视频引擎 / 存储</span>
-                        <span className="font-medium text-[#38BDF8]">
-                          {runtimeStatus.storage.mode === 's3' ? 'S3 / MinIO' : '本地磁盘'}
-                        </span>
-                      </div>
-                      <div className="mt-1 font-medium text-[#F3F4F6]">
-                        {runtimeStatus.video_renderer.label}
-                      </div>
-                    </div>
-                  </div>
-
-                  {vlmProbe && (
+                  {cloudProbe && (
                     <div
                       role="status"
-                      className={`rounded-lg border px-3 py-2 text-[11px] ${
-                        vlmProbe.ok
-                          ? 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#86EFAC]'
-                          : 'border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#FCD34D]'
-                      }`}
+                      className="inline-flex w-full items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]"
                     >
-                      {vlmProbe.message}
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          cloudProbe.ok ? 'bg-[#16A34A]' : 'bg-[#DC2626]'
+                        }`}
+                      />
+                      <span className="truncate">{cloudProbe.message}</span>
                     </div>
                   )}
-
-                  {runtimeStatus.guidance.length > 0 && (
-                    <details className="rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06] px-3 py-2">
-                      <summary className="cursor-pointer text-[11px] font-medium text-[#FCD34D]">
-                        如何从离线预览切换为真实 AI 策划与 ComfyUI 出图（点击展开 .env 配置指引）
-                      </summary>
-                      <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-[#D1D5DB]">
-                        {runtimeStatus.guidance.map((tip, idx) => (
-                          <li key={idx}>{tip}</li>
-                        ))}
-                      </ul>
-                      <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#090A0D] p-2.5 font-mono-tabular text-[10px] leading-relaxed text-[#D1D5DB]">
-{`# 在仓库根目录创建 .env 后重新运行 scripts/quickstart.sh 或 scripts/quickstart.ps1
-VLM_PROVIDER=deepseek          # 或 openai / gemini / local
-DEEPSEEK_API_KEY=你的密钥
-COMFYUI_MODE=local             # 宿主机 ComfyUI 运行在 8188 时启用
-COMFYUI_BASE_URL=http://host.docker.internal:8188`}
-                      </pre>
-                    </details>
-                  )}
                 </div>
-              )}
+              </section>
 
+              {/* Execution Preferences & Agent Brain */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">
-                  <div className="flex items-center gap-2 font-medium text-[#F3F4F6]">
-                    <Server className="h-3.5 w-3.5 text-[#38BDF8]" />
-                    执行引擎
+                <div className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-xs font-semibold text-[var(--ef-ink)]">
+                    <Server className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                    默认引擎与模型
                   </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
-                        { id: 'gemini_cloud', label: '云端多模态引擎' },
-                        { id: 'comfyui_api', label: 'ComfyUI API' },
+                        { id: 'comfyui_api', label: '本地 ComfyUI' },
+                        { id: 'gemini_cloud', label: '云端引擎' },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => setExecutionEngine(opt.id)}
-                        className={`rounded-lg border py-2 text-xs font-medium transition-colors ${
+                        className={`ef-spring rounded-xl border py-2 text-xs font-medium ${
                           executionEngine === opt.id
-                            ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#FDE68A]'
-                            : 'border-white/[0.08] bg-[#090A0D] text-[#9CA3AF]'
+                            ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                            : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
                         }`}
                       >
                         {opt.label}
@@ -2075,43 +2401,59 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                     ))}
                   </div>
 
-                  {executionEngine === 'comfyui_api' && (
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        value={serverUrl}
-                        onChange={(e) => setServerUrl(e.target.value)}
-                        placeholder="http://127.0.0.1:8188"
-                        className="flex-1 rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={testingComfy}
-                        onClick={async () => {
-                          setTestingComfy(true);
-                          try {
-                            await testComfyServer(serverUrl.trim());
-                          } finally {
-                            setTestingComfy(false);
-                          }
-                        }}
-                        className="rounded-lg border border-white/[0.12] bg-[#191C26] px-3 py-2 text-xs text-[#F3F4F6] hover:border-[#E5A93C]/50"
-                      >
-                        {testingComfy ? '测试中...' : '测通'}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
-                        默认生图模型
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        图像路由
+                      </label>
+                      <select
+                        value={imageModePref}
+                        onChange={(e) =>
+                          setImageModePref(e.target.value as 'inherit' | ImageEngineMode)
+                        }
+                        className={`w-full ${selectCls}`}
+                      >
+                        {IMAGE_MODE_PREFERENCE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        视频路由
+                      </label>
+                      <select
+                        value={videoModePref}
+                        onChange={(e) =>
+                          setVideoModePref(e.target.value as 'inherit' | VideoEngineMode)
+                        }
+                        className={`w-full ${selectCls}`}
+                      >
+                        {VIDEO_MODE_PREFERENCE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        生图模型
                       </label>
                       <select
                         value={defaultImageModel}
                         onChange={(e) => setDefaultImageModel(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
+                        {!IMAGE_MODEL_OPTIONS.some((m) => m.id === defaultImageModel) &&
+                          defaultImageModel && (
+                            <option value={defaultImageModel}>{defaultImageModel}</option>
+                          )}
                         {IMAGE_MODEL_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.label}
@@ -2120,14 +2462,18 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
-                        默认视频模型
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        视频模型
                       </label>
                       <select
                         value={defaultVideoModel}
                         onChange={(e) => setDefaultVideoModel(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
+                        {!VIDEO_MODEL_OPTIONS.some((m) => m.id === defaultVideoModel) &&
+                          defaultVideoModel && (
+                            <option value={defaultVideoModel}>{defaultVideoModel}</option>
+                          )}
                         {VIDEO_MODEL_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.label}
@@ -2139,13 +2485,15 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">画质</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        画质
+                      </label>
                       <select
                         value={defaultImageSize}
                         onChange={(e) =>
                           setDefaultImageSize(e.target.value as '1K' | '2K' | '4K')
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
                         <option value="1K">1K</option>
                         <option value="2K">2K</option>
@@ -2153,13 +2501,15 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">时长</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        时长
+                      </label>
                       <select
                         value={defaultVideoDuration}
                         onChange={(e) =>
                           setDefaultVideoDuration(e.target.value as '5s' | '8s' | '10s')
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
                         <option value="5s">5s</option>
                         <option value="8s">8s</option>
@@ -2167,35 +2517,40 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">并发</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        并发
+                      </label>
                       <input
                         type="number"
                         min={1}
                         max={6}
                         value={maxConcurrent}
                         onChange={(e) => setMaxConcurrent(Number(e.target.value) || 2)}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                        className={`w-full font-mono-tabular ${inputCls}`}
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Agent & VLM Card */}
-                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">
-                  <div className="flex items-center gap-2 font-medium text-[#F3F4F6]">
-                    <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
-                    画布 Agent 与 VLM 大脑
+                <div className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-xs font-semibold text-[var(--ef-ink)]">
+                    <Bot className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                    Agent 与 VLM
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
-                        策划 VLM 模型
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        策划 VLM
                       </label>
                       <select
                         value={defaultVlm}
                         onChange={(e) => setDefaultVlm(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
+                        {!VLM_MODEL_OPTIONS.some((m) => m.id === defaultVlm) && defaultVlm && (
+                          <option value={defaultVlm}>{defaultVlm}</option>
+                        )}
                         {VLM_MODEL_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.label}
@@ -2204,8 +2559,8 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
-                        Agent 角色预设
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        角色预设
                       </label>
                       <select
                         value={agentPersona}
@@ -2215,7 +2570,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                           const preset = AGENT_PERSONA_PRESETS.find((x) => x.key === p);
                           if (preset) setAgentPrompt(preset.systemPrompt);
                         }}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
                         {AGENT_PERSONA_PRESETS.map((p) => (
                           <option key={p.key} value={p.key}>
@@ -2226,16 +2581,19 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
-                        Agent 推理模型
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                        推理模型
                       </label>
                       <select
                         value={agentModel}
                         onChange={(e) => setAgentModel(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
+                        {!VLM_MODEL_OPTIONS.some((m) => m.id === agentModel) && agentModel && (
+                          <option value={agentModel}>{agentModel}</option>
+                        )}
                         {VLM_MODEL_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.label}
@@ -2244,7 +2602,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#7C8496]">
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                         思考深度
                       </label>
                       <select
@@ -2252,44 +2610,56 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                         onChange={(e) =>
                           setAgentThinking(e.target.value as AgentThinkingLevel)
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                        className={`w-full ${selectCls}`}
                       >
-                        <option value="LOW">快速 (LOW)</option>
-                        <option value="MEDIUM">均衡 (MEDIUM)</option>
-                        <option value="HIGH">深度 (HIGH)</option>
+                        <option value="LOW">LOW</option>
+                        <option value="MEDIUM">MEDIUM</option>
+                        <option value="HIGH">HIGH</option>
                       </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
-                      系统指令 (System Prompt)
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      System Prompt
                     </label>
                     <textarea
                       rows={3}
                       value={agentPrompt}
                       onChange={(e) => setAgentPrompt(e.target.value)}
-                      className="w-full resize-none rounded-lg border border-white/[0.09] bg-[#090A0D] p-2.5 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                      className={`w-full resize-none ${inputCls}`}
                     />
                   </div>
                 </div>
               </div>
+
+              <details className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs">
+                <summary className="cursor-pointer font-medium text-[var(--ef-ink-secondary)]">
+                  .env 环境变量参考
+                </summary>
+                <pre className="mt-2.5 overflow-x-auto rounded-xl bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
+{`VLM_PROVIDER=local
+LOCAL_VLM_BASE_URL=http://127.0.0.1:1234/v1
+COMFYUI_MODE=local
+COMFYUI_BASE_URL=http://127.0.0.1:8188
+COMPUTE_ROUTING_POLICY=hybrid_draft_local_final_cloud
+NANO_BANANA_MODEL=gemini-nano-banana-3
+GEMINI_API_KEY=<env>
+KLING_API_KEY=<env>
+SEEDANCE_API_BASE_URL=https://<endpoint>
+SEEDANCE_API_KEY=<env>`}
+                </pre>
+              </details>
             </>
           )}
 
           {/* 4. ComfyUI Workflows */}
           {engineDrawerTab === 'workflows' && wfDraft && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    ComfyUI 底层工作流模板
-                  </h2>
-                  <InfoTip
-                    title="自定义 ComfyUI API JSON"
-                    content="导入或编辑标准 ComfyUI API Prompt JSON，渲染时自动注入提示词、种子与分辨率参数。"
-                  />
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-4">
+                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
+                  ComfyUI 底层工作流模板
+                </h2>
                 <div className="flex items-center gap-2">
                   <input
                     ref={wfUploadRef}
@@ -2301,7 +2671,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                   <button
                     type="button"
                     onClick={() => wfUploadRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
+                    className={ghostBtnCls}
                   >
                     <Upload className="h-3.5 w-3.5" />
                     导入 JSON
@@ -2309,7 +2679,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                   <button
                     type="button"
                     onClick={() => void resetComfyWorkflow(wfDraft.workflow_key)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#151822] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white"
+                    className={ghostBtnCls}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     重置
@@ -2317,7 +2687,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                   <button
                     type="button"
                     onClick={() => void handleSaveWorkflow()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                    className={primaryBtnCls}
                   >
                     <Save className="h-3.5 w-3.5" />
                     保存模板
@@ -2325,16 +2695,16 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                 </div>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {engineConfig.workflows.map((wf) => (
                   <button
                     key={wf.workflow_key}
                     type="button"
                     onClick={() => setSelectedWfKey(wf.workflow_key)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                       selectedWfKey === wf.workflow_key
-                        ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#FDE68A]'
-                        : 'border-white/[0.08] bg-[#11131A] text-[#9CA3AF]'
+                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                     }`}
                   >
                     {wf.name}
@@ -2342,26 +2712,30 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs sm:grid-cols-4">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">基础模型</label>
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                    基础模型
+                  </label>
                   <input
                     type="text"
                     value={wfDraft.default_model}
                     onChange={(e) =>
                       setWfDraft({ ...wfDraft, default_model: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                    className={`w-full font-mono-tabular ${inputCls}`}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7C8496]">采样器</label>
+                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                    采样器
+                  </label>
                   <select
                     value={wfDraft.sampler_name}
                     onChange={(e) =>
                       setWfDraft({ ...wfDraft, sampler_name: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                    className={`w-full font-mono-tabular ${selectCls}`}
                   >
                     {SAMPLER_OPTIONS.map((s) => (
                       <option key={s} value={s}>
@@ -2372,18 +2746,22 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">Steps</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      Steps
+                    </label>
                     <input
                       type="number"
                       value={wfDraft.steps}
                       onChange={(e) =>
                         setWfDraft({ ...wfDraft, steps: Number(e.target.value) })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">CFG</label>
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      CFG
+                    </label>
                     <input
                       type="number"
                       step="0.5"
@@ -2391,15 +2769,15 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       onChange={(e) =>
                         setWfDraft({ ...wfDraft, cfg: Number(e.target.value) })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                 </div>
 
                 <div className="col-span-2 sm:col-span-4">
                   <div className="mb-1 flex items-center justify-between">
-                    <span className="text-[11px] text-[#7C8496]">
-                      自定义 API Workflow JSON（留空则使用默认管线）
+                    <span className="text-[11px] text-[var(--ef-ink-muted)]">
+                      API Workflow JSON
                     </span>
                     {wfJsonText && (
                       <button
@@ -2415,7 +2793,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                           a.click();
                           URL.revokeObjectURL(url);
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-[#E5A93C] hover:underline"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] hover:underline"
                       >
                         <Download className="h-3 w-3" />
                         导出
@@ -2427,7 +2805,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                     value={wfJsonText}
                     onChange={(e) => setWfJsonText(e.target.value)}
                     placeholder='{ "3": { "class_type": "KSampler", ... } }'
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] p-3 font-mono-tabular text-[11px] text-[#D1D5DB] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[11px] text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -2437,16 +2815,10 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
           {/* 5. External Integrations & OAuth */}
           {engineDrawerTab === 'oauth' && oauthDraft && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    外部集成与 OAuth
-                  </h2>
-                  <InfoTip
-                    title="OAuth 安全凭据边界"
-                    content="前端仅保存 Client ID 与同步目标；Client Secret 始终配置在服务端 Secrets 环境变量中，绝不落盘到前端。"
-                  />
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-4">
+                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
+                  外部集成与 OAuth
+                </h2>
                 <button
                   type="button"
                   onClick={() =>
@@ -2463,7 +2835,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       auto_sync: oauthDraft.auto_sync,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854]"
+                  className={primaryBtnCls}
                 >
                   <Save className="h-3.5 w-3.5" />
                   保存配置
@@ -2474,20 +2846,21 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                 {(['github', 'notion', 'shopify', 'custom'] as OAuthProviderId[]).map(
                   (pid) => {
                     const st = oauthStatuses.find((x) => x.provider === pid);
+                    const isSelected = selectedOAuthProvider === pid;
                     return (
                       <button
                         key={pid}
                         type="button"
                         onClick={() => setSelectedOAuthProvider(pid)}
-                        className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          selectedOAuthProvider === pid
-                            ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#FDE68A]'
-                            : 'border-white/[0.08] bg-[#11131A] text-[#9CA3AF]'
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          isSelected
+                            ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                            : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                         }`}
                       >
                         <span>{OAUTH_META[pid].label}</span>
                         {st?.hasActiveSession && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[#22C55E]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
                         )}
                       </button>
                     );
@@ -2495,29 +2868,31 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                 )}
               </div>
 
-              <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[#F3F4F6]">
+              <div className="space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-semibold text-[var(--ef-ink)]">
                       {OAUTH_META[selectedOAuthProvider].label}
                     </span>
-                    <InfoTip content={OAUTH_META[selectedOAuthProvider].tip} />
-                    {currentOAuthStatus?.secretConfigured ? (
-                      <span className="text-[11px] text-[#22C55E]">
-                        Secret 已就绪 ({currentOAuthStatus.secretEnvVar})
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-[#F59E0B]">
-                        待配置 {oauthDraft.secret_env_var}
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          currentOAuthStatus?.secretConfigured
+                            ? 'bg-[#16A34A]'
+                            : 'bg-[var(--ef-ink-subtle)]'
+                        }`}
+                      />
+                      {currentOAuthStatus?.secretConfigured
+                        ? `Secret 就绪 · ${currentOAuthStatus.secretEnvVar}`
+                        : `待配 ${oauthDraft.secret_env_var}`}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     {currentOAuthStatus?.hasActiveSession ? (
                       <button
                         type="button"
                         onClick={() => void disconnectOAuth(selectedOAuthProvider)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] px-3 py-1.5 text-xs text-[#FCA5A5] hover:bg-white/[0.05]"
+                        className={`${ghostBtnCls} hover:text-[#DC2626]`}
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         断开授权
@@ -2526,7 +2901,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       <button
                         type="button"
                         onClick={() => void handleConnectOAuth(selectedOAuthProvider)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3 py-1.5 text-xs font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/20"
+                        className={primaryBtnCls}
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         OAuth 授权登录
@@ -2537,7 +2912,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                       Client ID
                     </label>
                     <input
@@ -2546,12 +2921,12 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       onChange={(e) =>
                         setOAuthDraft({ ...oauthDraft, client_id: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
-                      Client Secret 环境变量名
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      Client Secret 环境变量
                     </label>
                     <input
                       type="text"
@@ -2559,11 +2934,11 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       onChange={(e) =>
                         setOAuthDraft({ ...oauthDraft, secret_env_var: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                       Scopes
                     </label>
                     <input
@@ -2572,12 +2947,12 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       onChange={(e) =>
                         setOAuthDraft({ ...oauthDraft, scopes: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
-                      同步目标（Repo / Page ID / URL）
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      同步目标
                     </label>
                     <input
                       type="text"
@@ -2585,15 +2960,16 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                       onChange={(e) =>
                         setOAuthDraft({ ...oauthDraft, sync_target: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                      placeholder="Repo / Page ID / URL"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                 </div>
 
                 {selectedOAuthProvider === 'shopify' && (
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#7C8496]">
-                      Shopify 店铺域名 (*.myshopify.com)
+                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+                      Shopify 域名
                     </label>
                     <input
                       type="text"
@@ -2602,15 +2978,15 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                         setOAuthDraft({ ...oauthDraft, shop_domain: e.target.value })
                       }
                       placeholder="my-store.myshopify.com"
-                      className="w-full rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                      className={`w-full font-mono-tabular ${inputCls}`}
                     />
                   </div>
                 )}
 
                 {currentOAuthStatus?.redirectUri && (
-                  <div className="flex items-center justify-between rounded-lg bg-[#090A0D] px-3 py-2 font-mono-tabular text-[11px] text-[#9CA3AF]">
+                  <div className="flex items-center justify-between rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
                     <span className="truncate">
-                      回调 URI：{currentOAuthStatus.redirectUri}
+                      回调 URI · {currentOAuthStatus.redirectUri}
                     </span>
                     <button
                       type="button"
@@ -2620,22 +2996,23 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                         );
                         setNotice({ type: 'info', text: '已复制回调 URI' });
                       }}
-                      className="ml-2 shrink-0 text-[#E5A93C] hover:underline"
+                      className="ml-2 shrink-0 text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                      aria-label="复制回调 URI"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#D1D5DB]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-3">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
                     <input
                       type="checkbox"
                       checked={oauthDraft.auto_sync}
                       onChange={(e) =>
                         setOAuthDraft({ ...oauthDraft, auto_sync: e.target.checked })
                       }
-                      className="accent-[#E5A93C]"
+                      className="accent-[var(--ef-accent)]"
                     />
                     渲染完成后自动同步
                   </label>
@@ -2644,7 +3021,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                     <select
                       value={syncSkuId}
                       onChange={(e) => setSyncSkuId(e.target.value)}
-                      className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-xs text-[#F3F4F6]"
+                      className={selectCls}
                     >
                       {skus.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -2663,9 +3040,9 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                           setSyncingOAuth(false);
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#191C26] px-3 py-1.5 text-xs text-[#F3F4F6] hover:border-[#E5A93C]/50 disabled:opacity-45"
+                      className={`${ghostBtnCls} disabled:opacity-45`}
                     >
-                      <CloudUpload className="h-3.5 w-3.5 text-[#E5A93C]" />
+                      <CloudUpload className="h-3.5 w-3.5" />
                       {syncingOAuth ? '同步中...' : '立即同步'}
                     </button>
                   </div>
@@ -2677,30 +3054,24 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
           {/* 6. MCP & Plugins */}
           {engineDrawerTab === 'connectors' && (
             <>
-              <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
-                    MCP 与外部工作流插件
-                  </h2>
-                  <InfoTip
-                    title="MCP / n8n / Dify 连接器"
-                    content="接入外部 Streamable HTTP MCP 工具服务或 n8n/Dify Webhook，扩展画布自动执行与外部系统联动能力。"
-                  />
-                </div>
+              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-4">
+                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ef-ink)]">
+                  MCP 与外部工作流插件
+                </h2>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-white/[0.08] bg-[#11131A] p-4 sm:grid-cols-6">
+              <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 sm:grid-cols-6">
                 <input
                   type="text"
                   value={newConnName}
                   onChange={(e) => setNewConnName(e.target.value)}
                   placeholder="连接器名称"
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6]"
+                  className={inputCls}
                 />
                 <select
                   value={newConnType}
                   onChange={(e) => setNewConnType(e.target.value as ConnectorType)}
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-2 text-xs text-[#F3F4F6]"
+                  className={selectCls}
                 >
                   <option value="mcp">MCP HTTP</option>
                   <option value="webhook">Webhook (n8n/Dify)</option>
@@ -2710,56 +3081,60 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                   value={newConnUrl}
                   onChange={(e) => setNewConnUrl(e.target.value)}
                   placeholder="https://..."
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6] sm:col-span-2"
+                  className={`font-mono-tabular sm:col-span-2 ${inputCls}`}
                 />
                 <input
                   type="text"
                   value={newConnAuthEnv}
                   onChange={(e) => setNewConnAuthEnv(e.target.value)}
-                  placeholder="鉴权环境变量名"
-                  className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6]"
+                  placeholder="鉴权环境变量"
+                  className={`font-mono-tabular ${inputCls}`}
                 />
                 <button
                   type="button"
                   disabled={!newConnName.trim() || !newConnUrl.trim()}
                   onClick={() => void handleAddConnector()}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                  className={`${primaryBtnCls} justify-center`}
                 >
                   <Plus className="h-3.5 w-3.5" />
                   接入
                 </button>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {connectors.map((conn) => (
                   <div
                     key={conn.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11131A] px-4 py-3 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <Link2 className="h-3.5 w-3.5 text-[#38BDF8]" />
-                        <span className="font-semibold text-[#F3F4F6]">
+                        <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                        <span className="font-semibold text-[var(--ef-ink)]">
                           {conn.name}
                         </span>
-                        <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           {conn.type.toUpperCase()}
                         </span>
-                        {conn.status === 'connected' ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[#22C55E]" />
-                        ) : conn.status === 'error' ? (
-                          <XCircle className="h-3.5 w-3.5 text-[#EF4444]" />
-                        ) : null}
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            conn.status === 'connected'
+                              ? 'bg-[#16A34A]'
+                              : conn.status === 'error'
+                              ? 'bg-[#DC2626]'
+                              : 'bg-[var(--ef-ink-subtle)]'
+                          }`}
+                        />
                       </div>
-                      <div className="mt-1 truncate font-mono-tabular text-[11px] text-[#6B7280]">
+                      <div className="mt-1 truncate font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                         {conn.endpoint_url || conn.provider}
                       </div>
-                      <div className="mt-1 truncate text-[11px] text-[#9CA3AF]">
+                      <div className="mt-0.5 truncate text-[11px] text-[var(--ef-ink-secondary)]">
                         {conn.status === 'connected'
                           ? '已连通'
                           : conn.status === 'error'
                           ? '测试失败'
-                          : '尚未测试'}
+                          : '待测试'}
                         {conn.last_message ? ` · ${conn.last_message}` : ''}
                       </div>
                     </div>
@@ -2776,7 +3151,7 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                             setTestingConnId(null);
                           }
                         }}
-                        className="rounded-lg border border-white/[0.1] bg-[#151822] px-2.5 py-1 text-[11px] text-[#D1D5DB] hover:text-white"
+                        className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
                         {testingConnId === conn.id ? '测试中' : '测通'}
                       </button>
@@ -2785,18 +3160,24 @@ COMFYUI_BASE_URL=http://host.docker.internal:8188`}
                         onClick={() =>
                           void updateConnector(conn.id, { enabled: !conn.enabled })
                         }
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors ${
                           conn.enabled
-                            ? 'border-[#22C55E]/40 bg-[#22C55E]/10 text-[#86EFAC]'
-                            : 'border-white/[0.1] text-[#7C8496]'
+                            ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] font-medium text-[var(--ef-ink)]'
+                            : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
                         }`}
                       >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            conn.enabled ? 'bg-[#16A34A]' : 'bg-[var(--ef-ink-subtle)]'
+                          }`}
+                        />
                         {conn.enabled ? '已启用' : '已暂停'}
                       </button>
                       <button
                         type="button"
                         onClick={() => void deleteConnector(conn.id)}
-                        className="rounded-lg p-1.5 text-[#7C8496] hover:bg-white/[0.06] hover:text-[#EF4444]"
+                        className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
+                        aria-label="删除连接器"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

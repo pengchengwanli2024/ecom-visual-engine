@@ -37,6 +37,12 @@ _ALLOWED_ACTION_KINDS = {
     "open_engine_settings",
     "open_listing_modal",
     "open_video_storyboard",
+    "open_continuity_ledger",
+    "run_compliance_audit",
+    "run_ripple_check",
+    "open_proposal_html",
+    "export_proposal_html",
+    "direct_polish",
     "slice_grid",
     "distill_brand_skill",
     "studio_add_element",
@@ -112,16 +118,25 @@ LOVART_SKILL_CATALOG: dict[str, dict[str, str]] = {
 UNIFIED_SKILL_CATALOG = LOVART_SKILL_CATALOG
 
 
-def _runtime_summary() -> dict[str, Any]:
+def _runtime_summary(engine_config: dict[str, Any] | None = None) -> dict[str, Any]:
     settings = get_settings()
     vlm_ready = provider_ready()
-    comfy_mode = (settings.comfyui_mode or "offline").lower()
+    comfy_mode = (getattr(settings, "comfyui_mode", "offline") or "offline").lower()
+    video_mode = (getattr(settings, "comfyui_video_mode", "offline") or "offline").lower()
     image_ready = comfy_mode != "offline"
-    video_ready = (settings.comfyui_video_mode or "offline").lower() != "offline"
+    video_ready = video_mode != "offline"
+    cfg = engine_config if isinstance(engine_config, dict) else {}
+    routing_policy = str(
+        cfg.get("routing_policy")
+        or getattr(settings, "compute_routing_policy", "local_batch")
+        or "local_batch"
+    )
     return {
         "vlm_provider": settings.vlm_provider,
         "vlm_ready": vlm_ready,
         "comfyui_mode": comfy_mode,
+        "video_mode": video_mode,
+        "routing_policy": routing_policy,
         "image_ready": image_ready,
         "video_ready": video_ready,
         "preview_only": not image_ready,
@@ -228,6 +243,11 @@ async def _gather_context(
     )
 
     raw_sb = sku_meta.get("video_storyboard")
+    raw_timeline = (
+        raw_sb.get("timeline")
+        if isinstance(raw_sb, dict) and isinstance(raw_sb.get("timeline"), dict)
+        else None
+    )
     sb_summary = (
         {
             "id": raw_sb.get("id"),
@@ -250,16 +270,49 @@ async def _gather_context(
                 for s in (raw_sb.get("shots") or [])
                 if isinstance(s, dict)
             ),
+            "has_breakdown": isinstance(raw_sb.get("breakdown"), dict),
+            "has_timeline": raw_timeline is not None,
+            "mute_enforced": bool(raw_timeline.get("mute_enforced", False)) if raw_timeline else False,
+            "original_audio_decibel": raw_timeline.get("original_audio_decibel") if raw_timeline else None,
         }
         if isinstance(raw_sb, dict)
         else None
     )
 
+    raw_ledger = sku_meta.get("continuity_ledger")
+    ledger_summary = (
+        {
+            "character_count": len(raw_ledger.get("characters") or []),
+            "scene_twin_count": len(raw_ledger.get("scene_twins") or []),
+            "anti_text_leak_enforced": bool(
+                (raw_ledger.get("product_lock") or {}).get("anti_text_leak_enforced", True)
+            ),
+            "kelvin": (raw_ledger.get("look_dev") or {}).get("kelvin"),
+        }
+        if isinstance(raw_ledger, dict)
+        else None
+    )
+
+    raw_audit = sku_meta.get("compliance_audit")
+    audit_summary = (
+        {
+            "verdict": raw_audit.get("verdict"),
+            "score": raw_audit.get("score"),
+            "marketplace": raw_audit.get("marketplace"),
+            "target_lang": raw_audit.get("target_lang"),
+            "claim_counts": raw_audit.get("claim_counts") or {},
+        }
+        if isinstance(raw_audit, dict)
+        else None
+    )
+
+    engine_config = document.get("engineConfig") if isinstance(document, dict) else {}
+
     return {
         "active_view": active_view,
         "view_label": VIEW_LABELS.get(active_view, active_view),
         "sku_count": len(skus),
-        "runtime": _runtime_summary(),
+        "runtime": _runtime_summary(engine_config),
         "sku": (
             {
                 "id": active_sku.id,
@@ -273,6 +326,9 @@ async def _gather_context(
                 "competitor_count": len(active_sku.competitor_images or []),
                 "reference_rules": list(sku_meta.get("reference_rules") or []),
                 "video_storyboard": sb_summary,
+                "continuity_ledger": ledger_summary,
+                "compliance_audit": audit_summary,
+                "claim_counts": (audit_summary or {}).get("claim_counts") or None,
                 "total_tasks": len(tasks),
                 "completed_images": len(completed_images),
                 "preview_images": len(preview_images),
@@ -381,6 +437,11 @@ def _build_trace_and_placeholders(
         )
     sb_summary = (sku or {}).get("video_storyboard")
     if isinstance(sb_summary, dict):
+        mute_note = (
+            f"，原声已锁 {sb_summary.get('original_audio_decibel')}dB"
+            if sb_summary.get("mute_enforced")
+            else ""
+        )
         trace_steps.append(
             {
                 "label": (
@@ -391,17 +452,48 @@ def _build_trace_and_placeholders(
                     f"锁定光学 {sb_summary.get('camera_body') or 'Arricam LT'} + "
                     f"{sb_summary.get('lens') or 'Cooke S4 50mm'} ({sb_summary.get('lighting_kelvin') or 5200}K)，"
                     f"已推演 {sb_summary.get('deduced_count', 0)} 镜、单镜重拍 {sb_summary.get('reshoot_total', 0)} 次"
+                    f"{mute_note}"
                 ),
                 "status": "done",
             }
         )
+    ledger_summary = (sku or {}).get("continuity_ledger")
+    if isinstance(ledger_summary, dict):
+        anti_leak = bool(ledger_summary.get("anti_text_leak_enforced", True))
+        trace_steps.append(
+            {
+                "label": "已加载四维连续性资产锁（Continuity Ledger）",
+                "detail": (
+                    f"{ledger_summary.get('character_count', 0)} 角色 / "
+                    f"{ledger_summary.get('scene_twin_count', 0)} 场景孪生 · "
+                    f"防文字串染={'开启' if anti_leak else '已关闭（风险）'} · "
+                    f"{ledger_summary.get('kelvin') or 5200}K"
+                ),
+                "status": "done" if anti_leak else "warn",
+            }
+        )
+    audit_summary = (sku or {}).get("compliance_audit")
+    if isinstance(audit_summary, dict):
+        cc = audit_summary.get("claim_counts") or {}
+        verdict = str(audit_summary.get("verdict") or "WARN")
+        trace_steps.append(
+            {
+                "label": f"已读取上新合规红线审计（{verdict}）",
+                "detail": (
+                    f"渠道 {str(audit_summary.get('marketplace') or '').upper()} · "
+                    f"Verified={cc.get('verified', 0)} / Pending={cc.get('pending', 0)} / Blocked={cc.get('blocked', 0)}"
+                ),
+                "status": "done" if verdict == "PASS" else "warn",
+            }
+        )
+    routing_policy = runtime.get("routing_policy") or "local_batch"
     trace_steps.append(
         {
-            "label": "引擎与交付合规核查",
+            "label": f"引擎与混合算力路由核查（{routing_policy}）",
             "detail": (
-                "当前为本地离线预览模式（预览图仅用于排版验证，正式上架需接入真实生图通道）"
+                f"当前路由策略={routing_policy}，本地离线预览模式（预览图仅用于排版验证，正式上架需接入真实生图通道）"
                 if runtime.get("preview_only")
-                else f"在线引擎已就绪（{runtime.get('vlm_provider', 'online')}）"
+                else f"当前路由策略={routing_policy}，在线引擎已就绪（VLM={runtime.get('vlm_provider', 'online')} · Image={runtime.get('comfyui_mode', 'local')}）"
             ),
             "status": "warn" if runtime.get("preview_only") else "done",
         }
@@ -702,6 +794,23 @@ def _build_local_advisor_response(
                 "payload": {"sku_id": sku["id"] if sku else None, "tab": "shots"},
             }
         )
+        if sku:
+            actions.append(
+                {
+                    "id": "script_open_continuity_ledger",
+                    "label": "打开四维连续性资产锁（@Image1 防串染）",
+                    "kind": "open_continuity_ledger",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
+            actions.append(
+                {
+                    "id": "script_open_proposal_html",
+                    "label": "导出 16:9 跨境上新导演提案 HTML",
+                    "kind": "open_proposal_html",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
         return _finalize(
             reply,
             rationale,
@@ -749,6 +858,15 @@ def _build_local_advisor_response(
                 "payload": {"sku_id": sku["id"] if sku else None, "tab": "shots"},
             }
         )
+        if sku:
+            actions.append(
+                {
+                    "id": "plot_run_ripple_check",
+                    "label": "一键运行跨镜与卖点 Ripple 联动校验",
+                    "kind": "run_ripple_check",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
         return _finalize(
             reply,
             rationale,
@@ -795,6 +913,14 @@ def _build_local_advisor_response(
         if sku:
             actions.append(
                 {
+                    "id": "strategy_compliance_audit",
+                    "label": f"执行 {sku['sku_code']} 上新合规红线审计",
+                    "kind": "run_compliance_audit",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
+            actions.append(
+                {
                     "id": "strategy_plan_sku",
                     "label": f"按策略规划 {sku['sku_code']} 10 格分镜",
                     "kind": "plan_sku",
@@ -830,6 +956,18 @@ def _build_local_advisor_response(
             "2. **去杂与质感清洗**：切到「擦除重绘」或「底图调色」微调对比度与暗部层次，锁定商品几何轮廓不形变；\n"
             "3. **无损装饰叠加**：所有促销角标、价格卡、指引线保持独立图层，随时可替换；\n"
             "4. **高清输出**：确认无误后点击右下角「导出 2x PNG」获取高清晰成图。"
+        )
+        actions.append(
+            {
+                "id": "polish_direct_clean_texture",
+                "label": "一键执行 2D 质感清洗（确定性直修）",
+                "kind": "direct_polish",
+                "payload": {
+                    "operation": "clean_texture",
+                    "sku_id": sku["id"] if sku else None,
+                    "task_id": task["id"] if task else None,
+                },
+            }
         )
         actions.append(
             {
@@ -879,10 +1017,10 @@ def _build_local_advisor_response(
     # Lovart Skill Intent D: Commercial Video & Same-Source Frame Fallback
     if skill_id == "video-commercial":
         reply = (
-            "商业短视频建议按 Lovart「单主题分镜 + 不变主体 DNA + 同源抽帧降级」执行：\n"
+            "商业短视频建议按 Lovart「单主题分镜 + 不变主体 DNA + 同源抽帧降级 + 原声 -60dB 静音保护」执行：\n"
             "1. **先锁静帧再动**：先在批量矩阵确认达标场景图并勾选为视频首帧，再放行视频生成，避免纯文生视频导致商品变形；\n"
-            "2. **15s 四拍节奏**：0–3s 视觉钩子（材质微距）→ 3–8s 核心动作演示 → 8–12s 场景代入 → 12–15s 品牌标版与行动指引；\n"
-            "3. **同源抽帧降级**：落地页/详情页需静图封面时，直接从成片主视频抽帧，确保光影色温 100% 无跳变。"
+            "2. **15s 四拍节奏 & 四轨时间线**：0–3s 视觉钩子 → 3–8s 核心演示 → 8–12s 场景代入 → 12–15s 品牌收口，并在时间线锁定原声 `≤ -60dB` 防止多语种配音串音；\n"
+            "3. **同源抽帧降级与导演提案**：静图封面直接从成片主视频抽帧，并可一键导出 16:9 跨境上新导演提案 HTML 用于团队审片。"
         )
         actions.append(
             {
@@ -892,6 +1030,15 @@ def _build_local_advisor_response(
                 "payload": {"view": "matrix"},
             }
         )
+        if sku:
+            actions.append(
+                {
+                    "id": "video_open_proposal_html",
+                    "label": "导出 16:9 导演提案 HTML",
+                    "kind": "open_proposal_html",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
         return _finalize(
             reply,
             rationale,
@@ -1315,7 +1462,7 @@ async def run_copilot_chat(
         "返回严格 JSON："
         '{"reply": "简洁清晰的中文回复", '
         '"rationale": [{"title": "依据标题", "detail": "基于上下文的数据事实与判断理由", "metric": "可选简短指标", "tone": "info|warn|good"}], '
-        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|open_listing_modal|open_video_storyboard|slice_grid|distill_brand_skill|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
+        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|open_listing_modal|open_video_storyboard|open_continuity_ledger|run_compliance_audit|run_ripple_check|open_proposal_html|export_proposal_html|direct_polish|slice_grid|distill_brand_skill|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
         '"placeholder_facts": ["可选：上线前需核实或替换的占位文案/参数"], '
         '"follow_ups": ["后续追问1", "后续追问2"]}'
     )

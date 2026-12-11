@@ -19,6 +19,7 @@ import type {
   SupportedLanguageCode,
 } from '../types/workbench';
 import type { CustomNodeData } from './CanvasExtraNodes';
+import { AutoLinkPromptInput } from './Canvas/AutoLinkPromptInput';
 
 interface NodeInlineQuickEditorProps {
   nodeId: string;
@@ -53,6 +54,8 @@ export function NodeInlineQuickEditor({
   const setEditingSkuId = useWorkbenchStore((s) => s.setEditingSkuId);
 
   const sku = skus.find((item) => item.id === data.skuId) ?? null;
+  const activeBrand =
+    brands.find((item) => item.id === sku?.brand_id) ?? brands[0] ?? null;
   const task = data.taskId
     ? tasks.find(
         (item) => item.id === data.taskId || item.node_id === data.taskId
@@ -85,6 +88,10 @@ export function NodeInlineQuickEditor({
 
   // Generic node label & fields
   const [label, setLabel] = useState(data.label || '');
+  const [promptNodeText, setPromptNodeText] = useState(data.promptText || '');
+  const [llmPromptText, setLlmPromptText] = useState(
+    data.systemPrompt || data.userTemplate || ''
+  );
   const [savedToast, setSavedToast] = useState(false);
 
   useEffect(() => {
@@ -108,7 +115,9 @@ export function NodeInlineQuickEditor({
 
   useEffect(() => {
     setLabel(data.label || '');
-  }, [nodeId, data.label]);
+    setPromptNodeText(data.promptText || '');
+    setLlmPromptText(data.systemPrompt || data.userTemplate || '');
+  }, [nodeId, data.label, data.promptText, data.systemPrompt, data.userTemplate]);
 
   const flashSaved = () => {
     setSavedToast(true);
@@ -125,7 +134,7 @@ export function NodeInlineQuickEditor({
   if (nodeType === 'sourceNode' && sku) {
     return (
       <div
-        className="nodrag nowheel mt-1.5 w-[296px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+        className="nodrag nowheel mt-1.5 w-[296px] rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-2 flex items-center justify-between gap-1">
@@ -136,7 +145,7 @@ export function NodeInlineQuickEditor({
             <button
               type="button"
               onClick={() => setEditingSkuId(sku.id)}
-              className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+              className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
             >
               完整编辑
             </button>
@@ -159,7 +168,7 @@ export function NodeInlineQuickEditor({
               type="text"
               value={skuName}
               onChange={(e) => setSkuName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             />
           </label>
           <label className="block text-[10px] text-[var(--ef-ink-muted)]">
@@ -173,7 +182,7 @@ export function NodeInlineQuickEditor({
                   sku.copy_style || 'luxury_minimal'
                 )
               }
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
             >
               {SUPPORTED_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -183,21 +192,21 @@ export function NodeInlineQuickEditor({
             </select>
           </label>
           <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-            核心卖点（逗号分隔）
+            核心卖点
             <textarea
               rows={2}
               value={skuPoints}
               onChange={(e) => setSkuPoints(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             />
           </label>
           <div className="flex items-center justify-between gap-1.5 pt-0.5">
             <button
               type="button"
               onClick={() => openProductFolder(sku.id)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[10px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[10px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
             >
-              <FolderOpen className="h-3 w-3 text-[#E5A93C]" />
+              <FolderOpen className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
               打开完整产品素材目录
             </button>
             <button
@@ -219,7 +228,7 @@ export function NodeInlineQuickEditor({
                   setSavingSource(false);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854] disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
             >
               {savingSource ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -240,17 +249,17 @@ export function NodeInlineQuickEditor({
   if (nodeType === 'brandNode' && sku) {
     return (
       <div
-        className="nodrag nowheel mt-1.5 w-[276px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+        className="nodrag nowheel mt-1.5 w-[276px] rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-2 font-semibold text-[var(--ef-ink)]">
-          直接切换品牌基因包
+          品牌基因
         </div>
         <select
           aria-label="节点内切换品牌基因"
           value={sku.brand_id}
           onChange={(e) => void bindSkuBrand(sku.id, e.target.value)}
-          className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+          className="w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
         >
           {brands.map((b) => (
             <option key={b.id} value={b.id}>
@@ -258,9 +267,6 @@ export function NodeInlineQuickEditor({
             </option>
           ))}
         </select>
-        <p className="mt-1.5 text-[10px] text-[var(--ef-ink-muted)]">
-          切换后自动同步到该 SKU 的全套布光、镜头与配色约束。
-        </p>
       </div>
     );
   }
@@ -269,15 +275,12 @@ export function NodeInlineQuickEditor({
   if (nodeType === 'plannerNode' && sku) {
     return (
       <div
-        className="nodrag nowheel mt-1.5 w-[292px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+        className="nodrag nowheel mt-1.5 w-[292px] rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-1.5 font-semibold text-[var(--ef-ink)]">
-          VLM 10 格分镜策划引擎
+        <div className="mb-2.5 font-semibold text-[var(--ef-ink)]">
+          VLM 10 格分镜策划
         </div>
-        <p className="mb-2.5 text-[11px] leading-relaxed text-[var(--ef-ink-muted)]">
-          根据当前商品卖点与品牌基因生成 1 主图 + 4 场景 + 3 细节 + 2 视频节点。
-        </p>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -290,7 +293,7 @@ export function NodeInlineQuickEditor({
                 setPlanning(false);
               }
             }}
-            className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
           >
             {planning ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -310,7 +313,7 @@ export function NodeInlineQuickEditor({
                 setPlanning(false);
               }
             }}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:border-[#E5A93C] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
           >
             仅规划 10 格
           </button>
@@ -341,7 +344,7 @@ export function NodeInlineQuickEditor({
 
     return (
       <div
-        className="nodrag nowheel mt-1.5 w-[316px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+        className="nodrag nowheel mt-1.5 w-[316px] rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -366,15 +369,18 @@ export function NodeInlineQuickEditor({
         </div>
 
         <div className="space-y-2">
-          <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-            画面提示词 (Prompt)
-            <textarea
+          <div className="block text-[10px] text-[var(--ef-ink-muted)]">
+            <div className="mb-1">提示词 (输入 @ 引用)</div>
+            <AutoLinkPromptInput
               rows={3}
+              compact
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              onChange={setPrompt}
+              skuCode={sku?.sku_code}
+              brandName={activeBrand?.name}
+              ariaLabel="节点画面提示词"
             />
-          </label>
+          </div>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[10px] text-[var(--ef-ink-muted)]">
@@ -386,7 +392,7 @@ export function NodeInlineQuickEditor({
                     e.target.value as '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               >
                 {ASPECT_RATIOS.map((r) => (
                   <option key={r} value={r}>
@@ -396,11 +402,11 @@ export function NodeInlineQuickEditor({
               </select>
             </label>
             <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-              文案留白区
+              留白区
               <select
                 value={safeArea}
                 onChange={(e) => setSafeArea(e.target.value as SafeAreaPosition)}
-                className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)]"
+                className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               >
                 {SAFE_AREAS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -412,12 +418,12 @@ export function NodeInlineQuickEditor({
           </div>
 
           <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-            主标题文案
+            主标题
             <input
               type="text"
               value={copyTitle}
               onChange={(e) => setCopyTitle(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
             />
           </label>
 
@@ -426,16 +432,16 @@ export function NodeInlineQuickEditor({
               type="button"
               disabled={savingTask}
               onClick={() => void saveTask(false)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:border-[#E5A93C]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
             >
-              {savedToast ? <Check className="h-3 w-3 text-[#22C55E]" /> : <Save className="h-3 w-3" />}
+              {savedToast ? <Check className="h-3 w-3 text-[#16A34A]" /> : <Save className="h-3 w-3" />}
               {savedToast ? '已保存' : '仅保存'}
             </button>
             <button
               type="button"
               disabled={savingTask}
               onClick={() => void saveTask(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
             >
               {savingTask ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -453,15 +459,15 @@ export function NodeInlineQuickEditor({
   // --- 5. Logic / AI / Prompt / Translate / HTTP / Code / Condition / Trigger Nodes ---
   return (
     <div
-      className="nodrag nowheel mt-1.5 w-[296px] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+      className="nodrag nowheel mt-1.5 w-[296px] rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 text-left text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="font-semibold text-[var(--ef-ink)]">就地编辑节点</span>
         <div className="flex items-center gap-1">
           {savedToast && (
-            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#22C55E]">
-              <Check className="h-3 w-3" /> 已自动同步
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#16A34A]">
+              <Check className="h-3 w-3" /> 已同步
             </span>
           )}
           {onClose && (
@@ -485,32 +491,46 @@ export function NodeInlineQuickEditor({
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             onBlur={() => commitNodePatch({ label: label.trim() || data.label })}
-            className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
           />
         </label>
 
         {nodeType === 'promptNode' && (
-          <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-            风格 / 光影附加提示词
-            <textarea
+          <div className="block text-[10px] text-[var(--ef-ink-muted)]">
+            <div className="mb-1">附加提示词 (@ 引用)</div>
+            <AutoLinkPromptInput
               rows={3}
-              defaultValue={data.promptText || ''}
-              onBlur={(e) => commitNodePatch({ promptText: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              compact
+              value={promptNodeText}
+              onChange={(nextVal) => {
+                setPromptNodeText(nextVal);
+                data.onUpdateNodeData?.(nodeId, { promptText: nextVal });
+              }}
+              onBlur={() => commitNodePatch({ promptText: promptNodeText })}
+              skuCode={sku?.sku_code}
+              brandName={activeBrand?.name}
+              ariaLabel="风格光影附加提示词"
             />
-          </label>
+          </div>
         )}
 
         {nodeType === 'llmNode' && (
-          <label className="block text-[10px] text-[var(--ef-ink-muted)]">
-            系统提示词 / 指令模板
-            <textarea
+          <div className="block text-[10px] text-[var(--ef-ink-muted)]">
+            <div className="mb-1">系统指令 (@ 引用)</div>
+            <AutoLinkPromptInput
               rows={3}
-              defaultValue={data.systemPrompt || data.userTemplate || ''}
-              onBlur={(e) => commitNodePatch({ systemPrompt: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+              compact
+              value={llmPromptText}
+              onChange={(nextVal) => {
+                setLlmPromptText(nextVal);
+                data.onUpdateNodeData?.(nodeId, { systemPrompt: nextVal });
+              }}
+              onBlur={() => commitNodePatch({ systemPrompt: llmPromptText })}
+              skuCode={sku?.sku_code}
+              brandName={activeBrand?.name}
+              ariaLabel="系统提示词指令模板"
             />
-          </label>
+          </div>
         )}
 
         {nodeType === 'translateNode' && (

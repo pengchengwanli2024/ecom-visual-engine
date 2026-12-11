@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   AtSign,
+  BookmarkPlus,
   Bot,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Compass,
   FileWarning,
   Image as ImageIcon,
-  Info,
   Layers,
   Loader2,
   Palette,
@@ -29,11 +27,18 @@ import {
   type CopilotTraceStep,
   type CopilotWizardAnswers,
 } from '../api/copilot';
-import { sliceGridImage } from '../api/creative';
+import {
+  directPolishImage,
+  getProposalHtmlUrl,
+  runComplianceAudit,
+  runRippleCheck,
+  sliceGridImage,
+} from '../api/creative';
 import {
   useWorkbenchStore,
   type WorkbenchView,
 } from '../store/useWorkbenchStore';
+import type { DirectPolishOperation } from '../types/workbench';
 
 interface ChatEntry {
   id: string;
@@ -62,9 +67,12 @@ interface SlashSkillDef {
 }
 
 const SOURCE_TAG_STYLES: Record<SkillSourceTag, string> = {
-  Lovart: 'border-[#E5A93C]/40 bg-[#E5A93C]/14 text-[#E5A93C]',
-  TapNow: 'border-[#38BDF8]/40 bg-[#38BDF8]/14 text-[#38BDF8]',
-  LibTV: 'border-[#A78BFA]/40 bg-[#A78BFA]/14 text-[#A78BFA]',
+  Lovart:
+    'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
+  TapNow:
+    'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
+  LibTV:
+    'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
 };
 
 const SLASH_SKILLS: SlashSkillDef[] = [
@@ -218,7 +226,7 @@ function renderFormattedLine(line: string, lineIndex: number) {
           return (
             <code
               key={idx}
-              className="mx-0.5 rounded bg-[var(--ef-surface)] px-1 py-0.5 font-mono-tabular text-[11px] text-[var(--ef-accent)]"
+              className="mx-0.5 rounded bg-[var(--ef-surface-subtle)] px-1 py-0.5 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
             >
               {part.slice(1, -1)}
             </code>
@@ -302,6 +310,7 @@ export function GlobalCopilotDrawer() {
     dispatchStudioAction,
     runVlmPlan,
     createSkill,
+    createMemory,
     setNotice,
   } = useWorkbenchStore();
 
@@ -362,6 +371,13 @@ export function GlobalCopilotDrawer() {
         label: `参考规则板 (${activeSku?.reference_rules?.length})`,
       });
     }
+    if (activeSku?.continuity_ledger) {
+      list.push({
+        kind: 'continuity_ledger',
+        id: activeSku.id,
+        label: `四轴连续性账本 (${activeSku.continuity_ledger.product_lock?.primary_ref_token || '@Image1'})`,
+      });
+    }
     return list;
   }, [activeSku, activeTask, activeView, copilotContextNodeId]);
 
@@ -392,6 +408,18 @@ export function GlobalCopilotDrawer() {
       kind: 'reference_board',
       label: `@参考规则板 · ${activeSku?.reference_rules?.length ?? 0} 条契约`,
     });
+    if (activeSku) {
+      items.push({
+        kind: 'continuity_ledger',
+        id: activeSku.id,
+        label: `@四轴连续性账本 · ${activeSku.sku_code}`,
+      });
+      items.push({
+        kind: 'compliance_audit',
+        id: activeSku.id,
+        label: `@合规体检报告 · ${activeSku.compliance_audit?.verdict || '待体检'}`,
+      });
+    }
     return items;
   }, [activeBrand, activeSku, activeTask]);
 
@@ -439,13 +467,16 @@ export function GlobalCopilotDrawer() {
     {
       id: 'copilot_welcome',
       role: 'assistant',
-      content:
-        '你好，我是 **EcomFlow AI 副驾驶**。支持**点选自动挂芯片**、输入 `/` 调用 **12 大融合专项技能（Lovart · TapNow · LibTV）**、输入 `@` 精准引用参考规则板与品牌基因，也可直接开启「**3 步视觉策略向导**」。每次回复都会附带白盒轨迹、决策依据与诚实的「待替换占位事实」。',
+      content: '输入 `/` 调用 12 项技能，`@` 引用资产，或直接提问。',
     },
   ]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [executedIds, setExecutedIds] = useState<Record<string, boolean>>({});
+  const [savedArtiMap, setSavedArtiMap] = useState<
+    Record<string, 'memory' | 'skill' | 'both'>
+  >({});
+  const [savingArtiKey, setSavingArtiKey] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const handleSend = useCallback(
@@ -582,8 +613,8 @@ export function GlobalCopilotDrawer() {
     const instructions = [
       `# ${brandName} 跨境视觉风格技能（Skill Distiller 沉淀）`,
       `- 视觉调性：${(b?.voice_tone || []).join('、') || '克制专业、高转化商业摄影'}`,
-      `- 品牌色板：主色 ${b?.color_palette.primary || '#14161B'} / 强调色 ${b?.color_palette.accent || '#E5A93C'} / 底色 ${b?.color_palette.bg || '#F5F7FA'}`,
-      `- 字体搭配：展示标题 ${b?.display_font || 'Plus Jakarta Sans'} / 正文 ${b?.body_font || 'Inter'}`,
+      `- 品牌色板：主色 ${b?.color_palette.primary || '#111315'} / 强调色 ${b?.color_palette.accent || '#2563EB'} / 底色 ${b?.color_palette.bg || '#F6F7F9'}`,
+      `- 字体搭配：展示标题 ${b?.display_font || 'Plus Jakarta Sans'} / 正文 ${b?.body_font || 'DM Sans'}`,
       `- 布光与镜头：${b?.lighting_style || '自然北窗柔光 5200K'}；${b?.camera_lens || '50mm f/2.8 静物视角'}`,
       `- 画面红线：AI 生图底图严禁烤死价格与促销文字，预留安全留白由精修台独立矢量层排版；禁止 ${b?.negative_prompts || '杂乱道具、廉价塑料反光'}`,
       ...(rules.length > 0
@@ -610,6 +641,80 @@ export function GlobalCopilotDrawer() {
         type: 'info',
         text: `已将「${brandName}」蒸馏保存至「设置 → 技能与插件」，团队新批次可直接复用。`,
       });
+    }
+  };
+
+  const handleSaveReplyToTeam = async (
+    msg: ChatEntry,
+    mode: 'memory' | 'skill'
+  ) => {
+    const opKey = `${msg.id}:${mode}`;
+    if (savingArtiKey) return;
+    setSavingArtiKey(opKey);
+    const titleBase =
+      msg.skillUsed?.label ||
+      (activeSku ? `${activeSku.sku_code} 运营视觉经验` : '团队创作规范沉淀');
+    const cleanBody = msg.content.replace(/\*\*/g, '').trim();
+    try {
+      if (mode === 'memory') {
+        const created = await createMemory({
+          tier: 'procedural',
+          scope: activeBrand ? 'brand' : activeSku ? 'sku' : 'global',
+          scope_label:
+            activeBrand?.name || activeSku?.sku_code || '全局工作区',
+          title: `${titleBase} · 团队记忆`,
+          content: cleanBody.slice(0, 1200),
+          pinned: false,
+        });
+        if (created) {
+          setSavedArtiMap((prev) => ({
+            ...prev,
+            [msg.id]: prev[msg.id] === 'skill' ? 'both' : 'memory',
+          }));
+          setNotice({
+            type: 'info',
+            text: `已一键沉淀为团队记忆「${created.title}」（可在设置 → 分层记忆查看与置顶）`,
+          });
+        }
+      } else {
+        const created = await createSkill({
+          name: `${titleBase} · 复现技能`,
+          category:
+            msg.skillUsed?.id === 'pricing-cfo'
+              ? 'qa'
+              : msg.skillUsed?.id === 'multi-size-safe-area'
+                ? 'localization'
+                : 'visual',
+          version: '1.0.0',
+          description: `由 AI 副驾驶回复一键沉淀的团队可执行技能（来源：${msg.contextLabel || contextSummary}）。`,
+          instructions: cleanBody.slice(0, 2400),
+          trigger_keywords: [
+            activeSku?.sku_code || '跨境电商',
+            activeBrand?.name || '品牌规范',
+            msg.skillUsed?.label || '副驾驶沉淀',
+          ],
+        });
+        if (created) {
+          setSavedArtiMap((prev) => ({
+            ...prev,
+            [msg.id]: prev[msg.id] === 'memory' ? 'both' : 'skill',
+          }));
+          setNotice({
+            type: 'info',
+            text: `已一键沉淀为团队技能「${created.name}」（可在设置 → 技能与插件复用与进化）`,
+          });
+        }
+      }
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? error.message
+            : '沉淀为团队记忆/技能失败，请确认已登录编辑权限账号',
+      });
+    } finally {
+      setSavingArtiKey(null);
     }
   };
 
@@ -642,7 +747,9 @@ export function GlobalCopilotDrawer() {
         break;
       case 'open_video_storyboard':
         if (activeView === 'studio') {
-          window.dispatchEvent(new CustomEvent('ecomflow:open-video-storyboard'));
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('ecomflow:open-video-storyboard'));
+          }
           setNotice({
             type: 'info',
             text: '已在精修台打开「短视频分镜台」抽屉',
@@ -654,16 +761,171 @@ export function GlobalCopilotDrawer() {
             type: 'info',
             text: '已跳转至「调研素材 → 短视频剧本分镜与 3 秒钩子 A/B 实验室」',
           });
-          window.setTimeout(() => {
-            const section = document.querySelector(
-              '[data-testid="product-video-storyboard-section"]'
-            );
-            if (section && typeof section.scrollIntoView === 'function') {
-              section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }, 150);
+          if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              const section = document.querySelector(
+                '[data-testid="product-video-storyboard-section"]'
+              );
+              if (section && typeof section.scrollIntoView === 'function') {
+                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }, 150);
+          }
         }
         break;
+      case 'open_continuity_ledger':
+        if (activeView === 'studio') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('ecomflow:open-continuity-ledger'));
+          }
+          setNotice({
+            type: 'info',
+            text: '已在精修台抽屉打开「四轴跨镜头连续性账本」',
+          });
+        } else {
+          setActiveView('assets');
+          setAssetHubTab('folders');
+          setNotice({
+            type: 'info',
+            text: '已跳转至「调研素材 → LibTV 四轴跨镜头连续性账本」',
+          });
+          if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              const section = document.querySelector(
+                '[data-testid="product-continuity-ledger-section"]'
+              );
+              if (section && typeof section.scrollIntoView === 'function') {
+                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }, 150);
+          }
+        }
+        break;
+      case 'run_compliance_audit': {
+        const targetSkuId =
+          String(action.payload.sku_id || '').trim() || activeSku?.id || '';
+        if (!targetSkuId) {
+          setNotice({ type: 'error', text: '当前未选中 SKU，无法执行上新合规体检' });
+          break;
+        }
+        try {
+          const audit = await runComplianceAudit(targetSkuId, {
+            marketplace: String(action.payload.marketplace || 'auto'),
+            target_lang:
+              String(action.payload.target_lang || '') ||
+              activeSku?.target_lang ||
+              'de',
+          });
+          await fetchState();
+          setNotice({
+            type: audit.verdict === 'BLOCKED' ? 'error' : 'info',
+            text: `合规体检完成（${audit.verdict}）：已验真 ${audit.claim_counts.verified} · 待核 ${audit.claim_counts.pending} · 红线拦截 ${audit.claim_counts.blocked}`,
+          });
+        } catch (error) {
+          setNotice({
+            type: 'error',
+            text:
+              error instanceof Error
+                ? error.message
+                : '跨平台上新合规体检失败',
+          });
+        }
+        break;
+      }
+      case 'run_ripple_check': {
+        const targetSkuId =
+          String(action.payload.sku_id || '').trim() || activeSku?.id || '';
+        if (!targetSkuId) {
+          setNotice({ type: 'error', text: '当前未选中 SKU，无法执行跨镜 Ripple 校验' });
+          break;
+        }
+        try {
+          const ripple = await runRippleCheck(targetSkuId, {
+            selling_points: activeSku?.selling_points,
+          });
+          setNotice({
+            type: ripple.high_count > 0 ? 'error' : 'info',
+            text:
+              ripple.total_alerts > 0
+                ? `跨镜 Ripple 校验发现 ${ripple.total_alerts} 项告警（高危 ${ripple.high_count} 项），请在视频导演台一键联动同步`
+                : '跨镜 Ripple 校验通过：卖点、光学色温与 @Image1 锁全部一致',
+          });
+        } catch (error) {
+          setNotice({
+            type: 'error',
+            text:
+              error instanceof Error
+                ? error.message
+                : '跨镜 Ripple 校验失败',
+          });
+        }
+        break;
+      }
+      case 'export_proposal_html':
+      case 'open_proposal_html': {
+        const targetSkuId =
+          String(action.payload.sku_id || '').trim() || activeSku?.id || '';
+        if (!targetSkuId) {
+          setNotice({ type: 'error', text: '当前未选中 SKU，无法打开 16:9 导演提案' });
+          break;
+        }
+        if (typeof window !== 'undefined') {
+          window.open(
+            getProposalHtmlUrl(targetSkuId),
+            '_blank',
+            'noopener,noreferrer'
+          );
+        }
+        setNotice({
+          type: 'info',
+          text: `已在新窗口打开 16:9 导演提案 HTML（支持直接打印导出 PDF）`,
+        });
+        break;
+      }
+      case 'direct_polish': {
+        const targetImageUrl =
+          String(action.payload.image_url || '').trim() ||
+          activeTask?.output_url ||
+          activeSku?.source_images?.[0] ||
+          '';
+        const rawOp = String(action.payload.operation || 'clean_texture');
+        const operation: DirectPolishOperation =
+          rawOp === 'remove_bg' || rawOp === 'upscale_4k'
+            ? rawOp
+            : 'clean_texture';
+        if (!targetImageUrl) {
+          setActiveView('studio');
+          setNotice({
+            type: 'info',
+            text: '当前暂无可精修图片，请先在精修台载入商品图后再执行 2D 直操精修',
+          });
+          break;
+        }
+        try {
+          const polished = await directPolishImage({
+            operation,
+            image_url: targetImageUrl,
+            sku_id: activeSku?.id ?? null,
+            task_id: activeTask?.id ?? null,
+          });
+          await fetchState();
+          setNotice({
+            type: 'info',
+            text: `2D 直操精修完成（${operation} · ${polished.engine_used} · SHA-256 已校验${
+              polished.has_alpha ? ' · RGBA 透明通道通过' : ''
+            }）`,
+          });
+        } catch (error) {
+          setNotice({
+            type: 'error',
+            text:
+              error instanceof Error
+                ? error.message
+                : '2D 直操精修失败，请检查底图路径后重试',
+          });
+        }
+        break;
+      }
       case 'slice_grid': {
         const targetImageUrl =
           String(action.payload.image_url || '').trim() ||
@@ -785,53 +1047,44 @@ export function GlobalCopilotDrawer() {
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]">
-            <Sparkles className="h-4 w-4" />
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]">
+            <Sparkles className="h-3.5 w-3.5" />
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="truncate text-xs font-semibold text-[var(--ef-ink)]">
-                EcomFlow AI 副驾驶
-              </h2>
-              <span className="rounded bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
-                ⌘J
-              </span>
-              <span className="rounded-full border border-[#22C55E]/30 bg-[#22C55E]/10 px-1.5 py-0.5 text-[9px] font-medium text-[#15803D] dark:text-[#86EFAC]">
-                自动路由
-              </span>
-            </div>
-            <p className="truncate text-[10px] text-[var(--ef-ink-muted)]">
-              点选芯片 · /技能胶囊 · @引用 · 决策依据
-            </p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+              AI 助手
+            </h2>
+            <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+              ⌘J
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            title="开启 3 步电商视觉策略澄清向导"
+            title="开启 3 步视觉策略向导"
             onClick={() => {
               setWizardOpen((v) => !v);
               setWizardStep(0);
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors ${
+            className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
               wizardOpen
-                ? 'border-[#E5A93C] bg-[#E5A93C]/18 text-[var(--ef-accent)]'
-                : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]'
+                ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
             }`}
           >
-            <Wand2 className="h-3 w-3 text-[#E5A93C]" />
-            策略向导
+            <Wand2 className="h-3 w-3" />
+            向导
           </button>
           <button
             type="button"
-            title="清空当前对话"
+            title="清空对话"
             onClick={() => {
               setMessages([
                 {
                   id: 'copilot_welcome',
                   role: 'assistant',
-                  content:
-                    '对话已清空。输入 `/` 可调用 12 大融合专项技能（Lovart · TapNow · LibTV），输入 `@` 可精准绑定 SKU、精修层或参考规则板。',
+                  content: '输入 `/` 调用 12 项技能，`@` 引用资产，或直接提问。',
                 },
               ]);
               setExecutedIds({});
@@ -852,24 +1105,21 @@ export function GlobalCopilotDrawer() {
       </div>
 
       {/* Live Context Strip */}
-      <div className="flex items-center gap-1.5 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-1.5 text-[10px] text-[var(--ef-ink-secondary)]">
-        <Compass className="h-3 w-3 shrink-0 text-[#E5A93C]" />
-        <span className="shrink-0 font-medium text-[var(--ef-ink-muted)]">
-          当前上下文：
-        </span>
+      <div className="flex items-center gap-1.5 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
+        <Compass className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" />
         <span className="truncate font-medium text-[var(--ef-ink)]">
           {contextSummary}
         </span>
       </div>
 
-      {/* Lovart-style Interactive 3-Step Clarification Wizard Card */}
+      {/* Interactive 3-Step Clarification Wizard Card */}
       {wizardOpen && (
         <div className="border-b border-[var(--ef-border)] bg-[var(--ef-bg-subtle)] p-3.5">
-          <div className="rounded-2xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] p-3.5 shadow-[var(--ef-shadow-sm)]">
+          <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="rounded-md bg-[#E5A93C]/18 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
-                  提问 {wizardStep + 1}/{WIZARD_STEPS.length}
+              <div className="flex items-center gap-2">
+                <span className="rounded-md bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-ink)]">
+                  {wizardStep + 1}/{WIZARD_STEPS.length}
                 </span>
                 <span className="text-xs font-semibold text-[var(--ef-ink)]">
                   {WIZARD_STEPS[wizardStep].title}
@@ -878,7 +1128,7 @@ export function GlobalCopilotDrawer() {
               <button
                 type="button"
                 onClick={() => setWizardOpen(false)}
-                className="text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                className="text-[11px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
               >
                 收起
               </button>
@@ -896,15 +1146,15 @@ export function GlobalCopilotDrawer() {
                     }}
                     className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition-colors ${
                       chosen
-                        ? 'border-[#E5A93C] bg-[#E5A93C]/14 font-medium text-[var(--ef-ink)]'
-                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                        ? 'border-[var(--ef-ink)] bg-[var(--ef-surface-subtle)] font-medium text-[var(--ef-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
                     }`}
                   >
                     <span
                       className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md font-mono-tabular text-[9px] font-semibold ${
                         chosen
-                          ? 'bg-[#E5A93C] text-[#111827]'
-                          : 'bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
+                          ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                          : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]'
                       }`}
                     >
                       {String.fromCharCode(65 + idx)}
@@ -930,7 +1180,7 @@ export function GlobalCopilotDrawer() {
                   <button
                     type="button"
                     onClick={() => setWizardStep((s) => s + 1)}
-                    className="rounded-lg bg-[#E5A93C] px-3 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                    className="rounded-lg bg-[var(--ef-primary)] px-3 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                   >
                     下一步
                   </button>
@@ -938,10 +1188,10 @@ export function GlobalCopilotDrawer() {
                   <button
                     type="button"
                     onClick={completeWizard}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-3 py-1 text-[11px] font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
                   >
                     <Sparkles className="h-3 w-3" />
-                    生成视觉策略
+                    生成方案
                   </button>
                 )}
               </div>
@@ -961,7 +1211,7 @@ export function GlobalCopilotDrawer() {
                 msg.role === 'user' ? 'items-end' : 'items-start'
               }`}
             >
-              {/* Collapsible White-Box Execution Trace (Lovart pattern) */}
+              {/* Collapsible White-Box Execution Trace */}
               {msg.role === 'assistant' && msg.traceSteps && msg.traceSteps.length > 0 && (
                 <div className="w-[94%]">
                   <button
@@ -974,10 +1224,10 @@ export function GlobalCopilotDrawer() {
                     }
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[10px] text-[var(--ef-ink-muted)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
                   >
-                    <ShieldCheck className="h-3 w-3 text-[#22C55E]" />
+                    <ShieldCheck className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
                     <span>
-                      思考与核查完成（{msg.traceSteps.length} 步
-                      {msg.skillUsed ? ` · 技能：${msg.skillUsed.label}` : ''}）
+                      核查轨迹（{msg.traceSteps.length} 步
+                      {msg.skillUsed ? ` · ${msg.skillUsed.label}` : ''}）
                     </span>
                     {traceOpen ? (
                       <ChevronDown className="h-3 w-3" />
@@ -986,13 +1236,15 @@ export function GlobalCopilotDrawer() {
                     )}
                   </button>
                   {traceOpen && (
-                    <div className="mt-1.5 space-y-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg-subtle)] p-2.5 text-[10px]">
+                    <div className="mt-1.5 space-y-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-[10px]">
                       {msg.traceSteps.map((step, i) => (
                         <div key={i} className="flex items-start gap-1.5">
                           <span
-                            className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                              step.status === 'warn' ? 'bg-[#F59E0B]' : 'bg-[#22C55E]'
-                            }`}
+                            className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                step.status === 'warn' ? '#DC2626' : '#16A34A',
+                            }}
                           />
                           <div className="min-w-0">
                             <span className="font-semibold text-[var(--ef-ink)]">
@@ -1012,28 +1264,26 @@ export function GlobalCopilotDrawer() {
               <div
                 className={`max-w-[94%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                   msg.role === 'user'
-                    ? 'border border-[#E5A93C]/40 bg-[#E5A93C]/16 text-[var(--ef-ink)]'
-                    : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                    ? 'border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                    : 'border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
                 }`}
               >
                 {msg.role === 'assistant' && msg.mode && (
                   <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--ef-ink-muted)]">
-                    <Bot className="h-3 w-3 text-[#E5A93C]" />
+                    <Bot className="h-3 w-3" />
                     <span>
-                      {msg.mode === 'live-llm'
-                        ? '在线大模型深度分析'
-                        : '基于工作台实时数据的智能顾问'}
+                      {msg.mode === 'live-llm' ? '云端模型' : '本地顾问'}
                     </span>
                   </div>
                 )}
                 {msg.wizardSummary ? (
                   <div className="space-y-1 text-[11px]">
-                    <div className="font-semibold text-[var(--ef-accent)]">
-                      ✓ 已完成 3 步视觉策略澄清
+                    <div className="font-semibold text-[var(--ef-ink)]">
+                      视觉策略向导
                     </div>
-                    <div>Q1 渠道：{msg.wizardSummary.channel}</div>
-                    <div>Q2 风格：{msg.wizardSummary.visual_mode}</div>
-                    <div>Q3 节奏：{msg.wizardSummary.delivery_mode}</div>
+                    <div>渠道：{msg.wizardSummary.channel}</div>
+                    <div>风格：{msg.wizardSummary.visual_mode}</div>
+                    <div>节奏：{msg.wizardSummary.delivery_mode}</div>
                   </div>
                 ) : (
                   <div className="space-y-1">
@@ -1047,7 +1297,7 @@ export function GlobalCopilotDrawer() {
               {/* Decision Rationale Cards */}
               {msg.rationale && msg.rationale.length > 0 && (
                 <div className="w-[94%] space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ef-ink-muted)]">
+                  <div className="text-[10px] font-semibold text-[var(--ef-ink-muted)]">
                     决策依据 ({msg.rationale.length})
                   </div>
                   {msg.rationale.map((item, idx) => (
@@ -1056,14 +1306,18 @@ export function GlobalCopilotDrawer() {
                       className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ef-ink)]">
-                          {item.tone === 'good' ? (
-                            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#22C55E]" />
-                          ) : item.tone === 'warn' ? (
-                            <AlertTriangle className="h-3 w-3 shrink-0 text-[#F59E0B]" />
-                          ) : (
-                            <Info className="h-3 w-3 shrink-0 text-[#38BDF8]" />
-                          )}
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-ink)]">
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                item.tone === 'good'
+                                  ? '#16A34A'
+                                  : item.tone === 'warn'
+                                    ? '#DC2626'
+                                    : 'var(--ef-accent)',
+                            }}
+                          />
                           {item.title}
                         </span>
                         {item.metric && (
@@ -1080,12 +1334,12 @@ export function GlobalCopilotDrawer() {
                 </div>
               )}
 
-              {/* Honest Placeholder Facts Block (Lovart pattern) */}
+              {/* Honest Placeholder Facts Block */}
               {msg.placeholderFacts && msg.placeholderFacts.length > 0 && (
-                <div className="w-[94%] rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/[0.07] p-2.5 text-[10px] leading-relaxed text-[#B45309] dark:text-[#FCD34D]">
-                  <div className="mb-1 flex items-center gap-1 font-semibold">
+                <div className="w-[94%] rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-2.5 text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                  <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--ef-ink)]">
                     <FileWarning className="h-3 w-3 shrink-0" />
-                    仍需核实或替换的占位事实
+                    待核实占位事实
                   </div>
                   <ul className="list-disc space-y-0.5 pl-4">
                     {msg.placeholderFacts.map((fact, idx) => (
@@ -1105,10 +1359,10 @@ export function GlobalCopilotDrawer() {
                         key={action.id}
                         type="button"
                         onClick={() => void executeAction(msg.id, action)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                           done
-                            ? 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
-                            : 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] hover:bg-[#E5A93C]/22'
+                            ? 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]'
+                            : 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]'
                         }`}
                       >
                         <Wand2 className="h-3 w-3 shrink-0" />
@@ -1116,6 +1370,54 @@ export function GlobalCopilotDrawer() {
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Arti 1-Click Distill Reply to Team Memory / Reusable Skill */}
+              {msg.role === 'assistant' && msg.id !== 'copilot_welcome' && (
+                <div className="flex w-[94%] flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid={`arti-save-memory-${msg.id}`}
+                    disabled={
+                      Boolean(savingArtiKey) ||
+                      savedArtiMap[msg.id] === 'memory' ||
+                      savedArtiMap[msg.id] === 'both'
+                    }
+                    onClick={() => void handleSaveReplyToTeam(msg, 'memory')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  >
+                    {savingArtiKey === `${msg.id}:memory` ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <BookmarkPlus className="h-3 w-3" />
+                    )}
+                    {savedArtiMap[msg.id] === 'memory' ||
+                    savedArtiMap[msg.id] === 'both'
+                      ? '已沉淀记忆'
+                      : '沉淀为团队记忆'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`arti-save-skill-${msg.id}`}
+                    disabled={
+                      Boolean(savingArtiKey) ||
+                      savedArtiMap[msg.id] === 'skill' ||
+                      savedArtiMap[msg.id] === 'both'
+                    }
+                    onClick={() => void handleSaveReplyToTeam(msg, 'skill')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  >
+                    {savingArtiKey === `${msg.id}:skill` ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {savedArtiMap[msg.id] === 'skill' ||
+                    savedArtiMap[msg.id] === 'both'
+                      ? '已沉淀技能'
+                      : '沉淀为团队技能'}
+                  </button>
                 </div>
               )}
 
@@ -1127,7 +1429,7 @@ export function GlobalCopilotDrawer() {
                       key={q}
                       type="button"
                       onClick={() => void handleSend(q)}
-                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-left text-[10px] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]"
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-left text-[10px] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
                     >
                       ↳ {q}
                     </button>
@@ -1140,8 +1442,8 @@ export function GlobalCopilotDrawer() {
 
         {sending && (
           <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
-            正在读取上下文、技能与参考规则板…
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-ink)]" />
+            思考中…
           </div>
         )}
       </div>
@@ -1155,7 +1457,7 @@ export function GlobalCopilotDrawer() {
               type="button"
               disabled={sending}
               onClick={() => void handleSend(prompt)}
-              className="max-w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-left text-[10px] leading-snug text-[var(--ef-ink-secondary)] hover:border-[#E5A93C] hover:text-[var(--ef-ink)] disabled:opacity-50"
+              className="max-w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-left text-[10px] leading-snug text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-50"
             >
               {prompt}
             </button>
@@ -1163,9 +1465,8 @@ export function GlobalCopilotDrawer() {
         </div>
       </div>
 
-      {/* Lovart-style Point-and-Direct Context Chips + /Skill & @Mention Popover + Input */}
+      {/* Context Chips + /Skill & @Mention Popover + Input */}
       <div className="relative border-t border-[var(--ef-border)] p-3">
-        {/* Slash Skill / @Mention Popover */}
         {pickerMode === 'slash' && (
           <div
             role="listbox"
@@ -1174,7 +1475,7 @@ export function GlobalCopilotDrawer() {
             className="absolute bottom-full left-3 right-3 z-20 mb-2 max-h-80 overflow-y-auto rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
           >
             <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-              <span>12 大融合技能胶囊 · Lovart / TapNow / LibTV</span>
+              <span>12 项专项技能</span>
               <button type="button" onClick={() => setPickerMode(null)}>
                 <X className="h-3 w-3" />
               </button>
@@ -1197,12 +1498,12 @@ export function GlobalCopilotDrawer() {
                 }}
                 className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--ef-surface-subtle)]"
               >
-                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-ink)]">
                     <span>{skill.label}</span>
                     <span
-                      className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${SOURCE_TAG_STYLES[skill.source]}`}
+                      className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium leading-none ${SOURCE_TAG_STYLES[skill.source]}`}
                     >
                       {skill.source}
                     </span>
@@ -1224,7 +1525,7 @@ export function GlobalCopilotDrawer() {
             className="absolute bottom-full left-3 right-3 z-20 mb-2 rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
           >
             <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-              <span>精准引用对象（@）</span>
+              <span>引用对象（@）</span>
               <button type="button" onClick={() => setPickerMode(null)}>
                 <X className="h-3 w-3" />
               </button>
@@ -1247,11 +1548,11 @@ export function GlobalCopilotDrawer() {
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
               >
                 {cand.kind === 'brand' ? (
-                  <Palette className="h-3.5 w-3.5 text-[#E5A93C]" />
+                  <Palette className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
                 ) : cand.kind === 'studio_task' ? (
-                  <ImageIcon className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
                 ) : (
-                  <Layers className="h-3.5 w-3.5 text-[#22C55E]" />
+                  <Layers className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
                 )}
                 <span className="truncate">{cand.label}</span>
               </button>
@@ -1259,11 +1560,11 @@ export function GlobalCopilotDrawer() {
           </div>
         )}
 
-        {/* Active Point-and-Direct Chips + Active Skill Capsule */}
+        {/* Active Context Chips */}
         {(effectiveRefs.length > 0 || activeSkillMeta) && (
           <div className="mb-2 flex flex-wrap items-center gap-1">
             {activeSkillMeta && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#E5A93C]/50 bg-[#E5A93C]/16 px-2 py-0.5 text-[10px] font-semibold text-[var(--ef-accent)]">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-primary)] bg-[var(--ef-primary)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-primary-ink)]">
                 <Sparkles className="h-2.5 w-2.5" />
                 {activeSkillMeta.label}
                 <button
@@ -1281,7 +1582,7 @@ export function GlobalCopilotDrawer() {
               return (
                 <span
                   key={key}
-                  className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]"
+                  className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]"
                 >
                   <ImageIcon className="h-2.5 w-2.5 shrink-0 text-[var(--ef-ink-muted)]" />
                   <span className="truncate">{ref.label}</span>
@@ -1299,8 +1600,8 @@ export function GlobalCopilotDrawer() {
           </div>
         )}
 
-        {/* Input Box + /Skill & @Mention triggers */}
-        <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-2 focus-within:border-[#E5A93C]">
+        {/* Input Box */}
+        <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-2 focus-within:border-[var(--ef-accent)]">
           <textarea
             rows={2}
             aria-label="向 AI 副驾驶提问或下达操作指令"
@@ -1320,20 +1621,20 @@ export function GlobalCopilotDrawer() {
                 void handleSend();
               }
             }}
-            placeholder="输入 / 调专项技能，@ 引用参考规则板，或直接提问..."
+            placeholder="输入 / 调技能，@ 引用资产，或直接提问..."
             className="w-full resize-none bg-transparent px-1 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
           />
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                title="调用 12 大融合专项技能（Lovart · TapNow · LibTV）(/)"
+                title="调用 12 项技能 (/)"
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'slash' ? null : 'slash'))
                 }
                 className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
                   pickerMode === 'slash'
-                    ? 'border-[#E5A93C] bg-[#E5A93C]/16 text-[var(--ef-accent)]'
+                    ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
                     : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
                 }`}
               >
@@ -1342,13 +1643,13 @@ export function GlobalCopilotDrawer() {
               </button>
               <button
                 type="button"
-                title="精准引用 SKU、精修层或参考规则板 (@)"
+                title="引用资产 (@)"
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'at' ? null : 'at'))
                 }
                 className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
                   pickerMode === 'at'
-                    ? 'border-[#E5A93C] bg-[#E5A93C]/16 text-[var(--ef-accent)]'
+                    ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
                     : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
                 }`}
               >
@@ -1361,7 +1662,7 @@ export function GlobalCopilotDrawer() {
               disabled={sending || !input.trim()}
               onClick={() => void handleSend()}
               aria-label="发送消息给 AI 副驾驶"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#E5A93C] text-[#111827] hover:bg-[#EEB854] disabled:opacity-45"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
             >
               {sending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

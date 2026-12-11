@@ -6,11 +6,11 @@ import {
 import { translateOzonError } from '../api/listing';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 
-const surface = 'min-w-0 rounded-xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5';
-const input = 'min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-[#0D1016] px-3 py-2 text-sm text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none disabled:opacity-50';
-const button = 'min-h-11 rounded-lg border border-white/15 px-3 py-2 text-xs text-[#E5E7EB] hover:bg-white/5 disabled:opacity-45';
-const mainButton = 'min-h-11 rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#F5BA4B] disabled:opacity-45';
-const muted = 'text-xs leading-5 text-[#9CA3AF]';
+const surface = 'min-w-0 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5';
+const input = 'min-h-10 w-full min-w-0 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none disabled:opacity-50';
+const button = 'min-h-10 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45';
+const mainButton = 'min-h-10 rounded-xl bg-[var(--ef-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45';
+const muted = 'text-xs leading-5 text-[var(--ef-ink-muted)]';
 const statusLabels: Record<string, string> = {
   FROZEN: '待独立审批', APPROVED: '已批准', SUBMITTING: '等待 Ozon 回执', UNKNOWN: '待核对备货结果',
   CONFIRMED: '已核对备货', REJECTED: '已驳回或备货失败',
@@ -72,9 +72,9 @@ function boxToRequest(draft: BoxDraft): FbsBox {
 function Counts({ products }: { products: FbsProduct[] }) {
   return (
     <ul className="space-y-1">
-      {products.map((row) => <li key={row.sku} className="flex justify-between gap-2 text-xs text-[#D1D5DB]">
+      {products.map((row) => <li key={row.sku} className="flex justify-between gap-2 text-xs text-[var(--ef-ink-secondary)]">
         <span className="min-w-0 break-words">{row.name || row.offer_id || `SKU ${row.sku}`}</span>
-        <span className="shrink-0 tabular-nums">{row.quantity} 件</span>
+        <span className="shrink-0 font-mono-tabular text-[var(--ef-ink)]">{row.quantity} 件</span>
       </li>)}
     </ul>
   );
@@ -267,8 +267,8 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
         role={feedback.error ? 'alert' : 'status'}
         className={
           isWarning
-            ? 'mt-3 rounded-lg border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-3 py-2 text-xs leading-5 text-[#B45309] dark:text-[#FCD34D]'
-            : `mt-3 text-xs leading-5 ${feedback.error ? 'text-[#FCA5A5]' : 'text-[#D1D5DB]'}`
+            ? 'mt-3 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs leading-5 text-[var(--ef-ink)]'
+            : `mt-3 text-xs leading-5 ${feedback.error ? 'text-[var(--ef-blocked)]' : 'text-[var(--ef-ink-secondary)]'}`
         }
       >
         {feedback.text}
@@ -281,47 +281,46 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
   return (
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <section className={surface} aria-label="Ozon FBS 备货申请">
-        <h2 className="text-base font-semibold text-[#F3F4F6]">Ozon FBS 备货申请</h2>
-        <p className={`mt-2 ${muted}`}>读取待备货货件，按实物分配并测量包裹。批准后可提交备货确认。</p>
+        <h2 className="text-sm font-semibold text-[var(--ef-ink)]">Ozon FBS 备货申请</h2>
         {!loading && !enabled && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-3 py-2 text-xs text-[#FCD34D]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink-secondary)]">
             <span>本工作区的发货写入未启用。</span>
             <button
               type="button"
               onClick={() => useWorkbenchStore.getState().setActiveView('settings')}
-              className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-medium hover:bg-[#F59E0B]/25"
+              className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
             >
               前往设置配置
             </button>
           </div>
         )}
-        <form onSubmit={readQuote} className="mt-4 space-y-2">
-          <label className="block text-xs text-[#E5E7EB]">
+        <form onSubmit={readQuote} className="mt-4 space-y-2.5">
+          <label className="block text-xs font-medium text-[var(--ef-ink-secondary)]">
             Ozon 货件编号
-            <input className={`mt-2 ${input}`} value={posting} autoComplete="off" required
+            <input className={`mt-1.5 font-mono-tabular ${input}`} value={posting} autoComplete="off" required
               onChange={(event) => { setPosting(event.target.value); setQuote(null); }} disabled={working} />
           </label>
           <button className={button} disabled={working} type="submit">读取货件与限制</button>
         </form>
         {quote && (
           <div className="mt-4 space-y-3">
-            <p className={`break-words ${muted}`}>货件 {quote.posting_number} · {quote.store_ref}</p>
+            <p className={`break-words font-mono-tabular ${muted}`}>货件 {quote.posting_number} · {quote.store_ref}</p>
             <Counts products={quote.products} />
-            <dl className="grid grid-cols-2 gap-2 rounded-lg bg-[#0D1016] p-3 text-xs text-[#D1D5DB]">
-              <div><dt className={muted}>包裹尺寸上限</dt><dd>{quote.limits.length_mm} × {quote.limits.width_mm} × {quote.limits.height_mm} mm</dd></div>
-              <div><dt className={muted}>包裹重量范围</dt><dd>{quote.limits.min_weight_g}–{quote.limits.max_weight_g} g</dd></div>
-              {quote.limits.max_posting_price_rub !== undefined && <div><dt className={muted}>收货点货值上限</dt><dd>{quote.limits.max_posting_price_rub} RUB</dd></div>}
-              {quote.limits.min_posting_price_rub !== undefined && <div><dt className={muted}>收货点货值下限</dt><dd>{quote.limits.min_posting_price_rub} RUB</dd></div>}
+            <dl className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 text-xs text-[var(--ef-ink)]">
+              <div><dt className={muted}>包裹尺寸上限</dt><dd className="font-mono-tabular">{quote.limits.length_mm} × {quote.limits.width_mm} × {quote.limits.height_mm} mm</dd></div>
+              <div><dt className={muted}>包裹重量范围</dt><dd className="font-mono-tabular">{quote.limits.min_weight_g}–{quote.limits.max_weight_g} g</dd></div>
+              {quote.limits.max_posting_price_rub !== undefined && <div><dt className={muted}>收货点货值上限</dt><dd className="font-mono-tabular">{quote.limits.max_posting_price_rub} RUB</dd></div>}
+              {quote.limits.min_posting_price_rub !== undefined && <div><dt className={muted}>收货点货值下限</dt><dd className="font-mono-tabular">{quote.limits.min_posting_price_rub} RUB</dd></div>}
             </dl>
             {canWrite && enabled && (
               <form onSubmit={freeze} className="space-y-3">
                 {boxes.map((box, index) => (
-                  <fieldset key={box.id} className="min-w-0 space-y-3 rounded-lg border border-white/10 p-3" disabled={working}>
-                    <legend className="px-1 text-sm font-medium text-[#F3F4F6]">包裹 {index + 1}</legend>
+                  <fieldset key={box.id} className="min-w-0 space-y-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3" disabled={working}>
+                    <legend className="px-1 text-xs font-semibold text-[var(--ef-ink)]">包裹 {index + 1}</legend>
                     <div className="grid grid-cols-2 gap-3">
                       {measurements.map(([field, label]) => (
                         <label className={muted} key={field}>{label}
-                          <input className={`mt-1 ${input}`} type="number" inputMode="numeric" min="1" step="1" required
+                          <input className={`mt-1 font-mono-tabular ${input}`} type="number" inputMode="numeric" min="1" step="1" required
                             value={box.dimensions[field]} onChange={(event) => updateBox(box.id, (current) => ({
                               ...current, dimensions: { ...current.dimensions, [field]: event.target.value },
                             }))} />
@@ -329,9 +328,9 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
                       ))}
                     </div>
                     {quote.products.map((row) => (
-                      <label key={row.sku} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2 text-xs text-[#D1D5DB]">
+                      <label key={row.sku} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
                         <span className="break-words">{row.name || row.offer_id || row.sku} 数量</span>
-                        <input type="number" inputMode="numeric" min="0" max={row.quantity} step="1" className={input}
+                        <input type="number" inputMode="numeric" min="0" max={row.quantity} step="1" className={`font-mono-tabular ${input}`}
                           value={box.counts[row.sku] ?? ''} onChange={(event) => updateBox(box.id, (current) => ({
                             ...current, counts: { ...current.counts, [row.sku]: event.target.value },
                           }))} />
@@ -345,8 +344,8 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
                 <button className={button} disabled={working || boxes.length >= 100} type="button" onClick={() => {
                   setBoxes((old) => [...old, boxFor()]); setMeasured(false);
                 }}>添加包裹</button>
-                <label className="flex min-h-11 items-center gap-2 text-xs text-[#E5E7EB]">
-                  <input type="checkbox" className="accent-[#E5A93C]" checked={measured}
+                <label className="flex min-h-10 items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
+                  <input type="checkbox" className="accent-[var(--ef-primary)]" checked={measured}
                     onChange={(event) => setMeasured(event.target.checked)} />
                   已按实物核对各包裹尺寸、重量、数量及收货点限制
                 </label>
@@ -360,29 +359,29 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
 
       <section className={surface} aria-label="FBS 发货台账">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#F3F4F6]">FBS 发货台账</h2>
+          <h2 className="text-sm font-semibold text-[var(--ef-ink)]">FBS 发货台账</h2>
           <button type="button" className={button} onClick={() => setReload((value) => value + 1)}>刷新台账</button>
         </div>
-        {listError && <p role="alert" className="mt-2 text-xs text-[#FCA5A5]">{listError}</p>}
+        {listError && <p role="alert" className="mt-2 text-xs text-[var(--ef-blocked)]">{listError}</p>}
         {initialReleaseId && selectedId === initialReleaseId && !loading && !listError && !selected && (
-          <p role="status" className="mt-3 text-xs text-[#FCD34D]">找不到原申请。请返回运营智能刷新建议。</p>
+          <p role="status" className="mt-3 text-xs text-[var(--ef-ink-secondary)]">找不到原申请。请返回运营智能刷新建议。</p>
         )}
         {!items.length && !listError && <p className={`mt-3 ${muted}`}>{loading ? '正在读取台账…' : '暂无发货申请。'}</p>}
         {items.length > 0 && <ul className="my-3 max-h-64 space-y-2 overflow-auto">
           {items.map((item) => <li key={item.id}>
-            <button type="button" aria-pressed={selectedId === item.id} className={`${button} w-full text-left aria-pressed:border-[#E5A93C]/40 aria-pressed:bg-[#E5A93C]/10`}
+            <button type="button" aria-pressed={selectedId === item.id} className={`${button} w-full text-left aria-pressed:border-[var(--ef-accent)] aria-pressed:bg-[var(--ef-accent-tint)]`}
               disabled={working} onClick={() => { setSelectedId(item.id); setCheckedId(''); setReason(''); setFeedback(undefined); }}>
-              <span className="block break-words">{item.posting_number} · {statusLabels[item.status] ?? item.status}</span>
-              <time className={muted} dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('zh-CN')}</time>
+              <span className="block break-words font-medium text-[var(--ef-ink)]">{item.posting_number} · {statusLabels[item.status] ?? item.status}</span>
+              <time className={`font-mono-tabular ${muted}`} dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('zh-CN')}</time>
             </button>
           </li>)}
         </ul>}
-        {selected && <article aria-label="冻结包裹详情" className="space-y-3 border-t border-white/10 pt-4">
-          <h3 className="break-words text-sm font-medium text-[#F3F4F6]">{selected.posting_number} · {selected.store_ref}</h3>
+        {selected && <article aria-label="冻结包裹详情" className="space-y-3 border-t border-[var(--ef-border)] pt-4">
+          <h3 className="break-words font-mono-tabular text-sm font-semibold text-[var(--ef-ink)]">{selected.posting_number} · {selected.store_ref}</h3>
           <p className={muted}>{selected.approval_expired ? '批准已过期' : statusLabels[selected.status]} · 提交 {selected.attempts} 次</p>
           {selected.preparation.packages.map((box, index) => (
-            <div className="rounded-lg bg-[#0D1016] p-3" key={index}>
-              <p className="mb-2 text-xs text-[#D1D5DB]">包裹 {index + 1} · {box.length_mm} × {box.width_mm} × {box.height_mm} mm · {box.weight_g} g</p>
+            <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3" key={index}>
+              <p className="mb-2 font-mono-tabular text-xs font-medium text-[var(--ef-ink)]">包裹 {index + 1} · {box.length_mm} × {box.width_mm} × {box.height_mm} mm · {box.weight_g} g</p>
               <Counts products={box.products.map((item) => ({
                 ...(selected.preparation.before.products.find((row) => row.sku === item.sku) ?? { offer_id: '', name: '' }),
                 ...item,
@@ -390,23 +389,23 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
             </div>
           ))}
           {(latest?.postings ?? matchedPostings).map((item) => (
-            <p key={item.posting_number} className={`break-words ${muted}`}>
+            <p key={item.posting_number} className={`break-words font-mono-tabular ${muted}`}>
               {item.posting_number} · {postingLabels[item.status] ?? item.status}
-              {labelScans?.[item.posting_number] && <span className="text-[#86EFAC]"> · 标签已核对</span>}
+              {labelScans?.[item.posting_number] && <span className="text-[var(--ef-verified)]"> · 标签已核对</span>}
             </p>
           ))}
           {selected.rejection_reason && <p className={muted}>记录原因 {selected.rejection_reason}</p>}
-          <details className="rounded-lg border border-white/10 px-3 py-2">
-            <summary className="cursor-pointer text-xs text-[#E5E7EB]">查看冻结摘要与审批人</summary>
-            <p className={`mt-2 break-all ${muted}`}>{selected.preview_sha256}</p>
+          <details className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-[var(--ef-ink-secondary)]">查看冻结摘要与审批人</summary>
+            <p className={`mt-2 break-all font-mono-tabular ${muted}`}>{selected.preview_sha256}</p>
             <p className={muted}>申请人 {selected.created_by}</p>
             {selected.approved_by && <p className={muted}>审批人 {selected.approved_by}</p>}
             {selected.result.resolved_by && <p className={muted}>核对人 {selected.result.resolved_by}</p>}
           </details>
           {selected.status === 'FROZEN' && canReview && (user?.id === selected.created_by
             ? <p className={muted}>请由另一位成员独立批准。</p>
-            : <label className="flex min-h-11 items-center gap-2 text-xs text-[#D1D5DB]">
-              <input type="checkbox" checked={checkedId === selected.id} className="accent-[#E5A93C]"
+            : <label className="flex min-h-10 items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
+              <input type="checkbox" checked={checkedId === selected.id} className="accent-[var(--ef-primary)]"
                 onChange={(event) => setCheckedId(event.target.checked ? selected.id : '')} />
               已核对每个包裹的货品、数量和实测数据
             </label>)}
@@ -444,27 +443,26 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
           {feedbackFor('labels')}
           {canReview && selected.status === 'CONFIRMED' && matchedPostings.length > 0 && (
             <form key={selected.id} aria-label="Ozon 包裹标签核对" onSubmit={scanLabel}
-              className="space-y-2 rounded-lg border border-white/10 p-3">
+              className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
               <label className={`block ${muted}`}>Ozon 包裹标签码
-                <input className={`mt-1 ${input}`} name="barcode" required maxLength={100} readOnly={working}
+                <input className={`mt-1 font-mono-tabular ${input}`} name="barcode" required maxLength={100} readOnly={working}
                   autoComplete="off" autoCapitalize="none" spellCheck={false} />
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <button className={button} type="submit" disabled={working}>核对包裹标签</button>
-                <p className={muted}>标签已核对 {matchedPostings.filter((item) => labelScans?.[item.posting_number]).length} / {matchedPostings.length}</p>
+                <p className={`font-mono-tabular ${muted}`}>标签已核对 {matchedPostings.filter((item) => labelScans?.[item.posting_number]).length} / {matchedPostings.length}</p>
               </div>
               {feedbackFor('scan')}
             </form>
           )}
           {selected.status === 'UNKNOWN' && <p className={muted}>等待核对全组包裹，台账会拦截重复提交。</p>}
           {selected.status === 'CONFIRMED' && matchedPostings.length > 0 && (
-            <section className="space-y-2 rounded-lg border border-white/10 p-3" aria-label="Seller 交运单据">
-              <h3 className="text-sm font-medium text-[#F3F4F6]">Seller 交运单据</h3>
-              <p className={muted}>在 Seller 后台安排交运并取得单据编号。包裹交接进度以货件状态回读为准。</p>
+            <section className="space-y-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3" aria-label="Seller 交运单据">
+              <h3 className="text-xs font-semibold text-[var(--ef-ink)]">Seller 交运单据</h3>
               {canReview && (
                 <form key={selected.id} aria-label="回读交运单据" onSubmit={readHandover} className="space-y-2">
                   <label className={`block ${muted}`}>Seller 单据编号
-                    <input className={`mt-1 ${input}`} name="act_id" defaultValue={handover?.act_id} required
+                    <input className={`mt-1 font-mono-tabular ${input}`} name="act_id" defaultValue={handover?.act_id} required
                       inputMode="numeric" autoComplete="off" maxLength={19} pattern="[1-9][0-9]{0,18}" disabled={working} />
                   </label>
                   <button className={button} type="submit" disabled={working}>回读 Seller 交运单据</button>
@@ -472,12 +470,12 @@ export function OzonFbsPanel({ initialReleaseId }: { initialReleaseId?: string }
               )}
               {handover && (
                 <div className={muted}>
-                  <p className="break-all">{handover.act_id} · {documentLabels[handover.document_status]}</p>
-                  <p>本单据覆盖 {handover.included_postings.length} / {matchedPostings.length} 个包裹</p>
+                  <p className="break-all font-mono-tabular">{handover.act_id} · {documentLabels[handover.document_status]}</p>
+                  <p className="font-mono-tabular">本单据覆盖 {handover.included_postings.length} / {matchedPostings.length} 个包裹</p>
                   {handover.missing_postings.length > 0 && (
-                    <p className="break-words text-[#FCD34D]">未覆盖包裹 {handover.missing_postings.join('、')}</p>
+                    <p className="break-words text-[var(--ef-blocked)]">未覆盖包裹 {handover.missing_postings.join('、')}</p>
                   )}
-                  <p>核对时间 <time dateTime={handover.observed_at}>{new Date(handover.observed_at).toLocaleString()}</time></p>
+                  <p className="font-mono-tabular">核对时间 <time dateTime={handover.observed_at}>{new Date(handover.observed_at).toLocaleString()}</time></p>
                 </div>
               )}
             </section>

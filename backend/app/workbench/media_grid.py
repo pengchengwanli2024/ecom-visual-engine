@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -94,6 +95,51 @@ def _resolve_safe_local_media_path(media_url_path: str, workspace_id: str) -> Pa
     return candidate
 
 
+def _validate_managed_object_key(
+    raw_path_or_ref: str,
+    managed_key: str | None,
+    workspace_id: str,
+) -> str:
+    """严格校验受控对象存储/代理路径，拦截目录穿越、编码绕过与跨工作区读取。"""
+    if not managed_key:
+        raise WorkbenchError(400, "非法对象存储路径")
+
+    stripped = raw_path_or_ref.split("?", 1)[0].split("#", 1)[0]
+    raw_suffix = (
+        stripped[len(MEDIA_PROXY_PREFIX):]
+        if stripped.startswith(MEDIA_PROXY_PREFIX)
+        else ""
+    )
+
+    decoded_once = unquote(managed_key)
+    decoded_twice = unquote(decoded_once)
+    candidates = [managed_key, decoded_once, decoded_twice]
+    if raw_suffix:
+        raw_once = unquote(raw_suffix)
+        raw_twice = unquote(raw_once)
+        candidates.extend([raw_suffix, raw_once, raw_twice])
+
+    for variant in candidates:
+        if (
+            not variant
+            or "\x00" in variant
+            or "\\" in variant
+            or variant.startswith("/")
+        ):
+            raise WorkbenchError(400, "非法对象存储路径")
+        segments = variant.split("/")
+        if any(seg in {"", ".", ".."} for seg in segments):
+            raise WorkbenchError(400, "非法对象存储路径")
+
+    for variant in (managed_key, decoded_once, decoded_twice):
+        if variant.startswith(WORKSPACE_OBJECT_PREFIX) and not variant.startswith(
+            workspace_object_prefix(workspace_id)
+        ):
+            raise WorkbenchError(404, "源图不存在或不属于当前工作区")
+
+    return managed_key
+
+
 async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
     cleaned = str(image_url or "").strip()
     if not cleaned:
@@ -130,16 +176,7 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
     # 3. Managed object proxy (/api/media/raw/...) or S3 object URL (signed or unsigned)
     managed_key = managed_object_key(cleaned)
     if managed_key is not None:
-        if (
-            "\x00" in managed_key
-            or "\\" in managed_key
-            or ".." in managed_key.split("/")
-        ):
-            raise WorkbenchError(400, "非法对象存储路径")
-        if managed_key.startswith(WORKSPACE_OBJECT_PREFIX) and not managed_key.startswith(
-            workspace_object_prefix(workspace_id)
-        ):
-            raise WorkbenchError(404, "源图不存在或不属于当前工作区")
+        _validate_managed_object_key(cleaned, managed_key, workspace_id)
         loaded = await load_binary_ref(
             cleaned, max_bytes=MAX_GRID_IMAGE_BYTES, raise_on_unavailable=True
         )
@@ -153,7 +190,7 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
     parsed = urlparse(cleaned)
     if parsed.scheme in {"http", "https"}:
         host = (parsed.hostname or "").lower().rstrip(".")
-        if host in {"localhost", "127.0.0.1"}:
+        if host in {"localhost", "127.0.0.1", "::1"}:
             if parsed.path.startswith("/media/"):
                 path = _resolve_safe_local_media_path(parsed.path, workspace_id)
                 try:
@@ -166,6 +203,8 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
                     raise WorkbenchError(404, "无法读取本地源图文件") from exc
             if parsed.path.startswith(MEDIA_PROXY_PREFIX):
                 proxy_ref = parsed.path
+                proxy_key = managed_object_key(proxy_ref)
+                _validate_managed_object_key(proxy_ref, proxy_key, workspace_id)
                 loaded = await load_binary_ref(
                     proxy_ref, max_bytes=MAX_GRID_IMAGE_BYTES, raise_on_unavailable=True
                 )
@@ -192,12 +231,105 @@ async def _load_source_image_bytes(image_url: str, workspace_id: str) -> bytes:
     )
 
 
+def _parse_bool_field(payload: dict[str, Any], key: str, *, default: bool = False) -> bool:
+    raw = payload.get(key, default)
+    if raw is None:
+        return default
+    if not isinstance(raw, bool):
+        raise WorkbenchError(400, f"参数 {key} 必须为布尔值")
+    return raw
+
+
+def _parse_splits_field(
+    payload: dict[str, Any],
+    key: str,
+    *,
+    expected_count: int,
+) -> list[float] | None:
+    raw = payload.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise WorkbenchError(400, f"参数 {key} 必须为长度 {expected_count} 的归一化坐标数组")
+    if len(raw) != expected_count:
+        raise WorkbenchError(
+            400,
+            f"参数 {key} 长度必须等于 {expected_count}（当前 {len(raw)}）",
+        )
+    parsed: list[float] = []
+    prev = 0.0
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise WorkbenchError(400, f"参数 {key} 中的切分点必须为 (0, 1) 范围内的数值")
+        val = float(item)
+        if not math.isfinite(val) or val <= 0.0 or val >= 1.0:
+            raise WorkbenchError(400, f"参数 {key} 中的切分点必须严格位于 (0, 1) 开区间内")
+        if val <= prev:
+            raise WorkbenchError(400, f"参数 {key} 中的切分点必须严格递增")
+        parsed.append(round(val, 6))
+        prev = val
+    return parsed
+
+
+def _is_gutter_color(rgb: tuple[int, int, int]) -> bool:
+    return (rgb[0] <= 18 and rgb[1] <= 18 and rgb[2] <= 18) or (
+        rgb[0] >= 242 and rgb[1] >= 242 and rgb[2] >= 242
+    )
+
+
+def _auto_trim_cell_borders(crop: Image.Image) -> Image.Image:
+    """裁剪单格四周均匀的近黑(<=18)或近白(>=242)分隔黑/白边，绝不折叠纯色测试图。"""
+    w, h = crop.size
+    if w < 12 or h < 12:
+        return crop
+    rgb = crop.convert("RGB")
+    corners = [
+        rgb.getpixel((0, 0)),
+        rgb.getpixel((w - 1, 0)),
+        rgb.getpixel((0, h - 1)),
+        rgb.getpixel((w - 1, h - 1)),
+    ]
+    qualifying = [c for c in corners if _is_gutter_color(c)]
+    if not qualifying:
+        return crop
+
+    # Choose the dominant qualifying corner (prefer majority near-black or near-white)
+    dark_corners = [c for c in qualifying if max(c) <= 18]
+    light_corners = [c for c in qualifying if min(c) >= 242]
+    chosen_group = dark_corners if len(dark_corners) >= len(light_corners) else light_corners
+    border_color = (
+        sum(c[0] for c in chosen_group) // len(chosen_group),
+        sum(c[1] for c in chosen_group) // len(chosen_group),
+        sum(c[2] for c in chosen_group) // len(chosen_group),
+    )
+
+    bg = Image.new("RGB", (w, h), border_color)
+    diff = ImageChops.difference(rgb, bg)
+    r_d, g_d, b_d = diff.split()
+    max_diff = ImageChops.lighter(ImageChops.lighter(r_d, g_d), b_d)
+    mask = max_diff.point(lambda p: 255 if p > 16 else 0)
+    bbox = mask.getbbox()
+    if bbox is None:
+        return crop
+    bx0, by0, bx1, by1 = bbox
+    new_w = bx1 - bx0
+    new_h = by1 - by0
+    if new_w < max(8, w // 4) or new_h < max(8, h // 4):
+        return crop
+    if new_w == w and new_h == h:
+        return crop
+    return crop.crop(bbox)
+
+
 def _slice_image_bytes(
     raw_bytes: bytes,
     *,
     rows: int,
     cols: int,
     padding_px: int,
+    row_splits: list[float] | None = None,
+    col_splits: list[float] | None = None,
+    auto_trim_borders: bool = False,
 ) -> list[dict[str, Any]]:
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
@@ -213,14 +345,28 @@ def _slice_image_bytes(
     if width < cols or height < rows:
         raise WorkbenchError(400, f"源图尺寸 {width}×{height} 过小，无法切分为 {rows}×{cols} 宫格")
 
+    if row_splits is not None:
+        y_bounds = [0, *(int(round(s * height)) for s in row_splits), height]
+        if any(y_bounds[i + 1] <= y_bounds[i] for i in range(rows)):
+            raise WorkbenchError(400, "row_splits 切分坐标过于接近，导致某行切片高度为 0")
+    else:
+        y_bounds = [(row * height) // rows for row in range(rows + 1)]
+
+    if col_splits is not None:
+        x_bounds = [0, *(int(round(s * width)) for s in col_splits), width]
+        if any(x_bounds[i + 1] <= x_bounds[i] for i in range(cols)):
+            raise WorkbenchError(400, "col_splits 切分坐标过于接近，导致某列切片宽度为 0")
+    else:
+        x_bounds = [(col * width) // cols for col in range(cols + 1)]
+
     raw_cells: list[dict[str, Any]] = []
     index = 0
     for row in range(rows):
-        y0 = (row * height) // rows
-        y1 = ((row + 1) * height) // rows
+        y0 = y_bounds[row]
+        y1 = y_bounds[row + 1]
         for col in range(cols):
-            x0 = (col * width) // cols
-            x1 = ((col + 1) * width) // cols
+            x0 = x_bounds[col]
+            x1 = x_bounds[col + 1]
             cx0 = x0 + padding_px
             cy0 = y0 + padding_px
             cx1 = x1 - padding_px
@@ -231,6 +377,8 @@ def _slice_image_bytes(
                     f"裁剪边距 padding_px={padding_px} 过大，超出单格尺寸（{x1 - x0}×{y1 - y0}）",
                 )
             crop = image.crop((cx0, cy0, cx1, cy1))
+            if auto_trim_borders:
+                crop = _auto_trim_cell_borders(crop)
             buf = io.BytesIO()
             crop.save(buf, format="PNG")
             png_bytes = buf.getvalue()
@@ -278,6 +426,9 @@ async def slice_grid_image(
         minimum=0,
         maximum=MAX_PADDING_PX,
     )
+    row_splits = _parse_splits_field(payload, "row_splits", expected_count=rows - 1)
+    col_splits = _parse_splits_field(payload, "col_splits", expected_count=cols - 1)
+    auto_trim_borders = _parse_bool_field(payload, "auto_trim_borders", default=False)
 
     image_url = str(payload.get("image_url") or "").strip()
     sku_id = str(payload.get("sku_id") or "").strip() or None
@@ -302,7 +453,25 @@ async def slice_grid_image(
             raise WorkbenchError(404, "当前工作区中未找到目标商品")
 
     raw_bytes = await _load_source_image_bytes(image_url, workspace_id)
-    sliced = _slice_image_bytes(raw_bytes, rows=rows, cols=cols, padding_px=padding_px)
+    sliced = _slice_image_bytes(
+        raw_bytes,
+        rows=rows,
+        cols=cols,
+        padding_px=padding_px,
+        row_splits=row_splits,
+        col_splits=col_splits,
+        auto_trim_borders=auto_trim_borders,
+    )
+    effective_row_splits = (
+        [round(s, 4) for s in row_splits]
+        if row_splits is not None
+        else [round((i + 1) / rows, 4) for i in range(rows - 1)]
+    )
+    effective_col_splits = (
+        [round(s, 4) for s in col_splits]
+        if col_splits is not None
+        else [round((i + 1) / cols, 4) for i in range(cols - 1)]
+    )
 
     cells: list[dict[str, Any]] = []
     for item in sliced:
@@ -363,6 +532,9 @@ async def slice_grid_image(
                             "height": cell["height"],
                             "content_sha256": cell["sha256"],
                             "padding_px": padding_px,
+                            "row_splits": effective_row_splits,
+                            "col_splits": effective_col_splits,
+                            "auto_trim_borders": auto_trim_borders,
                         },
                     )
                 )
@@ -380,5 +552,8 @@ async def slice_grid_image(
         "rows": rows,
         "cols": cols,
         "total": len(cells),
+        "row_splits": effective_row_splits,
+        "col_splits": effective_col_splits,
+        "auto_trim_borders": auto_trim_borders,
         "cells": cells,
     }

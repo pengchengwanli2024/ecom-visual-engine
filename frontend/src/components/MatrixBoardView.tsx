@@ -27,6 +27,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -39,6 +40,7 @@ import {
   getLanguageConfig,
 } from '../constants/localization';
 import { PRODUCTION_MODE_OPTIONS } from '../constants/models';
+import { runComplianceAudit } from '../api/creative';
 import { fetchEngineRuntimeStatus, type EngineRuntimeStatus } from '../api/engine';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import {
@@ -48,6 +50,8 @@ import {
 } from '../utils/board';
 import type {
   BrandPreset,
+  ComplianceAuditResult,
+  ComputeRoutingPolicy,
   CopyStyleKey,
   ProductionMode,
   RenderTask,
@@ -57,7 +61,12 @@ import type {
 import { SafeImage } from './SafeImage';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { ExternalVideoDialog } from './ExternalVideoDialog';
-import { EXTERNAL_MEDIA_PROVIDER_LABEL, fetchRenderReceipts, type MediaReviewTarget, type RenderReceipt } from '../api/client';
+import {
+  EXTERNAL_MEDIA_PROVIDER_LABEL,
+  fetchRenderReceipts,
+  type MediaReviewTarget,
+  type RenderReceipt,
+} from '../api/client';
 import { RenderReceiptReview } from './RenderReceiptReview';
 import { BatchFolderImportModal } from './BatchFolderImportModal';
 import { EditSkuModal } from './EditSkuModal';
@@ -83,11 +92,25 @@ const SLOT_HEADERS = [
   '视频 2',
 ];
 
+const ROUTING_OPTIONS: Array<{
+  id: ComputeRoutingPolicy;
+  label: string;
+}> = [
+  { id: 'local_batch', label: '本地免费' },
+  { id: 'hybrid_draft_local_final_cloud', label: '本地+云端' },
+  { id: 'cloud_flagship', label: '云端旗舰' },
+];
+
 const columnHelper = createColumnHelper<MatrixRow>();
 
 function hasPassedImageQa(task: RenderTask): boolean {
-  return task.task_type !== 'video' && task.status === 'COMPLETED' && Boolean(task.output_url)
-    && task.image_check?.status === 'PASSED' && task.image_check.method === 'vision';
+  return (
+    task.task_type !== 'video' &&
+    task.status === 'COMPLETED' &&
+    Boolean(task.output_url) &&
+    task.image_check?.status === 'PASSED' &&
+    task.image_check.method === 'vision'
+  );
 }
 
 function getScoreScrimTone(task: RenderTask): string {
@@ -96,14 +119,27 @@ function getScoreScrimTone(task: RenderTask): string {
   }
   if (task.status === 'CANCELLED') return 'text-[#9CA3AF]';
   if (task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL') {
-    return 'text-[#C7D2FE]';
+    return 'text-[#93C5FD]';
   }
-  if (task.status === 'RENDERING' || task.status === 'QA_CHECK' || task.status === 'PENDING') {
-    return 'text-[#FDE68A]';
+  if (
+    task.status === 'RENDERING' ||
+    task.status === 'QA_CHECK' ||
+    task.status === 'PENDING'
+  ) {
+    return 'text-[#E5E7EB]';
   }
   if (task.qa_score !== null && task.qa_score >= 8) return 'text-[#86EFAC]';
-  if (task.qa_score !== null && task.qa_score >= 6) return 'text-[#FDE68A]';
   return 'text-[#E5E7EB]';
+}
+
+function getEmptyTileStatusTone(task: RenderTask): string {
+  if (task.status === 'FAILED' || task.status === 'TIMED_OUT') {
+    return 'text-[var(--ef-blocked)]';
+  }
+  if (task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL') {
+    return 'text-[var(--ef-accent)]';
+  }
+  return 'text-[var(--ef-ink-muted)]';
 }
 
 function skuStatusLabel(status: string): string {
@@ -117,7 +153,7 @@ function skuStatusLabel(status: string): string {
     case 'COMPLETED':
       return '已完成';
     case 'FAILED':
-      return '有失败格';
+      return '失败格';
     case 'AWAITING_VIDEO':
       return '待视频';
     default:
@@ -136,16 +172,21 @@ function getStatusText(task: RenderTask): string {
     case 'PAUSED_FOR_APPROVAL':
       return '待审批';
     case 'COMPLETED':
-      if (task.video_check?.status === 'STALE') return '参数已变更';
-      if (task.video_check?.status === 'DECODED') return '已解码 · 待复核';
-      if (task.video_check?.status === 'PREVIEW' || task.image_check?.status === 'PREVIEW') return '本地预览';
-      if (task.image_check?.status === 'HOLD') return '待重新质检';
-      return task.qa_score !== null ? `${task.qa_score.toFixed(1)} 分` : '完成';
+      if (task.video_check?.status === 'STALE') return '参数变更';
+      if (task.video_check?.status === 'DECODED') return '待复核';
+      if (
+        task.video_check?.status === 'PREVIEW' ||
+        task.image_check?.status === 'PREVIEW'
+      ) {
+        return '本地预览';
+      }
+      if (task.image_check?.status === 'HOLD') return '待质检';
+      return task.qa_score !== null ? `${task.qa_score.toFixed(1)}` : '完成';
     case 'FAILED':
-      if (task.video_check?.format_errors?.length) return '成片规格不符';
-      if (task.image_check?.identity === 'changed') return '商品身份不符';
-      if (task.image_check?.status === 'HOLD') return '质检待核实';
-      if (task.image_check?.ratio_matches === false) return '比例未达标';
+      if (task.video_check?.format_errors?.length) return '规格不符';
+      if (task.image_check?.identity === 'changed') return '主体偏移';
+      if (task.image_check?.status === 'HOLD') return '待核实';
+      if (task.image_check?.ratio_matches === false) return '比例不符';
       return task.qa_score !== null ? `拦截 ${task.qa_score.toFixed(1)}` : '失败';
     case 'CANCELLED':
       return '已取消';
@@ -157,10 +198,28 @@ function getStatusText(task: RenderTask): string {
 function canImportVideo(task: RenderTask): boolean {
   if (task.task_type !== 'video') return false;
   if (task.status === 'COMPLETED') {
-    return task.video_check?.origin === 'external_upload' && task.media_review?.status !== 'APPROVED';
+    return (
+      task.video_check?.origin === 'external_upload' &&
+      task.media_review?.status !== 'APPROVED'
+    );
   }
   if (task.status === 'PENDING') return !task.queue_generation;
-  return ['PAUSED_FOR_APPROVAL', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(task.status);
+  return ['PAUSED_FOR_APPROVAL', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(
+    task.status
+  );
+}
+
+function complianceMeta(verdict: ComplianceAuditResult['verdict']): {
+  label: string;
+  dotClass: string;
+} {
+  if (verdict === 'PASS') {
+    return { label: '通过', dotClass: 'bg-[var(--ef-verified)]' };
+  }
+  if (verdict === 'BLOCKED') {
+    return { label: '拦截', dotClass: 'bg-[var(--ef-blocked)]' };
+  }
+  return { label: '待证', dotClass: 'bg-[var(--ef-accent)]' };
 }
 
 export function MatrixBoardView() {
@@ -170,7 +229,6 @@ export function MatrixBoardView() {
     tasks,
     localePresets,
     queue,
-    sseConnected,
     statePagination,
     currentUser,
     currentWorkspaceId,
@@ -182,6 +240,7 @@ export function MatrixBoardView() {
     bindSkuBrand,
     updateSkuProduction,
     updateSkuLocalization,
+    updateEngineConfig,
     localizeSku,
     runVlmPlan,
     enqueueTask,
@@ -190,7 +249,6 @@ export function MatrixBoardView() {
     retryAllFailed,
     fetchState,
     refreshSkus,
-    triggerVideos,
     setNewSkuModalOpen,
     editingSkuId,
     setEditingSkuId,
@@ -198,12 +256,10 @@ export function MatrixBoardView() {
     batchDeleteSkus,
     setEngineDrawerOpen,
     openListingModal,
-    openCopilot,
     setNotice,
   } = useWorkbenchStore();
 
   const [runtimeStatus, setRuntimeStatus] = useState<EngineRuntimeStatus | null>(null);
-  const [previewBannerDismissed, setPreviewBannerDismissed] = useState(false);
 
   useEffect(() => {
     if (!currentUser) {
@@ -221,9 +277,15 @@ export function MatrixBoardView() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
-  const [videoImport, setVideoImport] = useState<{ task: RenderTask; workspaceId: string | null } | null>(null);
-  const canUploadMedia = currentUser?.role === 'editor' || currentUser?.role === 'admin';
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'failed' | 'imagesPassed'>('all');
+  const [videoImport, setVideoImport] = useState<{
+    task: RenderTask;
+    workspaceId: string | null;
+  } | null>(null);
+  const canUploadMedia =
+    currentUser?.role === 'editor' || currentUser?.role === 'admin';
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'active' | 'failed' | 'imagesPassed'
+  >('all');
   const [planningSkuId, setPlanningSkuId] = useState<string | null>(null);
   const [batchPlanning, setBatchPlanning] = useState(false);
   const [localizingSkuId, setLocalizingSkuId] = useState<string | null>(null);
@@ -248,11 +310,21 @@ export function MatrixBoardView() {
   const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [batchImportFiles, setBatchImportFiles] = useState<File[]>([]);
   const [dragActive, setDragActive] = useState(false);
+  const [routingBusy, setRoutingBusy] = useState(false);
+  const [auditingSkuId, setAuditingSkuId] = useState<string | null>(null);
+  const [batchAuditing, setBatchAuditing] = useState(false);
+  const [complianceBySku, setComplianceBySku] = useState<
+    Record<string, ComplianceAuditResult>
+  >({});
+  const [complianceDrawerSkuId, setComplianceDrawerSkuId] = useState<string | null>(
+    null
+  );
+
   const folderInputRef = useRef<HTMLInputElement>(null);
   const matrixScrollRef = useRef<HTMLDivElement>(null);
   const [virtualScrollTop, setVirtualScrollTop] = useState(0);
   const [virtualViewportHeight, setVirtualViewportHeight] = useState(800);
-  const [virtualRowHeight, setVirtualRowHeight] = useState(128);
+  const [virtualRowHeight, setVirtualRowHeight] = useState(132);
 
   useEffect(() => {
     folderInputRef.current?.setAttribute('webkitdirectory', '');
@@ -266,7 +338,12 @@ export function MatrixBoardView() {
         return Boolean(
           task &&
             task.task_type === 'scene' &&
-            canApproveScene(task.status, task.image_check, task.qa_feedback, task.media_review)
+            canApproveScene(
+              task.status,
+              task.image_check,
+              task.qa_feedback,
+              task.media_review
+            )
         );
       })
     );
@@ -305,7 +382,8 @@ export function MatrixBoardView() {
         }
         if (statusFilter === 'imagesPassed') {
           const images = slots.filter(
-            (task): task is RenderTask => task !== undefined && task.task_type !== 'video'
+            (task): task is RenderTask =>
+              task !== undefined && task.task_type !== 'video'
           );
           return images.length > 0 && images.every(hasPassedImageQa);
         }
@@ -322,8 +400,11 @@ export function MatrixBoardView() {
   }, [skus, tasks, brands, searchQuery, statusFilter]);
 
   const passedImageCount = tasks.filter(hasPassedImageQa).length;
-  const imagePreviewCount = tasks.filter((task) =>
-    task.task_type !== 'video' && task.status === 'COMPLETED' && task.image_check?.status === 'PREVIEW'
+  const imagePreviewCount = tasks.filter(
+    (task) =>
+      task.task_type !== 'video' &&
+      task.status === 'COMPLETED' &&
+      task.image_check?.status === 'PREVIEW'
   ).length;
   const failedCount = useMemo(
     () =>
@@ -340,6 +421,137 @@ export function MatrixBoardView() {
     [tasks]
   );
 
+  const resolvedComplianceMap = useMemo(() => {
+    const map: Record<string, ComplianceAuditResult> = {};
+    for (const sku of skus) {
+      if (sku.compliance_audit) {
+        map[sku.id] = sku.compliance_audit;
+      }
+    }
+    for (const [skuId, result] of Object.entries(complianceBySku)) {
+      map[skuId] = result;
+    }
+    return map;
+  }, [skus, complianceBySku]);
+
+  const overallAuditDotClass = useMemo(() => {
+    const audits = Object.values(resolvedComplianceMap);
+    if (audits.some((a) => a.verdict === 'BLOCKED')) return 'bg-[var(--ef-blocked)]';
+    if (audits.some((a) => a.verdict === 'WARN')) return 'bg-[var(--ef-accent)]';
+    if (audits.length > 0) return 'bg-[var(--ef-verified)]';
+    return 'bg-[var(--ef-ink-subtle)]';
+  }, [resolvedComplianceMap]);
+
+  const activeRoutingPolicy: ComputeRoutingPolicy =
+    engineConfig.routing_policy ||
+    runtimeStatus?.routing_policy ||
+    'local_batch';
+
+  const handleSelectRoutingPolicy = async (policy: ComputeRoutingPolicy) => {
+    if (policy === activeRoutingPolicy || routingBusy) return;
+    if (!currentUser || currentUser.role !== 'admin') {
+      setEngineDrawerOpen(true, 'engine');
+      setNotice({
+        type: 'info',
+        text: '请由工作区管理员在引擎设置中切换全局路由策略。',
+      });
+      return;
+    }
+    setRoutingBusy(true);
+    try {
+      await updateEngineConfig({ routing_policy: policy });
+    } finally {
+      setRoutingBusy(false);
+    }
+  };
+
+  const handleAuditSingleSku = async (sku: SkuProject, openDrawer = true) => {
+    setAuditingSkuId(sku.id);
+    try {
+      const marketplace =
+        sku.marketplace_profile === 'ozon_product_image' ? 'ozon' : 'auto';
+      const result = await runComplianceAudit(sku.id, {
+        marketplace,
+        target_lang: sku.target_lang || 'zh',
+      });
+      setComplianceBySku((prev) => ({ ...prev, [sku.id]: result }));
+      if (openDrawer) {
+        setComplianceDrawerSkuId(sku.id);
+      }
+      const verdictText =
+        result.verdict === 'PASS'
+          ? '合规通过'
+          : result.verdict === 'BLOCKED'
+          ? `红线拦截 (${result.claim_counts.blocked})`
+          : `待核验 (${result.claim_counts.pending})`;
+      setNotice({
+        type: result.verdict === 'BLOCKED' ? 'error' : 'info',
+        text: `${sku.sku_code} · ${verdictText}`,
+      });
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '合规体检失败',
+      });
+    } finally {
+      setAuditingSkuId(null);
+    }
+  };
+
+  const handleBatchComplianceAudit = async () => {
+    const targets =
+      selectedSkuIds.length > 0
+        ? skus.filter((item) => selectedSkuIds.includes(item.id))
+        : rows.length > 0
+        ? [rows[0].sku]
+        : skus.slice(0, 1);
+
+    if (targets.length === 0) {
+      setNotice({ type: 'error', text: '暂无可体检的 SKU' });
+      return;
+    }
+
+    setBatchAuditing(true);
+    let lastSkuId: string | null = null;
+    let passed = 0;
+    let warned = 0;
+    let blocked = 0;
+    let failedReq = 0;
+
+    try {
+      for (const sku of targets) {
+        try {
+          const marketplace =
+            sku.marketplace_profile === 'ozon_product_image' ? 'ozon' : 'auto';
+          const result = await runComplianceAudit(sku.id, {
+            marketplace,
+            target_lang: sku.target_lang || 'zh',
+          });
+          setComplianceBySku((prev) => ({ ...prev, [sku.id]: result }));
+          lastSkuId = sku.id;
+          if (result.verdict === 'PASS') passed += 1;
+          else if (result.verdict === 'BLOCKED') blocked += 1;
+          else warned += 1;
+        } catch {
+          failedReq += 1;
+        }
+      }
+      if (lastSkuId) {
+        setComplianceDrawerSkuId(lastSkuId);
+      }
+      if (failedReq === targets.length) {
+        setNotice({ type: 'error', text: '合规体检请求失败' });
+      } else {
+        setNotice({
+          type: blocked > 0 ? 'error' : 'info',
+          text: `合规体检完成：通过 ${passed} · 待证 ${warned} · 拦截 ${blocked}`,
+        });
+      }
+    } finally {
+      setBatchAuditing(false);
+    }
+  };
+
   const queueFeed = useMemo(() => {
     const priority: Record<RenderTask['status'], number> = {
       RENDERING: 0,
@@ -355,7 +567,11 @@ export function MatrixBoardView() {
   }, [tasks]);
 
   const receiptQueueKey = tasks
-    .filter((task) => ['CANCELLED', 'FAILED', 'TIMED_OUT', 'PAUSED_FOR_APPROVAL'].includes(task.status))
+    .filter((task) =>
+      ['CANCELLED', 'FAILED', 'TIMED_OUT', 'PAUSED_FOR_APPROVAL'].includes(
+        task.status
+      )
+    )
     .map((task) => `${task.id}:${task.status}`)
     .sort()
     .join(',');
@@ -363,35 +579,47 @@ export function MatrixBoardView() {
   useEffect(() => {
     if (!queueDrawerOpen || !currentWorkspaceId || !receiptQueueKey) return;
     const controller = new AbortController();
-    void fetchRenderReceipts(controller.signal).then((receipts) => {
-      if (controller.signal.aborted) return;
-      setReceiptState((previous) => ({
-        workspaceId: currentWorkspaceId,
-        entries: Object.fromEntries(receipts
-          .filter((receipt) => previous?.workspaceId !== currentWorkspaceId
-            || previous.entries[receipt.task_id]?.request_id !== receipt.request_id
-            || !previous.entries[receipt.task_id]?.verified)
-          .map((receipt) => [receipt.task_id, receipt])),
-      }));
-    }).catch(() => {
-      if (controller.signal.aborted) return;
-      setReceiptState((previous) => ({
-        workspaceId: currentWorkspaceId,
-        entries: previous?.workspaceId === currentWorkspaceId ? previous.entries : {},
-        error: true,
-      }));
-    });
+    void fetchRenderReceipts(controller.signal)
+      .then((receipts) => {
+        if (controller.signal.aborted) return;
+        setReceiptState((previous) => ({
+          workspaceId: currentWorkspaceId,
+          entries: Object.fromEntries(
+            receipts
+              .filter(
+                (receipt) =>
+                  previous?.workspaceId !== currentWorkspaceId ||
+                  previous.entries[receipt.task_id]?.request_id !==
+                    receipt.request_id ||
+                  !previous.entries[receipt.task_id]?.verified
+              )
+              .map((receipt) => [receipt.task_id, receipt])
+          ),
+        }));
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setReceiptState((previous) => ({
+          workspaceId: currentWorkspaceId,
+          entries:
+            previous?.workspaceId === currentWorkspaceId
+              ? previous.entries
+              : {},
+          error: true,
+        }));
+      });
     return () => controller.abort();
   }, [currentWorkspaceId, queueDrawerOpen, receiptQueueKey]);
 
-  const visibleReceipts = receiptState?.workspaceId === currentWorkspaceId ? receiptState : null;
+  const visibleReceipts =
+    receiptState?.workspaceId === currentWorkspaceId ? receiptState : null;
 
   const stageFolderFiles = (files: File[]) => {
     const images = files.filter((file) => file.type.startsWith('image/'));
     if (images.length === 0) {
       setNotice({
         type: 'error',
-        text: '未找到图片。请拖入按 SKU 子目录整理的文件夹。',
+        text: '未找到图片，请拖入按 SKU 子目录整理的文件夹。',
       });
       return;
     }
@@ -461,11 +689,14 @@ export function MatrixBoardView() {
     if (selectedSceneTaskIds.length === 0) {
       setNotice({
         type: 'error',
-        text: '请先勾选至少一张已达标场景图，作为视频首帧。',
+        text: '请先勾选至少一张已达标场景图作为视频首帧。',
       });
       return;
     }
-    const approvalGroups = groupApprovedScenesBySku(tasks, selectedSceneTaskIds);
+    const approvalGroups = groupApprovedScenesBySku(
+      tasks,
+      selectedSceneTaskIds
+    );
 
     setApprovingVideos(true);
     try {
@@ -482,7 +713,11 @@ export function MatrixBoardView() {
   const handlePlanAndRun = async (sku: SkuProject) => {
     setPlanningSkuId(sku.id);
     try {
-      await runVlmPlan(sku.id, true, sku.production_mode || 'image_and_video');
+      await runVlmPlan(
+        sku.id,
+        true,
+        sku.production_mode || 'image_and_video'
+      );
     } finally {
       setPlanningSkuId(null);
     }
@@ -494,6 +729,7 @@ export function MatrixBoardView() {
       product_name: r.sku.product_name,
       brand: r.brand?.name,
       competitor_layout_analysis: r.sku.competitor_layout_analysis,
+      compliance_audit: resolvedComplianceMap[r.sku.id] ?? null,
       tasks: r.slots
         .filter((t): t is RenderTask => Boolean(t))
         .map((t) => ({
@@ -513,7 +749,7 @@ export function MatrixBoardView() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `jaaz_sku_matrix_bundle_${Date.now()}.json`;
+    a.download = `ecomflow_matrix_${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -522,24 +758,26 @@ export function MatrixBoardView() {
     () => [
       columnHelper.display({
         id: 'sku_info',
-        header: 'SKU 批次与品牌基因',
+        header: 'SKU / 产品',
         cell: (info) => {
           const { sku } = info.row.original;
-          const isPlanning = planningSkuId === sku.id || sku.status === 'PLANNING';
+          const isPlanning =
+            planningSkuId === sku.id || sku.status === 'PLANNING';
           const isLocalizing = localizingSkuId === sku.id;
-          const langCfg = getLanguageConfig(sku.target_lang || 'zh', localePresets);
-          const styleKey: CopyStyleKey = sku.copy_style || langCfg.recommendedStyle;
-          const styleLabel =
-            COPY_STYLE_PRESETS.find((st) => st.key === styleKey)?.label.split(' · ')[0] ||
-            styleKey;
-          const modeLabel =
-            PRODUCTION_MODE_OPTIONS.find(
-              (m) => m.value === (sku.production_mode || 'image_and_video')
-            )?.shortLabel || '图+视频';
-          const brandName = info.row.original.brand?.name || '未绑定品牌';
+          const isAuditing = auditingSkuId === sku.id;
+          const langCfg = getLanguageConfig(
+            sku.target_lang || 'zh',
+            localePresets
+          );
+          const styleKey: CopyStyleKey =
+            sku.copy_style || langCfg.recommendedStyle;
+          const brandName = info.row.original.brand?.name || '未绑定';
           const configOpen = expandedConfigSkuIds.includes(sku.id);
+          const audit = resolvedComplianceMap[sku.id];
+          const auditBadge = audit ? complianceMeta(audit.verdict) : null;
+
           return (
-            <div className="flex w-[248px] flex-col gap-2 py-0.5">
+            <div className="flex w-[264px] flex-col gap-2 py-0.5">
               <div>
                 <div className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                   <input
@@ -547,23 +785,20 @@ export function MatrixBoardView() {
                     checked={selectedSkuIds.includes(sku.id)}
                     onChange={() => toggleSkuSelection(sku.id)}
                     aria-label={`选择 ${sku.sku_code} 用于批量操作`}
-                    className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-[#E5A93C]"
+                    className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-[var(--ef-primary)]"
                   />
-                  <span className="truncate font-mono-tabular font-semibold text-[var(--ef-ink)]">
+                  <span className="truncate font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
                     {sku.sku_code}
                   </span>
-                  <span aria-hidden="true" className="opacity-40">·</span>
-                  <span className="shrink-0">{skuStatusLabel(sku.status)}</span>
-                  <span className="ml-auto shrink-0 rounded bg-[var(--ef-accent-tint)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ef-accent)]">
-                    {langCfg.nameZh}
-                    {langCfg.direction === 'rtl' ? ' RTL' : ''}
+                  <span className="ml-auto shrink-0 font-mono-tabular text-[10px] uppercase text-[var(--ef-ink-muted)]">
+                    {langCfg.code}
                   </span>
                   {canUploadMedia && (
-                    <div className="flex shrink-0 items-center gap-0.5">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
                       <button
                         type="button"
                         onClick={() => setEditingSkuId(sku.id)}
-                        title={`编辑批次 ${sku.sku_code}`}
+                        title={`编辑 ${sku.sku_code}`}
                         aria-label={`编辑 ${sku.sku_code}`}
                         className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
@@ -571,43 +806,84 @@ export function MatrixBoardView() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingTarget({ mode: 'single', sku })}
-                        title={`删除批次 ${sku.sku_code}`}
+                        onClick={() =>
+                          setDeletingTarget({ mode: 'single', sku })
+                        }
+                        title={`删除 ${sku.sku_code}`}
                         aria-label={`删除 ${sku.sku_code}`}
-                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[#EF4444]/15 hover:text-[#DC2626] dark:hover:text-[#FCA5A5]"
+                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-blocked-bg)] hover:text-[var(--ef-blocked)]"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
                       </button>
                     </div>
                   )}
                 </div>
+
                 <div
-                  title={sku.localized_copy?.[langCfg.code]?.product_name || sku.product_name}
-                  className="mt-1 truncate text-[13px] font-semibold text-[var(--ef-ink)]"
+                  title={
+                    sku.localized_copy?.[langCfg.code]?.product_name ||
+                    sku.product_name
+                  }
+                  className="mt-1 truncate text-[13px] font-medium text-[var(--ef-ink)]"
                 >
-                  {sku.localized_copy?.[langCfg.code]?.product_name || sku.product_name}
+                  {sku.localized_copy?.[langCfg.code]?.product_name ||
+                    sku.product_name}
+                </div>
+
+                {/* Quiet 1-line dot status + config toggle */}
+                <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--ef-ink-muted)]">
+                  {auditBadge ? (
+                    <button
+                      type="button"
+                      onClick={() => setComplianceDrawerSkuId(sku.id)}
+                      className="inline-flex items-center gap-1.5 text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${auditBadge.dotClass}`}
+                      />
+                      <span>{auditBadge.label}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isAuditing}
+                      onClick={() => void handleAuditSingleSku(sku, true)}
+                      aria-label={`为 ${sku.sku_code} 执行合规体检`}
+                      className="inline-flex items-center gap-1.5 hover:text-[var(--ef-ink)] disabled:opacity-50"
+                    >
+                      {isAuditing ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 rounded-full bg-[var(--ef-ink-subtle)]"
+                        />
+                      )}
+                      <span>{skuStatusLabel(sku.status)}</span>
+                    </button>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    aria-expanded={configOpen}
+                    onClick={() => toggleSkuConfig(sku.id)}
+                    className="inline-flex min-w-0 items-center gap-1 truncate hover:text-[var(--ef-ink)]"
+                  >
+                    <SlidersHorizontal
+                      className="h-2.5 w-2.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{brandName}</span>
+                    <ChevronDown
+                      className={`h-2.5 w-2.5 shrink-0 transition-transform ${
+                        configOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
               </div>
-
-              <button
-                type="button"
-                aria-expanded={configOpen}
-                onClick={() => toggleSkuConfig(sku.id)}
-                className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-transparent bg-[var(--ef-surface-subtle)] px-2 py-1 text-left text-[11px] text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)]"
-              >
-                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                  <SlidersHorizontal className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
-                  <span className="truncate">
-                    {brandName} · {styleLabel} · {modeLabel}
-                  </span>
-                </span>
-                <ChevronDown
-                  className={`h-3 w-3 shrink-0 text-[var(--ef-ink-muted)] transition-transform ${
-                    configOpen ? 'rotate-180' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
 
               {configOpen && (
                 <div className="space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2">
@@ -615,7 +891,7 @@ export function MatrixBoardView() {
                     aria-label={`为 ${sku.sku_code} 选择品牌基因`}
                     value={sku.brand_id}
                     onChange={(e) => void bindSkuBrand(sku.id, e.target.value)}
-                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   >
                     {brands.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -635,7 +911,7 @@ export function MatrixBoardView() {
                           styleKey
                         )
                       }
-                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     >
                       {SUPPORTED_LANGUAGES.map((l) => (
                         <option key={l.code} value={l.code}>
@@ -653,7 +929,7 @@ export function MatrixBoardView() {
                           e.target.value as CopyStyleKey
                         )
                       }
-                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] text-[var(--ef-ink)] focus:border-[#E5A93C] focus:outline-none"
+                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     >
                       {COPY_STYLE_PRESETS.map((st) => (
                         <option key={st.key} value={st.key}>
@@ -669,7 +945,7 @@ export function MatrixBoardView() {
                           production_mode: e.target.value as ProductionMode,
                         })
                       }
-                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] font-medium text-[var(--ef-accent)] focus:border-[#E5A93C] focus:outline-none"
+                      className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-1 text-[10px] font-medium text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     >
                       {PRODUCTION_MODE_OPTIONS.map((m) => (
                         <option key={m.value} value={m.value}>
@@ -681,7 +957,7 @@ export function MatrixBoardView() {
                 </div>
               )}
 
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 <button
                   type="button"
                   onClick={() => openCanvasForSku(sku.id)}
@@ -693,16 +969,16 @@ export function MatrixBoardView() {
                 <button
                   type="button"
                   onClick={() => openProductFolder(sku.id)}
-                  title={`打开产品专属文件夹：${sku.folder_path || sku.sku_code}`}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-accent-border)] hover:text-[var(--ef-ink)]"
+                  title={`素材目录：${sku.folder_path || sku.sku_code}`}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
                 >
-                  <FolderOpen className="h-3 w-3 text-[var(--ef-accent)]" aria-hidden="true" />
+                  <FolderOpen className="h-3 w-3" aria-hidden="true" />
                   目录
                 </button>
                 <button
                   type="button"
                   disabled={isLocalizing}
-                  title="按当前所选语言与风格翻译并校对全链路文案"
+                  title="多语转译"
                   onClick={async () => {
                     setLocalizingSkuId(sku.id);
                     try {
@@ -711,40 +987,43 @@ export function MatrixBoardView() {
                       setLocalizingSkuId(null);
                     }
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
                 >
                   {isLocalizing ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
-                    <Languages className="h-3 w-3 text-[var(--ef-accent)]" />
+                    <Languages className="h-3 w-3" />
                   )}
                   转译
                 </button>
                 <button
                   type="button"
-                  title="打开该 SKU 的上架发布弹窗"
+                  title="上架发布"
                   onClick={() => openListingModal(sku.id)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
-                  <PackageCheck className="h-3 w-3 text-[var(--ef-accent)]" aria-hidden="true" />
+                  <PackageCheck className="h-3 w-3" aria-hidden="true" />
                   上架
                 </button>
                 <button
                   type="button"
                   disabled={isPlanning}
                   onClick={() => void handlePlanAndRun(sku)}
-                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-accent-tint)] px-2 py-1 text-[11px] font-semibold text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/25 disabled:opacity-50"
+                  className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--ef-primary)] px-2 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
                 >
                   {isPlanning ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    <Loader2
+                      className="h-3 w-3 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
                   )}
                   {isPlanning
-                    ? '策划中...'
+                    ? '策划中'
                     : sku.production_mode === 'video_only'
-                    ? 'AI 生视频'
-                    : 'AI 出图'}
+                    ? '生视频'
+                    : '生图'}
                 </button>
               </div>
             </div>
@@ -753,23 +1032,17 @@ export function MatrixBoardView() {
       }),
       columnHelper.display({
         id: 'source_image',
-        header: '货源底图',
+        header: '原图',
         cell: (info) => {
           const { sku } = info.row.original;
           return (
             <div className="py-0.5">
-              <div className="relative h-[94px] w-[84px] overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] shadow-[var(--ef-shadow-sm)]">
+              <div className="relative h-[104px] w-[94px] overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
                 <SafeImage
                   src={sku.cutout_image_url || sku.source_images[0]}
                   alt={`${sku.product_name} 货源原图`}
-                  fallbackLabel="待上传"
+                  fallbackLabel="原图"
                 />
-                <div
-                  data-photo-scrim="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-1.5 pb-1 pt-4 text-[10px] font-medium text-white/95"
-                >
-                  原图
-                </div>
               </div>
             </div>
           );
@@ -784,8 +1057,8 @@ export function MatrixBoardView() {
             const task = info.row.original.slots[slotIdx];
             if (!task) {
               return (
-                <div className="flex h-[94px] w-[84px] items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)]/50 text-[10px] text-[var(--ef-ink-subtle)]">
-                  未分配
+                <div className="flex h-[104px] w-[94px] items-center justify-center rounded-xl border border-dashed border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[10px] text-[var(--ef-ink-subtle)]">
+                  —
                 </div>
               );
             }
@@ -795,8 +1068,10 @@ export function MatrixBoardView() {
               task.status === 'QA_CHECK' ||
               task.status === 'PENDING';
             const isVideoGate =
-              task.task_type === 'video' && task.status === 'PAUSED_FOR_APPROVAL';
-            const hasExternalVideo = task.video_check?.origin === 'external_upload';
+              task.task_type === 'video' &&
+              task.status === 'PAUSED_FOR_APPROVAL';
+            const hasExternalVideo =
+              task.video_check?.origin === 'external_upload';
             const canCancel =
               task.status === 'PENDING' ||
               task.status === 'RENDERING' ||
@@ -805,25 +1080,41 @@ export function MatrixBoardView() {
             const sceneSelectable =
               task.task_type === 'scene' &&
               Boolean(task.output_url) &&
-              canApproveScene(task.status, task.image_check, task.qa_feedback, task.media_review);
+              canApproveScene(
+                task.status,
+                task.image_check,
+                task.qa_feedback,
+                task.media_review
+              );
             const sceneSelected = selectedSceneTaskIds.includes(task.id);
-            const canInspectMedia = Boolean(task.output_url && task.status === 'COMPLETED' && (
-              task.task_type === 'video' ? task.video_check?.status === 'DECODED' : task.image_check?.status === 'PASSED'
-            ));
+            const canInspectMedia = Boolean(
+              task.output_url &&
+                task.status === 'COMPLETED' &&
+                (task.task_type === 'video'
+                  ? task.video_check?.status === 'DECODED'
+                  : task.image_check?.status === 'PASSED')
+            );
             const approvedScene = tasks
               .filter(
                 (candidate) =>
                   candidate.sku_id === sku.id &&
                   candidate.task_type === 'scene' &&
                   Boolean(candidate.output_url) &&
-                  canApproveScene(candidate.status, candidate.image_check, candidate.qa_feedback, candidate.media_review)
+                  canApproveScene(
+                    candidate.status,
+                    candidate.image_check,
+                    candidate.qa_feedback,
+                    candidate.media_review
+                  )
               )
               .sort((a, b) => (b.qa_score ?? 0) - (a.qa_score ?? 0))[0];
 
-            const hasOutputPreview = Boolean(task.output_url && task.task_type !== 'video');
+            const hasOutputPreview = Boolean(
+              task.output_url && task.task_type !== 'video'
+            );
             const statusText = canInspectMedia
               ? task.media_review?.status === 'APPROVED'
-                ? '审校通过'
+                ? '已审校'
                 : task.media_review?.status === 'REJECTED'
                 ? '已退回'
                 : '待审校'
@@ -838,19 +1129,18 @@ export function MatrixBoardView() {
                     }
                   }}
                   title={task.qa_feedback || task.title}
-                  className={`group relative h-[94px] w-[84px] overflow-hidden rounded-xl border transition-all ${
+                  className={`group relative h-[104px] w-[94px] overflow-hidden rounded-xl border transition-all ${
                     hasOutputPreview
-                      ? 'bg-[#0D1017] shadow-[var(--ef-shadow-sm)]'
+                      ? 'bg-[var(--ef-surface-subtle)]'
                       : 'bg-[var(--ef-surface-subtle)]'
                   } ${
                     task.status === 'FAILED'
-                      ? 'border-[#EF4444]/55'
+                      ? 'border-[var(--ef-blocked-border)]'
                       : sceneSelected
-                      ? 'border-[#6366F1] ring-2 ring-[#6366F1]/30'
-                      : isVideoGate
-                      ? 'border-[#6366F1]/35'
-                      : task.status === 'RENDERING' || task.status === 'QA_CHECK'
-                      ? 'border-[#E5A93C]/70'
+                      ? 'border-[var(--ef-accent)] ring-2 ring-[var(--ef-accent-border)]'
+                      : task.status === 'RENDERING' ||
+                        task.status === 'QA_CHECK'
+                      ? 'border-[var(--ef-ink)]'
                       : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                   }`}
                 >
@@ -862,30 +1152,35 @@ export function MatrixBoardView() {
                     />
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-1.5 pb-4 text-center text-[var(--ef-ink-muted)]">
-                      {task.status === 'RENDERING' || task.status === 'QA_CHECK' ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[var(--ef-accent)]" />
+                      {task.status === 'RENDERING' ||
+                      task.status === 'QA_CHECK' ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--ef-ink)]" />
                       ) : task.task_type === 'video' ? (
-                        <Film className="h-4 w-4 text-[#6366F1]" />
+                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] shadow-[var(--ef-shadow-sm)]">
+                          <Play className="ml-0.5 h-3 w-3" aria-hidden="true" />
+                        </span>
                       ) : (
-                        <Wand2 className="h-3.5 w-3.5 opacity-40" />
+                        <Wand2 className="h-3.5 w-3.5 opacity-35" />
                       )}
                       {(task.video_plan || task.video_check?.provider) && (
                         <span className="w-full truncate font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                           {task.video_plan
                             ? `${task.video_plan.aspect_ratio} · ${task.video_plan.video_duration}`
                             : task.video_check?.provider
-                            ? EXTERNAL_MEDIA_PROVIDER_LABEL[task.video_check.provider]
+                            ? EXTERNAL_MEDIA_PROVIDER_LABEL[
+                                task.video_check.provider
+                              ]
                             : ''}
                         </span>
                       )}
                     </div>
                   )}
 
-                  {/* Bottom status badge: dark photo scrim on outputs, clean light footer on empty tiles */}
+                  {/* Whisper-quiet status overlay */}
                   {hasOutputPreview ? (
                     <div
                       data-photo-scrim="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent px-1.5 pb-1 pt-4 text-[10px]"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/25 to-transparent px-1.5 pb-1 pt-4 text-[10px]"
                     >
                       <span
                         className={`truncate font-mono-tabular font-medium ${getScoreScrimTone(
@@ -895,7 +1190,7 @@ export function MatrixBoardView() {
                         {statusText}
                       </span>
                       {task.retry_count > 0 && (
-                        <span className="font-mono-tabular text-white/75">
+                        <span className="font-mono-tabular text-white/70">
                           r{task.retry_count}
                         </span>
                       )}
@@ -903,7 +1198,7 @@ export function MatrixBoardView() {
                   ) : (
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between px-1.5 pb-1.5 text-[10px]">
                       <span
-                        className={`truncate font-mono-tabular font-medium ${getScoreScrimTone(
+                        className={`truncate font-mono-tabular font-medium ${getEmptyTileStatusTone(
                           task
                         )}`}
                       >
@@ -917,15 +1212,22 @@ export function MatrixBoardView() {
                     </div>
                   )}
 
-                  {/* Hover / Focus Action Overlay */}
+                  {/* Clean Monochrome Hover Action Overlay */}
                   <div
                     data-photo-scrim="true"
-                    className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/78 opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/70 opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
                   >
                     {canInspectMedia && (
                       <button
                         type="button"
-                        onClick={() => setReviewTarget({ skuId: sku.id, id: task.id, kind: 'task', label: task.title })}
+                        onClick={() =>
+                          setReviewTarget({
+                            skuId: sku.id,
+                            id: task.id,
+                            kind: 'task',
+                            label: task.title,
+                          })
+                        }
                         className="w-16 rounded-md border border-white/25 bg-white/15 py-1 text-[10px] font-medium text-white hover:bg-white/25"
                       >
                         素材审校
@@ -935,7 +1237,7 @@ export function MatrixBoardView() {
                       <button
                         type="button"
                         onClick={() => openStudioForTask(task.id)}
-                        className="w-16 rounded-md bg-[#E5A93C] py-1 text-[10px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                        className="w-16 rounded-md bg-white py-1 text-[10px] font-semibold text-[#111315] hover:bg-white/90"
                       >
                         精修排版
                       </button>
@@ -949,7 +1251,9 @@ export function MatrixBoardView() {
                         }
                         onClick={() => {
                           if (isVideoGate && approvedScene) {
-                            void approveVideosForSku(sku.id, [approvedScene.id]);
+                            void approveVideosForSku(sku.id, [
+                              approvedScene.id,
+                            ]);
                             return;
                           }
                           void enqueueTask(task.id);
@@ -958,8 +1262,8 @@ export function MatrixBoardView() {
                       >
                         {isVideoGate
                           ? approvedScene
-                            ? '最佳首帧放行'
-                            : '缺少场景图'
+                            ? '首帧放行'
+                            : '缺场景图'
                           : task.output_url
                           ? '重跑'
                           : '生成'}
@@ -969,7 +1273,7 @@ export function MatrixBoardView() {
                       <button
                         type="button"
                         onClick={() => void cancelTask(task.id)}
-                        className="inline-flex w-16 items-center justify-center gap-1 rounded-md border border-[#EF4444]/50 bg-[#EF4444]/25 py-1 text-[10px] font-medium text-[#FEE2E2] hover:bg-[#EF4444]/35"
+                        className="inline-flex w-16 items-center justify-center gap-1 rounded-md border border-white/25 bg-black/40 py-1 text-[10px] font-medium text-white/90 hover:bg-black/65"
                       >
                         <X className="h-2.5 w-2.5" />
                         取消
@@ -980,11 +1284,15 @@ export function MatrixBoardView() {
                   {canUploadMedia && canImportVideo(task) && (
                     <button
                       type="button"
-                      onClick={() => setVideoImport({ task, workspaceId: currentWorkspaceId })}
-                      aria-label={`${hasExternalVideo ? '替换' : '导入'} ${task.title} 成片`}
-                      className="absolute right-1 top-1 z-10 min-h-5 rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)]/95 px-1.5 text-[9px] font-medium text-[var(--ef-ink-secondary)] shadow-[var(--ef-shadow-sm)] hover:text-[var(--ef-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                      onClick={() =>
+                        setVideoImport({ task, workspaceId: currentWorkspaceId })
+                      }
+                      aria-label={`${hasExternalVideo ? '替换' : '导入'} ${
+                        task.title
+                      } 成片`}
+                      className="absolute right-1 top-1 z-10 min-h-5 rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-1.5 text-[9px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ef-accent)]"
                     >
-                      {hasExternalVideo ? '替换成片' : '导入成片'}
+                      {hasExternalVideo ? '替换' : '导入'}
                     </button>
                   )}
 
@@ -993,7 +1301,7 @@ export function MatrixBoardView() {
                       title="勾选为视频首帧"
                       className={`absolute left-1.5 top-1.5 z-20 flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border backdrop-blur-sm transition-all ${
                         sceneSelected
-                          ? 'border-[#A5B4FC] bg-[#6366F1] text-white opacity-100'
+                          ? 'border-[var(--ef-accent)] bg-[var(--ef-accent)] text-white opacity-100'
                           : 'border-white/40 bg-black/50 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-white'
                       }`}
                     >
@@ -1021,9 +1329,11 @@ export function MatrixBoardView() {
       localePresets,
       planningSkuId,
       localizingSkuId,
+      auditingSkuId,
       selectedSkuIds,
       expandedConfigSkuIds,
       selectedSceneTaskIds,
+      resolvedComplianceMap,
       tasks,
       approveVideosForSku,
       enqueueTask,
@@ -1078,9 +1388,20 @@ export function MatrixBoardView() {
     virtualWindow.end
   );
 
+  const complianceDrawerSku = useMemo(
+    () =>
+      complianceDrawerSkuId
+        ? skus.find((item) => item.id === complianceDrawerSkuId) ?? null
+        : null,
+    [complianceDrawerSkuId, skus]
+  );
+  const complianceDrawerAudit = complianceDrawerSku
+    ? resolvedComplianceMap[complianceDrawerSku.id] ?? null
+    : null;
+
   return (
     <div
-      className="relative flex h-full flex-col overflow-hidden bg-[#090A0D]"
+      className="relative flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]"
       onDragEnter={(event) => {
         if (event.dataTransfer.types.includes('Files')) setDragActive(true);
       }}
@@ -1105,91 +1426,11 @@ export function MatrixBoardView() {
           event.target.value = '';
         }}
       />
-      {/* Unified Executive Telemetry Bar (KPIs + Inline Engine Pill + AI Triage) */}
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2 sm:px-6">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">SKU 批次</span>
-            <span className="font-mono-tabular text-base font-semibold text-[var(--ef-ink)]">
-              {statePagination?.total ?? skus.length}
-            </span>
-          </div>
-          <span className="hidden h-3.5 w-px bg-[var(--ef-border-strong)] sm:inline-block" aria-hidden="true" />
-          <div className="flex items-baseline gap-2">
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">队列并发</span>
-            <span className="font-mono-tabular text-base font-semibold text-[var(--ef-ink)]">
-              {queue.activeJobs}/{queue.maxJobs}
-            </span>
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">
-              排队 {queue.queuedJobs}
-            </span>
-          </div>
-          <span className="hidden h-3.5 w-px bg-[var(--ef-border-strong)] sm:inline-block" aria-hidden="true" />
-          <div role="group" aria-label="图片质检统计" className="flex items-baseline gap-2">
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">视觉质检通过</span>
-            <span className="font-mono-tabular text-base font-semibold text-[#15803D] dark:text-[#22C55E]">
-              {passedImageCount}
-            </span>
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">
-              本地预览 {imagePreviewCount}
-            </span>
-          </div>
-          <span className="hidden h-3.5 w-px bg-[var(--ef-border-strong)] sm:inline-block" aria-hidden="true" />
-          <div className="flex items-baseline gap-2">
-            <span className="text-[11px] text-[var(--ef-ink-muted)]">拦截 / 待审视频</span>
-            <span className="font-mono-tabular text-base font-semibold">
-              <span className={failedCount > 0 ? 'text-[#B91C1C] dark:text-[#EF4444]' : 'text-[var(--ef-ink-muted)]'}>
-                {failedCount}
-              </span>
-              <span className="mx-1 text-xs font-normal text-[var(--ef-ink-subtle)]">/</span>
-              <span className={pausedVideoCount > 0 ? 'text-[#4338CA] dark:text-[#818CF8]' : 'text-[var(--ef-ink-muted)]'}>
-                {pausedVideoCount}
-              </span>
-            </span>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {runtimeStatus?.preview_only && !previewBannerDismissed && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B]/30 bg-[#F59E0B]/[0.09] px-2.5 py-1 text-[11px] text-[#B45309] dark:text-[#FCD34D]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" aria-hidden="true" />
-              <span>本地预览模式</span>
-              <button
-                type="button"
-                onClick={() => setEngineDrawerOpen(true, 'engine')}
-                className="font-semibold underline decoration-current/40 underline-offset-2 hover:decoration-current"
-              >
-                接入云端引擎
-              </button>
-              <button
-                type="button"
-                aria-label="忽略离线预览提示"
-                onClick={() => setPreviewBannerDismissed(true)}
-                className="ml-0.5 rounded-full p-0.5 opacity-70 hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              openCopilot({
-                prompt: `帮我诊断当前批量矩阵的 ${skus.length} 个 SKU 生产进度（通过 ${passedImageCount}、预览 ${imagePreviewCount}、失败 ${failedCount}、待审视频 ${pausedVideoCount}），给出最优先的下一步动作`,
-              })
-            }
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-accent-border)] hover:text-[var(--ef-ink)]"
-          >
-            <Sparkles className="h-3 w-3 text-[#E5A93C]" aria-hidden="true" />
-            AI 诊断矩阵
-          </button>
-        </div>
-      </div>
-
-      {/* Airy Workspace Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3.5 pb-1 sm:px-6">
-        <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
-          <div className="relative w-full sm:w-auto">
+      {/* Single Clean Monochrome Filter & Action Bar (Lovart 01_matrix_monochrome.png) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 pt-4 pb-2 sm:px-6">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative w-full sm:w-56">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ef-ink-muted)]"
               aria-hidden="true"
@@ -1198,22 +1439,22 @@ export function MatrixBoardView() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索 SKU 或商品名称..."
-              className="h-8 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] pl-8 pr-3 text-xs text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[#E5A93C] focus:outline-none sm:w-52"
+              placeholder="搜索 SKU 或产品名称..."
+              className="h-8 w-full rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] pl-8 pr-3 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
             />
           </div>
 
           <div
             role="group"
             aria-label="矩阵状态筛选"
-            className="flex items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-0.5 shadow-[var(--ef-shadow-sm)]"
+            className="flex items-center gap-1"
           >
             {(
               [
-                { id: 'all', label: '全部批次' },
-                { id: 'active', label: '队列执行中' },
-                { id: 'failed', label: `失败格 (${failedCount})` },
-                { id: 'imagesPassed', label: '图片已达标' },
+                { id: 'all', label: '全部' },
+                { id: 'active', label: '执行中' },
+                { id: 'failed', label: `失败 (${failedCount})` },
+                { id: 'imagesPassed', label: '已达标' },
               ] as const
             ).map((tab) => (
               <button
@@ -1221,10 +1462,10 @@ export function MatrixBoardView() {
                 type="button"
                 aria-pressed={statusFilter === tab.id}
                 onClick={() => setStatusFilter(tab.id)}
-                className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`h-8 shrink-0 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors ${
                   statusFilter === tab.id
-                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]'
-                    : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                    ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 {tab.label}
@@ -1232,23 +1473,18 @@ export function MatrixBoardView() {
             ))}
           </div>
 
-          <div
-            className={`flex items-center gap-1.5 rounded-xl border px-1.5 py-0.5 transition-all ${
-              selectedSkuIds.length > 0
-                ? 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)]'
-                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-sm)]'
-            }`}
-          >
+          {/* Quiet Inline Batch Brand Selector */}
+          <div className="flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5">
             {selectedSkuIds.length > 0 && (
-              <span className="px-1 text-[11px] font-medium text-[var(--ef-accent)]">
-                已选 {selectedSkuIds.length}
+              <span className="pl-1.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-ink)]">
+                {selectedSkuIds.length}
               </span>
             )}
             <select
               aria-label="批量品牌基因"
               value={batchBrandId}
               onChange={(event) => setBatchBrandId(event.target.value)}
-              className="h-7 max-w-36 rounded-lg border border-transparent bg-transparent px-2 text-[11px] text-[var(--ef-ink-secondary)] focus:border-[#E5A93C] focus:outline-none"
+              className="h-6 max-w-32 rounded-full bg-transparent px-2 text-[11px] text-[var(--ef-ink-secondary)] focus:outline-none"
             >
               <option value="">批量品牌基因</option>
               {brands.map((brand) => (
@@ -1265,10 +1501,10 @@ export function MatrixBoardView() {
                 applyingBatchBrand
               }
               onClick={() => void applyBatchBrand()}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:border disabled:border-[var(--ef-border-strong)] disabled:bg-[var(--ef-surface-subtle)] disabled:text-[var(--ef-ink-secondary)] disabled:opacity-75"
+              className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--ef-primary)] px-2.5 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:bg-[var(--ef-surface-subtle)] disabled:text-[var(--ef-ink-muted)]"
             >
               {applyingBatchBrand && (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
               )}
               批量应用
             </button>
@@ -1286,20 +1522,18 @@ export function MatrixBoardView() {
                       }
                       setNotice({
                         type: 'info',
-                        text: `已为选中的 ${selectedSkuIds.length} 个 SKU 启动 AI 策划与出图`,
+                        text: `已启动 ${selectedSkuIds.length} 个 SKU 批量出图`,
                       });
                     } finally {
                       setBatchPlanning(false);
                     }
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-semibold text-[var(--ef-accent)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
+                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
                 >
-                  {batchPlanning ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  {batchPlanning && (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   )}
-                  批量 AI 出图
+                  批量生图
                 </button>
                 <button
                   type="button"
@@ -1311,164 +1545,222 @@ export function MatrixBoardView() {
                       setDeletingTarget({ mode: 'batch', skus: targets });
                     }
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-2.5 text-[11px] font-semibold text-[#DC2626] hover:bg-[#EF4444]/15 dark:text-[#FCA5A5]"
+                  className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-[var(--ef-blocked)] hover:bg-[var(--ef-blocked-bg)]"
                 >
-                  <Trash2 className="h-3 w-3" aria-hidden="true" />
-                  批量删除 ({selectedSkuIds.length})
+                  删除
                 </button>
               </>
             )}
           </div>
         </div>
 
+        {/* Right Compact Monochrome Actions & Preserved Image QA Stat */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="图片质检统计"
+            className="hidden items-baseline gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-muted)] xl:inline-flex"
+          >
+            <span>视觉质检通过</span>
+            <span className="font-mono-tabular font-semibold text-[var(--ef-ink)]">
+              {passedImageCount}
+            </span>
+            <span>本地预览 {imagePreviewCount}</span>
+          </div>
+
+          {/* Quiet Monochrome Routing Selector */}
+          <label className="relative inline-flex h-8 items-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 text-xs text-[var(--ef-ink-secondary)]">
+            <span
+              aria-hidden="true"
+              className={`mr-1.5 h-1.5 w-1.5 rounded-full ${
+                activeRoutingPolicy === 'local_batch'
+                  ? 'bg-[var(--ef-verified)]'
+                  : 'bg-[var(--ef-accent)]'
+              }`}
+            />
+            <select
+              aria-label="算力路由预设"
+              disabled={routingBusy}
+              value={activeRoutingPolicy}
+              onChange={(event) =>
+                void handleSelectRoutingPolicy(
+                  event.target.value as ComputeRoutingPolicy
+                )
+              }
+              className="appearance-none bg-transparent pr-3 text-xs font-medium text-[var(--ef-ink-secondary)] focus:outline-none"
+            >
+              {ROUTING_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none -ml-2.5 h-3 w-3 text-[var(--ef-ink-muted)]"
+              aria-hidden="true"
+            />
+          </label>
+
+          {/* 1-Click Compliance Audit */}
+          <button
+            type="button"
+            disabled={batchAuditing || skus.length === 0}
+            onClick={() => void handleBatchComplianceAudit()}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+          >
+            {batchAuditing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${overallAuditDotClass}`}
+              />
+            )}
+            <span>合规体检</span>
+          </button>
+
           <button
             type="button"
             onClick={() => folderInputRef.current?.click()}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 text-xs font-medium text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+            title="导入 SKU 文件夹"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
           >
             <FolderUp className="h-3.5 w-3.5" aria-hidden="true" />
-            导入 SKU 文件夹
+            <span className="hidden md:inline">导入</span>
           </button>
 
           <button
             type="button"
             onClick={() => setQueueDrawerOpen((v) => !v)}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors ${
+            title={`渲染队列 (${queue.activeJobs}/${queue.maxJobs})`}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-medium transition-colors ${
               queueDrawerOpen
-                ? 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
-                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] shadow-[var(--ef-shadow-sm)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
+                ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
             }`}
           >
             <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-            渲染队列
-          </button>
-
-          <button
-            type="button"
-            disabled={selectedSceneTaskIds.length === 0 || approvingVideos}
-            title={
-              selectedSceneTaskIds.length > 0
-                ? `使用已勾选的 ${selectedSceneTaskIds.length} 张场景图放行视频`
-                : '请先在场景图格左上角勾选达标图片'
-            }
-            onClick={() => void handleApproveSelectedVideos()}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed ${
-              selectedSceneTaskIds.length > 0
-                ? 'border-[#6366F1]/40 bg-[#6366F1]/15 text-[#4338CA] hover:bg-[#6366F1]/25 dark:text-[#C7D2FE]'
-                : pausedVideoCount > 0
-                ? 'border-[#6366F1]/25 bg-[#6366F1]/[0.06] text-[#4338CA] dark:text-[#C7D2FE] disabled:opacity-80'
-                : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] disabled:opacity-75'
-            }`}
-          >
-            {approvingVideos ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">队列</span>
+            {(queue.activeJobs > 0 || queue.queuedJobs > 0) && (
+              <span className="font-mono-tabular text-[10px]">
+                {queue.activeJobs + queue.queuedJobs}
+              </span>
             )}
-            {selectedSceneTaskIds.length > 0
-              ? `用所选首帧转视频 (${selectedSceneTaskIds.length})`
-              : `待审批视频 (${pausedVideoCount})`}
           </button>
 
-          <button
-            type="button"
-            onClick={() => void retryAllFailed()}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-medium transition-colors ${
-              failedCount > 0
-                ? 'border-[#EF4444]/35 bg-[#EF4444]/10 text-[#B91C1C] hover:bg-[#EF4444]/15 dark:text-[#FCA5A5]'
-                : 'border-transparent text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            仅重跑失败格 ({failedCount})
-          </button>
+          {(selectedSceneTaskIds.length > 0 || pausedVideoCount > 0) && (
+            <button
+              type="button"
+              disabled={selectedSceneTaskIds.length === 0 || approvingVideos}
+              onClick={() => void handleApproveSelectedVideos()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+            >
+              {approvingVideos ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>
+                {selectedSceneTaskIds.length > 0
+                  ? `转视频 (${selectedSceneTaskIds.length})`
+                  : `待审视频 (${pausedVideoCount})`}
+              </span>
+            </button>
+          )}
+
+          {failedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void retryAllFailed()}
+              title="重跑所有失败格"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-blocked)] transition-colors hover:bg-[var(--ef-blocked-bg)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>重跑 ({failedCount})</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleExportBundle}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
+            title="导出清单"
+            aria-label="导出清单"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-muted)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            导出清单
           </button>
         </div>
       </div>
 
-      {/* Main Matrix Table */}
+      {/* Main Gallery-First Matrix Table or Minimalist Empty Studio */}
       <div
         ref={matrixScrollRef}
-        className="flex-1 overflow-auto px-4 py-3 sm:px-6"
+        className="flex-1 overflow-auto px-4 pb-5 pt-2 sm:px-6"
       >
         {rows.length === 0 ? (
-          <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-6 py-8 text-center shadow-[var(--ef-shadow-card)]">
-            <p className="text-sm font-semibold text-[var(--ef-ink)]">
-              {skus.length === 0 ? '从第一件商品开始视觉生产' : '当前筛选条件下暂无 SKU 批次'}
-            </p>
-            <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
-              {skus.length === 0
-                ? '支持上传单张货源图或拖入整个 SKU 文件夹，按目标市场配方自动规划 10 格分镜。'
-                : '可切换上方状态筛选或清空搜索关键词查看全部批次。'}
-            </p>
-            {skus.length === 0 && (
-              <div className="mt-5 grid w-full max-w-xl grid-cols-1 gap-2.5 text-left sm:grid-cols-3">
-                {[
-                  ['01 建品录图', '上传货源实拍图并选 Ozon / Amazon / TikTok 配方'],
-                  ['02 出图精修', 'AI 生成分镜后在精修台调色、改字、多语转译'],
-                  ['03 审校出海', '双人对照原图审校，一键导出合规套图或提交上架'],
-                ].map(([stepTitle, stepDesc]) => (
-                  <div
-                    key={stepTitle}
-                    className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3"
-                  >
-                    <div className="text-xs font-semibold text-[var(--ef-ink)]">{stepTitle}</div>
-                    <div className="mt-1 text-[11px] leading-relaxed text-[var(--ef-ink-muted)]">
-                      {stepDesc}
-                    </div>
-                  </div>
-                ))}
+          skus.length === 0 ? (
+            <div className="ef-card mx-auto mt-4 grid max-w-4xl grid-cols-1 overflow-hidden md:grid-cols-12">
+              <div className="relative min-h-[220px] bg-[var(--ef-surface-subtle)] md:col-span-6 md:min-h-[300px]">
+                <img
+                  src="/studio-assets/ecomflow-empty-studio.png"
+                  alt="EcomFlow 棚拍工作台"
+                  className="h-full w-full object-cover"
+                />
               </div>
-            )}
-            {skus.length > 0 ? (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter('all');
-                    setSearchQuery('');
-                  }}
-                  className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854]"
-                >
-                  重置筛选，查看全部 {skus.length} 个批次
-                </button>
-              </div>
-            ) : (
-              (!currentUser || currentUser.role === 'admin' || currentUser.role === 'editor') && (
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={!currentUser}
-                    title={!currentUser ? '请先登录后再新建批次' : undefined}
-                    onClick={() => setNewSkuModalOpen(true)}
-                    className="rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    新建首个 SKU 批次
-                  </button>
-                  {currentUser && (
+
+              <div className="flex flex-col justify-center p-8 text-left md:col-span-6">
+                <h2 className="font-display text-lg font-semibold text-[var(--ef-ink)]">
+                  新建首个 SKU 批次
+                </h2>
+                <p className="mt-1.5 text-xs text-[var(--ef-ink-muted)]">
+                  上传货源实拍图或拖入 SKU 文件夹，自动规划 10 格分镜。
+                </p>
+
+                {(!currentUser ||
+                  currentUser.role === 'admin' ||
+                  currentUser.role === 'editor') && (
+                  <div className="mt-6 flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => folderInputRef.current?.click()}
-                      className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                      disabled={!currentUser}
+                      title={!currentUser ? '请先登录' : undefined}
+                      onClick={() => setNewSkuModalOpen(true)}
+                      className="ef-spring rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      批量导入 SKU 文件夹
+                      新建 SKU
                     </button>
-                  )}
-                </div>
-              )
-            )}
-          </div>
+                    {currentUser && (
+                      <button
+                        type="button"
+                        onClick={() => folderInputRef.current?.click()}
+                        className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                      >
+                        导入文件夹
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="ef-card flex min-h-[240px] flex-col items-center justify-center px-6 py-8 text-center">
+              <p className="font-display text-sm font-semibold text-[var(--ef-ink)]">
+                暂无匹配批次
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setSearchQuery('');
+                }}
+                className="mt-4 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
+              >
+                重置筛选 ({skus.length})
+              </button>
+            </div>
+          )
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)]">
+          <div className="ef-card overflow-x-auto">
             <table
               className="w-max min-w-full border-collapse text-left"
               aria-rowcount={tableRows.length}
@@ -1477,14 +1769,14 @@ export function MatrixBoardView() {
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr
                     key={headerGroup.id}
-                    className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]/75"
+                    className="border-b border-[var(--ef-border)] bg-[var(--ef-surface)]"
                   >
                     {headerGroup.headers.map((header) => (
                       <th
                         key={header.id}
-                        className={`px-2.5 py-2.5 text-[11px] font-medium text-[var(--ef-ink-muted)] whitespace-nowrap ${
+                        className={`px-2.5 py-3 text-[11px] font-medium text-[var(--ef-ink-muted)] whitespace-nowrap ${
                           header.column.id === 'sku_info'
-                            ? 'bg-[var(--ef-surface-subtle)] pl-4 pr-3 sm:sticky sm:left-0 sm:z-20 sm:shadow-[var(--ef-shadow-sticky)]'
+                            ? 'bg-[var(--ef-surface)] pl-4 pr-4 sm:sticky sm:left-0 sm:z-20 sm:shadow-[var(--ef-shadow-sticky)]'
                             : ''
                         }`}
                       >
@@ -1512,14 +1804,14 @@ export function MatrixBoardView() {
                   <tr
                     key={row.id}
                     data-matrix-row="true"
-                    className="group transition-colors hover:bg-[var(--ef-surface-subtle)]/55"
+                    className="group transition-colors hover:bg-[var(--ef-bg)]"
                   >
                     {row.getVisibleCells().map((cell) => (
                       <td
                         key={cell.id}
-                        className={`px-2 py-3 align-top ${
+                        className={`px-2 py-3.5 align-top ${
                           cell.column.id === 'sku_info'
-                            ? 'bg-[var(--ef-surface)] pl-4 pr-3 group-hover:bg-[var(--ef-surface-subtle)] sm:sticky sm:left-0 sm:z-10 sm:shadow-[var(--ef-shadow-sticky)]'
+                            ? 'bg-[var(--ef-surface)] pl-4 pr-4 group-hover:bg-[var(--ef-bg)] sm:sticky sm:left-0 sm:z-10 sm:shadow-[var(--ef-shadow-sticky)]'
                             : ''
                         }`}
                       >
@@ -1535,7 +1827,10 @@ export function MatrixBoardView() {
                   <tr aria-hidden="true">
                     <td
                       colSpan={table.getVisibleLeafColumns().length}
-                      style={{ height: virtualWindow.bottomPadding, padding: 0 }}
+                      style={{
+                        height: virtualWindow.bottomPadding,
+                        padding: 0,
+                      }}
                     />
                   </tr>
                 )}
@@ -1543,13 +1838,13 @@ export function MatrixBoardView() {
             </table>
             {statePagination?.has_more && (
               <div className="flex items-center justify-between border-t border-[var(--ef-border)] px-4 py-3 text-[11px] text-[var(--ef-ink-muted)]">
-                <span>
-                  已加载 {skus.length}/{statePagination.total} 个 SKU
+                <span className="font-mono-tabular">
+                  {skus.length} / {statePagination.total}
                 </span>
                 <button
                   type="button"
                   onClick={() => void loadMoreSkus()}
-                  className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-accent-border)] hover:text-[var(--ef-ink)]"
+                  className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1 font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
                   加载更多
                 </button>
@@ -1559,146 +1854,361 @@ export function MatrixBoardView() {
         )}
       </div>
 
-      {/* YingCe Right Slide-Over Async Queue Monitor Drawer */}
+      {/* Right Slide-Over Compliance & Evidence Drawer (Opened On Demand Only) */}
+      {complianceDrawerSku && (
+        <aside
+          aria-labelledby="matrix-compliance-title"
+          className="ef-float absolute bottom-0 right-0 top-0 z-30 flex w-full max-w-[360px] flex-col border-l border-[var(--ef-border)]"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-divider)] px-5 py-3.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2
+                  id="matrix-compliance-title"
+                  className="font-mono-tabular truncate text-sm font-semibold text-[var(--ef-ink)]"
+                >
+                  {complianceDrawerSku.sku_code}
+                </h2>
+                {complianceDrawerAudit && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ef-ink-secondary)]">
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        complianceMeta(complianceDrawerAudit.verdict).dotClass
+                      }`}
+                    />
+                    {complianceMeta(complianceDrawerAudit.verdict).label}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-[var(--ef-ink-muted)]">
+                {complianceDrawerSku.product_name}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭合规体检面板"
+              onClick={() => setComplianceDrawerSkuId(null)}
+              className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-3 overflow-y-auto p-5">
+            {complianceDrawerAudit ? (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    {
+                      label: 'Verified',
+                      count: complianceDrawerAudit.claim_counts.verified,
+                      dot: 'bg-[var(--ef-verified)]',
+                    },
+                    {
+                      label: 'Pending',
+                      count: complianceDrawerAudit.claim_counts.pending,
+                      dot: 'bg-[var(--ef-accent)]',
+                    },
+                    {
+                      label: 'Blocked',
+                      count: complianceDrawerAudit.claim_counts.blocked,
+                      dot: 'bg-[var(--ef-blocked)]',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-2 text-center"
+                    >
+                      <div className="font-mono-tabular text-base font-semibold text-[var(--ef-ink)]">
+                        {item.count}
+                      </div>
+                      <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-[var(--ef-ink-muted)]">
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${item.dot}`}
+                        />
+                        {item.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  {complianceDrawerAudit.checks.map((chk) => {
+                    const dotClass =
+                      chk.severity === 'pass'
+                        ? 'bg-[var(--ef-verified)]'
+                        : chk.severity === 'blocked'
+                        ? 'bg-[var(--ef-blocked)]'
+                        : 'bg-[var(--ef-accent)]';
+                    return (
+                      <div
+                        key={chk.id}
+                        className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-medium text-[var(--ef-ink)]">
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                            />
+                            <span>{chk.title}</span>
+                          </div>
+                          <span className="font-mono-tabular text-[10px] uppercase text-[var(--ef-ink-muted)]">
+                            {chk.severity}
+                          </span>
+                        </div>
+                        <p className="mt-1 pl-3.5 text-[11px] leading-relaxed text-[var(--ef-ink-muted)]">
+                          {chk.detail}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-bg)] p-6 text-center text-xs text-[var(--ef-ink-muted)]">
+                暂无体检记录
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-[var(--ef-divider)] bg-[var(--ef-surface)] px-5 py-3">
+            <button
+              type="button"
+              disabled={auditingSkuId === complianceDrawerSku.id}
+              onClick={() =>
+                void handleAuditSingleSku(complianceDrawerSku, true)
+              }
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
+            >
+              {auditingSkuId === complianceDrawerSku.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" />
+              )}
+              重新体检
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = complianceDrawerSku.id;
+                setComplianceDrawerSkuId(null);
+                openCanvasForSku(targetId);
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-3 py-1.5 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              打开画布
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Right Slide-Over Async Queue Monitor Drawer */}
       {queueDrawerOpen && (
-        <aside aria-labelledby="matrix-queue-title" className="absolute bottom-0 right-0 top-0 z-30 flex w-full max-w-[360px] flex-col border-l border-white/[0.09] bg-[#11131A]/96 backdrop-blur-md shadow-[-20px_0_50px_rgba(0,0,0,0.55)]">
-          <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3.5">
+        <aside
+          aria-labelledby="matrix-queue-title"
+          className="ef-float absolute bottom-0 right-0 top-0 z-30 flex w-full max-w-[360px] flex-col border-l border-[var(--ef-border)]"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3.5">
             <div>
-              <h2 id="matrix-queue-title" className="text-xs font-semibold text-[#F3F4F6]">
-                渲染任务队列
+              <h2
+                id="matrix-queue-title"
+                className="font-display text-xs font-semibold text-[var(--ef-ink)]"
+              >
+                渲染队列
               </h2>
-              <p className="mt-0.5 font-mono-tabular text-[11px] text-[#7C8496]">
-                并发 {queue.activeJobs}/{queue.maxJobs} · 排队 {queue.queuedJobs}
+              <p className="mt-0.5 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                {queue.activeJobs}/{queue.maxJobs} · 排队 {queue.queuedJobs}
               </p>
             </div>
             <button
               type="button"
               aria-label="关闭任务队列"
               onClick={() => setQueueDrawerOpen(false)}
-              className="rounded-lg p-1 text-[#7C8496] hover:bg-white/10 hover:text-white"
+              className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="flex-1 divide-y divide-white/[0.06] overflow-y-auto">
+          <div className="flex-1 divide-y divide-[var(--ef-divider)] overflow-y-auto">
             {visibleReceipts?.error && (
-              <p role="status" className="px-4 py-2 text-xs text-[#FCA5A5]">未能读取待核对回执，请重新打开任务队列。</p>
+              <p
+                role="status"
+                className="px-4 py-2 text-xs text-[var(--ef-blocked)]"
+              >
+                未能读取待核对回执
+              </p>
             )}
             {queueFeed.length === 0 && (
-              <div className="px-4 py-10 text-center text-xs text-[#7C8496]">
-                队列里还没有任务。在矩阵里策划或重跑后，进度会显示在这里。
+              <div className="px-4 py-10 text-center text-xs text-[var(--ef-ink-muted)]">
+                暂无队列任务
               </div>
             )}
             {queueFeed.map((t) => {
               const sku = skus.find((s) => s.id === t.sku_id);
               const isBusy = t.status === 'RENDERING' || t.status === 'QA_CHECK';
-              const hasExternalVideo = t.video_check?.origin === 'external_upload';
+              const hasExternalVideo =
+                t.video_check?.origin === 'external_upload';
               const receipt = visibleReceipts?.entries[t.id];
               const awaitingReceipt = Boolean(receipt && !receipt.verified);
               const unsubmitted = t.status === 'PENDING' && !t.queue_generation;
-              const queueStatus = awaitingReceipt && receipt?.restored
-                ? '待核对'
-                : unsubmitted ? '未提交' : taskStatusLabel(t.status);
+              const queueStatus =
+                awaitingReceipt && receipt?.restored
+                  ? '待核对'
+                  : unsubmitted
+                  ? '未提交'
+                  : taskStatusLabel(t.status);
               return (
                 <div key={t.id} className="flex items-start gap-3 p-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#090A0D]">
-                    {t.task_type === 'video' ? <Film className="h-4 w-4 text-[#818CF8]" /> : <SafeImage src={t.output_url} alt={t.title} />}
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+                    {t.task_type === 'video' ? (
+                      <Film className="h-4 w-4 text-[var(--ef-ink-muted)]" />
+                    ) : (
+                      <SafeImage src={t.output_url} alt={t.title} />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="truncate font-medium text-[#F3F4F6]">
+                      <span className="truncate font-medium text-[var(--ef-ink)]">
                         {t.title}
                       </span>
-                      <span
-                        className={`shrink-0 font-mono-tabular text-[11px] font-medium ${
-                          t.status === 'FAILED'
-                            ? 'text-[#EF4444]'
-                            : t.status === 'COMPLETED'
-                            ? 'text-[#22C55E]'
-                            : t.status === 'PAUSED_FOR_APPROVAL'
-                            ? 'text-[#818CF8]'
-                            : 'text-[#E5A93C]'
-                        }`}
-                      >
+                      <span className="inline-flex shrink-0 items-center gap-1 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            t.status === 'FAILED'
+                              ? 'bg-[var(--ef-blocked)]'
+                              : t.status === 'COMPLETED'
+                              ? 'bg-[var(--ef-verified)]'
+                              : 'bg-[var(--ef-accent)]'
+                          }`}
+                        />
                         {queueStatus}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#7C8496]">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                       <span className="font-mono-tabular">{sku?.sku_code}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-tabular">{t.workflow_key}</span>
                     </div>
                     {t.qa_feedback && (
-                      <p className="mt-1 line-clamp-2 text-[11px] text-[#9CA3AF]">
+                      <p className="mt-1 line-clamp-2 text-[11px] text-[var(--ef-ink-secondary)]">
                         {t.qa_feedback}
                       </p>
                     )}
-                    {receipt && !isBusy && t.status !== 'PENDING' && t.status !== 'COMPLETED' && (
-                      <RenderReceiptReview key={receipt.request_id} receipt={receipt}
-                        canVerify={canUploadMedia} verified={Boolean(receipt.verified)}
-                        onVerified={() => setReceiptState((state) => {
-                          if (state?.workspaceId !== currentWorkspaceId || state.entries[t.id]?.request_id !== receipt.request_id) return state;
-                          return { ...state, entries: { ...state.entries, [t.id]: { ...receipt, verified: true } } };
-                        })} />
-                    )}
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {receipt &&
+                      !isBusy &&
+                      t.status !== 'PENDING' &&
+                      t.status !== 'COMPLETED' && (
+                        <RenderReceiptReview
+                          key={receipt.request_id}
+                          receipt={receipt}
+                          canVerify={canUploadMedia}
+                          verified={Boolean(receipt.verified)}
+                          onVerified={() =>
+                            setReceiptState((state) => {
+                              if (
+                                state?.workspaceId !== currentWorkspaceId ||
+                                state.entries[t.id]?.request_id !==
+                                  receipt.request_id
+                              ) {
+                                return state;
+                              }
+                              return {
+                                ...state,
+                                entries: {
+                                  ...state.entries,
+                                  [t.id]: { ...receipt, verified: true },
+                                },
+                              };
+                            })
+                          }
+                        />
+                      )}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {canUploadMedia && canImportVideo(t) && (
-                        <button type="button" onClick={() => setVideoImport({ task: t, workspaceId: currentWorkspaceId })}
-                          className="rounded border border-white/15 bg-[#181B24] px-2 py-1 text-xs text-[#E5E7EB] hover:text-white">
-                          {hasExternalVideo ? '替换成片' : '导入成片'}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVideoImport({
+                              task: t,
+                              workspaceId: currentWorkspaceId,
+                            })
+                          }
+                          className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                        >
+                          {hasExternalVideo ? '替换' : '导入'}
                         </button>
                       )}
                       {hasExternalVideo && t.video_check?.status === 'DECODED' && (
-                        <button type="button" onClick={() => setReviewTarget({ skuId: t.sku_id, id: t.id, kind: 'task', label: t.title })}
-                          className="rounded border border-white/15 bg-[#181B24] px-2 py-1 text-xs text-[#E5E7EB] hover:text-white">
-                          素材审校
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewTarget({
+                              skuId: t.sku_id,
+                              id: t.id,
+                              kind: 'task',
+                              label: t.title,
+                            })
+                          }
+                          className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                        >
+                          审校
                         </button>
                       )}
-                      {!hasExternalVideo && (t.task_type === 'video' && t.status === 'PAUSED_FOR_APPROVAL' ? (
-                        <button
-                          type="button"
-                          disabled={isBusy || awaitingReceipt}
-                          title="在矩阵中勾选达标场景图作为首帧后放行视频"
-                          onClick={() => {
-                            const bestScene = tasks
-                              .filter(
-                                (item) =>
-                                  item.sku_id === t.sku_id &&
-                                  item.task_type === 'scene' &&
-                                  item.status === 'COMPLETED' &&
-                                  Boolean(item.output_url)
-                              )
-                              .sort((a, b) => (b.qa_score ?? 0) - (a.qa_score ?? 0))[0];
-                            if (bestScene) {
-                              void approveVideosForSku(t.sku_id, [bestScene.id]);
-                            } else {
-                              setNotice({
-                                type: 'error',
-                                text: '请先生成并达标至少一张场景图，再放行视频任务',
-                              });
-                            }
-                          }}
-                          className="rounded border border-[#6366F1]/40 bg-[#6366F1]/15 px-2 py-0.5 text-[11px] text-[#C7D2FE] hover:bg-[#6366F1]/25 disabled:opacity-50"
-                        >
-                          首帧放行
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy || awaitingReceipt}
-                          onClick={() => void enqueueTask(t.id)}
-                          className="rounded border border-white/[0.1] bg-[#181B24] px-2 py-0.5 text-[11px] text-[#D1D5DB] hover:text-white disabled:opacity-50"
-                        >
-                          {unsubmitted ? '加入队列' : '重跑'}
-                        </button>
-                      ))}
+                      {!hasExternalVideo &&
+                        (t.task_type === 'video' &&
+                        t.status === 'PAUSED_FOR_APPROVAL' ? (
+                          <button
+                            type="button"
+                            disabled={isBusy || awaitingReceipt}
+                            onClick={() => {
+                              const bestScene = tasks
+                                .filter(
+                                  (item) =>
+                                    item.sku_id === t.sku_id &&
+                                    item.task_type === 'scene' &&
+                                    item.status === 'COMPLETED' &&
+                                    Boolean(item.output_url)
+                                )
+                                .sort(
+                                  (a, b) => (b.qa_score ?? 0) - (a.qa_score ?? 0)
+                                )[0];
+                              if (bestScene) {
+                                void approveVideosForSku(t.sku_id, [
+                                  bestScene.id,
+                                ]);
+                              } else {
+                                setNotice({
+                                  type: 'error',
+                                  text: '请先生成达标场景图',
+                                });
+                              }
+                            }}
+                            className="rounded-lg bg-[var(--ef-primary)] px-2 py-0.5 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                          >
+                            首帧放行
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy || awaitingReceipt}
+                            onClick={() => void enqueueTask(t.id)}
+                            className="rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                          >
+                            {unsubmitted ? '提交' : '重跑'}
+                          </button>
+                        ))}
                       <button
                         type="button"
                         onClick={() => openCanvasForSku(t.sku_id)}
-                        className="rounded px-2 py-0.5 text-[11px] text-[#7C8496] hover:text-white"
+                        className="rounded-lg px-2 py-0.5 text-[11px] text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
-                        定位节点
+                        画布
                       </button>
                     </div>
                   </div>
@@ -1749,24 +2259,22 @@ export function MatrixBoardView() {
             }
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-5 text-[var(--ef-ink)] shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]">
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EF4444]/12 text-[#DC2626] dark:text-[#FCA5A5]">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]">
                 <Trash2 className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-[var(--ef-ink)]">
+                <h3 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
                   {deletingTarget.mode === 'single'
-                    ? `删除批次「${deletingTarget.sku.sku_code}」？`
-                    : `批量删除 ${deletingTarget.skus.length} 个 SKU 批次？`}
+                    ? `删除「${deletingTarget.sku.sku_code}」？`
+                    : `删除 ${deletingTarget.skus.length} 个 SKU？`}
                 </h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--ef-ink-muted)]">
-                  {deletingTarget.mode === 'single'
-                    ? `将同时移除「${deletingTarget.sku.product_name}」关联的 10 格分镜任务、画布草稿与精修记录，操作不可恢复。`
-                    : `将同时移除以下批次及其关联分镜与精修记录，操作不可恢复：`}
+                <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
+                  关联分镜、画布与精修记录将一并移除。
                 </p>
                 {deletingTarget.mode === 'batch' && (
-                  <div className="mt-2 max-h-28 overflow-y-auto rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                  <div className="mt-2 max-h-28 overflow-y-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
                     {deletingTarget.skus
                       .map((item) => `${item.sku_code} · ${item.product_name}`)
                       .join('\n')}
@@ -1779,7 +2287,7 @@ export function MatrixBoardView() {
                 type="button"
                 disabled={deletingBusy}
                 onClick={() => setDeletingTarget(null)}
-                className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
               >
                 取消
               </button>
@@ -1809,9 +2317,11 @@ export function MatrixBoardView() {
                     setDeletingBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#EF4444] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-blocked)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-60"
               >
-                {deletingBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {deletingBusy && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
                 确认删除
               </button>
             </div>
@@ -1821,12 +2331,27 @@ export function MatrixBoardView() {
       {videoImport && videoImport.workspaceId === currentWorkspaceId && (
         <ExternalVideoDialog
           task={videoImport.task}
-          ratio={videoImport.task.video_plan?.aspect_ratio ?? (['16:9', '9:16'].includes(videoImport.task.prompt_payload.aspect_ratio ?? '')
-            ? videoImport.task.prompt_payload.aspect_ratio! : engineConfig.default_video_aspect)}
-          duration={videoImport.task.video_plan?.video_duration ?? videoImport.task.prompt_payload.video_duration ?? engineConfig.default_video_duration}
+          ratio={
+            videoImport.task.video_plan?.aspect_ratio ??
+            (['16:9', '9:16'].includes(
+              videoImport.task.prompt_payload.aspect_ratio ?? ''
+            )
+              ? videoImport.task.prompt_payload.aspect_ratio!
+              : engineConfig.default_video_aspect)
+          }
+          duration={
+            videoImport.task.video_plan?.video_duration ??
+            videoImport.task.prompt_payload.video_duration ??
+            engineConfig.default_video_duration
+          }
           onClose={() => setVideoImport(null)}
           onImported={(task) => {
-            if (videoImport.workspaceId !== useWorkbenchStore.getState().currentWorkspaceId) return;
+            if (
+              videoImport.workspaceId !==
+              useWorkbenchStore.getState().currentWorkspaceId
+            ) {
+              return;
+            }
             setVideoImport(null);
             setNotice({ type: 'info', text: '成片已导入，等待素材审校' });
             void refreshSkus([task.sku_id]);
@@ -1834,24 +2359,27 @@ export function MatrixBoardView() {
         />
       )}
       {reviewTarget && (
-        <MediaReviewDialog target={reviewTarget} canReview={Boolean(currentUser && currentUser.role !== 'viewer')}
+        <MediaReviewDialog
+          target={reviewTarget}
+          canReview={Boolean(currentUser && currentUser.role !== 'viewer')}
           onClose={() => setReviewTarget(null)}
           onReviewed={(review) => {
             setReviewTarget(null);
-            setNotice({ type: 'info', text: review.status === 'APPROVED' ? '素材审校已通过' : '素材已退回' });
+            setNotice({
+              type: 'info',
+              text:
+                review.status === 'APPROVED' ? '素材审校已通过' : '素材已退回',
+            });
             void fetchState();
           }}
         />
       )}
 
       {dragActive && (
-        <div className="pointer-events-none absolute inset-3 z-[60] flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#E5A93C] bg-[#090A0D]/88 text-center backdrop-blur-sm">
-          <FolderUp className="h-9 w-9 text-[#E5A93C]" />
-          <p className="mt-3 text-sm font-semibold text-[#F3F4F6]">
-            松开以解析 SKU 文件夹
-          </p>
-          <p className="mt-1 text-xs text-[#9CA3AF]">
-            每个子目录生成一行，竞品目录自动识别
+        <div className="pointer-events-none absolute inset-3 z-[60] flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--ef-accent)] bg-[var(--ef-glass-strong)] text-center backdrop-blur-sm">
+          <FolderUp className="h-8 w-8 text-[var(--ef-ink)]" />
+          <p className="font-display mt-2.5 text-sm font-semibold text-[var(--ef-ink)]">
+            松开导入 SKU 文件夹
           </p>
         </div>
       )}

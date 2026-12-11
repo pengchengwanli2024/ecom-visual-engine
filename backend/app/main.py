@@ -16,7 +16,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,14 +76,24 @@ from app.services.media_review import reference_sha256
 from app.services.video_evidence import (
     VIDEO_FRAME_ARTIFACT_TYPES, VideoEvidenceError, freeze_video_frame, read_artifact_frame,
 )
+from app.workbench.continuity import (
+    get_continuity_ledger,
+    render_proposal_html,
+    run_compliance_audit,
+    run_ripple_check,
+    save_continuity_ledger,
+)
 from app.workbench.media_grid import slice_grid_image
+from app.workbench.polish import direct_polish_image
 from app.workbench.service import WorkbenchError, prepare_approved_video, validate_video_plan, validate_video_plan_source
 from app.workbench.sse import hub as workbench_sse_hub
 from app.workbench.storyboard import (
+    breakdown_competitor_video,
     deduce_storyboard_shot,
     generate_or_save_storyboard,
     get_sku_storyboard,
     reshoot_storyboard_shot,
+    save_storyboard_timeline,
 )
 from app.telemetry import configure_telemetry, shutdown_telemetry
 
@@ -694,6 +704,170 @@ async def post_video_storyboard_reshoot(
     await workbench_sse_hub.publish_invalidate(
         current_workspace_id(),
         reason="video_storyboard_reshoot",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/media/direct-polish")
+async def post_media_direct_polish(
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """Lovart 确定性 2D 直接精修（质感清洗 / 发丝去背 RGBA / 4K 放大），严格防静默无改动。"""
+    try:
+        result = await direct_polish_image(db, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    sku_id = str(body.get("sku_id") or "").strip() if isinstance(body, dict) else ""
+    if sku_id:
+        await workbench_sse_hub.publish_invalidate(
+            current_workspace_id(),
+            reason="media_direct_polish",
+            sku_ids={sku_id},
+        )
+    return JSONResponse(await sign_media_refs(result), status_code=200)
+
+
+@app.get("/api/skus/{sku_id}/continuity-ledger")
+async def get_sku_continuity_ledger(
+    sku_id: str,
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """读取 SKU 四维连续性资产锁（角色 / 场景孪生 / @Image1 防文字串染 / Look-Dev）。"""
+    try:
+        result = await get_continuity_ledger(db, sku_id)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    return JSONResponse(await sign_media_refs(result), status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/continuity-ledger")
+async def post_sku_continuity_ledger(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """保存 SKU 四维连续性资产锁。"""
+    try:
+        result = await save_continuity_ledger(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="continuity_ledger_updated",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(await sign_media_refs(result), status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/ripple-check")
+async def post_sku_ripple_check(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """LibTV 跨镜与卖点宣称证据 Ripple 连锁影响检测。"""
+    try:
+        result = await run_ripple_check(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/video-storyboard/breakdown")
+async def post_video_storyboard_breakdown(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """LibTV 竞品视频四维拉片（叙事节拍 / 运镜编排 / 动作切分 / 音频提示）。"""
+    try:
+        result = await breakdown_competitor_video(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="video_storyboard_breakdown",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/video-storyboard/timeline")
+async def post_video_storyboard_timeline(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """保存 4 轨音画时间线，强制执行原声 <= -60dB 静音保护。"""
+    try:
+        result = await save_storyboard_timeline(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="video_storyboard_timeline",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
+
+
+@app.get("/api/skus/{sku_id}/proposal-html")
+async def get_sku_proposal_html(
+    sku_id: str,
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """导出可打印 16:9 跨境商品上新视觉与短视频导演提案 HTML（全量 XSS 转义）。"""
+    try:
+        html_doc = await render_proposal_html(db, sku_id)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    return HTMLResponse(
+        content=html_doc,
+        status_code=200,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/skus/{sku_id}/compliance-audit")
+async def post_sku_compliance_audit(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """跨境商品上新前合规红线审计（宣称台账 + 平台规则 + DE +25% 溢出 + 防文字串染）。"""
+    try:
+        result = await run_compliance_audit(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="compliance_audit_updated",
         sku_ids={sku_id},
     )
     return JSONResponse(result, status_code=200)

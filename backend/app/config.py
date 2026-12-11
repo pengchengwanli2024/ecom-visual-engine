@@ -91,6 +91,16 @@ class Settings(BaseSettings):
     comfyui_video_api_key: str = ""
     comfyui_serverless_url: str = ""
     comfyui_api_key: str = ""
+    # Multi-Engine Cloud Media & Hybrid Compute Routing (Additive; local stays first-class)
+    compute_routing_policy: str = "local_batch"  # local_batch | cloud_flagship | hybrid_draft_local_final_cloud
+    nano_banana_model: str = "gemini-nano-banana-3"  # gemini-nano-banana-3 | gemini-nano-banana-2.1 | gemini-3.1-flash-image
+    gemini_video_model: str = "gemini-omni-1.2-flash"  # or veo-2.0-generate-001 / veo-3.0-generate-preview
+    kling_api_base_url: str = "https://api.klingai.com"
+    kling_api_key: str = Field(default="", repr=False)
+    kling_video_model: str = "kling-v2-master"
+    seedance_api_base_url: str = ""
+    seedance_api_key: str = Field(default="", repr=False)
+    seedance_video_model: str = "seedance-2.0"
     listing_publisher_url: str = ""
     listing_publisher_token: str = ""
     listing_publisher_timeout_seconds: float = 30

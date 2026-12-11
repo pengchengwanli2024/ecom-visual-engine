@@ -269,26 +269,21 @@ export function NewSkuModal() {
       onKeyDown={(e) => {
         if (e.key === 'Escape') setNewSkuModalOpen(false);
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#13161D]"
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-4">
-          <div>
-            <h2 id="new-sku-modal-title" className="text-sm font-semibold text-[#F1F3F5]">
-              批量创建 SKU 视觉生产批次
-            </h2>
-            <p className="mt-0.5 text-xs text-[#8B92A1]">
-              支持拖拽单张或多张货源图，自动生成 10 格分镜（1主图 + 4场景 + 3细节 + 2视频）
-            </p>
-          </div>
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--ef-border)] px-5 py-4">
+          <h2 id="new-sku-modal-title" className="text-sm font-semibold text-[var(--ef-ink)]">
+            批量创建 SKU 视觉生产批次
+          </h2>
           <button
             type="button"
             aria-label="关闭弹窗"
             onClick={() => setNewSkuModalOpen(false)}
-            className="rounded-md p-1 text-[#8B92A1] hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -297,22 +292,18 @@ export function NewSkuModal() {
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           {submitError && submitError !== SOURCE_REQUIRED && (
-            <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div role="alert" className="rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-xs text-[var(--ef-blocked)]">
               {submitError}
             </div>
           )}
           <div>
-            <div className="mb-2 flex items-end justify-between">
-              <div>
-                <div className="text-xs font-medium text-[#E5E7EB]">
-                  生产配方
-                </div>
-                <div className="mt-0.5 text-[10px] text-[#7C8496]">
-                  一键预填目标市场、视觉规范和内容类型，后续仍可手动调整
-                </div>
+            <div className="mb-2 flex items-center justify-between">
+              <div className="text-xs font-medium text-[var(--ef-ink-secondary)]">
+                生产配方
               </div>
               {activeRecipe && (
-                <span className="rounded-md border border-[#E5A93C]/25 bg-[#E5A93C]/10 px-2 py-1 text-[10px] text-[#FDE68A]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" aria-hidden="true" />
                   已应用
                 </span>
               )}
@@ -329,16 +320,16 @@ export function NewSkuModal() {
                     setCopyStyle(recipe.copyStyle);
                     setProductionMode(recipe.productionMode);
                   }}
-                  className={`rounded-xl border px-2.5 py-2.5 text-left transition-colors ${
+                  className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
                     activeRecipe === recipe.key
-                      ? 'border-[#E5A93C]/70 bg-[#E5A93C]/10'
-                      : 'border-white/[0.08] bg-[#0B0D11] hover:border-white/20'
+                      ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                      : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] hover:border-[var(--ef-border-strong)]'
                   }`}
                 >
-                  <div className="text-[11px] font-semibold text-[#F1F3F5]">
+                  <div className="text-[11px] font-semibold text-[var(--ef-ink)]">
                     {recipe.label}
                   </div>
-                  <div className="mt-1 text-[9px] leading-relaxed text-[#7C8496]">
+                  <div className="mt-1 text-[10px] leading-relaxed text-[var(--ef-ink-muted)]">
                     {recipe.description}
                   </div>
                 </button>
@@ -350,17 +341,17 @@ export function NewSkuModal() {
             ref={sourceGroupRef}
             onDragOver={(e) => e.preventDefault()}
             onDrop={handleDrop}
-            className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-[#0B0D11] px-4 py-6 text-center transition-colors hover:border-[#E5A93C]/60"
+            className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-4 py-6 text-center transition-colors hover:border-[var(--ef-ink-muted)]"
           >
-            <Upload className="h-6 w-6 text-[#E5A93C]" />
-            <p className="mt-2 text-xs font-medium text-[#F1F3F5]">
+            <Upload className="h-5 w-5 text-[var(--ef-ink-muted)]" />
+            <p className="mt-2 text-xs font-medium text-[var(--ef-ink)]">
               拖拽商品货源图到此处
             </p>
-            <p id="new-sku-source-help" className="mt-0.5 text-[11px] text-[#8B92A1]">
+            <p id="new-sku-source-help" className="mt-0.5 text-[11px] text-[var(--ef-ink-muted)]">
               每张货源图创建一个 SKU。
             </p>
             <div className="mt-3 flex flex-wrap justify-center gap-2">
-              <label className="relative cursor-pointer rounded-md border border-white/[0.12] bg-[#191D26] px-3 py-1.5 text-xs font-medium text-[#D1D5DB] hover:text-white focus-within:ring-2 focus-within:ring-[#E5A93C]">
+              <label className="relative cursor-pointer rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] focus-within:ring-2 focus-within:ring-[var(--ef-accent)]">
                 选择图片文件
                 <input
                   ref={sourceInputRef}
@@ -383,7 +374,7 @@ export function NewSkuModal() {
                     setUseExamplePhoto(!useExamplePhoto);
                     setSubmitError('');
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.12] px-3 py-1.5 text-xs text-[#D1D5DB] hover:text-white aria-pressed:border-[#E5A93C] aria-pressed:text-[#FDE68A]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:text-[var(--ef-ink)] aria-pressed:border-[var(--ef-accent)] aria-pressed:bg-[var(--ef-accent-tint)] aria-pressed:text-[var(--ef-accent)]"
                 >
                   {useExamplePhoto && <Check className="h-3 w-3" aria-hidden="true" />}
                   使用示例磨豆机图
@@ -391,7 +382,7 @@ export function NewSkuModal() {
               )}
             </div>
             {submitError === SOURCE_REQUIRED && (
-              <p id="new-sku-error" role="alert" className="mt-2 text-xs text-red-300">{submitError}</p>
+              <p id="new-sku-error" role="alert" className="mt-2 text-xs text-[var(--ef-blocked)]">{submitError}</p>
             )}
 
             {uploadedFiles.length > 0 && (
@@ -399,7 +390,7 @@ export function NewSkuModal() {
                 {uploadedFiles.map((f, idx) => (
                   <div
                     key={`${f.name}_${idx}`}
-                    className="flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#13161D] px-2 py-1 text-[11px] text-[#D1D5DB]"
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)]"
                   >
                     <img
                       src={f.dataUrl}
@@ -415,38 +406,38 @@ export function NewSkuModal() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="new-sku-product" className="mb-1 block text-xs text-[#9CA3AF]">商品名称</label>
+              <label htmlFor="new-sku-product" className="mb-1 block text-xs font-medium text-[var(--ef-ink-secondary)]">商品名称</label>
               <input
                 id="new-sku-product"
                 type="text"
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
                 placeholder="例如：Aurora Pro 便携浓缩咖啡壶"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="new-sku-code" className="mb-1 block text-xs text-[#9CA3AF]">SKU 编号前缀</label>
+              <label htmlFor="new-sku-code" className="mb-1 block text-xs font-medium text-[var(--ef-ink-secondary)]">SKU 编号前缀</label>
               <input
                 id="new-sku-code"
                 type="text"
                 required
                 value={skuCode}
                 onChange={(e) => setSkuCode(e.target.value)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 font-mono-tabular text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="new-sku-brand" className="mb-1 block text-xs text-[#9CA3AF]">绑定品牌基因包</label>
+              <label htmlFor="new-sku-brand" className="mb-1 block text-xs font-medium text-[var(--ef-ink-secondary)]">绑定品牌基因包</label>
               <select
                 id="new-sku-brand"
                 value={brandId}
                 onChange={(e) => setBrandId(e.target.value)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
               >
                 {brands.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -457,8 +448,8 @@ export function NewSkuModal() {
             </div>
 
             <div>
-              <label htmlFor="new-sku-selling-points" className="mb-1 block text-xs text-[#9CA3AF]">
-                核心卖点列表（逗号分隔）
+              <label htmlFor="new-sku-selling-points" className="mb-1 block text-xs font-medium text-[var(--ef-ink-secondary)]">
+                核心卖点（逗号分隔）
               </label>
               <input
                 id="new-sku-selling-points"
@@ -466,74 +457,74 @@ export function NewSkuModal() {
                 value={sellingPointsText}
                 onChange={(e) => setSellingPointsText(e.target.value)}
                 placeholder="例如：便携机身，可调研磨"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D11] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
               />
             </div>
           </div>
 
-          <details className="rounded-xl border border-white/[0.08] bg-[#0B0D11] px-3.5 py-2.5">
-            <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-[#D1D5DB]">
-              <span>高级规格、语种与渲染模型设置（已按配方预填）</span>
-              <span className="font-mono-tabular text-[10px] font-normal text-[#7C8496]">
+          <details className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-[var(--ef-ink-secondary)]">
+              <span>高级规格与渲染设置</span>
+              <span className="font-mono-tabular text-[10px] font-normal text-[var(--ef-ink-muted)]">
                 {activeLocale.nameZh} · {marketplaceProfile === 'ozon_product_image' ? 'Ozon 3:4' : '通用图'} ·{' '}
                 {productionMode === 'image_only' ? '仅静图' : productionMode === 'video_only' ? '仅视频' : '图+视频'}
               </span>
             </summary>
 
-            <div className="mt-3 space-y-3 border-t border-white/[0.06] pt-3">
+            <div className="mt-3 space-y-3 border-t border-[var(--ef-border)] pt-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs text-[#9CA3AF]">
-                    产品型号（自动写入产品文件夹档案）
+                  <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">
+                    产品型号
                   </label>
                   <input
                     type="text"
                     value={modelNumber}
                     onChange={(e) => setModelNumber(e.target.value)}
                     placeholder="例如：AUR-G42-PRO"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 font-mono-tabular text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 font-mono-tabular text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9CA3AF]">
-                    主规格参数（选填）
+                  <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">
+                    主规格参数
                   </label>
                   <input
                     type="text"
                     value={variantSpec}
                     onChange={(e) => setVariantSpec(e.target.value)}
                     placeholder="例如：38mm 七芯磨盘 / 35g 豆仓"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-[#9CA3AF]">
-                  主配色与色卡（选填）
+                <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">
+                  主配色与色卡
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
                     value={variantColorHex}
                     onChange={(e) => setVariantColorHex(e.target.value)}
-                    className="h-8 w-9 shrink-0 cursor-pointer rounded border border-white/[0.12] bg-[#13161D] p-0.5"
+                    className="h-8 w-9 shrink-0 cursor-pointer rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-0.5"
                   />
                   <input
                     type="text"
                     value={variantColorName}
                     onChange={(e) => setVariantColorName(e.target.value)}
                     placeholder="例如：曜石黑"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs text-[#9CA3AF]">
-                    目标国家与语种（自动匹配排版习惯）
+                  <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">
+                    目标国家与语种
                   </label>
                   <select
                     value={targetLang}
@@ -546,7 +537,7 @@ export function NewSkuModal() {
                       const preset = getLanguageConfig(code, localePresets);
                       setCopyStyle(preset.recommendedStyle);
                     }}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   >
                     {localePresets.map((lang) => (
                       <option key={lang.code} value={lang.code}>
@@ -558,11 +549,11 @@ export function NewSkuModal() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9CA3AF]">文案风格喜好</label>
+                  <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">文案风格</label>
                   <select
                     value={copyStyle}
                     onChange={(e) => setCopyStyle(e.target.value as CopyStyleKey)}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   >
                     {COPY_STYLE_PRESETS.map((style) => (
                       <option key={style.key} value={style.key}>
@@ -574,7 +565,7 @@ export function NewSkuModal() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-[#9CA3AF]">商品图规范</label>
+                <label className="mb-1 block text-xs text-[var(--ef-ink-secondary)]">商品图规范</label>
                 <select
                   value={marketplaceProfile}
                   onChange={(e) => {
@@ -585,30 +576,31 @@ export function NewSkuModal() {
                       setCopyStyle('direct_conversion');
                     }
                   }}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-3 py-2 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                 >
                   <option value="general">通用商品图</option>
                   <option value="ozon_product_image">Ozon 商品图 · 俄语合规规范</option>
                 </select>
                 {marketplaceProfile === 'ozon_product_image' && (
-                  <p className="mt-1 text-[10px] leading-relaxed text-[#E5A93C]">
-                    3:4 构图、单一主体、产品占 65%–80%；底图不写字，俄文在底部安全区后贴。卖点需人工核对货源依据。
+                  <p className="mt-1.5 text-[11px] text-[var(--ef-ink-muted)]">
+                    3:4 构图 · 产品占 65%–80% · 俄文底部安全区后贴
                   </p>
                 )}
               </div>
 
-              <div className="rounded-lg border border-white/[0.07] bg-[#13161D] px-3 py-2 text-[11px] text-[#9CA3AF]">
-                <span className="font-medium text-[#E5A93C]">{activeLocale.layoutHabitTitle}</span>
-                <span className="mx-1.5 text-[#4B5563]">·</span>
-                <span>
-                  留白 {activeLocale.preferredSafeArea.toUpperCase()} / {activeLocale.direction.toUpperCase()} · {activeLocale.layoutHabitSummary}
+              <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-[11px] text-[var(--ef-ink-muted)]">
+                <span className="font-medium text-[var(--ef-ink)]">{activeLocale.layoutHabitTitle}</span>
+                <span className="mx-1.5 text-[var(--ef-ink-subtle)]">·</span>
+                <span className="font-mono-tabular">
+                  {activeLocale.preferredSafeArea.toUpperCase()} / {activeLocale.direction.toUpperCase()}
                 </span>
               </div>
 
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#9CA3AF]">生成内容类型与渲染模型</span>
-                  <span className="font-mono-tabular text-[11px] text-[#E5A93C]">
+                  <span className="text-[var(--ef-ink-secondary)]">内容类型与模型</span>
+                  <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" aria-hidden="true" />
                     {engineConfig.execution_engine === 'comfyui_api' ? 'ComfyUI API' : '云端引擎'}
                   </span>
                 </div>
@@ -619,14 +611,14 @@ export function NewSkuModal() {
                       key={opt.value}
                       type="button"
                       onClick={() => setProductionMode(opt.value)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
                         productionMode === opt.value
-                          ? 'border-[#E5A93C] bg-[#E5A93C]/12 text-[#F3F4F6]'
-                          : 'border-white/[0.08] bg-[#13161D] text-[#9CA3AF] hover:border-white/20'
+                          ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)] text-[var(--ef-ink)]'
+                          : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
                       }`}
                     >
                       <div className="text-xs font-medium">{opt.shortLabel}</div>
-                      <div className="mt-0.5 truncate text-[10px] text-[#7C8496]">
+                      <div className="mt-0.5 truncate text-[10px] text-[var(--ef-ink-muted)]">
                         {opt.value === 'image_only'
                           ? '8 格静态图'
                           : opt.value === 'video_only'
@@ -640,11 +632,11 @@ export function NewSkuModal() {
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {productionMode !== 'video_only' && (
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#9CA3AF]">生图模型</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-secondary)]">生图模型</label>
                       <select
                         value={imageModel}
                         onChange={(e) => setImageModel(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                        className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                       >
                         {availableImageModels.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -657,11 +649,11 @@ export function NewSkuModal() {
 
                   {productionMode !== 'image_only' && (
                     <div>
-                      <label className="mb-1 block text-[11px] text-[#9CA3AF]">生视频模型</label>
+                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-secondary)]">生视频模型</label>
                       <select
                         value={videoModel}
                         onChange={(e) => setVideoModel(e.target.value)}
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#13161D] px-2.5 py-1.5 text-xs text-[#F1F3F5] focus:border-[#E5A93C] focus:outline-none"
+                        className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                       >
                         {availableVideoModels.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -676,12 +668,12 @@ export function NewSkuModal() {
             </div>
           </details>
 
-          <label className="flex items-center gap-2 text-xs text-[#D1D5DB]">
+          <label className="flex items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
             <input
               type="checkbox"
               checked={autoPlan}
               onChange={(e) => setAutoPlan(e.target.checked)}
-              className="h-4 w-4 rounded border-white/20 bg-[#0B0D11] accent-[#E5A93C]"
+              className="h-4 w-4 rounded border-[var(--ef-border-strong)] bg-[var(--ef-surface)] accent-[var(--ef-primary)]"
             />
             {productionMode === 'video_only'
               ? '创建后生成视频分镜，等待首帧审批'
@@ -689,18 +681,18 @@ export function NewSkuModal() {
           </label>
           </div>
 
-          <div className="flex shrink-0 justify-end gap-2 border-t border-white/[0.08] bg-[#13161D] px-5 py-3.5">
+          <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3.5">
             <button
               type="button"
               onClick={() => setNewSkuModalOpen(false)}
-              className="rounded-lg border border-white/[0.1] px-4 py-2 text-xs text-[#D1D5DB] hover:text-white"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-4 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={submitting || filesReading > 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#0B0D11] hover:bg-[#EEB854] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {submitting ? '正在创建...' : filesReading > 0 ? '正在读取货源图...' : '确认创建批次'}

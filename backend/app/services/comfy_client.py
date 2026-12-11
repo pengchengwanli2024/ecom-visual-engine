@@ -633,32 +633,88 @@ class ServerlessComfyAdapter:
         raise TimeoutError(f"Serverless 渲染超时 ({timeout_seconds}s)")
 
 
-def get_render_executor(task_type: str = "image") -> ComfyUIClient | ServerlessComfyAdapter | Any:
-    mode = (
-        settings.comfyui_video_mode.lower()
-        if task_type == "video"
-        else settings.comfyui_mode.lower()
-    )
+def get_render_executor(
+    task_type: str = "image",
+    *,
+    override_mode: str | None = None,
+    stage: Literal["draft", "final"] | None = None,
+) -> ComfyUIClient | ServerlessComfyAdapter | Any:
+    if override_mode is not None and str(override_mode).strip():
+        mode = str(override_mode).strip().lower()
+    elif stage is not None:
+        from app.services.cloud_media_executor import resolve_routed_mode
+
+        routed_task: Literal["image", "video"] = "video" if task_type == "video" else "image"
+        mode = resolve_routed_mode(routed_task, stage=stage, cfg=settings)
+    else:
+        raw_mode = (
+            getattr(settings, "comfyui_video_mode", "serverless")
+            if task_type == "video"
+            else getattr(settings, "comfyui_mode", "local")
+        )
+        mode = str(raw_mode or "local").strip().lower()
+
     if mode == "offline":
         from app.services.preview import LocalPreviewExecutor
 
         return LocalPreviewExecutor()
     if mode == "serverless":
-        video_url = settings.comfyui_video_serverless_url.strip()
-        base_url = (
-            video_url or settings.comfyui_serverless_url.strip()
-            if task_type == "video"
-            else settings.comfyui_serverless_url.strip()
-        )
+        video_url = str(getattr(settings, "comfyui_video_serverless_url", "") or "").strip()
+        image_url = str(getattr(settings, "comfyui_serverless_url", "") or "").strip()
+        base_url = (video_url or image_url) if task_type == "video" else image_url
         if not base_url:
             label = "视频" if task_type == "video" else "Serverless"
             raise RuntimeError(f"{label}渲染服务器尚未配置")
-        api_key = (
-            settings.comfyui_video_api_key or settings.comfyui_api_key
-            if task_type == "video"
-            else settings.comfyui_api_key
-        )
+        video_key = str(getattr(settings, "comfyui_video_api_key", "") or "")
+        image_key = str(getattr(settings, "comfyui_api_key", "") or "")
+        api_key = (video_key or image_key) if task_type == "video" else image_key
         return ServerlessComfyAdapter(base_url, api_key)
+    if mode == "local":
+        return ComfyUIClient()
+
+    if task_type != "video" and mode in {"nano_banana", "gemini_image"}:
+        from app.services.cloud_media_executor import NanoBananaImageExecutor
+
+        return NanoBananaImageExecutor(
+            api_key=str(getattr(settings, "gemini_api_key", "") or ""),
+            model=str(
+                getattr(settings, "nano_banana_model", "gemini-nano-banana-3")
+                or "gemini-nano-banana-3"
+            ),
+        )
+
+    if task_type == "video" and mode in {"gemini_video", "kling_api", "seedance_api"}:
+        from app.services.cloud_media_executor import CloudVideoExecutor
+
+        if mode == "gemini_video":
+            return CloudVideoExecutor(
+                "gemini_video",
+                api_key=str(getattr(settings, "gemini_api_key", "") or ""),
+                model=str(
+                    getattr(settings, "gemini_video_model", "gemini-omni-1.2-flash")
+                    or "gemini-omni-1.2-flash"
+                ),
+            )
+        if mode == "kling_api":
+            return CloudVideoExecutor(
+                "kling_api",
+                api_key=str(getattr(settings, "kling_api_key", "") or ""),
+                base_url=str(
+                    getattr(settings, "kling_api_base_url", "https://api.klingai.com") or ""
+                ),
+                model=str(
+                    getattr(settings, "kling_video_model", "kling-v2-master") or "kling-v2-master"
+                ),
+            )
+        return CloudVideoExecutor(
+            "seedance_api",
+            api_key=str(getattr(settings, "seedance_api_key", "") or ""),
+            base_url=str(getattr(settings, "seedance_api_base_url", "") or ""),
+            model=str(
+                getattr(settings, "seedance_video_model", "seedance-2.0") or "seedance-2.0"
+            ),
+        )
+
     return ComfyUIClient()
 
 

@@ -387,29 +387,29 @@ export function CommandPaletteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-label="全局快捷命令面板"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141C] shadow-[0_28px_80px_rgba(0,0,0,0.75)]"
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
       >
-        <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[#E5A93C]" />
+        <div className="flex items-center gap-2.5 border-b border-[var(--ef-border)] px-4 py-3">
+          <Search className="h-4 w-4 shrink-0 text-[var(--ef-ink-muted)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索视图、SKU、设置模块或直接触发动作..."
-            className="flex-1 bg-transparent text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none"
+            placeholder="搜索视图、SKU、设置或动作..."
+            className="flex-1 bg-transparent text-sm text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+            className="rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             aria-label="关闭命令面板"
           >
             <X className="h-4 w-4" />
@@ -418,7 +418,7 @@ export function CommandPaletteModal({
 
         <div className="max-h-[56vh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#7C8496]">
+            <div className="py-10 text-center text-xs text-[var(--ef-ink-muted)]">
               未找到匹配的命令或 SKU
             </div>
           ) : (
@@ -427,7 +427,7 @@ export function CommandPaletteModal({
               if (groupItems.length === 0) return null;
               return (
                 <div key={groupName} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#6B7280]">
+                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
                     {groupName}
                   </div>
                   <div className="space-y-0.5">
@@ -444,14 +444,14 @@ export function CommandPaletteModal({
                           onClick={() => item.run()}
                           className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
                             isSelected
-                              ? 'bg-[#E5A93C]/14 text-[#F3F4F6]'
-                              : 'text-[#D1D5DB] hover:bg-white/[0.04]'
+                              ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                              : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Icon
                               className={`h-4 w-4 shrink-0 ${
-                                isSelected ? 'text-[#E5A93C]' : 'text-[#7C8496]'
+                                isSelected ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)]'
                               }`}
                             />
                             <div className="min-w-0">
@@ -459,14 +459,14 @@ export function CommandPaletteModal({
                                 {item.label}
                               </div>
                               {item.subtitle && (
-                                <div className="truncate text-[11px] text-[#7C8496]">
+                                <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
                                   {item.subtitle}
                                 </div>
                               )}
                             </div>
                           </div>
                           {isSelected && (
-                            <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
+                            <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
                           )}
                         </button>
                       );
@@ -478,7 +478,7 @@ export function CommandPaletteModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#0D0F14] px-4 py-2 text-[11px] text-[#6B7280]">
+        <div className="flex items-center justify-between border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-2 text-[11px] text-[var(--ef-ink-muted)]">
           <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
           <span className="font-mono-tabular">⌘K / Ctrl+K</span>
         </div>

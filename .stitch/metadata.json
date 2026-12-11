@@ -1,0 +1,33 @@
+{
+  "projectId": "16391889692060407182",
+  "designSystem": "assets/74d5f4a43f284889b090d945de88dc9f",
+  "designMdScreenId": "15008844606518367894",
+  "theme": "Lovart Light Monochrome (#F6F7F9/#FFFFFF/#111315/#2563EB) + TapNow Obsidian Dark (#0B0C0E/#141518/#FFFFFF/#3B82F6)",
+  "screens": [
+    {
+      "id": "bb9732e93bd9424782bbb765c054de8b",
+      "title": "EcomFlow 批量矩阵工作台",
+      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/01_matrix_monochrome.png"
+    },
+    {
+      "id": "3ae838afae304a719e0cf059e22718d4",
+      "title": "EcomFlow 节点画布",
+      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/02_canvas_monochrome.png"
+    },
+    {
+      "id": "b042e11c5d1b484588176988d164cebf",
+      "title": "EcomFlow 精修排版画布",
+      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/03_studio_monochrome.png"
+    },
+    {
+      "id": "cc71203cd10a4f2296c8947dadca04a3",
+      "title": "EcomFlow 视频导演工作台",
+      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/04_video_monochrome.png"
+    },
+    {
+      "id": "bec1856399d545a3aca228bea18fd9b0",
+      "title": "EcomFlow 品牌基因",
+      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/05_brand_monochrome.png"
+    }
+  ]
+}

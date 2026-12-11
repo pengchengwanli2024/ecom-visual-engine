@@ -81,21 +81,21 @@ type SeverityMeta = {
 const SEVERITY_META: Record<SuggestionSeverity, SeverityMeta> = {
   high: {
     label: '高',
-    badge: 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]',
-    dot: 'bg-[#EF4444]',
-    card: 'border-[#EF4444]/20',
+    badge: 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] decoration-[#EF4444]',
+    dot: 'bg-[#DC2626]',
+    card: 'border-[var(--ef-border)]',
   },
   medium: {
     label: '中',
-    badge: 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#FCD34D]',
-    dot: 'bg-[#F59E0B]',
-    card: 'border-[#F59E0B]/20',
+    badge: 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] decoration-[#F59E0B]',
+    dot: 'bg-[#2563EB]',
+    card: 'border-[var(--ef-border)]',
   },
   low: {
     label: '低',
-    badge: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
-    dot: 'bg-[#6B7280]',
-    card: 'border-white/[0.08]',
+    badge: 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)] decoration-[#9CA3AF]',
+    dot: 'bg-[var(--ef-ink-muted)]',
+    card: 'border-[var(--ef-border)]',
   },
 };
 
@@ -203,10 +203,10 @@ function actionLabel(type: string | undefined): string {
 type TrendTone = 'good' | 'bad' | 'flat' | 'missing';
 
 const TREND_TONES: Record<TrendTone, string> = {
-  good: 'text-[#86EFAC]',
-  bad: 'text-[#FCA5A5]',
-  flat: 'text-[#9CA3AF]',
-  missing: 'text-[#596273]',
+  good: 'text-[#16A34A] dark:text-[#86EFAC]',
+  bad: 'text-[#DC2626] dark:text-[#FCA5A5]',
+  flat: 'text-[var(--ef-ink-muted)]',
+  missing: 'text-[var(--ef-ink-subtle)]',
 };
 
 type TrendSegment = {
@@ -305,16 +305,20 @@ function RiskChip({ label, value }: { label: string; value: string }) {
   const flagged = Number.isFinite(numeric) && numeric > 0;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition-colors ${
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
         flagged
-          ? 'border border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#B45309] dark:text-[#FCD34D]'
-          : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)] opacity-75'
+          ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
+          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]'
       }`}
     >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${flagged ? 'bg-[#DC2626]' : 'bg-[var(--ef-ink-subtle)]'}`}
+        aria-hidden="true"
+      />
       {label}
       <strong
         className={`font-mono-tabular font-semibold ${
-          flagged ? 'text-[#B45309] dark:text-[#FDE68A]' : 'text-[var(--ef-ink-secondary)]'
+          flagged ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-secondary)]'
         }`}
       >
         {value}
@@ -364,36 +368,36 @@ function SuggestionRow({
   return (
     <article
       data-severity={suggestion.severity}
-      className={`rounded-xl border bg-[#0D1016] p-3.5 ${meta.card}`}
+      className={`rounded-xl border bg-[var(--ef-surface-subtle)] p-3.5 ${meta.card}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span
               data-testid={`intel-severity-${suggestion.severity}`}
-              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${meta.badge}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badge}`}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden="true" />
               {meta.label}优先级
             </span>
             <span
               title={suggestion.rule}
-              className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#7C8496]"
+              className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-muted)]"
             >
               {SUGGESTION_RULE_LABELS[suggestion.rule] ?? suggestion.rule}
             </span>
           </div>
-          <h3 className="mt-1.5 text-xs font-semibold text-[#F3F4F6]">{suggestion.title}</h3>
-          {target && <p className="mt-1 break-words text-[11px] text-[#A1AAB8]">{target.context}</p>}
+          <h3 className="mt-1.5 text-xs font-semibold text-[var(--ef-ink)]">{suggestion.title}</h3>
+          {target && <p className="mt-1 break-words font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">{target.context}</p>}
           {suggestion.detail && (
-            <p className="mt-1 text-[11px] leading-5 text-[#9CA3AF]">
+            <p className="mt-1 text-[11px] leading-5 text-[var(--ef-ink-secondary)]">
               {suggestion.detail
                 .replace(/sales_snapshot/g, '销售快照')
                 .replace(/inventory_snapshot/g, '库存快照')}
             </p>
           )}
           {impact && (
-            <p className="mt-1.5 text-[10px] leading-4 text-[#7C8496]">影响：{impact}</p>
+            <p className="mt-1.5 text-[10px] leading-4 text-[var(--ef-ink-muted)]">影响：{impact}</p>
           )}
         </div>
         {canApply ? (
@@ -401,7 +405,7 @@ function SuggestionRow({
             type="button"
             onClick={() => onApply(suggestion)}
             disabled={disabled}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-3 text-[11px] font-semibold text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-wait disabled:opacity-50"
           >
             {busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -413,7 +417,7 @@ function SuggestionRow({
         ) : target ? (
           <button type="button" onClick={() => onOpenRelease(target.kind, target.id)}
             aria-label={`查看申请 ${target.label} ${target.context}`}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-white/15 px-3 text-xs text-[#E5E7EB] hover:bg-white/5 focus-visible:outline focus-visible:outline-[#E5A93C]">
+            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] focus-visible:outline focus-visible:outline-[var(--ef-accent)]">
             查看申请 <ChevronRight className="h-3 w-3" aria-hidden="true" />
           </button>
         ) : (
@@ -422,14 +426,14 @@ function SuggestionRow({
               <button
                 type="button"
                 onClick={() => onManualJump(suggestion.rule)}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2.5 text-[11px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/20"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
               >
                 {jumpLabel}
                 <ChevronRight className="h-3 w-3" aria-hidden="true" />
               </button>
             )}
             <span
-              className="inline-flex h-8 shrink-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11px] text-[#6B7280]"
+              className="inline-flex h-8 shrink-0 items-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] text-[var(--ef-ink-muted)]"
               title="该建议需要人工判断，系统不会自动执行"
             >
               需人工
@@ -445,33 +449,33 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
   const totals = effect?.totals;
   const applies = totals?.applies ?? 0;
   return (
-    <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+    <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">
+          <TrendingUp className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
             执行效果（近 {EFFECT_DAYS} 天）
           </h2>
         </div>
-        <span className="text-[9px] text-[#6B7280]">
+        <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
           {effect == null ? '—' : `${applies} 次执行`}
         </span>
       </div>
       {error ? (
         <p
           data-testid="intel-effect-error"
-          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+          className="mt-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-[11px] text-[var(--ef-blocked)]"
         >
           效果数据加载失败：{error}
         </p>
       ) : effect == null ? (
-        <p className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+        <p className="mt-3 rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]">
           正在统计执行效果…
         </p>
       ) : applies === 0 ? (
         <p
           data-testid="intel-effect-empty"
-          className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]"
+          className="mt-3 rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]"
         >
           还没有执行记录，执行建议后这里会出现回收率
         </p>
@@ -491,14 +495,14 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
               hint={`失败 ${formatCount(totals?.failed)} · 进行中 ${formatCount(
                 totals?.in_flight
               )}`}
-              tone="text-[#86EFAC]"
+              tone="text-[#16A34A] dark:text-[#86EFAC]"
             />
             <MetricCard
               testId="intel-effect-rate"
               label="回收率"
               value={formatPercent(totals?.recovery_rate)}
               hint={`结果未确认 ${formatCount(totals?.unknown)}`}
-              tone="text-[#FCD34D]"
+              tone="text-[var(--ef-ink)]"
             />
           </div>
           <div className="mt-3 space-y-1.5">
@@ -506,24 +510,21 @@ function EffectSummary({ effect, error }: { effect: EffectReport | null; error: 
               <div
                 key={rule}
                 data-testid={`intel-effect-rule-${rule}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0D1016] px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
               >
-                <span className="font-medium text-[#E5E7EB]">{ruleLabel(rule)}</span>
-                <span className="font-mono-tabular text-[10px] text-[#7C8496]">
+                <span className="font-medium text-[var(--ef-ink)]">{ruleLabel(rule)}</span>
+                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                   执行 {formatCount(bucket?.applies)} 次
                 </span>
-                <span className="font-mono-tabular text-[10px] text-[#B8BFCB]">
+                <span className="font-mono-tabular text-[10px] font-medium text-[var(--ef-ink)]">
                   回收率 {formatPercent(bucket?.recovery_rate)}
                 </span>
-                <p className="w-full leading-5 text-[#9CA3AF]">
+                <p className="w-full font-mono-tabular leading-5 text-[var(--ef-ink-muted)]">
                   恢复 {formatCount(bucket?.recovered)} · 失败 {formatCount(bucket?.failed)} · 未确认 {formatCount(bucket?.unknown)} · 进行中 {formatCount(bucket?.in_flight)}
                 </p>
               </div>
             ))}
           </div>
-          <p className="mt-3 text-[11px] leading-4 text-[#9CA3AF]">
-            渲染重新达标或采集快照落库才算恢复。进行中和结果未确认的重试不计入回收率。
-          </p>
         </>
       )}
     </section>
@@ -543,7 +544,7 @@ function ReadinessBar({
     return (
       <div
         data-testid="intel-readiness-error"
-        className="flex items-center gap-2 rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06] px-3.5 py-2.5 text-[11px] text-[#FCD34D]"
+        className="flex items-center gap-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-[11px] text-[var(--ef-blocked)]"
       >
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         配置状态加载失败：{error}
@@ -552,7 +553,7 @@ function ReadinessBar({
   }
   if (readiness == null) {
     return (
-      <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#596273]">
+      <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-[11px] text-[var(--ef-ink-muted)]">
         正在检查能力配置…
       </div>
     );
@@ -564,57 +565,54 @@ function ReadinessBar({
     return (
       <div
         data-testid="intel-readiness-ok"
-        className="flex items-center gap-2 rounded-xl border border-[#22C55E]/20 bg-[#22C55E]/[0.06] px-3.5 py-2 text-[10px] text-[#86EFAC]"
+        className="flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-[11px] text-[var(--ef-ink-secondary)]"
       >
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A34A]" aria-hidden="true" />
         全部能力已配置
       </div>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06]">
+    <div className="overflow-hidden rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)]">
       <button
         type="button"
         onClick={() => setExpanded((current) => !current)}
         aria-expanded={expanded}
         data-testid="intel-readiness-toggle"
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-[11px] text-[#FCD34D] transition-colors hover:bg-[#F59E0B]/[0.08]"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-[11px] text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
       >
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#DC2626]" aria-hidden="true" />
         <span className="font-semibold">待配置 {blockedCount} 项</span>
-        <span className="min-w-0 flex-1 truncate text-[#FCD34D]/75">
+        <span className="min-w-0 flex-1 truncate text-[var(--ef-ink-muted)]">
           {blocked.slice(0, 3).map((item) => item.title).join('、')}
         </span>
         {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
         )}
       </button>
       {expanded && (
-        <div className="space-y-2.5 border-t border-[#F59E0B]/20 px-3.5 py-2.5">
+        <div className="space-y-2.5 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
           {blocked.map((item) => (
             <div key={item.id} data-testid={`intel-readiness-item-${item.id}`}>
-              <p className="text-[11px] font-medium text-[#FCD34D]">{item.title}</p>
+              <p className="text-[11px] font-medium text-[var(--ef-ink)]">{item.title}</p>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {(item.env ?? []).map((name) => (
                   <code
                     key={name}
-                    className="rounded border border-[#F59E0B]/25 bg-[#0D1016] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[#FCD34D]"
+                    className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]"
                   >
                     {name}
                   </code>
                 ))}
               </div>
-              <p className="mt-1 text-[10px] leading-4 text-[#FCD34D]/75">
+              <p className="mt-1 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                 现在的影响：{item.effect}
               </p>
             </div>
           ))}
-          <p className="text-[9px] leading-4 text-[#FCD34D]/60">
-            配置环境变量后需要重启后端服务才会生效。
-          </p>
         </div>
       )}
     </div>
@@ -634,69 +632,71 @@ function AgentToolPlaneBar({
     return (
       <div
         data-testid="intel-mcp-tools-error"
-        className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#9CA3AF]"
+        className="flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-[11px] text-[var(--ef-ink-muted)]"
       >
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" aria-hidden="true" />
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ef-blocked)]" aria-hidden="true" />
         MCP / Agent 工具目录加载失败：{error}
       </div>
     );
   }
   if (tools == null) {
     return (
-      <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] px-3.5 py-2 text-[10px] text-[#596273]">
+      <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-[11px] text-[var(--ef-ink-muted)]">
         正在加载 MCP / Agent 只读工具目录…
       </div>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D1016]">
+    <div className="overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)]">
       <button
         type="button"
         onClick={() => setExpanded((current) => !current)}
         aria-expanded={expanded}
         data-testid="intel-mcp-tools-toggle"
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2 text-left text-[11px] text-[#D1D5DB] transition-colors hover:bg-white/[0.03]"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-[11px] text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
       >
-        <Zap className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" aria-hidden="true" />
-        <span className="font-semibold text-[#F3F4F6]">MCP / Agent 工具面</span>
-        <span className="rounded border border-[#60A5FA]/25 bg-[#60A5FA]/10 px-1.5 py-0.5 font-mono-tabular text-[9px] text-[#BFDBFE]">
+        <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink)]" aria-hidden="true" />
+        <span className="font-semibold text-[var(--ef-ink)]">MCP / Agent 工具面</span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" aria-hidden="true" />
           {tools.length} 个只读工具
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono-tabular text-[10px] text-[#6B7280]">
+        <span className="min-w-0 flex-1 truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
           POST /api/mcp · GET /api/agent/tools
         </span>
         {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
         )}
       </button>
       {expanded && (
         <div
           data-testid="intel-mcp-tools-list"
-          className="grid gap-2 border-t border-white/[0.07] px-3.5 py-2.5 sm:grid-cols-2"
+          className="grid gap-2 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 sm:grid-cols-2"
         >
           {tools.map((tool) => (
             <div
               key={tool.name}
-              className="rounded-lg border border-white/[0.06] bg-[#11141B] px-3 py-2"
+              className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2"
             >
               <div className="flex flex-wrap items-center gap-1.5">
-                <code className="font-mono-tabular text-[10px] font-semibold text-[#93C5FD]">
+                <code className="font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
                   {tool.name}
                 </code>
-                <span className="text-[10px] text-[#E5E7EB]">{tool.title}</span>
-                <span className="ml-auto rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[9px] text-[#9CA3AF]">
+                <span className="text-[11px] font-medium text-[var(--ef-ink)]">{tool.title}</span>
+                <span className="ml-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[9px] text-[var(--ef-ink-muted)]">
                   {tool.required_role}
                 </span>
                 {tool.readonly && (
-                  <span className="rounded border border-[#22C55E]/25 bg-[#22C55E]/10 px-1.5 py-0.5 text-[9px] text-[#86EFAC]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[9px] text-[var(--ef-ink-secondary)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" aria-hidden="true" />
                     只读
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-[10px] leading-4 text-[#7C8496]">
+              <p className="mt-1 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                 {tool.description}
               </p>
             </div>
@@ -729,11 +729,11 @@ function formatCommerceNumber(value: string | number | null | undefined): string
 
 function CommerceStat({ testId, label, value }: { testId: string; label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-      <p className="text-[10px] text-[#6B7280]">{label}</p>
+    <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+      <p className="text-[11px] text-[var(--ef-ink-muted)]">{label}</p>
       <p
         data-testid={testId}
-        className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]"
+        className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]"
       >
         {value}
       </p>
@@ -755,35 +755,33 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
   return (
     <section
       data-testid="intel-commerce-card"
-      className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
+      className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">经营</h2>
+          <BarChart3 className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[var(--ef-ink)]">经营</h2>
           {commerce.store && (
-            <span className="min-w-0 break-all text-[11px] text-[#9CA3AF]">
+            <span className="min-w-0 break-all font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
               {commerce.store.platform} · {commerce.store.store_ref}
             </span>
           )}
         </div>
-        <span
-          className={`rounded-md border px-1.5 py-0.5 text-[9px] ${
-            isReady
-              ? 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]'
-              : 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]'
-          }`}
-        >
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${isReady ? 'bg-[#16A34A]' : 'bg-[var(--ef-ink-muted)]'}`}
+            aria-hidden="true"
+          />
           {isReady ? '数据就绪' : '未就绪'}
         </span>
       </div>
       {isReady ? (
         <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div className="rounded-xl border border-white/[0.07] bg-[#0D1016] p-3">
-            <p className="text-[10px] text-[#6B7280]">净销售</p>
+          <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+            <p className="text-[11px] text-[var(--ef-ink-muted)]">净销售</p>
             <p
               data-testid="intel-commerce-net-revenue"
-              className="mt-1 font-mono-tabular text-lg font-semibold text-[#F3F4F6]"
+              className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--ef-ink)]"
             >
               {netRevenueText}
             </p>
@@ -809,10 +807,10 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
           {missingLabels.length > 0 && (
             <div
               data-testid="intel-commerce-hold"
-              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
             >
               <p className="font-semibold">经营数据未接入</p>
-              <p className="mt-1 text-[10px] text-[#FCD34D]/75">
+              <p className="mt-1 text-[10px] text-[var(--ef-ink-muted)]">
                 缺少：{missingLabels.join('、')}
               </p>
             </div>
@@ -820,7 +818,7 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
           {commerce.stale && (
             <div
               data-testid="intel-commerce-stale"
-              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
             >
               销售/库存快照已过期，请先只读采集最新数据。
             </div>
@@ -828,14 +826,11 @@ function CommerceCard({ commerce }: { commerce: BriefCommerce }) {
           {missingLabels.length === 0 && !commerce.stale && (
             <div
               data-testid="intel-commerce-hold"
-              className="rounded-xl border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#FCD34D]"
+              className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-ink)]"
             >
               <p className="font-semibold">经营数据未接入</p>
             </div>
           )}
-          <p className="text-[9px] leading-4 text-[#596273]">
-            未接入时不生成模拟数字；采集到快照后这里会出现净销售与库存计数。
-          </p>
         </div>
       )}
     </section>
@@ -903,28 +898,28 @@ function costMissingLabels(missing: string[] | undefined): string[] {
   return (missing ?? []).map((key) => COST_FIELD_LABELS[key] ?? key);
 }
 
-function costStatusMeta(item: SkuCostItem): { label: string; tone: string } {
+function costStatusMeta(item: SkuCostItem): { label: string; dot: string } {
   if (!item.economics) {
     return {
       label: '未填',
-      tone: 'border-white/[0.12] bg-white/[0.04] text-[#9CA3AF]',
+      dot: 'bg-[var(--ef-ink-subtle)]',
     };
   }
   if (item.economics.status === 'CALCULATED') {
     return {
       label: '已测算',
-      tone: 'border-[#22C55E]/25 bg-[#22C55E]/10 text-[#86EFAC]',
+      dot: 'bg-[#16A34A]',
     };
   }
   if (item.economics.status === 'INVALID') {
     return {
       label: '数值非法',
-      tone: 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]',
+      dot: 'bg-[#DC2626]',
     };
   }
   return {
     label: '缺参数',
-    tone: 'border-[#F59E0B]/25 bg-[#F59E0B]/10 text-[#FCD34D]',
+    dot: 'bg-[#2563EB]',
   };
 }
 
@@ -935,16 +930,16 @@ function costPriceText(item: SkuCostItem): string {
   return `${price}${currency ? ` ${currency}` : ''}`;
 }
 
-/** 毛利率颜色：负红、低于 15% 黄、其余绿。 */
+/** 毛利率语义色：负红、低于 15% 偏薄、其余绿。 */
 function costRateView(item: SkuCostItem): { text: string; tone: string } {
   const rate = item.economics?.contribution_rate;
   if (item.economics?.status !== 'CALCULATED' || rate == null || !Number.isFinite(rate)) {
-    return { text: '—', tone: 'text-[#7C8496]' };
+    return { text: '—', tone: 'text-[var(--ef-ink-muted)]' };
   }
   const text = `${(rate * 100).toFixed(1)}%`;
-  if (rate < 0) return { text, tone: 'text-[#FCA5A5]' };
-  if (rate < 0.15) return { text, tone: 'text-[#FCD34D]' };
-  return { text, tone: 'text-[#86EFAC]' };
+  if (rate < 0) return { text, tone: 'text-[#DC2626] dark:text-[#FCA5A5]' };
+  if (rate < 0.15) return { text, tone: 'text-[var(--ef-ink-secondary)] dark:text-[#FCD34D]' };
+  return { text, tone: 'text-[#16A34A] dark:text-[#86EFAC]' };
 }
 
 /** 浏览器有 File.text()（jsdom 没有），统一兜底到 FileReader。 */
@@ -1100,18 +1095,15 @@ function SkuCostSection({
   return (
     <section
       id="intel-cost-profiles-section"
-      className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5"
+      className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <CircleDollarSign className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-[#F3F4F6]">成本档案</h2>
-          <span className="text-[11px] text-[#9CA3AF]">
-            CSV 导入只更新非空单元格，成本缺项时暂停计算毛利。
-          </span>
+          <CircleDollarSign className="h-4 w-4 shrink-0 text-[var(--ef-ink)]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-[var(--ef-ink)]">成本档案</h2>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[9px] text-[#6B7280]">
+          <span className="mr-1 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
             {items == null ? '—' : `${items.length} 个 SKU`}
           </span>
           <button
@@ -1119,7 +1111,7 @@ function SkuCostSection({
             data-testid="intel-cost-export"
             onClick={() => void exportCsv()}
             disabled={fileBusy}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[10px] text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:cursor-wait disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-wait disabled:opacity-50"
           >
             {exporting ? (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1131,7 +1123,7 @@ function SkuCostSection({
             data-testid="intel-cost-import"
             onClick={pickCsvFile}
             disabled={fileBusy}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 text-[10px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:cursor-wait disabled:opacity-50"
           >
             {importing ? (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1153,7 +1145,7 @@ function SkuCostSection({
         <p
           data-testid="intel-cost-file-error"
           role="alert"
-          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+          className="mt-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-[11px] text-[var(--ef-blocked)]"
         >
           {fileError}
         </p>
@@ -1162,7 +1154,7 @@ function SkuCostSection({
       {importResult && (
         <div
           data-testid="intel-cost-import-result"
-          className="mt-3 rounded-xl border border-[#22C55E]/25 bg-[#22C55E]/[0.08] px-3.5 py-2.5 text-[11px] leading-5 text-[#86EFAC]"
+          className="mt-3 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3.5 py-2.5 text-[11px] leading-5 text-[var(--ef-verified)]"
         >
           <p className="font-semibold">
             已应用 {importResult.applied} / 共 {importResult.total} 行
@@ -1170,7 +1162,7 @@ function SkuCostSection({
           </p>
           {importFailures.length > 0 && (
             <ul aria-label="导入失败的行" tabIndex={importFailures.length > 3 ? 0 : undefined}
-              className="mt-1 max-h-36 space-y-1 overflow-y-auto break-words text-[11px] text-[#FCA5A5]">
+              className="mt-1 max-h-36 space-y-1 overflow-y-auto break-words text-[11px] text-[var(--ef-blocked)]">
               {importFailures.map((row) => (
                 <li key={`${row.line}-${row.sku_code}`}>
                   第 {row.line} 行 {row.sku_code} · {costCsvMessage(row.error ?? '未知错误')}
@@ -1185,25 +1177,25 @@ function SkuCostSection({
         <p
           data-testid="intel-cost-error"
           role="alert"
-          className="mt-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-[11px] text-[#FCA5A5]"
+          className="mt-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-[11px] text-[var(--ef-blocked)]"
         >
           成本档案加载失败：{error}
         </p>
       ) : items == null ? (
-        <p className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+        <p className="mt-3 rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]">
           正在读取成本档案…
         </p>
       ) : items.length === 0 ? (
         <p
           data-testid="intel-cost-empty"
-          className="mt-3 rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]"
+          className="mt-3 rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]"
         >
           还没有 SKU 或成本档案。
         </p>
       ) : (
-        <div className="mt-3 overflow-auto rounded-xl border border-white/[0.07]">
+        <div className="mt-3 overflow-auto rounded-xl border border-[var(--ef-border)]">
           <table className="w-full min-w-[720px] text-left text-[11px]">
-            <thead className="bg-white/[0.035] text-[9px] uppercase tracking-wider text-[#6B7280]">
+            <thead className="bg-[var(--ef-surface-subtle)] text-[10px] uppercase tracking-wider text-[var(--ef-ink-muted)]">
               <tr>
                 <th className="px-3 py-2.5 font-medium">SKU 编码</th>
                 <th className="px-3 py-2.5 font-medium">商品名</th>
@@ -1212,7 +1204,7 @@ function SkuCostSection({
                 <th className="px-3 py-2.5 font-medium">状态</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05]">
+            <tbody className="divide-y divide-[var(--ef-divider)]">
               {items.map((item) => {
                 const meta = costStatusMeta(item);
                 const rate = costRateView(item);
@@ -1224,12 +1216,12 @@ function SkuCostSection({
                       data-testid={`intel-cost-row-${item.sku_id}`}
                       data-expanded={expanded}
                       onClick={() => toggleRow(item)}
-                      className="cursor-pointer text-[#B8BFCB] transition-colors hover:bg-white/[0.03]"
+                      className="cursor-pointer text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
                     >
-                      <td className="px-3 py-2.5 font-mono-tabular text-[#E5E7EB]">
+                      <td className="px-3 py-2.5 font-mono-tabular font-medium text-[var(--ef-ink)]">
                         {item.sku_code}
                       </td>
-                      <td className="px-3 py-2.5">{item.product_name}</td>
+                      <td className="px-3 py-2.5 text-[var(--ef-ink)]">{item.product_name}</td>
                       <td
                         data-testid={`intel-cost-price-${item.sku_id}`}
                         className="px-3 py-2.5 text-right font-mono-tabular"
@@ -1247,17 +1239,18 @@ function SkuCostSection({
                           <div>
                             <span
                               data-testid={`intel-cost-status-${item.sku_id}`}
-                              className={`inline-block rounded-md border px-1.5 py-0.5 text-[9px] ${meta.tone}`}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]"
                             >
+                              <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden="true" />
                               {meta.label}
                             </span>
                             {missing.length > 0 && (
-                              <span className="mt-0.5 block text-[9px] leading-4 text-[#7C8496]">
+                              <span className="mt-0.5 block text-[10px] leading-4 text-[var(--ef-ink-muted)]">
                                 缺少：{missing.join('、')}
                               </span>
                             )}
                           </div>
-                          <span className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#D1D5DB]">
+                          <span className="shrink-0 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
                             {expanded ? '收起' : item.cost_profile ? '编辑成本' : '录入成本'}
                           </span>
                         </div>
@@ -1265,7 +1258,7 @@ function SkuCostSection({
                     </tr>
                     {expanded && (
                       <tr>
-                        <td colSpan={5} className="bg-[#0D1016] px-3 py-3">
+                        <td colSpan={5} className="bg-[var(--ef-surface-subtle)] px-3.5 py-3">
                           <form
                             onSubmit={(event) => {
                               event.preventDefault();
@@ -1275,14 +1268,14 @@ function SkuCostSection({
                           >
                             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                               <label className="block">
-                                <span className="mb-1 block text-[10px] text-[#7C8496]">
+                                <span className="mb-1 block text-[10px] font-medium text-[var(--ef-ink-secondary)]">
                                   币种
                                 </span>
                                 <select
                                   aria-label="币种"
                                   value={form.currency ?? ''}
                                   onChange={(event) => updateForm('currency', event.target.value)}
-                                  className="h-8 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-2 text-[11px] text-[#F3F4F6] outline-none focus:border-[#E5A93C]/60"
+                                  className="h-8 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[11px] text-[var(--ef-ink)] outline-none focus:border-[var(--ef-accent)]"
                                 >
                                   <option value="">不填</option>
                                   {COST_CURRENCIES.map((code) => (
@@ -1294,7 +1287,7 @@ function SkuCostSection({
                               </label>
                               {[...COST_MONEY_FIELDS, ...COST_RATE_FIELDS].map((key) => (
                                 <label key={key} className="block">
-                                  <span className="mb-1 block text-[10px] text-[#7C8496]">
+                                  <span className="mb-1 block text-[10px] font-medium text-[var(--ef-ink-secondary)]">
                                     {COST_FIELD_LABELS[key]}
                                   </span>
                                   <input
@@ -1310,7 +1303,7 @@ function SkuCostSection({
                                     value={form[key] ?? ''}
                                     onChange={(event) => updateForm(key, event.target.value)}
                                     placeholder="留空不填"
-                                    className="h-8 w-full rounded-lg border border-white/[0.09] bg-[#0D1016] px-2 font-mono-tabular text-[11px] text-[#F3F4F6] outline-none placeholder:text-[#4B5563] focus:border-[#E5A93C]/60"
+                                    className="h-8 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 font-mono-tabular text-[11px] text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)]"
                                   />
                                 </label>
                               ))}
@@ -1319,7 +1312,7 @@ function SkuCostSection({
                               <p
                                 data-testid="intel-cost-save-error"
                                 role="alert"
-                                className="mt-2.5 rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#FCA5A5]"
+                                className="mt-2.5 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] text-[var(--ef-blocked)]"
                               >
                                 {saveError}
                               </p>
@@ -1328,7 +1321,7 @@ function SkuCostSection({
                               <button
                                 type="submit"
                                 disabled={savingId === item.sku_id}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 text-[11px] font-semibold text-[#090A0D] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-wait disabled:opacity-60"
                               >
                                 {savingId === item.sku_id ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1343,14 +1336,11 @@ function SkuCostSection({
                                     void clear(item);
                                   }}
                                   disabled={deletingId === item.sku_id}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] px-3 text-[11px] text-[#D1D5DB] transition-colors hover:bg-white/[0.05] disabled:cursor-wait disabled:opacity-50"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:cursor-wait disabled:opacity-50"
                                 >
                                   {deletingId === item.sku_id ? '清除中…' : '清除档案'}
                                 </button>
                               )}
-                              <span className="ml-auto text-[9px] leading-4 text-[#596273]">
-                                不完整也合法：未填字段会让毛利率显示「缺参数」。
-                              </span>
                             </div>
                           </form>
                         </td>
@@ -1453,40 +1443,40 @@ function ReportRow({
   }));
   const feedbackTone =
     result?.tone === 'success'
-      ? 'text-[#86EFAC]'
+      ? 'text-[var(--ef-verified)]'
       : result?.tone === 'error'
-      ? 'text-[#FCA5A5]'
-      : 'text-[#9CA3AF]';
+      ? 'text-[var(--ef-blocked)]'
+      : 'text-[var(--ef-ink-muted)]';
   const canForceResend = !restoreHeld && report.already_sent === true
     && Boolean(report.delivery?.delivery_id) && !result?.awaitingRefresh;
   const dispatchUncertain = report.delivery?.status === 'sending'
     || report.delivery?.status === 'unknown' || result?.awaitingRefresh;
   return (
-    <div className="rounded-lg border border-white/[0.07] bg-[#0D1016]">
+    <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
       <div className="flex items-center gap-1 pr-2">
         <button
           type="button"
           onClick={() => onToggle(report)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--ef-surface-hover)]"
         >
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-medium text-[#E5E7EB]">
+            <p className="font-mono-tabular text-[11px] font-medium text-[var(--ef-ink)]">
               {formatDateTime(report.generated_at)} · 最近 {report.window_hours} 小时
             </p>
-            <p className="mt-0.5 truncate text-[10px] text-[#6B7280]">
+            <p className="mt-0.5 truncate text-[10px] text-[var(--ef-ink-muted)]">
               {formatReportSummary(report.summary) || '（无摘要）'}
             </p>
           </div>
-          <span className="shrink-0 text-[9px] text-[#596273]">
+          <span className="shrink-0 text-[10px] text-[var(--ef-ink-muted)]">
             {report.created_by || '系统'}
           </span>
           {busy ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6B7280]" aria-hidden="true" />
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ef-ink-muted)]" aria-hidden="true" />
           ) : expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" aria-hidden="true" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" aria-hidden="true" />
           )}
         </button>
         <button
@@ -1495,7 +1485,7 @@ function ReportRow({
           disabled={pushing || forceBusy || dispatchUncertain || restoreHeld}
           aria-label={`推送日报 ${report.id}`}
           aria-describedby={restoreHeld ? holdStatusId : undefined}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/[0.09] px-2 text-[10px] text-[#9CA3AF] transition-colors hover:border-white/20 hover:text-white disabled:cursor-wait disabled:opacity-50"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] disabled:cursor-wait disabled:opacity-50"
         >
           {pushing ? (
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1513,10 +1503,10 @@ function ReportRow({
             </span>
           )}
           {restoreHeld && (
-            <span id={holdStatusId} className="text-[#AEB5C2]">{RESTORED_REPORT_NOTICE}</span>
+            <span id={holdStatusId} className="text-[var(--ef-ink-secondary)]">{RESTORED_REPORT_NOTICE}</span>
           )}
           {report.delivery?.receipt_id && (
-            <span className="break-all text-[#AEB5C2]">
+            <span className="break-all font-mono-tabular text-[var(--ef-ink-muted)]">
               回执 {report.delivery.receipt_id}
               {report.delivery.channel_ref && ` · ${report.delivery.channel_ref}`}
             </span>
@@ -1527,7 +1517,7 @@ function ReportRow({
               onClick={() => onForcePush(report)}
               disabled={forceBusy || pushing}
               data-testid={`intel-force-resend-${report.id}`}
-              className="inline-flex h-6 items-center gap-1 rounded border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 text-[9px] font-medium text-[#FCD34D] transition-colors hover:bg-[#E5A93C]/15 disabled:cursor-wait disabled:opacity-50"
+              className="inline-flex h-6 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-[10px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)] disabled:cursor-wait disabled:opacity-50"
             >
               {forceBusy ? (
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1542,7 +1532,7 @@ function ReportRow({
       {expanded && (
         <pre
           data-testid="intel-report-markdown"
-          className="mx-3 mb-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#090A0D] p-3 font-sans text-[11px] leading-5 text-[#B8BFCB]"
+          className="mx-3 mb-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3 font-sans text-[11px] leading-5 text-[var(--ef-ink-secondary)]"
         >
           {markdown ?? '正在读取日报…'}
         </pre>
@@ -1777,11 +1767,8 @@ export function OpsIntelPanel() {
             <h1 className="text-base font-semibold tracking-tight text-[var(--ef-ink)]">
               运营智能
             </h1>
-            <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+            <span className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-ink-muted)]">
               最近 {WINDOW_HOURS} 小时
-            </span>
-            <span className="hidden text-xs text-[var(--ef-ink-muted)] lg:inline">
-              产能、质检、队列与上架风险，仅白名单动作可自动执行
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1792,16 +1779,16 @@ export function OpsIntelPanel() {
                   prompt: `帮我解读今日运营智能面板（近 ${WINDOW_HOURS} 小时完成 ${formatCount(brief?.throughput?.completed)}、质检通过率 ${formatPercent(brief?.throughput?.pass_rate)}、待处理建议 ${suggestionCount ?? 0} 条），列出最应优先落地的 3 项运营动作。`,
                 })
               }
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 text-xs font-medium text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <Sparkles className="h-3.5 w-3.5 text-[var(--ef-accent)]" aria-hidden="true" />
               AI 经营诊断
             </button>
             <button
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -1813,7 +1800,7 @@ export function OpsIntelPanel() {
               type="button"
               onClick={() => void generateReport()}
               disabled={creatingReport}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 text-xs font-semibold text-[#111827] shadow-[var(--ef-shadow-sm)] transition-colors hover:bg-[#EEB854] disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 text-xs font-semibold text-[var(--ef-primary-ink)] shadow-[var(--ef-shadow-sm)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-wait disabled:opacity-60"
             >
               {creatingReport ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1830,7 +1817,7 @@ export function OpsIntelPanel() {
         {error && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EF4444]/25 bg-[#EF4444]/10 px-3.5 py-2.5 text-xs text-[#FCA5A5]"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2.5 text-xs text-[var(--ef-blocked)]"
           >
             <span className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1840,7 +1827,7 @@ export function OpsIntelPanel() {
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-current/20 px-2.5 font-medium transition-colors hover:bg-white/[0.06] disabled:opacity-50"
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-current/25 px-2.5 font-medium transition-opacity hover:opacity-80 disabled:opacity-50"
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />
               重试
@@ -1849,8 +1836,8 @@ export function OpsIntelPanel() {
         )}
 
         {loading ? (
-          <div className="flex min-h-72 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#11141B] text-xs text-[#6B7280]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#E5A93C]" aria-hidden="true" />
+          <div className="flex min-h-72 items-center justify-center rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-xs text-[var(--ef-ink-muted)]">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ef-ink)]" aria-hidden="true" />
             正在读取运营简报…
           </div>
         ) : brief ? (
@@ -1882,7 +1869,7 @@ export function OpsIntelPanel() {
                 hint={`均分 ${formatScore(brief.throughput?.avg_score)} · 低于阈值 ${formatCount(
                   brief.quality?.below_threshold
                 )}`}
-                tone="text-[#FCD34D]"
+                tone="text-[var(--ef-ink)]"
                 trendWindowHours={trendWindowHours}
                 trends={[
                   describeTrendSegment('pass_rate', '通过率', brief.trend?.pass_rate, {
@@ -1919,8 +1906,8 @@ export function OpsIntelPanel() {
 
             <ReadinessBar readiness={readiness} error={readinessError} />
 
-            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#0D1016] px-3 py-2">
-              <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2.5">
+              <ShieldCheck className="mr-0.5 h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
               <RiskChip label="平台结果待核对" value={formatCount(brief.release?.unknown)} />
               <RiskChip label="长期冻结" value={formatCount(brief.release?.stale_frozen)} />
               <RiskChip label="批准已过期" value={formatCount(brief.release?.expired_approved)} />
@@ -1933,18 +1920,18 @@ export function OpsIntelPanel() {
                 label="未评分任务"
                 value={formatCount(brief.data_gaps?.tasks_without_score)}
               />
-              <span className="ml-auto text-[9px] text-[#596273]">
+              <span className="ml-auto font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                 生成于 {formatDateTime(brief.generated_at)}
               </span>
             </div>
 
-            <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+            <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-[#F3F4F6]">待处理建议</h2>
+                  <Sparkles className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[var(--ef-ink)]">待处理建议</h2>
                 </div>
-                <span className="text-[9px] text-[#6B7280]">
+                <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                   {suggestions == null ? '—' : `${suggestions.length} 条`}
                 </span>
               </div>
@@ -1954,8 +1941,8 @@ export function OpsIntelPanel() {
                   role={notice.type === 'error' ? 'alert' : 'status'}
                   className={`mt-3 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11px] leading-5 ${
                     notice.type === 'error'
-                      ? 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]'
-                      : 'border-[#22C55E]/25 bg-[#22C55E]/[0.08] text-[#86EFAC]'
+                      ? 'border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
+                      : 'border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] text-[var(--ef-verified)]'
                   }`}
                 >
                   {notice.type === 'error' ? (
@@ -1969,20 +1956,17 @@ export function OpsIntelPanel() {
 
               <div className="mt-3 space-y-2.5">
                 {suggestions == null ? (
-                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                  <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]">
                     建议数据暂不可用，请稍后刷新。
                   </p>
                 ) : suggestions.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-10 text-center">
+                  <div className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-10 text-center">
                     <CheckCircle2
-                      className="mx-auto h-7 w-7 text-[#22C55E]/60"
+                      className="mx-auto h-6 w-6 text-[#16A34A]"
                       aria-hidden="true"
                     />
-                    <p className="mt-2 text-xs font-medium text-[#D1D5DB]">
+                    <p className="mt-2 text-xs font-medium text-[var(--ef-ink)]">
                       今天没有需要处理的事
-                    </p>
-                    <p className="mt-1 text-[10px] leading-5 text-[#596273]">
-                      最近 {WINDOW_HOURS} 小时没有触发规则的异常；有新风险时会自动出现在这里。
                     </p>
                   </div>
                 ) : (
@@ -2009,11 +1993,6 @@ export function OpsIntelPanel() {
                   ))
                 )}
               </div>
-
-              <div className="mt-3 flex items-start gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-[9px] leading-4 text-[#6B7280]">
-                <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-                执行只走后端白名单动作（当前仅「重试任务 / 重试采集」），不会写入平台数据；其余建议需要人工处理。
-              </div>
             </section>
 
             <EffectSummary effect={effect} error={effectError} />
@@ -2037,23 +2016,23 @@ export function OpsIntelPanel() {
               }}
             />
 
-            <section className="rounded-2xl border border-white/[0.08] bg-[#11141B] p-4 sm:p-5">
+            <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-[#F3F4F6]">运营日报</h2>
+                  <FileText className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[var(--ef-ink)]">运营日报</h2>
                 </div>
-                <span className="text-[9px] text-[#6B7280]">
+                <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                   {reports == null ? '—' : `${reports.length} 篇`}
                 </span>
               </div>
               <div className="mt-3 space-y-2">
                 {reports == null ? (
-                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                  <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]">
                     日报列表暂不可用，请稍后刷新。
                   </p>
                 ) : reports.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] leading-5 text-[#596273]">
+                  <p className="rounded-xl border border-dashed border-[var(--ef-border-strong)] px-4 py-8 text-center text-xs text-[var(--ef-ink-muted)]">
                     还没有生成过运营日报。
                   </p>
                 ) : (

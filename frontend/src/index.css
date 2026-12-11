@@ -5,79 +5,133 @@
 @layer base {
   :root,
   :root[data-theme="light"] {
-    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    /* Typography — Plus Jakarta Sans (UI & Display) + JetBrains Mono (Data) */
+    --font-display: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --font-sans: "Plus Jakarta Sans", "DM Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Airy Alabaster Studio (Default Light Theme) */
-    --ef-bg: #F5F7FA;
-    --ef-bg-subtle: #EDF1F6;
+    /* Motion & Geometry */
+    --ef-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ef-duration-fast: 150ms;
+    --ef-duration-base: 220ms;
+    --ef-radius-card: 16px;
+    --ef-radius-control: 12px;
+    --ef-radius-compact: 8px;
+    --ef-radius-pill: 9999px;
+
+    /* Light Theme: Lovart 2.0 Achromatic Monochrome Gallery */
+    --ef-bg: #F6F7F9;
+    --ef-bg-subtle: #ECEEF2;
     --ef-surface: #FFFFFF;
-    --ef-surface-subtle: #F3F5F9;
-    --ef-surface-hover: #EBF0F6;
-    --ef-glass: rgba(255, 255, 255, 0.84);
-    --ef-glass-strong: rgba(255, 255, 255, 0.94);
+    --ef-surface-subtle: #F2F3F6;
+    --ef-surface-hover: #E8EAEF;
+    --ef-surface-dim: #ECEEF2;
+    --ef-glass: rgba(255, 255, 255, 0.88);
+    --ef-glass-strong: rgba(255, 255, 255, 0.96);
 
-    --ef-ink: #111827;
-    --ef-ink-secondary: #374151;
-    --ef-ink-muted: #526071;
-    --ef-ink-subtle: #64748B;
+    --ef-ink: #111315;
+    --ef-ink-secondary: #525866;
+    --ef-ink-muted: #868C98;
+    --ef-ink-subtle: #9CA3AF;
+    --ef-outline: #D4D7DF;
 
-    --ef-border: rgba(15, 23, 42, 0.08);
-    --ef-border-strong: rgba(15, 23, 42, 0.14);
-    --ef-divider: rgba(15, 23, 42, 0.06);
+    --ef-border: #E6E8EE;
+    --ef-border-strong: #D4D7DF;
+    --ef-divider: #ECEEF2;
 
-    --ef-accent: #C77D10;
-    --ef-accent-solid: #E5A93C;
-    --ef-accent-solid-hover: #D99B2B;
-    --ef-accent-ink: #111827;
-    --ef-accent-tint: rgba(229, 169, 60, 0.12);
-    --ef-accent-border: rgba(199, 125, 16, 0.28);
+    /* Primary Monochrome Action & Restrained Studio Blue Focus Accent */
+    --ef-primary: #111315;
+    --ef-primary-hover: #272A30;
+    --ef-primary-ink: #FFFFFF;
+    --ef-accent: #2563EB;
+    --ef-accent-solid: #111315;
+    --ef-accent-solid-hover: #272A30;
+    --ef-accent-ink: #FFFFFF;
+    --ef-accent-tint: #EFF6FF;
+    --ef-accent-border: #BFDBFE;
+    --ef-accent-container: #E8EAEF;
+    --ef-accent-container-ink: #111315;
 
-    --ef-canvas-bg: #F3F5F9;
-    --ef-canvas-dot: rgba(100, 116, 139, 0.26);
+    /* Quiet Semantic Status Dots & Guard Rails */
+    --ef-verified: #16A34A;
+    --ef-verified-bg: #F0FDF4;
+    --ef-verified-border: #BBF7D0;
 
-    --ef-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-    --ef-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-    --ef-shadow-float: 0 12px 32px rgba(15, 23, 42, 0.09), 0 2px 8px rgba(15, 23, 42, 0.04);
-    --ef-shadow-sticky: 8px 0 16px rgba(15, 23, 42, 0.05);
-    --ef-scroll-thumb: rgba(100, 116, 139, 0.26);
-    --ef-scroll-thumb-hover: rgba(100, 116, 139, 0.44);
+    --ef-blocked: #DC2626;
+    --ef-blocked-bg: #FEF2F2;
+    --ef-blocked-border: #FECACA;
+
+    --ef-deduced: #2563EB;
+    --ef-deduced-bg: #EFF6FF;
+    --ef-deduced-border: #BFDBFE;
+
+    /* Canvas & Elevation */
+    --ef-canvas-bg: #F6F7F9;
+    --ef-canvas-dot: rgba(17, 19, 21, 0.14);
+    --ef-shadow-sm: 0 1px 2px rgba(17, 19, 21, 0.04);
+    --ef-shadow-card: 0 1px 3px rgba(17, 19, 21, 0.04), 0 1px 2px rgba(17, 19, 21, 0.02);
+    --ef-shadow-float: 0 12px 32px rgba(17, 19, 21, 0.09), 0 2px 6px rgba(17, 19, 21, 0.04);
+    --ef-shadow-sticky: 8px 0 16px rgba(17, 19, 21, 0.04);
+    --ef-scroll-thumb: rgba(134, 140, 152, 0.28);
+    --ef-scroll-thumb-hover: rgba(82, 88, 102, 0.45);
   }
 
   :root[data-theme="dark"] {
-    --ef-bg: #0C0E14;
-    --ef-bg-subtle: #10131B;
-    --ef-surface: #141822;
-    --ef-surface-subtle: #1A1F2D;
-    --ef-surface-hover: #212738;
-    --ef-glass: rgba(17, 20, 29, 0.84);
-    --ef-glass-strong: rgba(19, 23, 33, 0.94);
+    /* Dark Theme: TapNow Obsidian Monochrome Studio */
+    --ef-bg: #0B0C0E;
+    --ef-bg-subtle: #101215;
+    --ef-surface: #141518;
+    --ef-surface-subtle: #1C1E22;
+    --ef-surface-hover: #25282E;
+    --ef-surface-dim: #101215;
+    --ef-glass: rgba(11, 12, 14, 0.88);
+    --ef-glass-strong: rgba(20, 21, 24, 0.96);
 
-    --ef-ink: #F3F4F6;
-    --ef-ink-secondary: #D1D5DB;
-    --ef-ink-muted: #8B95A7;
-    --ef-ink-subtle: #647084;
+    --ef-ink: #F4F5F7;
+    --ef-ink-secondary: #9CA0A8;
+    --ef-ink-muted: #656A74;
+    --ef-ink-subtle: #525761;
+    --ef-outline: rgba(255, 255, 255, 0.14);
 
     --ef-border: rgba(255, 255, 255, 0.08);
-    --ef-border-strong: rgba(255, 255, 255, 0.15);
+    --ef-border-strong: rgba(255, 255, 255, 0.14);
     --ef-divider: rgba(255, 255, 255, 0.06);
 
-    --ef-accent: #E5A93C;
-    --ef-accent-solid: #E5A93C;
-    --ef-accent-solid-hover: #EEB854;
-    --ef-accent-ink: #090A0D;
-    --ef-accent-tint: rgba(229, 169, 60, 0.14);
-    --ef-accent-border: rgba(229, 169, 60, 0.35);
+    /* Primary Monochrome Action (Pure White) & Restrained Studio Blue Focus Accent */
+    --ef-primary: #FFFFFF;
+    --ef-primary-hover: #E5E7EB;
+    --ef-primary-ink: #0B0C0E;
+    --ef-accent: #3B82F6;
+    --ef-accent-solid: #FFFFFF;
+    --ef-accent-solid-hover: #E5E7EB;
+    --ef-accent-ink: #0B0C0E;
+    --ef-accent-tint: rgba(59, 130, 246, 0.14);
+    --ef-accent-border: rgba(59, 130, 246, 0.35);
+    --ef-accent-container: #1C1E22;
+    --ef-accent-container-ink: #F4F5F7;
 
-    --ef-canvas-bg: #0C0E14;
-    --ef-canvas-dot: rgba(148, 163, 184, 0.18);
+    /* Quiet Semantic Status Dots & Guard Rails */
+    --ef-verified: #4ADE80;
+    --ef-verified-bg: rgba(74, 222, 128, 0.10);
+    --ef-verified-border: rgba(74, 222, 128, 0.24);
 
-    --ef-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --ef-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
-    --ef-shadow-float: 0 18px 46px rgba(0, 0, 0, 0.5);
-    --ef-shadow-sticky: 8px 0 16px rgba(0, 0, 0, 0.32);
-    --ef-scroll-thumb: #262C3D;
-    --ef-scroll-thumb-hover: #3B445C;
+    --ef-blocked: #F87171;
+    --ef-blocked-bg: rgba(248, 113, 113, 0.10);
+    --ef-blocked-border: rgba(248, 113, 113, 0.24);
+
+    --ef-deduced: #60A5FA;
+    --ef-deduced-bg: rgba(59, 130, 246, 0.14);
+    --ef-deduced-border: rgba(59, 130, 246, 0.30);
+
+    /* Canvas & Elevation */
+    --ef-canvas-bg: #0B0C0E;
+    --ef-canvas-dot: rgba(255, 255, 255, 0.12);
+    --ef-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --ef-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.32);
+    --ef-shadow-float: 0 18px 48px rgba(0, 0, 0, 0.56);
+    --ef-shadow-sticky: 8px 0 16px rgba(0, 0, 0, 0.36);
+    --ef-scroll-thumb: #2A2D34;
+    --ef-scroll-thumb-hover: #3D424C;
   }
 
   html,
@@ -87,7 +141,20 @@
     font-family: var(--font-sans);
     background-color: var(--ef-bg);
     color: var(--ef-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
 }
 
 .font-mono-tabular {
@@ -99,7 +166,36 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* React Flow chrome synced to theme tokens */
+.ef-spring {
+  transition:
+    transform var(--ef-duration-base) var(--ef-ease-spring),
+    background-color var(--ef-duration-fast) ease,
+    border-color var(--ef-duration-fast) ease,
+    color var(--ef-duration-fast) ease,
+    box-shadow var(--ef-duration-base) var(--ef-ease-spring);
+}
+
+.ef-card {
+  border-radius: var(--ef-radius-card);
+  border: 1px solid var(--ef-border);
+  background-color: var(--ef-surface);
+  box-shadow: var(--ef-shadow-card);
+}
+
+.ef-float {
+  background-color: var(--ef-glass-strong);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--ef-border-strong);
+  box-shadow: var(--ef-shadow-float);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-spring {
+    transition-duration: 1ms !important;
+  }
+}
+
+/* React Flow chrome synced to monochrome studio tokens */
 .react-flow__controls {
   background: var(--ef-glass-strong) !important;
   backdrop-filter: blur(14px);
@@ -129,7 +225,7 @@
 }
 
 .react-flow__edge-path {
-  stroke-width: 1.75;
+  stroke-width: 1.5;
 }
 
 .studio-artboard-bg {
@@ -157,19 +253,70 @@
 }
 
 /* =========================================================================
- * Airy Light Studio Semantic Surface & Ink Bridge
- * Ensures all 45+ views, modals, drawers, and sub-panels inherit the clean,
- * luminous alabaster palette with WCAG-compliant contrast in light mode,
- * while strictly preserving dark photo scrims & primary button contrast.
+ * Global Monochrome Guard (Light & Dark)
+ * Neutralizes legacy yellow/amber Tailwind utility classes inside untouched
+ * helper modals or panels so yellow never leaks into Lovart/TapNow chrome.
+ * ========================================================================= */
+:root [class*="bg-[#E5"][class*="A93C]"]:not([class*="A93C]/"]):not([data-brand-swatch]),
+:root [class*="bg-[#C8"][class*="8318]"]:not([class*="8318]/"]):not([data-brand-swatch]) {
+  background-color: var(--ef-primary) !important;
+  color: var(--ef-primary-ink) !important;
+}
+
+:root [class*="bg-[#E5"][class*="A93C]/"]:not([data-brand-swatch]),
+:root [class*="bg-[#C8"][class*="8318]/"]:not([data-brand-swatch]),
+:root [class*="bg-amber-"]:not([data-brand-swatch]) {
+  background-color: var(--ef-surface-subtle) !important;
+}
+
+:root [class*="hover:bg-[#EE"][class*="B854]"]:hover,
+:root [class*="hover:bg-[#D6"][class*="9727]"]:hover,
+:root [class*="hover:bg-[#D9"][class*="9B2B]"]:hover {
+  background-color: var(--ef-primary-hover) !important;
+}
+
+:root [class*="border-[#E5"][class*="A93C"]:not([data-brand-swatch]),
+:root [class*="border-[#C8"][class*="8318"]:not([data-brand-swatch]),
+:root [class*="border-amber-"]:not([data-brand-swatch]) {
+  border-color: var(--ef-border-strong) !important;
+}
+
+:root [class*="focus:border-[#E5"][class*="A93C"]:focus,
+:root [class*="focus:border-[#C8"][class*="8318"]:focus {
+  border-color: var(--ef-accent) !important;
+}
+
+:root [class*="ring-[#E5"][class*="A93C"],
+:root [class*="ring-[#C8"][class*="8318"] {
+  --tw-ring-color: var(--ef-accent) !important;
+}
+
+:root [class*="text-[#E5"][class*="A93C"]:not([data-photo-scrim]):not([data-photo-scrim] *):not([data-brand-swatch]),
+:root [class*="text-[#C8"][class*="8318"]:not([data-photo-scrim]):not([data-photo-scrim] *):not([data-brand-swatch]),
+:root [class*="text-[#F5BA4B]"]:not([data-photo-scrim]):not([data-photo-scrim] *),
+:root [class*="text-[#F3C969]"]:not([data-photo-scrim]):not([data-photo-scrim] *),
+:root [class*="text-[#FDE68A]"]:not([data-photo-scrim]):not([data-photo-scrim] *),
+:root [class*="text-[#FCD34D]"]:not([data-photo-scrim]):not([data-photo-scrim] *),
+:root [class*="text-amber-"]:not([data-photo-scrim]):not([data-photo-scrim] *) {
+  color: var(--ef-ink) !important;
+}
+
+/* =========================================================================
+ * Lovart Light Monochrome Semantic Surface & Ink Bridge
+ * Harmonizes legacy dark-coded panels/modals with the cool neutral gallery
+ * palette (#F6F7F9 / #FFFFFF / #111315) while preserving dark photo scrims.
  * ========================================================================= */
 :root:not([data-theme="dark"]) {
-  /* 1. Page & recessed backdrops -> airy mist */
+  /* 1. Page & recessed backdrops -> cool gallery canvas */
   & .bg-\[\#090A0D\],
+  & .bg-\[\#0B0C0E\],
   & .bg-\[\#0B0D11\],
   & .bg-\[\#0B0D12\],
+  & .bg-\[\#0C0E14\],
   & .bg-\[\#0D0F14\],
   & .bg-\[\#0D1017\]:not([data-photo-scrim]),
   & .bg-\[\#0D1412\],
+  & .bg-\[\#0E1015\],
   & .bg-\[\#0E1016\],
   & .bg-\[\#101219\],
   & .bg-slate-950:not([data-photo-scrim]),
@@ -179,11 +326,11 @@
     background-color: var(--ef-bg) !important;
   }
 
-  /* Frosted / translucent overlays & high-opacity drawers */
+  /* Frosted overlays & high-opacity drawers */
   & .bg-\[\#090A0D\]\/88,
   & .bg-\[\#090A0D\]\/80,
   & .bg-\[\#090A0D\]\/90 {
-    background-color: rgba(245, 247, 250, 0.9) !important;
+    background-color: rgba(246, 247, 249, 0.92) !important;
   }
 
   & .bg-\[\#11131A\]\/60,
@@ -198,18 +345,21 @@
   & .bg-\[\#11141B\]\/96,
   & .bg-\[\#101219\]\/98,
   & .bg-\[\#141720\]\/98,
+  & .bg-\[\#151821\]\/95,
   & .bg-\[\#181B24\]\/90 {
     background-color: rgba(255, 255, 255, 0.96) !important;
   }
 
-  /* 2. Primary cards & elevated panels -> luminous pure white with soft lift */
+  /* 2. Primary cards & elevated panels -> crisp pure white */
   & .bg-\[\#11131A\],
   & .bg-\[\#11141B\],
   & .bg-\[\#12141C\],
   & .bg-\[\#12151C\],
   & .bg-\[\#13151C\],
   & .bg-\[\#13161D\],
+  & .bg-\[\#141518\],
   & .bg-\[\#141821\],
+  & .bg-\[\#141822\],
   & .bg-slate-900,
   & .bg-slate-900\/60,
   & .bg-slate-900\/70,
@@ -217,7 +367,7 @@
     background-color: var(--ef-surface) !important;
   }
 
-  /* 3. Secondary inset bands, headers, table heads, pills -> soft mist tint */
+  /* 3. Secondary inset bands, headers, table heads, pills -> cool mist */
   & .bg-\[\#0D1016\],
   & .bg-\[\#0E1116\],
   & .bg-\[\#141720\],
@@ -229,6 +379,9 @@
   & .bg-\[\#181B24\],
   & .bg-\[\#191C26\],
   & .bg-\[\#191D26\],
+  & .bg-\[\#1A1F2D\],
+  & .bg-\[\#1C1E22\],
+  & .bg-\[\#1C202C\],
   & .bg-\[\#1F2430\],
   & .bg-\[\#232836\],
   & .bg-slate-800 {
@@ -248,21 +401,21 @@
     color: var(--ef-ink) !important;
   }
 
-  /* Translucent white tints on dark -> cool slate tints on light */
+  /* Translucent white tints on dark -> neutral cool tints on light */
   & .bg-white\/\[0\.02\],
   & .bg-white\/\[0\.03\],
   & .bg-white\/\[0\.035\],
   & .bg-white\/\[0\.04\],
   & .bg-white\/\[0\.05\],
   & .bg-white\/5 {
-    background-color: rgba(15, 23, 42, 0.03) !important;
+    background-color: rgba(17, 19, 21, 0.03) !important;
   }
 
   & .bg-white\/\[0\.06\],
   & .bg-white\/\[0\.08\],
   & .bg-white\/\[0\.09\],
   & .bg-white\/10 {
-    background-color: rgba(15, 23, 42, 0.055) !important;
+    background-color: rgba(17, 19, 21, 0.05) !important;
   }
 
   & .hover\:bg-white\/\[0\.03\]:hover,
@@ -279,7 +432,7 @@
   }
 
   & .group:hover .group-hover\:bg-\[\#161923\] {
-    background-color: #F8FAFC !important;
+    background-color: #F2F3F6 !important;
   }
 
   /* 4. Hairline borders & dividers */
@@ -301,12 +454,12 @@
 
   & .border-white\/20,
   & .border-white\/25 {
-    border-color: rgba(15, 23, 42, 0.2) !important;
+    border-color: #D4D7DF !important;
   }
 
   & .hover\:border-white\/20:hover,
   & .hover\:border-white\/25:hover {
-    border-color: rgba(15, 23, 42, 0.24) !important;
+    border-color: #B8BCC8 !important;
   }
 
   & .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]),
@@ -315,12 +468,13 @@
   }
 
   & .ring-white\/15 {
-    --tw-ring-color: rgba(15, 23, 42, 0.14) !important;
+    --tw-ring-color: rgba(17, 19, 21, 0.12) !important;
   }
 
   /* 5. Typography ink ramp (excluding dark photo overlays!) */
   & :not([data-photo-scrim]):not([data-photo-scrim] *) {
     &.text-\[\#F3F4F6\],
+    &.text-\[\#F4F5F7\],
     &.text-\[\#F1F3F5\],
     &.text-\[\#E5E7EB\],
     &.text-slate-100,
@@ -337,9 +491,11 @@
     }
 
     &.text-\[\#9CA3AF\],
+    &.text-\[\#9CA0A8\],
     &.text-\[\#A6ADBC\],
     &.text-\[\#A1AAB8\],
     &.text-\[\#8B92A1\],
+    &.text-\[\#8E97A8\],
     &.text-\[\#7C8496\],
     &.text-\[\#6B7280\],
     &.text-\[\#5F6878\],
@@ -357,8 +513,8 @@
   }
 
   /* Primary light text on buttons/icons inside light chrome */
-  & button.text-white:not([data-photo-scrim] *):not(.bg-\[\#6366F1\]):not(.bg-emerald-600):not(.bg-rose-600),
-  & .text-white:not([data-photo-scrim]):not([data-photo-scrim] *):not(.bg-\[\#6366F1\]):not(.bg-\[\#EF4444\]):not(.bg-\[\#22C55E\]) {
+  & button.text-white:not([data-photo-scrim] *):not(.bg-\[\#111315\]):not(.bg-\[\#2563EB\]):not(.bg-\[\#6366F1\]):not(.bg-\[\#4338CA\]):not(.bg-\[\#16A34A\]):not(.bg-\[\#DC2626\]):not(.bg-emerald-600):not(.bg-rose-600),
+  & .text-white:not([data-photo-scrim]):not([data-photo-scrim] *):not(.bg-\[\#111315\]):not(.bg-\[\#2563EB\]):not(.bg-\[\#6366F1\]):not(.bg-\[\#4338CA\]):not(.bg-\[\#16A34A\]):not(.bg-\[\#DC2626\]):not(.bg-\[\#EF4444\]):not(.bg-\[\#22C55E\]) {
     color: var(--ef-ink) !important;
   }
 
@@ -366,57 +522,48 @@
   & .placeholder-\[\#6B7280\]::placeholder,
   & .placeholder\:text-\[\#4B5563\]::placeholder,
   & .placeholder\:text-\[\#6B7280\]::placeholder {
-    color: #64748B !important;
+    color: var(--ef-ink-subtle) !important;
   }
 
-  /* 6. Semantic status colors — crisp, high-contrast on light surfaces */
+  /* 6. Quiet semantic status colors on light gallery surfaces */
   & :not([data-photo-scrim]):not([data-photo-scrim] *) {
-    &.text-\[\#E5A93C\],
-    &.text-\[\#E5A93C\]\/70,
-    &.text-\[\#F59E0B\],
-    &.text-\[\#FCD34D\],
-    &.text-\[\#FCD34D\]\/75,
-    &.text-\[\#FCD34D\]\/60,
-    &.text-\[\#FDE68A\],
-    &.text-\[\#F5BA4B\],
-    &.text-\[\#F3C969\],
-    &.text-amber-300,
-    &.text-amber-200,
-    &.text-amber-100 {
-      color: #B45309 !important;
+    &.text-\[\#F59E0B\] {
+      color: var(--ef-ink-secondary) !important;
     }
 
     &.text-\[\#86EFAC\],
     &.text-\[\#86EFAC\]\/75,
     &.text-\[\#86EFAC\]\/70,
+    &.text-\[\#4ADE80\],
     &.text-\[\#22C55E\],
     &.text-\[\#22C55E\]\/60,
     &.text-emerald-200,
     &.text-emerald-300 {
-      color: #15803D !important;
+      color: var(--ef-verified) !important;
     }
 
     &.text-\[\#FCA5A5\],
     &.text-\[\#FCA5A5\]\/70,
+    &.text-\[\#FB7185\],
     &.text-\[\#EF4444\],
     &.text-red-200,
     &.text-red-300,
     &.text-rose-200,
     &.text-rose-300 {
-      color: #B91C1C !important;
+      color: var(--ef-blocked) !important;
     }
 
     &.text-\[\#C7D2FE\],
     &.text-\[\#A5B4FC\],
     &.text-\[\#818CF8\] {
-      color: #4338CA !important;
+      color: var(--ef-deduced) !important;
     }
 
     &.text-\[\#DDD6FE\],
     &.text-\[\#A78BFA\],
     &.text-violet-200,
     &.text-violet-300 {
-      color: #6D28D9 !important;
+      color: var(--ef-ink-secondary) !important;
     }
 
     &.text-\[\#BFDBFE\],
@@ -427,24 +574,25 @@
     &.text-sky-100,
     &.text-sky-200,
     &.text-sky-300 {
-      color: #0369A1 !important;
+      color: var(--ef-accent) !important;
     }
 
     &.text-orange-200,
     &.text-orange-300 {
-      color: #C2410C !important;
+      color: var(--ef-ink-secondary) !important;
     }
   }
 
-  /* Soften dark-mode heavy box shadows into airy light-studio shadows */
+  /* Soften dark-mode heavy box shadows into airy gallery elevation */
   & [class*="shadow-[0_14px_40px_rgba(0,0,0"],
   & [class*="shadow-[0_18px_48px_rgba(0,0,0"],
+  & [class*="shadow-[0_24px_70px_rgba(0,0,0"],
   & [class*="shadow-[0_24px_80px_rgba(0,0,0"] {
     box-shadow: var(--ef-shadow-float) !important;
   }
 
   & [class*="shadow-[-20px_0_50px_rgba(0,0,0"] {
-    box-shadow: -12px 0 36px rgba(15, 23, 42, 0.1) !important;
+    box-shadow: -12px 0 36px rgba(17, 19, 21, 0.08) !important;
   }
 
   & [class*="shadow-[8px_0_16px_rgba(0,0,0"] {
@@ -453,14 +601,14 @@
 
   /* Protect dark photo scrims & hover overlays on images */
   & [data-photo-scrim] {
-    color: #F9FAFB !important;
+    color: #F4F5F7 !important;
   }
   & [data-photo-scrim] .bg-\[\#181B24\] {
-    background-color: rgba(17, 24, 39, 0.86) !important;
-    color: #F9FAFB !important;
-    border-color: rgba(255, 255, 255, 0.24) !important;
+    background-color: rgba(17, 19, 21, 0.86) !important;
+    color: #F4F5F7 !important;
+    border-color: rgba(255, 255, 255, 0.22) !important;
   }
   & [data-photo-scrim] .bg-\[\#181B24\]:hover {
-    background-color: rgba(31, 41, 55, 0.96) !important;
+    background-color: rgba(31, 35, 42, 0.96) !important;
   }
 }

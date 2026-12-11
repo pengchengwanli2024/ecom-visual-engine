@@ -1,10 +1,15 @@
 import type {
   AgentConfig,
   AgentPersonaKey,
+  CloudVideoProvider,
   ComfyEngineConfig,
   ComfyWorkflowTemplate,
+  ComputeRoutingPolicy,
   ConnectorItem,
+  ImageEngineMode,
+  NanoBananaModelId,
   ProductionMode,
+  VideoEngineMode,
   WorkflowKey,
 } from '../types/workbench';
 
@@ -16,41 +21,126 @@ export interface ModelOption {
   engine: 'gemini_cloud' | 'comfyui_api';
   category: 'image' | 'video' | 'vlm';
   shortDesc: string;
+  costTier?: 'local_free' | 'cloud_metered';
+  providerTag?: string;
   supportsImageSize?: boolean;
   supportsVideoDuration?: boolean;
 }
+
 export const VLM_MODEL_OPTIONS: ModelOption[] = [
   {
+    id: 'qwen3-1.7b',
+    label: 'Local VLM · Qwen3 / Ollama (本地免费)',
+    engine: 'comfyui_api',
+    category: 'vlm',
+    shortDesc: '本机 Ollama / LM Studio OpenAI 兼容策划与视觉质检，¥0 算力成本',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
+    id: 'qwen2.5-vl-3b-instruct',
+    label: 'Local VL · Qwen2.5-VL (本地多模态质检)',
+    engine: 'comfyui_api',
+    category: 'vlm',
+    shortDesc: '本地图像一致性与留白质检模型，支持 Redis GPU 租约调度',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
     id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
+    label: 'Gemini 4 Hydrogen (云端多模态)',
     engine: 'gemini_cloud',
     category: 'vlm',
-    shortDesc: '高速多模态策划、翻译与自动质检（推荐）',
+    shortDesc: '高速多模态策划、多语种翻译与自动质检（云端按量）',
+    costTier: 'cloud_metered',
+    providerTag: 'Cloud',
   },
   {
     id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
+    label: 'Gemini 4 Neon (云端深度推理)',
     engine: 'gemini_cloud',
     category: 'vlm',
-    shortDesc: '复杂竞品拆解与高精多语种深度推理',
+    shortDesc: '复杂竞品拆解与高精多语种深度推理（云端按量）',
+    costTier: 'cloud_metered',
+    providerTag: 'Cloud',
   },
 ];
 
 export const IMAGE_MODEL_OPTIONS: ModelOption[] = [
   {
-    id: 'gemini-3.1-flash-lite-image',
-    label: 'Nano Banana Lite (高速生图)',
+    id: 'comfy-image',
+    label: 'ComfyUI 本地工作流 (免费算力 ¥0)',
+    engine: 'comfyui_api',
+    category: 'image',
+    shortDesc: '调用本机 127.0.0.1:8188 ComfyUI + GPU 独占租约，批量出图零扣费',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
+    id: 'flux1-fill-dev.safetensors',
+    label: 'Flux.1 Fill Dev (ComfyUI 本地)',
+    engine: 'comfyui_api',
+    category: 'image',
+    shortDesc: 'BiRefNet + IC-Light 主图重打光推荐本地底模（¥0）',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
+    id: 'flux1-dev-fp8.safetensors',
+    label: 'Flux.1 Dev FP8 (ComfyUI 本地)',
+    engine: 'comfyui_api',
+    category: 'image',
+    shortDesc: 'Flux Redux 品牌氛围场景一致性本地底模（¥0）',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
+    id: 'juggernautXL_ragnarok.safetensors',
+    label: 'Juggernaut XL (ComfyUI 本地)',
+    engine: 'comfyui_api',
+    category: 'image',
+    shortDesc: '商业电商写实与高速微距细节放大本地底模（¥0）',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+  },
+  {
+    id: 'gemini-nano-banana-3',
+    label: 'Nano Banana 3 (云端旗舰 · 多图锁真)',
     engine: 'gemini_cloud',
     category: 'image',
-    shortDesc: '低延迟批量 SKU 出图与局部重绘',
+    shortDesc: '旗舰级商品外形锁真、材质光影精修与 SHA-256 防空转校验',
+    costTier: 'cloud_metered',
+    providerTag: 'Nano Banana',
+    supportsImageSize: true,
   },
   {
     id: 'gemini-nano-banana-2.1',
-    label: 'Nano Banana 2.1 (1K/2K/4K 旗舰)',
+    label: 'Nano Banana 2.1 (1K/2K/4K 商业主图)',
     engine: 'gemini_cloud',
     category: 'image',
-    shortDesc: '高解析度商业主图与微距材质细节',
+    shortDesc: '高解析度商业主图与微距材质细节（云端按量）',
+    costTier: 'cloud_metered',
+    providerTag: 'Nano Banana',
     supportsImageSize: true,
+  },
+  {
+    id: 'gemini-3.1-flash-image',
+    label: 'Nano Banana 3.1 Flash (极速精修)',
+    engine: 'gemini_cloud',
+    category: 'image',
+    shortDesc: '低延迟批量 SKU 云端直出、2D 去背与质感清洗',
+    costTier: 'cloud_metered',
+    providerTag: 'Nano Banana',
+    supportsImageSize: true,
+  },
+  {
+    id: 'gemini-3.1-flash-lite-image',
+    label: 'Nano Banana Lite (兼容极速档)',
+    engine: 'gemini_cloud',
+    category: 'image',
+    shortDesc: '低延迟批量 SKU 出图与局部重绘',
+    costTier: 'cloud_metered',
+    providerTag: 'Nano Banana',
   },
   {
     id: 'gemini-3-pro-image',
@@ -58,38 +148,51 @@ export const IMAGE_MODEL_OPTIONS: ModelOption[] = [
     engine: 'gemini_cloud',
     category: 'image',
     shortDesc: '复杂构图光影与高保真产品渲染',
+    costTier: 'cloud_metered',
+    providerTag: 'Nano Banana',
     supportsImageSize: true,
-  },
-  {
-    id: 'flux1-fill-dev.safetensors',
-    label: 'Flux.1 Fill Dev (ComfyUI)',
-    engine: 'comfyui_api',
-    category: 'image',
-    shortDesc: 'BiRefNet + IC-Light 主图重打光推荐底模',
-  },
-  {
-    id: 'flux1-dev-fp8.safetensors',
-    label: 'Flux.1 Dev FP8 (ComfyUI)',
-    engine: 'comfyui_api',
-    category: 'image',
-    shortDesc: 'Flux Redux 品牌氛围场景一致性底模',
-  },
-  {
-    id: 'juggernautXL_ragnarok.safetensors',
-    label: 'Juggernaut XL (ComfyUI)',
-    engine: 'comfyui_api',
-    category: 'image',
-    shortDesc: '商业电商写实与高速微距细节放大',
   },
 ];
 
 export const VIDEO_MODEL_OPTIONS: ModelOption[] = [
   {
+    id: 'minimax-h3-i2v',
+    label: 'MiniMax H3 本地 ComfyUI 图生视频 (¥0)',
+    engine: 'comfyui_api',
+    category: 'video',
+    shortDesc: '从人工批准的场景图在本机 ComfyUI 生成横屏或竖屏短片，零云端扣费',
+    costTier: 'local_free',
+    providerTag: 'Local Free',
+    supportsVideoDuration: true,
+  },
+  {
     id: 'gemini-omni-1.2-flash',
-    label: 'Gemini Omni Flash (原生 MP4 视频)',
+    label: 'Gemini Video / Veo (原生 MP4 视频)',
     engine: 'gemini_cloud',
     category: 'video',
-    shortDesc: '原生图生视频 MP4（支持 16:9 / 9:16、5s–10s）',
+    shortDesc: 'Google GenAI 原生图生视频 MP4（支持 16:9 / 9:16、5s–10s）',
+    costTier: 'cloud_metered',
+    providerTag: 'Gemini Video',
+    supportsVideoDuration: true,
+  },
+  {
+    id: 'kling-v2-master',
+    label: 'Kling v2 Master (可灵云端 I2V)',
+    engine: 'gemini_cloud',
+    category: 'video',
+    shortDesc: '电影级商品物理运镜与首帧锁定，支持幂等键防重提交',
+    costTier: 'cloud_metered',
+    providerTag: 'Kling API',
+    supportsVideoDuration: true,
+  },
+  {
+    id: 'seedance-2.0',
+    label: 'Seedance 2.0 (即梦/豆包云端视频)',
+    engine: 'gemini_cloud',
+    category: 'video',
+    shortDesc: '电商带货节奏与高速动态分镜成片，支持 9:16 竖屏直出',
+    costTier: 'cloud_metered',
+    providerTag: 'Seedance API',
     supportsVideoDuration: true,
   },
   {
@@ -98,15 +201,125 @@ export const VIDEO_MODEL_OPTIONS: ModelOption[] = [
     engine: 'gemini_cloud',
     category: 'video',
     shortDesc: '低算力快速生成 16:9 视频关键帧确认构图',
+    costTier: 'cloud_metered',
+    providerTag: 'Preview',
+  },
+];
+
+export interface ComputeRoutingPresetMeta {
+  id: ComputeRoutingPolicy;
+  title: string;
+  badge: string;
+  tier: 'local_free' | 'hybrid' | 'cloud_metered';
+  desc: string;
+  draftRoute: string;
+  finalRoute: string;
+}
+
+export const COMPUTE_ROUTING_PRESETS: ComputeRoutingPresetMeta[] = [
+  {
+    id: 'local_batch',
+    title: '本地免费批量',
+    badge: '本地算力 ¥0',
+    tier: 'local_free',
+    desc: '优先本机 ComfyUI GPU 与 Ollama/LM Studio，批量跑图与质检零云端扣费。',
+    draftRoute: 'Local ComfyUI / Offline',
+    finalRoute: 'Local ComfyUI / Offline',
   },
   {
-    id: 'minimax-h3-i2v',
-    label: 'MiniMax H3 图生视频',
-    engine: 'comfyui_api',
-    category: 'video',
-    shortDesc: '从人工批准的场景图生成横屏或竖屏短片',
-    supportsVideoDuration: true,
+    id: 'hybrid_draft_local_final_cloud',
+    title: '混合：本地初稿 + 云端终渲',
+    badge: '混合路由推荐',
+    tier: 'hybrid',
+    desc: '初稿探索与多版本试排走本机 ¥0，最终 Hero 主图/精修/短视频切云端旗舰。',
+    draftRoute: 'Local Free (¥0)',
+    finalRoute: 'Nano Banana / Cloud Video',
   },
+  {
+    id: 'cloud_flagship',
+    title: '云端旗舰精修',
+    badge: '云端按量计费',
+    tier: 'cloud_metered',
+    desc: '全链路优先 Nano Banana 多图锁真与云端视频引擎；未配 Key 自动回退本地。',
+    draftRoute: 'Nano Banana / Cloud',
+    finalRoute: 'Nano Banana / Cloud Video',
+  },
+];
+
+export const NANO_BANANA_MODEL_OPTIONS: Array<{
+  id: NanoBananaModelId;
+  label: string;
+  desc: string;
+}> = [
+  {
+    id: 'gemini-nano-banana-3',
+    label: 'gemini-nano-banana-3（旗舰精修）',
+    desc: '最高材质保真与多参考图产品外形锁定',
+  },
+  {
+    id: 'gemini-nano-banana-2.1',
+    label: 'gemini-nano-banana-2.1（商业均衡）',
+    desc: '1K/2K/4K 商业电商主图与微距光影',
+  },
+  {
+    id: 'gemini-3.1-flash-image',
+    label: 'gemini-3.1-flash-image（极速直出）',
+    desc: '低延迟多格生成与 2D 一键精修',
+  },
+];
+
+export const CLOUD_VIDEO_PROVIDER_OPTIONS: Array<{
+  id: CloudVideoProvider;
+  label: string;
+  defaultModel: string;
+  envHint: string;
+  desc: string;
+}> = [
+  {
+    id: 'gemini_video',
+    label: 'Gemini Video / Veo',
+    defaultModel: 'gemini-omni-1.2-flash',
+    envHint: 'GEMINI_API_KEY',
+    desc: 'Google GenAI 原生图生视频，与 Nano Banana 共用密钥',
+  },
+  {
+    id: 'kling_api',
+    label: 'Kling API（可灵）',
+    defaultModel: 'kling-v2-master',
+    envHint: 'KLING_API_KEY',
+    desc: '电影级稳定物理运镜，内置 X-Idempotency-Key 幂等防重',
+  },
+  {
+    id: 'seedance_api',
+    label: 'Seedance API（即梦）',
+    defaultModel: 'seedance-2.0',
+    envHint: 'SEEDANCE_API_KEY + BASE_URL',
+    desc: '高频短视频带货节奏，支持首帧锁真与 9:16 竖屏',
+  },
+];
+
+export const IMAGE_MODE_PREFERENCE_OPTIONS: Array<{
+  value: 'inherit' | ImageEngineMode;
+  label: string;
+}> = [
+  { value: 'inherit', label: '跟随算力路由策略（自动）' },
+  { value: 'local', label: '本地 ComfyUI GPU（¥0 免费）' },
+  { value: 'offline', label: '离线高保真影棚预览（¥0 免费）' },
+  { value: 'serverless', label: '自建 Serverless Comfy 网关' },
+  { value: 'nano_banana', label: 'Nano Banana 云端生图（按量计费）' },
+];
+
+export const VIDEO_MODE_PREFERENCE_OPTIONS: Array<{
+  value: 'inherit' | VideoEngineMode;
+  label: string;
+}> = [
+  { value: 'inherit', label: '跟随算力路由策略（自动）' },
+  { value: 'local', label: '本地 ComfyUI MiniMax H3（¥0 免费）' },
+  { value: 'offline', label: '离线 / 外部导入成片（¥0 免费）' },
+  { value: 'serverless', label: '自建 Serverless 视频网关' },
+  { value: 'gemini_video', label: 'Gemini Video / Veo（云端按量）' },
+  { value: 'kling_api', label: 'Kling API 可灵（云端按量）' },
+  { value: 'seedance_api', label: 'Seedance API 即梦（云端按量）' },
 ];
 
 export const PRODUCTION_MODE_OPTIONS: Array<{
@@ -203,16 +416,22 @@ export function createDefaultComfyWorkflows(): ComfyWorkflowTemplate[] {
 
 export function createDefaultEngineConfig(): ComfyEngineConfig {
   return {
-    execution_engine: 'gemini_cloud',
+    execution_engine: 'comfyui_api',
     server_url: 'http://127.0.0.1:8188',
     client_id: 'jaaz_studio_worker',
     max_concurrent_jobs: 2,
-    default_vlm_model: 'gemini-4-hydrogen',
-    default_image_model: 'gemini-3.1-flash-lite-image',
-    default_video_model: 'gemini-omni-1.2-flash',
+    default_vlm_model: 'qwen3-1.7b',
+    default_image_model: 'comfy-image',
+    default_video_model: 'minimax-h3-i2v',
     default_image_size: '1K',
     default_video_duration: '5s',
     default_video_aspect: '16:9',
+    routing_policy: 'local_batch',
+    image_mode_preference: 'inherit',
+    video_mode_preference: 'inherit',
+    nano_banana_model: 'gemini-nano-banana-3',
+    cloud_video_provider: 'gemini_video',
+    cloud_video_model: 'gemini-omni-1.2-flash',
     last_ping_ok: null,
     last_ping_message: '未测试本地/云端 ComfyUI 连通性',
     workflows: createDefaultComfyWorkflows(),
