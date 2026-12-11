@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import {
+  Box,
   Camera,
   Clapperboard,
   Film,
@@ -42,6 +43,12 @@ const DIRECTOR_SUB_TABS: ReadonlyArray<{
     label: '时间轴提案',
     icon: Film,
     testId: 'video-director-tab-timeline-proposal',
+  },
+  {
+    id: 'whitebox-previs',
+    label: '白模预演 / 代码视频',
+    icon: Box,
+    testId: 'video-director-tab-whitebox-previs',
   },
 ];
 
@@ -113,10 +120,10 @@ export function VideoDirectorView() {
     <div
       data-testid="video-director-view"
       data-director-tab={videoDirectorTab}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ef-bg)]"
+      className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-[var(--ef-bg)]"
     >
       {/* Unified Single-Bar Studio Stage (Eliminates Double-Header inside WorkspaceHubView) */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <VideoStoryboardPanel
           key={activeSku.id}
           sku={activeSku}
@@ -131,7 +138,7 @@ export function VideoDirectorView() {
               mono
               value={activeSku.id}
               onChange={(event) => setSelectedSkuId(event.target.value)}
-              className="w-auto min-w-[140px] max-w-[200px] font-semibold"
+              className="w-full min-w-0 max-w-full sm:w-auto sm:min-w-[140px] sm:max-w-[200px] font-semibold"
             >
               {skus.map((item) => (
                 <option key={item.id} value={item.id}>

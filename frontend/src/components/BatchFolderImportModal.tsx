@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   FolderTree,
   Images,
-  Loader2,
   Sparkles,
   UploadCloud,
   X,
@@ -22,6 +21,7 @@ import {
   groupFilesBySkuFolder,
   parseSellingPoints,
 } from '../utils/board';
+import { Button, Field, Input, Select } from './ui';
 
 interface BatchFolderImportModalProps {
   open: boolean;
@@ -188,23 +188,23 @@ export function BatchFolderImportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="batch-import-title"
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-4"
       onClick={() => {
         if (!importing) onClose();
       }}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+        className="ef-modal-enter flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--ef-border)] px-5 py-4">
-          <div>
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--ef-border)] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="min-w-0">
             <h2
               id="batch-import-title"
-              className="flex items-center gap-2 text-sm font-semibold text-[var(--ef-ink)]"
+              className="font-display flex items-center gap-2 text-sm font-semibold text-[var(--ef-ink)]"
             >
-              <FolderTree className="h-4 w-4 text-[var(--ef-ink)]" />
-              按 SKU 文件夹批量建档
+              <FolderTree className="h-4 w-4 shrink-0 text-[var(--ef-ink)]" />
+              <span className="truncate">按 SKU 文件夹批量建档</span>
             </h2>
             <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
               每个子目录生成一个 SKU；目录中「竞品」自动归入参考图。
@@ -215,13 +215,13 @@ export function BatchFolderImportModal({
             onClick={onClose}
             disabled={importing}
             aria-label="关闭文件夹导入"
-            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
+            className="shrink-0 rounded-lg p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
           <div
             onDragOver={(event) => {
               event.preventDefault();
@@ -233,7 +233,7 @@ export function BatchFolderImportModal({
               }
             }}
             onDrop={handleDrop}
-            className={`flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed px-5 py-6 text-center transition-colors ${
+            className={`flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed px-4 py-6 text-center transition-colors sm:px-5 ${
               dragging
                 ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
                 : 'border-[var(--ef-border-strong)] bg-[var(--ef-bg)] hover:border-[var(--ef-ink)]'
@@ -247,17 +247,19 @@ export function BatchFolderImportModal({
                 ? `已识别 ${groups.length} 个 SKU · ${totalFiles} 张图片`
                 : '拖入商品文件夹，或选择本地目录'}
             </p>
-            <p className="mt-1 text-[11px] text-[var(--ef-ink-muted)]">
+            <p className="mt-1 break-all text-[11px] text-[var(--ef-ink-muted)]">
               示例：batch/CUP-01/hero.png、batch/CUP-01/竞品/ref.jpg
             </p>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
+              pill
               disabled={importing}
               onClick={() => inputRef.current?.click()}
-              className="mt-3 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
+              className="mt-3"
             >
               选择文件夹
-            </button>
+            </Button>
             <input
               ref={inputRef}
               type="file"
@@ -278,12 +280,12 @@ export function BatchFolderImportModal({
                   key={group.skuCode}
                   className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                 >
-                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)]">
+                  <div className="ef-checkerboard h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)]">
                     {previews[index] ? (
                       <img
                         src={previews[index] || ''}
                         alt=""
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain"
                       />
                     ) : (
                       <Images className="m-3 h-5 w-5 text-[var(--ef-ink-muted)]" />
@@ -308,28 +310,26 @@ export function BatchFolderImportModal({
           )}
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="text-[11px] text-[var(--ef-ink-muted)]">
-              绑定品牌基因
-              <select
+            <Field label="绑定品牌基因">
+              <Select
+                inputSize="sm"
                 value={brandId}
                 onChange={(event) => setBrandId(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
               >
                 {brands.map((brand) => (
                   <option key={brand.id} value={brand.id}>
                     {brand.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-[11px] text-[var(--ef-ink-muted)]">
-              默认卖点
-              <input
+              </Select>
+            </Field>
+            <Field label="默认卖点">
+              <Input
+                inputSize="sm"
                 value={sellingPointsText}
                 onChange={(event) => setSellingPointsText(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
               />
-            </label>
+            </Field>
           </div>
 
           <label className="mt-4 flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs text-[var(--ef-ink)]">
@@ -338,8 +338,8 @@ export function BatchFolderImportModal({
               checked={autoPlan}
               onChange={(event) => setAutoPlan(event.target.checked)}
             />
-            <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-            建档后自动执行 VLM 策划与图片入队
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-secondary)]" />
+            <span>建档后自动执行 VLM 策划与图片入队</span>
           </label>
 
           {importing && (
@@ -360,34 +360,25 @@ export function BatchFolderImportModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-3 sm:px-5 sm:py-3.5">
           <p className="text-[11px] text-[var(--ef-ink-muted)]">
             PNG / JPG / WebP / GIF · 单文件 ≤ 15MB
           </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={importing}
-              className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-xs text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-40"
-            >
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" pill onClick={onClose} disabled={importing}>
               取消
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              pill
+              loading={importing}
               onClick={() => void handleImport()}
               disabled={importing || importableGroups.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              leftIcon={<UploadCloud className="h-3.5 w-3.5" />}
             >
-              {importing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <UploadCloud className="h-3.5 w-3.5" />
-              )}
-              {importing
-                ? '导入中...'
-                : `创建 ${importableGroups.length} 个 SKU`}
-            </button>
+              {importing ? '导入中...' : `创建 ${importableGroups.length} 个 SKU`}
+            </Button>
           </div>
         </div>
       </div>

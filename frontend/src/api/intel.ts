@@ -1,3 +1,11 @@
+import type {
+  AutonomousCycleSummary,
+  AutonomousDecisionItem,
+  AutonomousOpsState,
+  AutonomyPolicy,
+  CommercePlatform,
+} from "../types/workbench";
+
 const base = import.meta.env.VITE_API_BASE ?? "";
 
 async function readError(res: Response): Promise<string> {
@@ -340,5 +348,64 @@ export function pushReport(reportId: string, force = false, expectedDeliveryId?:
   return post<PushReportResult>(
     "/api/intel/reports/" + encodeURIComponent(reportId) + "/push?" + query,
     expectedDeliveryId ? { expected_delivery_id: expectedDeliveryId } : {}
+  );
+}
+
+export type AutonomousSweepResponse = {
+  reused: boolean;
+  dry_run?: boolean;
+  cycle: AutonomousCycleSummary;
+  state: AutonomousOpsState;
+};
+
+export type AutonomousDecisionActionResponse = {
+  ok: boolean;
+  decision: AutonomousDecisionItem;
+  state: AutonomousOpsState;
+};
+
+export type AutonomyPolicyPatch = {
+  mode?: AutonomyPolicy["mode"];
+  enabled_platforms?: CommercePlatform[];
+  proactive_routines?: Partial<AutonomyPolicy["proactive_routines"]>;
+  guardrails?: Partial<AutonomyPolicy["guardrails"]>;
+};
+
+export function fetchAutonomousState(): Promise<AutonomousOpsState> {
+  return request<AutonomousOpsState>("/api/intel/autonomous/state");
+}
+
+export function updateAutonomousPolicy(patch: AutonomyPolicyPatch): Promise<AutonomousOpsState> {
+  return request<AutonomousOpsState>("/api/intel/autonomous/policy", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function runAutonomousSweep(payload?: {
+  platforms?: CommercePlatform[];
+  idempotency_key?: string;
+}): Promise<AutonomousSweepResponse> {
+  return post<AutonomousSweepResponse>("/api/intel/autonomous/sweep", payload ?? {});
+}
+
+export function approveAutonomousDecision(
+  decisionId: string,
+  note = ""
+): Promise<AutonomousDecisionActionResponse> {
+  return post<AutonomousDecisionActionResponse>(
+    "/api/intel/autonomous/decisions/" + encodeURIComponent(decisionId) + "/approve",
+    { note }
+  );
+}
+
+export function rejectAutonomousDecision(
+  decisionId: string,
+  reason = ""
+): Promise<AutonomousDecisionActionResponse> {
+  return post<AutonomousDecisionActionResponse>(
+    "/api/intel/autonomous/decisions/" + encodeURIComponent(decisionId) + "/reject",
+    { reason }
   );
 }

@@ -16,7 +16,8 @@ try {
   await page.getByRole("button", { name: "登录 / 切换成员账号" }).click();
   await page.locator("#login-password").waitFor({ state: "hidden" });
   await assertBrowserSession(page, baseUrl);
-  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "经营测算", exact: true }).click();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "智能运营", exact: true }).click();
+  await page.getByRole("tab", { name: "上架发布", exact: true }).click();
   await page.getByRole("tab", { name: "经营概览", exact: true }).click();
 
   const table = page.getByRole("region", { name: "商品经营明细" });
@@ -44,6 +45,7 @@ try {
     cardRequests++;
     await route.fulfill({ json: pictureReply });
   });
+  await page.getByRole("tab", { name: "上架发布", exact: true }).click();
   await page.getByRole("tab", { name: "上架审批", exact: true }).press("Enter");
   await page.getByRole("button", { name: new RegExp(listing.sku) })
     .filter({ has: page.getByText("商品身份已核对", { exact: true }) }).press("Enter");

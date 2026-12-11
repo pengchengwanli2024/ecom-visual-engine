@@ -15,6 +15,7 @@ import {
   Layers,
   LayoutGrid,
   Moon,
+  PackageCheck,
   Paintbrush,
   Palette,
   PlugZap,
@@ -24,45 +25,107 @@ import {
   Settings,
   Sparkles,
   Store,
+  SunMoon,
   Users,
   Workflow,
   X,
 } from 'lucide-react';
+import {
+  MARKETPLACE_CATALOG,
+  MARKETPLACE_KIND_LABELS,
+  MARKETPLACE_SOURCE_META,
+  navigateForMarketplaceTarget,
+} from '../constants/marketplaceCatalog';
 import {
   useWorkbenchStore,
   type EngineDrawerTab,
   type VideoDirectorTab,
   type WorkbenchView,
 } from '../store/useWorkbenchStore';
+import { applyTheme, getInitialTheme } from '../utils/theme';
+import { SLASH_SKILLS } from './GlobalCopilotDrawer';
+import { Badge } from './ui';
 
 interface CommandItem {
   id: string;
-  group: '主模块' | '视频导演' | '快捷指令' | 'SKU 工程' | '系统设置';
+  group:
+    | '快捷指令'
+    | '主模块'
+    | '应用市场'
+    | 'AI 融合技能'
+    | '视频导演'
+    | 'SKU 与品牌'
+    | '系统设置';
   label: string;
   subtitle?: string;
   keywords: string;
+  badge?: string;
   icon: typeof Search;
   run: () => void;
+}
+
+const COMMAND_GROUPS: ReadonlyArray<CommandItem['group']> = [
+  '快捷指令',
+  '主模块',
+  '应用市场',
+  'AI 融合技能',
+  '视频导演',
+  'SKU 与品牌',
+  '系统设置',
+];
+
+function matchesFuzzyQuery(haystack: string, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const text = haystack.toLowerCase();
+  if (text.includes(q)) return true;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1) {
+    return tokens.every((token) => matchesFuzzyQuery(text, token));
+  }
+  // Subsequence fallback for abbreviated queries
+  let ti = 0;
+  for (let qi = 0; qi < q.length; qi += 1) {
+    const ch = q[qi];
+    const found = text.indexOf(ch, ti);
+    if (found === -1) return false;
+    ti = found + 1;
+  }
+  return true;
 }
 
 export function CommandPaletteModal({
   open,
   onClose,
+  onToggleTheme,
 }: {
   open: boolean;
   onClose: () => void;
+  onToggleTheme?: () => void;
 }) {
   const {
     skus,
+    tasks,
+    brands,
     skills,
+    selectedSkuId,
     evolutionProposals,
     setActiveView,
+    setWorkspaceSubTab,
+    openWorkspaceTab,
+    setSmartOpsTab,
+    setAssetHubTab,
     openVideoDirector,
     openCanvasForSku,
+    openStudioForTask,
+    openCopilot,
     setEngineDrawerOpen,
     setNewSkuModalOpen,
     setCollabDrawerOpen,
     setAuthModalOpen,
+    openListingModal,
+    applyWorkflowBlueprint,
+    setNotice,
     retryAllFailed,
     runDreamEvolution,
   } = useWorkbenchStore();
@@ -113,8 +176,8 @@ export function CommandPaletteModal({
         id: 'view_smart_ops',
         group: '主模块',
         label: '智能运营',
-        subtitle: '简报风控、毛利测算与上架发布',
-        keywords: 'smart-ops intel commerce profit margin restock 智能运营 简报 风控 毛利 补货 上架',
+        subtitle: '运营风控、经营测算、上架发布与增长技能',
+        keywords: 'smart-ops 智能运营 风控 测算 毛利 补货 上架',
         icon: Activity,
         run: () => navGo('smart-ops'),
       },
@@ -122,8 +185,8 @@ export function CommandPaletteModal({
         id: 'ws_batch',
         group: '主模块',
         label: '批量任务',
-        subtitle: 'SKU 批次看板与队列调度',
-        keywords: 'matrix batch 批量 任务 矩阵 看板 sku',
+        subtitle: 'SKU 批量生产看板与队列调度',
+        keywords: 'batch 批量任务 看板 sku',
         icon: LayoutGrid,
         run: () => navGo('batch'),
       },
@@ -132,7 +195,7 @@ export function CommandPaletteModal({
         group: '主模块',
         label: '品牌套件',
         subtitle: '品牌色板、字体、布光与参考规则板',
-        keywords: 'brand dna kit 品牌 套件 基因 情绪板',
+        keywords: 'brand dna kit 品牌套件 情绪板',
         icon: Palette,
         run: () => navGo('brands'),
       },
@@ -141,7 +204,7 @@ export function CommandPaletteModal({
         group: '主模块',
         label: '工作流',
         subtitle: 'DAG 节点编排与分镜流',
-        keywords: 'workflow canvas node 工作流 画布 节点 编排 dag',
+        keywords: 'workflow node 工作流 节点 编排 dag',
         icon: GitBranch,
         run: () => navGo('workflow'),
       },
@@ -150,7 +213,7 @@ export function CommandPaletteModal({
         group: '主模块',
         label: '图像精修',
         subtitle: '去背景、多语翻译与矢量排版',
-        keywords: 'studio konva 图像 精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
+        keywords: 'studio konva 图像精修 排版 去背景 翻译 重绘 inpaint outpaint rtl',
         icon: Paintbrush,
         run: () => navGo('studio'),
       },
@@ -159,7 +222,7 @@ export function CommandPaletteModal({
         group: '主模块',
         label: '视频导演',
         subtitle: '分镜拆解、连续性资产、光学重拍与时间轴',
-        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
+        keywords: 'video director storyboard hook timeline 视频导演 分镜 拉片 时间线',
         icon: Clapperboard,
         run: () => navGo('video'),
       },
@@ -167,7 +230,7 @@ export function CommandPaletteModal({
         id: 'view_marketplace',
         group: '主模块',
         label: '应用市场',
-        subtitle: '24 项融合技能、插件与模板',
+        subtitle: `${MARKETPLACE_CATALOG.length} 项融合技能、插件与模板`,
         keywords: 'marketplace skills plugins templates 应用市场 技能 插件 模板 lovart tapnow libtv',
         icon: Store,
         run: () => navGo('marketplace'),
@@ -176,17 +239,17 @@ export function CommandPaletteModal({
         id: 'view_research',
         group: '主模块',
         label: '调研与数据',
-        subtitle: '产品文件夹、竞品情报与链接提图',
-        keywords: 'research assets extractor 调研 数据 竞品 素材 提图 文件夹',
+        subtitle: '产品目录、竞品情报、素材库与链接提图',
+        keywords: 'research library extractor 调研与数据 竞品情报 素材库 链接提图 产品目录',
         icon: FolderOpen,
         run: () => navGo('research'),
       },
       {
         id: 'view_settings',
         group: '主模块',
-        label: '系统设置',
-        subtitle: '成员权限、节点库、技能、记忆与引擎',
-        keywords: 'settings admin 设置 管理',
+        label: '设置管理',
+        subtitle: '系统设置 · 成员权限、节点库、技能、记忆与引擎',
+        keywords: 'settings admin 设置管理 系统设置',
         icon: Settings,
         run: () => navGo('settings'),
       },
@@ -276,6 +339,48 @@ export function CommandPaletteModal({
         },
       },
       {
+        id: 'act_toggle_theme',
+        group: '快捷指令',
+        label: '切换浅色 / 深色主题',
+        subtitle: 'Lovart Light ↔ TapNow Obsidian',
+        keywords: 'theme dark light 主题 浅色 深色 暗黑',
+        icon: SunMoon,
+        run: () => {
+          if (onToggleTheme) {
+            onToggleTheme();
+          } else {
+            const docTheme =
+              typeof document !== 'undefined'
+                ? document.documentElement.dataset.theme
+                : undefined;
+            const current =
+              docTheme === 'dark' || docTheme === 'light'
+                ? docTheme
+                : getInitialTheme();
+            const next = current === 'light' ? 'dark' : 'light';
+            applyTheme(next);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('ef:toggle-theme', { detail: { theme: next } })
+              );
+            }
+          }
+          onClose();
+        },
+      },
+      {
+        id: 'act_listing_release',
+        group: '快捷指令',
+        label: '上架发布',
+        subtitle: '冻结快照、独立审批与平台提交',
+        keywords: 'listing release ozon amazon tiktok 上架 发布 审批',
+        icon: PackageCheck,
+        run: () => {
+          onClose();
+          openListingModal();
+        },
+      },
+      {
         id: 'act_collab',
         group: '快捷指令',
         label: '团队协作与批注',
@@ -289,8 +394,8 @@ export function CommandPaletteModal({
       {
         id: 'act_auth',
         group: '快捷指令',
-        label: '账号登录 / 切换角色',
-        keywords: 'auth login account 账号 登录 切换 密码',
+        label: '账号登录 / 切换工作区',
+        keywords: 'auth login account workspace 账号 登录 工作区 切换 密码',
         icon: KeyRound,
         run: () => {
           onClose();
@@ -368,11 +473,67 @@ export function CommandPaletteModal({
       },
     ];
 
+    const activeSkuId = selectedSkuId ?? skus[0]?.id ?? null;
+    const firstTaskIdForSku =
+      (activeSkuId
+        ? tasks.find((t) => t.sku_id === activeSkuId && Boolean(t.output_url))?.id ??
+          tasks.find((t) => t.sku_id === activeSkuId)?.id
+        : undefined) ?? null;
+
+    const marketplaceItems: CommandItem[] = MARKETPLACE_CATALOG.map((item) => ({
+      id: `mkt_${item.id}`,
+      group: '应用市场',
+      label: item.title_zh,
+      subtitle: item.summary,
+      badge: `${MARKETPLACE_SOURCE_META[item.source].label} · ${MARKETPLACE_KIND_LABELS[item.kind]}`,
+      keywords: `${item.name} ${item.title_zh} ${item.slug} ${item.source} ${item.kind} ${item.capabilities.join(' ')} ${item.trigger_keywords.join(' ')}`,
+      icon: Store,
+      run: () => {
+        onClose();
+        void navigateForMarketplaceTarget(
+          item.launch_target,
+          {
+            selectedSkuId,
+            firstSkuId: skus[0]?.id ?? null,
+            firstTaskIdForSku,
+            setActiveView,
+            setWorkspaceSubTab,
+            openWorkspaceTab,
+            setSmartOpsTab,
+            setAssetHubTab,
+            openCanvasForSku,
+            openStudioForTask,
+            openVideoDirector,
+            openCopilot,
+            setNewSkuModalOpen,
+            applyWorkflowBlueprint,
+            setNotice,
+          },
+          { itemTitle: item.title_zh }
+        );
+      },
+    }));
+
+    const slashSkillItems: CommandItem[] = SLASH_SKILLS.map((skill) => ({
+      id: `skill_${skill.id}`,
+      group: 'AI 融合技能',
+      label: `${skill.command} · ${skill.label}`,
+      subtitle: skill.desc,
+      badge: skill.source,
+      keywords: `${skill.id} ${skill.command} ${skill.label} ${skill.source} ${skill.desc}`,
+      icon: Sparkles,
+      run: () => {
+        onClose();
+        openCopilot({ prompt: `${skill.command} ${skill.defaultPrompt}` });
+      },
+    }));
+
     const skuItems: CommandItem[] = skus.map((sku) => ({
       id: `sku_${sku.id}`,
-      group: 'SKU 工程',
+      group: 'SKU 与品牌',
       label: `${sku.sku_code} · ${sku.product_name}`,
       subtitle: `${sku.target_lang?.toUpperCase() || 'ZH'} · 打开工作流`,
+      badge: 'SKU',
       keywords: `${sku.sku_code} ${sku.product_name} ${sku.selling_points.join(' ')}`,
       icon: GitBranch,
       run: () => {
@@ -381,33 +542,90 @@ export function CommandPaletteModal({
       },
     }));
 
-    return [...base, ...skuItems];
+    const brandItems: CommandItem[] = brands.map((brand) => ({
+      id: `brand_${brand.id}`,
+      group: 'SKU 与品牌',
+      label: `品牌 · ${brand.name}`,
+      subtitle: brand.voice_tone?.slice(0, 2).join(' / ') || '打开品牌套件',
+      badge: '品牌',
+      keywords: `${brand.name} ${brand.tagline || ''} ${(brand.voice_tone || []).join(' ')} brand`,
+      icon: Palette,
+      run: () => {
+        setActiveView('brands');
+        setNotice({ type: 'info', text: `已定位品牌套件 · ${brand.name}` });
+        onClose();
+      },
+    }));
+
+    return [
+      ...base,
+      ...marketplaceItems,
+      ...slashSkillItems,
+      ...skuItems,
+      ...brandItems,
+    ];
   }, [
     skus,
+    tasks,
+    brands,
+    selectedSkuId,
     skills.length,
     pendingProposals,
     setActiveView,
+    setWorkspaceSubTab,
+    openWorkspaceTab,
+    setSmartOpsTab,
+    setAssetHubTab,
     openVideoDirector,
     openCanvasForSku,
+    openStudioForTask,
+    openCopilot,
     setEngineDrawerOpen,
     setNewSkuModalOpen,
     setCollabDrawerOpen,
     setAuthModalOpen,
+    openListingModal,
+    applyWorkflowBlueprint,
+    setNotice,
     retryAllFailed,
     runDreamEvolution,
+    onToggleTheme,
     onClose,
   ]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
-        item.keywords.toLowerCase().includes(q)
-    );
+    return items.filter((item) => {
+      const searchable = `${item.label} ${item.subtitle ?? ''} ${item.badge ?? ''} ${item.keywords}`;
+      return matchesFuzzyQuery(searchable, q);
+    });
   }, [items, query]);
+
+  const groupedFiltered = useMemo(() => {
+    const sections: Array<{
+      groupName: CommandItem['group'];
+      items: Array<{ item: CommandItem; flatIndex: number }>;
+    }> = [];
+    let flatIndex = 0;
+    for (const groupName of COMMAND_GROUPS) {
+      const groupItems = filtered.filter((i) => i.group === groupName);
+      if (groupItems.length === 0) continue;
+      sections.push({
+        groupName,
+        items: groupItems.map((item) => ({
+          item,
+          flatIndex: flatIndex++,
+        })),
+      });
+    }
+    return sections;
+  }, [filtered]);
+
+  const orderedFiltered = useMemo(
+    () => groupedFiltered.flatMap((section) => section.items.map((entry) => entry.item)),
+    [groupedFiltered]
+  );
 
   useEffect(() => {
     setActiveIndex(0);
@@ -421,129 +639,128 @@ export function CommandPaletteModal({
         onClose();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIndex((idx) => (filtered.length > 0 ? (idx + 1) % filtered.length : 0));
+        setActiveIndex((idx) =>
+          orderedFiltered.length > 0 ? (idx + 1) % orderedFiltered.length : 0
+        );
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setActiveIndex((idx) =>
-          filtered.length > 0 ? (idx - 1 + filtered.length) % filtered.length : 0
+          orderedFiltered.length > 0
+            ? (idx - 1 + orderedFiltered.length) % orderedFiltered.length
+            : 0
         );
-      } else if (e.key === 'Enter' && filtered[activeIndex]) {
+      } else if (e.key === 'Enter' && orderedFiltered[activeIndex]) {
         e.preventDefault();
-        filtered[activeIndex].run();
+        orderedFiltered[activeIndex].run();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, filtered, activeIndex, onClose]);
+  }, [open, orderedFiltered, activeIndex, onClose]);
 
   if (!open) return null;
 
-  const groups: Array<CommandItem['group']> = [
-    '快捷指令',
-    '主模块',
-    '视频导演',
-    'SKU 工程',
-    '系统设置',
-  ];
-
-  let runningFlatIndex = -1;
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh] backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 pt-[10vh] backdrop-blur-sm sm:pt-[12vh]"
       onClick={onClose}
     >
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="全局快捷命令面板"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+        className="ef-modal-enter mx-3 flex w-[calc(100%-24px)] max-w-[600px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--ef-border)] px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-[var(--ef-border)] px-3.5 py-3 sm:px-4">
           <Search className="h-4 w-4 shrink-0 text-[var(--ef-ink-muted)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索模块、工作空间工具、SKU 或设置..."
-            className="flex-1 bg-transparent text-sm text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:outline-none"
+            placeholder="搜索 10 个视图、应用市场、/技能、SKU 或系统动作..."
+            className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:outline-none sm:text-sm"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            className="shrink-0 rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             aria-label="关闭命令面板"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="max-h-[56vh] overflow-y-auto p-2">
-          {filtered.length === 0 ? (
+        <div className="max-h-[58vh] overflow-y-auto p-2">
+          {orderedFiltered.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--ef-ink-muted)]">
-              未找到匹配的命令或 SKU
+              未找到匹配的命令、技能或 SKU
             </div>
           ) : (
-            groups.map((groupName) => {
-              const groupItems = filtered.filter((i) => i.group === groupName);
-              if (groupItems.length === 0) return null;
-              return (
-                <div key={groupName} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
-                    {groupName}
-                  </div>
-                  <div className="space-y-0.5">
-                    {groupItems.map((item) => {
-                      runningFlatIndex += 1;
-                      const isSelected = runningFlatIndex === activeIndex;
-                      const Icon = item.icon;
-                      const currentIdx = runningFlatIndex;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onMouseEnter={() => setActiveIndex(currentIdx)}
-                          onClick={() => item.run()}
-                          className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
-                            isSelected
-                              ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
-                              : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <Icon
-                              className={`h-4 w-4 shrink-0 ${
-                                isSelected ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)]'
-                              }`}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-medium">
+            groupedFiltered.map(({ groupName, items: groupItems }) => (
+              <div key={groupName} className="mb-2 last:mb-0">
+                <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                  <span>{groupName}</span>
+                  <span className="font-mono-tabular text-[10px]">
+                    {groupItems.length}
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  {groupItems.map(({ item, flatIndex }) => {
+                    const isSelected = flatIndex === activeIndex;
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        onClick={() => item.run()}
+                        className={`flex w-full min-w-0 items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                            : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              isSelected ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)]'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-xs font-medium">
                                 {item.label}
-                              </div>
-                              {item.subtitle && (
-                                <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                                  {item.subtitle}
-                                </div>
+                              </span>
+                              {item.badge && (
+                                <Badge variant="neutral" className="hidden sm:inline-flex">
+                                  {item.badge}
+                                </Badge>
                               )}
                             </div>
+                            {item.subtitle && (
+                              <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                                {item.subtitle}
+                              </div>
+                            )}
                           </div>
-                          {isSelected && (
-                            <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        {isSelected && (
+                          <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-2 text-[11px] text-[var(--ef-ink-muted)]">
-          <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
-          <span className="font-mono-tabular">⌘K / Ctrl+K</span>
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2 text-[11px] text-[var(--ef-ink-muted)] sm:px-4">
+          <span className="truncate">↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+          <span className="shrink-0 font-mono-tabular">⌘K / Ctrl+K</span>
         </div>
       </div>
     </div>

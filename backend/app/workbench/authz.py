@@ -64,6 +64,7 @@ ADMIN_WRITE_PREFIXES = (
     "/api/oauth",
     "/api/node-modules",
     "/api/maintenance",
+    "/api/intel/autonomous/policy",
 )
 
 REVIEWER_WRITE_PREFIXES = (
@@ -95,6 +96,8 @@ def required_write_role(method: str, path: str) -> Role | None:
     ):
         return "reviewer"
     if path.startswith("/api/skus/") and "/media-review/" in path:
+        return "reviewer"
+    if path.startswith("/api/intel/autonomous/decisions/") and path.endswith(("/approve", "/reject")):
         return "reviewer"
     if path.startswith(ADMIN_WRITE_PREFIXES):
         return "admin"

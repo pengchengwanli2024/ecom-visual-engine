@@ -1,33 +1,51 @@
 {
-  "projectId": "16391889692060407182",
-  "designSystem": "assets/74d5f4a43f284889b090d945de88dc9f",
-  "designMdScreenId": "15008844606518367894",
-  "theme": "Lovart Light Monochrome (#F6F7F9/#FFFFFF/#111315/#2563EB) + TapNow Obsidian Dark (#0B0C0E/#141518/#FFFFFF/#3B82F6)",
+  "projectId": "16791726379588786470",
+  "title": "EcomFlow Studio 3.0 (TapNow x Lovart x LibTV)",
+  "designSystem": "assets/c592ae56f2724ea08c6294c195efeee9",
+  "designMdScreenId": "665890584237976878",
+  "theme": "EcomFlow Studio 3.0 — Lovart Light Monochrome (#F6F7F9/#FFFFFF/#111315/#2563EB) + TapNow/LibTV Obsidian Dark (#0B0C0E/#141518/#FFFFFF/#3B82F6)",
   "screens": [
     {
-      "id": "bb9732e93bd9424782bbb765c054de8b",
-      "title": "EcomFlow 批量矩阵工作台",
-      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/01_matrix_monochrome.png"
+      "id": "dcc0f85ac8254c08bf1d6a52a1b58962",
+      "slug": "01_home_command_hub",
+      "title": "EcomFlow Studio — 首页指令中心",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/01_home_command_hub.png"
     },
     {
-      "id": "3ae838afae304a719e0cf059e22718d4",
-      "title": "EcomFlow 节点画布",
-      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/02_canvas_monochrome.png"
+      "id": "10a0cef7ce604972bcf8f422abdb0715",
+      "slug": "02_node_workflow_canvas",
+      "title": "EcomFlow Studio — 节点工作流画布",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/02_node_workflow_canvas.png"
     },
     {
-      "id": "b042e11c5d1b484588176988d164cebf",
-      "title": "EcomFlow 精修排版画布",
-      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/03_studio_monochrome.png"
+      "id": "4478ae4ad7e1443bb524a6b79603ce67",
+      "slug": "03_studio_polish_workbench",
+      "title": "EcomFlow Studio — 图像精修工作台",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/03_studio_polish_workbench.png"
     },
     {
-      "id": "cc71203cd10a4f2296c8947dadca04a3",
-      "title": "EcomFlow 视频导演工作台",
-      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/04_video_monochrome.png"
+      "id": "c53fc33d4e374f3faa1039a09c1fcae5",
+      "slug": "04_video_director_studio",
+      "title": "EcomFlow Studio — 视频导演台",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/04_video_director_studio.png"
     },
     {
-      "id": "bec1856399d545a3aca228bea18fd9b0",
-      "title": "EcomFlow 品牌基因",
-      "screenshot": "/Users/pengchengkeji/.gemini/antigravity/brain/a668635d-bcd9-4747-bbe0-6a56f21cd209/stitch-v2-monochrome/05_brand_monochrome.png"
+      "id": "bc0ae27de8af46ec8999cd376bed8a30",
+      "slug": "05_brand_kit_continuity",
+      "title": "EcomFlow Studio — 品牌套件与连续性主体库",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/05_brand_kit_continuity.png"
+    },
+    {
+      "id": "558720b1d80046f7aba6c23f6dfad696",
+      "slug": "06_smart_autonomous_ops",
+      "title": "EcomFlow Studio — 智能运营中心",
+      "deviceType": "DESKTOP",
+      "screenshot": ".stitch/v3/06_smart_autonomous_ops.png"
     }
   ]
 }

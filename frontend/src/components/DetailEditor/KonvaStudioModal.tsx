@@ -180,7 +180,7 @@ export function KonvaStudioModal({
             <button
               key={item.lang}
               type="button"
-              className="rounded bg-slate-800 px-2 py-1 text-[11px]"
+              className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
               onClick={() => {
                 void onTranslate(item.lang, title, sub).then((next) => {
                   setTitle(next.title);
@@ -194,7 +194,7 @@ export function KonvaStudioModal({
           ))}
           {mode === "inpaint" && (
             <>
-              <label className="flex items-center gap-1 text-[11px] text-slate-300">
+              <label className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
                 笔宽
                 <input
                   type="range"
@@ -204,12 +204,16 @@ export function KonvaStudioModal({
                   onChange={(event) => setBrushSize(Number(event.target.value))}
                 />
               </label>
-              <button type="button" className="rounded bg-slate-800 px-2 py-1 text-[11px]" onClick={() => setStrokes((prev) => prev.slice(0, -1))}>
+              <button
+                type="button"
+                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
+                onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+              >
                 撤销
               </button>
               <button
                 type="button"
-                className="rounded bg-rose-500 px-3 py-1.5 text-xs text-white disabled:opacity-40"
+                className="rounded-lg bg-[var(--ef-blocked)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                 disabled={strokes.length === 0}
                 onClick={() => onSubmitInpaintMask(maskDataUrlFromStrokes(strokes, 640, 640))}
               >
@@ -251,7 +255,7 @@ export function KonvaStudioModal({
         </form>
       )}
 
-      <div className="ef-checkerboard w-fit overflow-hidden rounded-xl border border-[var(--ef-border)]">
+      <div className="ef-checkerboard max-w-full overflow-x-auto rounded-xl border border-[var(--ef-border)]">
       <Stage
         ref={stageRef}
         width={640}

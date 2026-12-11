@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { Clapperboard, ExternalLink, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
+import { Clapperboard, Download, ExternalLink, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { directPolishImage, sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
 import type {
-  DirectPolishOperation,
+  DirectPolishExtendedOperation,
   DirectPolishSummary,
   RenderTask,
   SliceGridCustomOptions,
@@ -15,6 +15,7 @@ import type {
 import { normalizedSafeAreaBox } from '../utils/artboard';
 import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { KonvaTextWorkbench } from './DetailEditor/KonvaTextWorkbench';
+import { FloatingActionPill, FloatingPillDivider } from './ui';
 import { VideoStoryboardPanel } from './VideoStoryboardPanel';
 
 type LayoutPatch = Partial<Pick<
@@ -58,6 +59,8 @@ export function UnifiedKonvaWorkbench() {
     openListingModal,
     pendingStudioAction,
     clearPendingStudioAction,
+    studioCanvasBg,
+    setStudioCanvasBg,
     currentWorkspaceId,
     currentUser,
     updateTaskChecked,
@@ -69,6 +72,8 @@ export function UnifiedKonvaWorkbench() {
   const drafts = useRef(new Map<string, LayoutDraft>());
   const [, refreshDraftView] = useReducer((version: number) => version + 1, 0);
   const [editorResets, setEditorResets] = useState<Record<string, number>>({});
+  const [compareOriginal, setCompareOriginal] = useState(false);
+  const exportTriggerRef = useRef<(() => void) | null>(null);
 
   const allImageTasks = useMemo(
     () =>
@@ -208,7 +213,7 @@ export function UnifiedKonvaWorkbench() {
     if (!persistedPolish?.url) return null;
     if (activeImageUrl && persistedPolish.url !== activeImageUrl) return null;
     return {
-      operation: (persistedPolish.operation || 'remove_bg') as DirectPolishOperation,
+      operation: (persistedPolish.operation || 'remove_bg') as DirectPolishExtendedOperation,
       changed: true,
       has_alpha: Boolean(persistedPolish.has_alpha),
       sha256: persistedPolish.sha256 || '',
@@ -321,11 +326,31 @@ export function UnifiedKonvaWorkbench() {
   }, [template, task]);
 
   const ensureDraft = (base: RenderTask) => {
+    const freshTask = useWorkbenchStore
+      .getState()
+      .tasks.find((item) => item.id === base.id);
+    const latestBase = freshTask ?? base;
     const existing = drafts.current.get(base.id);
-    if (existing) return existing;
+    if (existing) {
+      if (
+        !existing.saving &&
+        !existing.pending &&
+        freshTask &&
+        freshTask.updated_at !== existing.task.updated_at
+      ) {
+        existing.task = freshTask;
+        existing.version = freshTask.updated_at;
+      }
+      return existing;
+    }
     const next: LayoutDraft = {
-      task: base, workspaceId: currentWorkspaceId, actorId: currentUser?.id, version: base.updated_at,
-      editing: false, saving: false, reading: false,
+      task: latestBase,
+      workspaceId: currentWorkspaceId,
+      actorId: currentUser?.id,
+      version: latestBase.updated_at,
+      editing: false,
+      saving: false,
+      reading: false,
     };
     drafts.current.set(base.id, next);
     return next;
@@ -410,7 +435,7 @@ export function UnifiedKonvaWorkbench() {
             <button
               type="button"
               onClick={() => {
-                setActiveView('matrix');
+                setActiveView('batch');
                 setNewSkuModalOpen(true);
               }}
               className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
@@ -420,7 +445,7 @@ export function UnifiedKonvaWorkbench() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('matrix')}
+              onClick={() => setActiveView('batch')}
               className="h-8 rounded-xl border border-[var(--ef-border)] px-3 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               批量任务
@@ -438,16 +463,37 @@ export function UnifiedKonvaWorkbench() {
       : null);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--ef-bg)]">
-      {/* Slim 44px Monochrome Studio Controls Bar (No redundant back arrow inside WorkspaceHubView) */}
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-1.5 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div
+      className="studio-artboard-bg relative flex h-full flex-col overflow-hidden"
+      style={{ backgroundColor: studioCanvasBg || undefined }}
+    >
+      {/* Hidden Scratch File Input */}
+      <input
+        ref={scratchInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={handleScratchPhotoUpload}
+      />
+
+      {/* Single Centered Frosted Floating Top Pill (Replaces Legacy 44px Opaque Sub-Header) */}
+      <div className="pointer-events-none relative z-30 flex w-full max-w-full shrink-0 justify-center px-3 pt-2.5 sm:px-4">
+        <FloatingActionPill
+          testId="studio-top-floating-pill"
+          ariaLabel="精修画布顶栏"
+          nowrap
+          className="pointer-events-auto gap-1.5 px-2.5 py-1 shadow-[var(--ef-shadow-float)]"
+        >
+          <span
+            aria-hidden="true"
+            className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]"
+          />
           {task ? (
             <select
               aria-label="切换当前 Konva 精修任务"
               value={task.id}
               onChange={(event) => openStudioForTask(event.target.value)}
-              className="h-7 min-w-[160px] max-w-[260px] rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-semibold text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+              className="h-7 min-w-0 max-w-[140px] rounded-full border border-transparent bg-transparent px-1.5 text-xs font-semibold text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] focus:border-[var(--ef-accent)] focus:outline-none sm:min-w-[140px] sm:max-w-[220px]"
             >
               {availableTasks.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -473,31 +519,22 @@ export function UnifiedKonvaWorkbench() {
             <button
               type="button"
               onClick={() => scratchInputRef.current?.click()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
             >
               <ImagePlus className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
               {scratchPhoto ? scratchPhoto.name : `${sku?.sku_code || '原图'} · 换图`}
             </button>
           )}
-          <input
-            ref={scratchInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={handleScratchPhotoUpload}
-          />
           {aspectBadge && (
-            <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+            <span className="shrink-0 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]">
               {aspectBadge}
             </span>
           )}
-        </div>
 
-        <div className="flex items-center gap-1.5">
           {draft && !draft.error && (
             <span
               role="status"
-              className="hidden items-center gap-1.5 px-2 text-[11px] text-[var(--ef-ink-muted)] sm:inline-flex"
+              className="hidden items-center gap-1 px-1.5 text-[11px] text-[var(--ef-ink-muted)] sm:inline-flex"
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
@@ -506,6 +543,23 @@ export function UnifiedKonvaWorkbench() {
               {draft.saving ? '保存中…' : '编辑中'}
             </span>
           )}
+
+          <FloatingPillDivider />
+
+          <button
+            type="button"
+            data-testid="studio-top-compare-btn"
+            aria-pressed={compareOriginal}
+            onClick={() => setCompareOriginal((prev) => !prev)}
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+              compareOriginal
+                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            {compareOriginal ? '原图' : '对比原图'}
+          </button>
+
           {sku && (
             <button
               type="button"
@@ -514,10 +568,10 @@ export function UnifiedKonvaWorkbench() {
                 setDrawerTab('storyboard');
                 setStoryboardDrawerOpen((prev) => !prev);
               }}
-              className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-colors ${
                 storyboardDrawerOpen
-                  ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                  : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
               }`}
             >
               <Clapperboard className="h-3.5 w-3.5" />
@@ -528,7 +582,7 @@ export function UnifiedKonvaWorkbench() {
             <button
               type="button"
               onClick={() => openListingModal(task.sku_id)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
               <PackageCheck className="h-3.5 w-3.5" />
               上架
@@ -541,15 +595,26 @@ export function UnifiedKonvaWorkbench() {
                 prompt: `点评当前「${sku?.product_name || task?.title || '商品主图'}」的精修画面并给出排版建议`,
               })
             }
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
           >
             <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
             AI 助手
           </button>
-        </div>
+
+          <button
+            type="button"
+            data-testid="studio-top-export-2x-btn"
+            disabled={Boolean(draft?.error) || !imageElement}
+            onClick={() => exportTriggerRef.current?.()}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ef-primary)] px-3 text-[11px] font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5" />
+            归档 2x PNG
+          </button>
+        </FloatingActionPill>
       </div>
 
-      <div className="studio-artboard-bg flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-3 pt-2 sm:px-4 sm:pb-4">
         <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
           {draft?.error && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3">
@@ -605,7 +670,24 @@ export function UnifiedKonvaWorkbench() {
                 primaryColor={brand?.color_palette.text || '#111315'}
                 accentColor={brand?.color_palette.accent || '#2563EB'}
                 brandLogoUrl={brand?.logo_url || sku?.logo_urls?.[0]}
+                brandName={brand?.name}
+                productName={sku?.product_name}
                 layoutSchema={layoutSchema}
+                compareOriginal={compareOriginal}
+                onToggleCompareOriginal={() => setCompareOriginal((prev) => !prev)}
+                exportTriggerRef={exportTriggerRef}
+                canvasViewportBg={studioCanvasBg}
+                onChangeCanvasViewportBg={setStudioCanvasBg}
+                onApplySplitBackground={(bgUrl) => {
+                  const priorOriginalUrl =
+                    originalImageUrl || baseImageUrl || activeImageUrl;
+                  setPolishedOverride({
+                    targetKey: currentTargetKey,
+                    sourceBaseUrl: baseImageUrl,
+                    url: bgUrl,
+                    originalUrl: priorOriginalUrl || null,
+                  });
+                }}
                 onDraftChange={() => {
                   if (task) startEditing(task);
                 }}
@@ -698,16 +780,16 @@ export function UnifiedKonvaWorkbench() {
                 onSliceGrid={
                   activeImageUrl
                     ? async (
-                        rows: 2 | 3 | 4,
-                        cols: 2 | 3 | 4,
+                        rows: 2 | 3 | 4 | 5,
+                        cols: 2 | 3 | 4 | 5,
                         options?: SliceGridCustomOptions
                       ) => {
                         const targetSkuId = task?.sku_id || sku?.id || null;
                         try {
                           const result = await sliceGridImage({
                             image_url: activeImageUrl,
-                            rows,
-                            cols,
+                            rows: rows as 2 | 3 | 4,
+                            cols: cols as 2 | 3 | 4,
                             sku_id: targetSkuId,
                             save_to_folder:
                               options?.save_to_folder !== undefined
@@ -743,17 +825,19 @@ export function UnifiedKonvaWorkbench() {
                 onDirectPolish={
                   activeImageUrl
                     ? async (
-                        operation: DirectPolishOperation
+                        operation: DirectPolishExtendedOperation
                       ): Promise<DirectPolishSummary | null> => {
                         const targetSkuId = task?.sku_id || sku?.id || null;
-                        const opLabels: Record<DirectPolishOperation, string> = {
+                        const opLabels: Record<DirectPolishExtendedOperation, string> = {
                           clean_texture: '质感清洗',
                           remove_bg: '发丝去背',
                           upscale_4k: '4K 超分',
+                          split_layers: '拆分图层',
                         };
                         const priorOriginalUrl =
                           originalImageUrl || baseImageUrl || activeImageUrl;
                         try {
+                          const isSplit = operation === 'split_layers';
                           const result = await directPolishImage({
                             operation,
                             image_url: activeImageUrl,
@@ -761,13 +845,16 @@ export function UnifiedKonvaWorkbench() {
                             task_id: task?.id ?? null,
                             prefer_cloud:
                               engineConfig?.routing_policy === 'cloud_flagship',
-                            replace_task_output: true,
+                            replace_task_output: !isSplit,
                           });
-                          if (result.url) {
+                          const nextCanvasBaseUrl = isSplit
+                            ? result.background_url || ''
+                            : result.url;
+                          if (nextCanvasBaseUrl) {
                             setPolishedOverride({
                               targetKey: currentTargetKey,
                               sourceBaseUrl: baseImageUrl,
-                              url: result.url,
+                              url: nextCanvasBaseUrl,
                               originalUrl:
                                 result.original_output_url ||
                                 priorOriginalUrl ||
@@ -811,9 +898,11 @@ export function UnifiedKonvaWorkbench() {
                               : '本地 ¥0';
                           setNotice({
                             type: 'info',
-                            text: `${opLabels[operation]}完成（${engineTag} · SHA-256 #${result.sha256.slice(0, 8)}${
-                              result.has_alpha ? ' · RGBA 透明通道通过' : ''
-                            }${ratioTag}）`,
+                            text: isSplit
+                              ? `图层拆分完成（前景 RGBA + 修复底板 · ${engineTag} · SHA-256 #${result.sha256.slice(0, 8)}）`
+                              : `${opLabels[operation]}完成（${engineTag} · SHA-256 #${result.sha256.slice(0, 8)}${
+                                  result.has_alpha ? ' · RGBA 透明通道通过' : ''
+                                }${ratioTag}）`,
                           });
                           return result;
                         } catch (error) {

@@ -34,7 +34,8 @@ try {
       body: file,
     });
   });
-  await page.getByRole('navigation', { name: '主工作台视图' }).getByRole('button', { name: '经营测算', exact: true }).click();
+  await page.getByRole('navigation', { name: '主工作台视图' }).getByRole('button', { name: '智能运营', exact: true }).click();
+  await page.getByRole('tab', { name: '上架发布', exact: true }).click();
   await page.getByRole('tab', { name: 'FBS 发货', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(`${fixture.posting} · 已核对备货`) }).press('Enter');
   await page.getByRole('button', { name: '下载 Ozon 标签', exact: true }).press('Enter');

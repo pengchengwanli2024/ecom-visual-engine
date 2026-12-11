@@ -45,7 +45,6 @@ import {
   SegmentedTabs,
   Select,
   StarterCard,
-  SurfaceCard,
   type BadgeDot,
   type SegmentedTabItem,
 } from './ui';
@@ -53,11 +52,11 @@ import {
 type CreationMode = 'workflow' | 'batch' | 'studio' | 'video' | 'copilot';
 
 const CREATION_MODE_TABS: ReadonlyArray<SegmentedTabItem<CreationMode>> = [
-  { id: 'workflow', label: '生成工作流', icon: GitBranch, testId: 'home-mode-workflow' },
+  { id: 'workflow', label: '工作流', icon: GitBranch, testId: 'home-mode-workflow' },
   { id: 'batch', label: '批量任务', icon: FolderPlus, testId: 'home-mode-batch' },
   { id: 'studio', label: '图像精修', icon: Wand2, testId: 'home-mode-studio' },
   { id: 'video', label: '视频导演', icon: Clapperboard, testId: 'home-mode-video' },
-  { id: 'copilot', label: 'AI 助手', icon: Bot, testId: 'home-mode-copilot' },
+  { id: 'copilot', label: '智能体', icon: Bot, testId: 'home-mode-copilot' },
 ];
 
 const MODE_META: Record<
@@ -65,7 +64,7 @@ const MODE_META: Record<
   { placeholder: string; ctaLabel: string }
 > = {
   workflow: {
-    placeholder: '输入需求或 / 技能指令…',
+    placeholder: '输入创作指令，或键入 / 调用技能…',
     ctaLabel: '生成工作流',
   },
   batch: {
@@ -96,13 +95,13 @@ interface SkillCapsule {
 const SKILL_CAPSULES: ReadonlyArray<SkillCapsule> = [
   {
     id: 'remove-bg',
-    label: '去背景',
+    label: '发丝去背',
     slashCommand: '/visual-polish',
     snippet: '/visual-polish 去背景并保留主体质感与 RGBA 透明导出',
   },
   {
     id: 'grid-storyboard',
-    label: '九宫格分镜',
+    label: '九宫格切分',
     slashCommand: '/grid-storyboard',
     snippet: '/grid-storyboard 3×3 九宫格一致多景别生成与切分',
   },
@@ -120,20 +119,140 @@ const SKILL_CAPSULES: ReadonlyArray<SkillCapsule> = [
   },
   {
     id: 'script-to-shot',
-    label: '剧本拆解',
+    label: '脚本 V2',
     slashCommand: '/script-to-shot',
     snippet: '/script-to-shot 将当前商品卖点拆解为 15s 结构化分镜表',
   },
   {
     id: 'pricing-cfo',
-    label: '利润测算',
+    label: '自主巡检',
     slashCommand: '/pricing-cfo',
     snippet: '/pricing-cfo 测算多平台毛利率、盈亏广告上限与安全补货周期',
   },
 ];
 
+type UtilityToolId =
+  | 'remove_bg'
+  | 'clean_texture'
+  | 'upscale_4k'
+  | 'whitebox_previs'
+  | 'grid_slice';
+
+const UTILITY_TOOLS: ReadonlyArray<{
+  id: UtilityToolId;
+  title: string;
+  testId: string;
+}> = [
+  { id: 'remove_bg', title: '发丝去背', testId: 'home-utility-remove-bg' },
+  { id: 'clean_texture', title: '质感清洗', testId: 'home-utility-clean-texture' },
+  { id: 'upscale_4k', title: '变清晰 4K', testId: 'home-utility-upscale-4k' },
+  { id: 'whitebox_previs', title: '3D 白模预演', testId: 'home-utility-whitebox-previs' },
+  { id: 'grid_slice', title: '九宫格切分', testId: 'home-utility-grid-slice' },
+];
+
+function UtilityBeforeAfterGraphic({ toolId }: { toolId: UtilityToolId }) {
+  if (toolId === 'remove_bg') {
+    return (
+      <div className="relative grid h-24 w-full grid-cols-2 overflow-hidden border-b border-[var(--ef-border)]">
+        <div className="flex items-center justify-center bg-[var(--ef-surface-hover)]/80">
+          <div className="h-11 w-11 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-ink-muted)]/35 shadow-inner" />
+        </div>
+        <div className="ef-checkerboard flex items-center justify-center">
+          <div className="h-11 w-11 rounded-full border border-[var(--ef-ink)]/25 bg-[var(--ef-ink)]/85 shadow-md" />
+        </div>
+        <span className="pointer-events-none absolute left-1/2 top-1/2 inline-flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[9px] font-bold text-[var(--ef-ink)] shadow-sm">
+          ↔
+        </span>
+      </div>
+    );
+  }
+  if (toolId === 'clean_texture') {
+    return (
+      <div className="relative grid h-24 w-full grid-cols-2 overflow-hidden border-b border-[var(--ef-border)]">
+        <div className="flex flex-col items-center justify-center gap-1 bg-[var(--ef-surface-hover)]">
+          <div className="h-8 w-12 rounded-md border border-dashed border-[var(--ef-ink-muted)] bg-[var(--ef-ink-muted)]/20" />
+          <span className="font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">杂点/字</span>
+        </div>
+        <div className="flex flex-col items-center justify-center gap-1 bg-[var(--ef-surface-subtle)]">
+          <div className="h-8 w-12 rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] shadow-sm" />
+          <span className="font-mono-tabular text-[9px] text-[var(--ef-ink)]">洁净底板</span>
+        </div>
+        <span className="pointer-events-none absolute left-1/2 top-1/2 inline-flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[9px] font-bold text-[var(--ef-ink)] shadow-sm">
+          ↔
+        </span>
+      </div>
+    );
+  }
+  if (toolId === 'upscale_4k') {
+    return (
+      <div className="relative grid h-24 w-full grid-cols-2 overflow-hidden border-b border-[var(--ef-border)]">
+        <div className="flex flex-col items-center justify-center gap-1 bg-[var(--ef-surface-hover)]/70">
+          <span className="font-mono-tabular text-xs font-medium text-[var(--ef-ink-muted)] blur-[0.7px]">
+            720P
+          </span>
+          <span className="text-[9px] text-[var(--ef-ink-muted)]">Before</span>
+        </div>
+        <div className="flex flex-col items-center justify-center gap-1 bg-[var(--ef-surface-subtle)]">
+          <span className="font-mono-tabular text-xs font-bold tracking-tight text-[var(--ef-ink)]">
+            4K HD
+          </span>
+          <span className="text-[9px] font-medium text-[var(--ef-accent)]">After</span>
+        </div>
+        <span className="pointer-events-none absolute left-1/2 top-1/2 inline-flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[9px] font-bold text-[var(--ef-ink)] shadow-sm">
+          ↔
+        </span>
+      </div>
+    );
+  }
+  if (toolId === 'whitebox_previs') {
+    return (
+      <div className="relative grid h-24 w-full grid-cols-2 overflow-hidden border-b border-[var(--ef-border)]">
+        <div className="flex items-center justify-center bg-[var(--ef-surface-subtle)]">
+          <svg viewBox="0 0 48 48" className="h-12 w-12 text-[var(--ef-ink-muted)]" fill="none" aria-hidden="true">
+            <polygon points="24,6 40,15 40,33 24,42 8,33 8,15" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
+            <line x1="24" y1="6" x2="24" y2="24" stroke="currentColor" strokeWidth="1.2" />
+            <line x1="24" y1="24" x2="40" y2="15" stroke="currentColor" strokeWidth="1.2" />
+            <line x1="24" y1="24" x2="8" y2="15" stroke="currentColor" strokeWidth="1.2" />
+          </svg>
+        </div>
+        <div className="flex items-center justify-center bg-[var(--ef-surface-hover)]/75">
+          <svg viewBox="0 0 48 48" className="h-12 w-12 text-[var(--ef-ink)]" fill="none" aria-hidden="true">
+            <polygon points="24,6 40,15 40,33 24,42 8,33 8,15" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeWidth="1.6" />
+            <line x1="24" y1="24" x2="24" y2="42" stroke="currentColor" strokeWidth="1.4" />
+            <line x1="24" y1="24" x2="40" y2="15" stroke="currentColor" strokeWidth="1.4" />
+            <line x1="24" y1="24" x2="8" y2="15" stroke="currentColor" strokeWidth="1.4" />
+          </svg>
+        </div>
+        <span className="pointer-events-none absolute left-1/2 top-1/2 inline-flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[9px] font-bold text-[var(--ef-ink)] shadow-sm">
+          ↔
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="relative grid h-24 w-full grid-cols-2 overflow-hidden border-b border-[var(--ef-border)]">
+      <div className="flex items-center justify-center bg-[var(--ef-surface-hover)]/75">
+        <div className="h-11 w-11 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)]" />
+      </div>
+      <div className="flex items-center justify-center bg-[var(--ef-surface-subtle)]">
+        <div className="grid grid-cols-3 gap-1">
+          {Array.from({ length: 9 }).map((_, idx) => (
+            <span
+              key={idx}
+              className="h-3 w-3 rounded-[2px] border border-[var(--ef-border-strong)] bg-[var(--ef-surface)]"
+            />
+          ))}
+        </div>
+      </div>
+      <span className="pointer-events-none absolute left-1/2 top-1/2 inline-flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[9px] font-bold text-[var(--ef-ink)] shadow-sm">
+        ↔
+      </span>
+    </div>
+  );
+}
+
 const SKU_STATUS_META: Record<SkuStatus, { label: string; dot: BadgeDot }> = {
-  COMPLETED: { label: '已完成', dot: 'verified' },
+  COMPLETED: { label: '已就绪', dot: 'verified' },
   RUNNING: { label: '渲染中', dot: 'accent' },
   PLANNING: { label: '策划中', dot: 'accent' },
   AWAITING_VIDEO: { label: '待审批', dot: 'accent' },
@@ -183,6 +302,7 @@ export function HomeView() {
   const openStudioForTask = useWorkbenchStore((s) => s.openStudioForTask);
   const openVideoDirector = useWorkbenchStore((s) => s.openVideoDirector);
   const openCopilot = useWorkbenchStore((s) => s.openCopilot);
+  const dispatchStudioAction = useWorkbenchStore((s) => s.dispatchStudioAction);
   const generateWorkflowByPrompt = useWorkbenchStore(
     (s) => s.generateWorkflowByPrompt
   );
@@ -289,6 +409,38 @@ export function HomeView() {
     });
   };
 
+  const handleLaunchUtilityTool = (toolId: UtilityToolId) => {
+    if (toolId === 'whitebox_previs') {
+      openVideoDirector('whitebox-previs', targetSku?.id ?? null);
+      return;
+    }
+
+    if (toolId === 'grid_slice') {
+      dispatchStudioAction({
+        id: `utility-${Date.now()}`,
+        type: 'apply_preset',
+        operation: 'grid_slice',
+        payload: { openGridSlice: true, skuId: targetSku?.id ?? null },
+      });
+      if (bestStudioTask) openStudioForTask(bestStudioTask.id);
+      else openWorkspaceTab('studio', targetSku?.id ?? null);
+      return;
+    }
+
+    dispatchStudioAction({
+      id: `utility-${Date.now()}`,
+      type: 'direct_polish',
+      operation: toolId,
+      payload: {
+        autoRun: true,
+        operation: toolId,
+        skuId: targetSku?.id ?? null,
+      },
+    });
+    if (bestStudioTask) openStudioForTask(bestStudioTask.id);
+    else openWorkspaceTab('studio', targetSku?.id ?? null);
+  };
+
   const handleExecuteCommand = async () => {
     const trimmed = prompt.trim();
     const skuContext = targetSku
@@ -319,9 +471,14 @@ export function HomeView() {
     }
 
     if (mode === 'video') {
-      let tab: 'script' | 'continuity' | 'optics-reshoot' | 'timeline-proposal' =
-        'script';
-      if (/连续|角色|空景|防串/.test(trimmed)) tab = 'continuity';
+      let tab:
+        | 'script'
+        | 'continuity'
+        | 'optics-reshoot'
+        | 'timeline-proposal'
+        | 'whitebox-previs' = 'script';
+      if (/白模|3d|预演|代码视频/i.test(trimmed)) tab = 'whitebox-previs';
+      else if (/连续|角色|空景|防串/.test(trimmed)) tab = 'continuity';
       else if (/光学|镜头|布光|重拍/.test(trimmed)) tab = 'optics-reshoot';
       else if (/时间轴|配音|静音|提案/.test(trimmed)) tab = 'timeline-proposal';
       openVideoDirector(tab, targetSku?.id ?? null);
@@ -438,34 +595,28 @@ export function HomeView() {
   const hasQueueActivity = queue.activeJobs > 0 || queue.queuedJobs > 0;
 
   return (
-    <PageShell ariaLabel="首页">
-      {/* 1. Lovart × TapNow Studio Command Canvas */}
-      <SurfaceCard
-        variant="canvas"
-        padding="lg"
-        className="relative overflow-hidden"
+    <PageShell ariaLabel="首页" maxWidth="6xl">
+      {/* 1. Centered TapNow × LibTV Command Hub */}
+      <section
         data-testid="home-hero-command"
+        className="mx-auto max-w-3xl space-y-4 py-2 text-center"
       >
-        <div className="mx-auto max-w-4xl space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <h1 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)] sm:text-[21px]">
-                输入指令，启动跨境视觉生产
-              </h1>
-            </div>
+        <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--ef-ink)] sm:text-[24px]">
+          今天要打造哪款爆品视觉？
+        </h1>
 
-            <div className="flex items-center gap-2">
-              <SegmentedTabs
-                ariaLabel="创作指令模式"
-                items={CREATION_MODE_TABS}
-                value={mode}
-                onChange={setMode}
-                size="sm"
-                variant="pill"
-              />
-            </div>
-          </div>
+        <div className="flex w-full min-w-0 justify-center">
+          <SegmentedTabs
+            ariaLabel="创作指令模式"
+            items={CREATION_MODE_TABS}
+            value={mode}
+            onChange={setMode}
+            size="sm"
+            variant="pill"
+          />
+        </div>
 
+        <div className="text-left">
           <CommandComposer
             value={prompt}
             onChange={setPrompt}
@@ -487,7 +638,7 @@ export function HomeView() {
                     return [
                       {
                         id: targetSku.id,
-                        label: `@${targetSku.sku_code} · ${doneTasks}/${targetTasks.length} 已出图`,
+                        label: `@${targetSku.sku_code} · ${targetSku.product_name} (${doneTasks}/${targetTasks.length})`,
                         thumbnailUrl: targetSkuThumb,
                         icon: Boxes,
                       },
@@ -500,7 +651,7 @@ export function HomeView() {
                 aria-label="选择目标 SKU"
                 data-testid="home-sku-select"
                 inputSize="sm"
-                className="h-7 w-44 rounded-full text-[11px] sm:w-52"
+                className="h-7 w-40 rounded-full text-[11px] sm:w-48"
                 value={targetSku?.id ?? ''}
                 onChange={(e) => setSelectedSkuId(e.target.value || null)}
               >
@@ -547,174 +698,41 @@ export function HomeView() {
             }
           />
         </div>
-      </SurfaceCard>
+      </section>
 
-      {/* 2. Quick-Launch Production Strip (TapNow StarterCard Grid) */}
-      <section aria-label="快速开始" className="space-y-3">
-        <SectionHeader title="快速开始" icon={Sparkles} />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <StarterCard
-            icon={FolderPlus}
-            title="批量任务"
-            cue="多 SKU 建单与批量出图"
-            footer={
-              <Button
-                variant="secondary"
-                size="xs"
-                pill
-                className="w-full justify-between"
-                data-testid="home-quick-launch-batch"
-                rightIcon={<ArrowUpRight className="h-3 w-3" />}
-                onClick={() => setNewSkuModalOpen(true)}
-              >
-                新建 SKU
-              </Button>
-            }
-          />
-
-          <StarterCard
-            icon={GitBranch}
-            title="工作流"
-            cue="DAG 编排与 0 扣费预演"
-            footer={
-              <Button
-                variant="secondary"
-                size="xs"
-                pill
-                className="w-full justify-between"
-                data-testid="home-quick-launch-canvas"
-                rightIcon={<ArrowUpRight className="h-3 w-3" />}
-                onClick={() =>
-                  targetSku
-                    ? openCanvasForSku(targetSku.id)
-                    : openWorkspaceTab('workflow')
-                }
-              >
-                打开画布
-              </Button>
-            }
-          />
-
-          <StarterCard
-            icon={Layers}
-            title="电商模板"
-            cue="预置蓝图一键建流"
-            badge={
-              <Badge variant="neutral" mono>
-                {BUILTIN_WORKFLOW_BLUEPRINTS.length}
-              </Badge>
-            }
-            className="sm:col-span-2 lg:col-span-1"
-            footer={
-              <div className="flex flex-wrap gap-1.5">
-                {BUILTIN_WORKFLOW_BLUEPRINTS.map((bp) => (
-                  <button
-                    key={bp.id}
-                    type="button"
-                    disabled={applyingBlueprintId === bp.id}
-                    data-testid={`home-blueprint-${bp.id}`}
-                    onClick={() => void handleApplyBlueprint(bp.id)}
-                    className="ef-spring inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50"
-                    title={bp.name}
-                  >
-                    <span>{bp.badge}</span>
-                  </button>
-                ))}
+      {/* 2. Lovart-Style 5-Card Visual 「实用工具」 Direct Strip */}
+      <section
+        aria-label="实用工具"
+        data-testid="home-utility-tools"
+        className="space-y-3"
+      >
+        <SectionHeader title="实用工具" icon={Wand2} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {UTILITY_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              data-testid={tool.testId}
+              onClick={() => handleLaunchUtilityTool(tool.id)}
+              className="ef-spring group flex flex-col overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-left shadow-[var(--ef-shadow-card)] hover:-translate-y-0.5 hover:border-[var(--ef-border-strong)] hover:shadow-[var(--ef-shadow-float)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
+            >
+              <UtilityBeforeAfterGraphic toolId={tool.id} />
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                  {tool.title}
+                </span>
+                <ArrowRight
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[var(--ef-ink)]"
+                />
               </div>
-            }
-          />
-
-          <StarterCard
-            icon={Sliders}
-            title="图像精修"
-            cue="去背景、翻译与 4K 超分"
-            footer={
-              <Button
-                variant="secondary"
-                size="xs"
-                pill
-                className="w-full justify-between"
-                data-testid="home-quick-launch-studio"
-                rightIcon={<ArrowUpRight className="h-3 w-3" />}
-                onClick={() =>
-                  bestStudioTask
-                    ? openStudioForTask(bestStudioTask.id)
-                    : openWorkspaceTab('studio', targetSku?.id ?? null)
-                }
-              >
-                进入精修
-              </Button>
-            }
-          />
-
-          <StarterCard
-            icon={Clapperboard}
-            title="视频导演"
-            cue="分镜、连续性与四轨剪辑"
-            footer={
-              <Button
-                variant="secondary"
-                size="xs"
-                pill
-                className="w-full justify-between"
-                data-testid="home-quick-launch-video"
-                rightIcon={<ArrowUpRight className="h-3 w-3" />}
-                onClick={() => openVideoDirector('script', targetSku?.id ?? null)}
-              >
-                打开导演台
-              </Button>
-            }
-          />
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* 3. Live Workspace KPI Strip + Recent Projects (Product Photography First) */}
-      <section aria-label="工作空间指标与最近项目" className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricTile
-            testId="home-kpi-skus"
-            label="SKU"
-            value={kpiStats.totalSkus}
-            dot="accent"
-            hint={
-              kpiStats.totalSkus > 0
-                ? `已完成 ${kpiStats.completedSkus}`
-                : undefined
-            }
-            onClick={() => openWorkspaceTab('batch')}
-          />
-          <MetricTile
-            testId="home-kpi-tasks"
-            label="已出图"
-            value={kpiStats.completedTasks}
-            delta={`/${kpiStats.totalTasks}`}
-            dot="verified"
-            hint={
-              hasQueueActivity
-                ? `运行 ${queue.activeJobs} · 排队 ${queue.queuedJobs}`
-                : undefined
-            }
-            onClick={() => openWorkspaceTab('batch')}
-          />
-          <MetricTile
-            testId="home-kpi-skills"
-            label="已启用能力"
-            value={kpiStats.enabledItems}
-            delta={`/${kpiStats.totalItems}`}
-            dot="accent"
-            onClick={() => handleJumpMarketplace('all')}
-          />
-          <MetricTile
-            testId="home-kpi-engine"
-            label="算力引擎"
-            value={engineLabel}
-            dot="muted"
-            valueClassName="text-lg truncate"
-            hint={engineConfig.default_image_model || undefined}
-            onClick={() => setActiveView('settings')}
-          />
-        </div>
-
+      {/* 3. Recent Projects Gallery (3-Col MediaCard) */}
+      <section aria-label="最近项目" className="space-y-3">
         <SectionHeader
           title="最近项目"
           icon={Boxes}
@@ -860,7 +878,176 @@ export function HomeView() {
         )}
       </section>
 
-      {/* 4. Capability Pillars + Cross-Border Engine */}
+      {/* 4. Compact Workspace Pulse KPIs */}
+      <section aria-label="工作空间指标" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <MetricTile
+          testId="home-kpi-skus"
+          label="在产 SKU"
+          value={kpiStats.totalSkus}
+          dot="accent"
+          hint={
+            kpiStats.totalSkus > 0
+              ? `已完成 ${kpiStats.completedSkus}`
+              : undefined
+          }
+          onClick={() => openWorkspaceTab('batch')}
+        />
+        <MetricTile
+          testId="home-kpi-tasks"
+          label="已就绪素材"
+          value={kpiStats.completedTasks}
+          delta={`/${kpiStats.totalTasks}`}
+          dot="verified"
+          hint={
+            hasQueueActivity
+              ? `运行 ${queue.activeJobs} · 排队 ${queue.queuedJobs}`
+              : undefined
+          }
+          onClick={() => openWorkspaceTab('batch')}
+        />
+        <MetricTile
+          testId="home-kpi-skills"
+          label="已启用技能"
+          value={kpiStats.enabledItems}
+          delta={`/${kpiStats.totalItems}`}
+          dot="accent"
+          onClick={() => handleJumpMarketplace('all')}
+        />
+        <MetricTile
+          testId="home-kpi-engine"
+          label="算力引擎"
+          value={engineLabel}
+          dot="muted"
+          valueClassName="text-base truncate"
+          hint={engineConfig.default_image_model || undefined}
+          onClick={() => setActiveView('settings')}
+        />
+      </section>
+
+      {/* 5. Compact Quick-Launch + Capability Pillars */}
+      <section aria-label="快速开始" className="space-y-3">
+        <SectionHeader title="快速开始" icon={Sparkles} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <StarterCard
+            compact
+            icon={FolderPlus}
+            title="批量任务"
+            cue="多 SKU 建单与批量出图"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-batch"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() => setNewSkuModalOpen(true)}
+              >
+                新建 SKU
+              </Button>
+            }
+          />
+
+          <StarterCard
+            compact
+            icon={GitBranch}
+            title="工作流"
+            cue="DAG 编排与 0 扣费预演"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-canvas"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() =>
+                  targetSku
+                    ? openCanvasForSku(targetSku.id)
+                    : openWorkspaceTab('workflow')
+                }
+              >
+                打开画布
+              </Button>
+            }
+          />
+
+          <StarterCard
+            compact
+            icon={Layers}
+            title="电商模板"
+            cue="预置蓝图一键建流"
+            badge={
+              <Badge variant="neutral" mono>
+                {BUILTIN_WORKFLOW_BLUEPRINTS.length}
+              </Badge>
+            }
+            className="sm:col-span-2 lg:col-span-1"
+            footer={
+              <div className="flex flex-wrap gap-1">
+                {BUILTIN_WORKFLOW_BLUEPRINTS.map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    disabled={applyingBlueprintId === bp.id}
+                    data-testid={`home-blueprint-${bp.id}`}
+                    onClick={() => void handleApplyBlueprint(bp.id)}
+                    className="ef-spring inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[10.5px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50"
+                    title={bp.name}
+                  >
+                    <span>{bp.badge}</span>
+                  </button>
+                ))}
+              </div>
+            }
+          />
+
+          <StarterCard
+            compact
+            icon={Sliders}
+            title="图像精修"
+            cue="去背景、拆分与 4K 超分"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-studio"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() =>
+                  bestStudioTask
+                    ? openStudioForTask(bestStudioTask.id)
+                    : openWorkspaceTab('studio', targetSku?.id ?? null)
+                }
+              >
+                进入精修
+              </Button>
+            }
+          />
+
+          <StarterCard
+            compact
+            icon={Clapperboard}
+            title="视频导演"
+            cue="分镜、3D 预演与剪辑"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-video"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() => openVideoDirector('script', targetSku?.id ?? null)}
+              >
+                打开导演台
+              </Button>
+            }
+          />
+        </div>
+      </section>
+
       <section aria-label="能力体系" className="space-y-3">
         <SectionHeader
           title="能力体系"
@@ -882,14 +1069,12 @@ export function HomeView() {
             const meta = MARKETPLACE_SOURCE_META[sourceId];
             const counts = kpiStats.bySource[sourceId];
             return (
-              <SurfaceCard
+              <div
                 key={sourceId}
-                variant="default"
-                padding="md"
                 data-testid={`home-capability-${sourceId}`}
-                className="flex flex-col justify-between gap-3"
+                className="flex flex-col justify-between gap-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-3.5 shadow-[var(--ef-shadow-card)]"
               >
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
                       {meta.title}
@@ -903,7 +1088,7 @@ export function HomeView() {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2">
                   <Button
                     variant="ghost"
                     size="xs"
@@ -922,17 +1107,14 @@ export function HomeView() {
                     立即使用
                   </Button>
                 </div>
-              </SurfaceCard>
+              </div>
             );
           })}
         </div>
 
-        {/* Dedicated Cross-Border E-Commerce Engine Bar */}
-        <SurfaceCard
-          variant="subtle"
-          padding="sm"
+        <div
           data-testid="home-capability-ecommerce"
-          className="flex flex-col justify-between gap-3 md:flex-row md:items-center"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 md:flex-row md:items-center"
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]">
@@ -973,7 +1155,7 @@ export function HomeView() {
               智能运营
             </Button>
           </div>
-        </SurfaceCard>
+        </div>
       </section>
     </PageShell>
   );

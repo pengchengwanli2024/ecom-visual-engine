@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   GitBranch,
   GitMerge,
   Globe,
@@ -15,6 +16,7 @@ import {
   Loader2,
   MessageSquareText,
   Paintbrush,
+  Pin,
   Play,
   SlidersHorizontal,
   Sparkles,
@@ -24,10 +26,30 @@ import {
 import { NodeInlineQuickEditor } from './NodeInlineQuickEditor';
 import { FloatingActionPill, FloatingPillDivider } from './ui';
 import type {
+  CanvasPinColor,
   CopyStyleKey,
   OAuthProviderId,
+  SelectionGateCandidate,
   SupportedLanguageCode,
 } from '../types/workbench';
+
+export const PIN_COLORS: ReadonlyArray<{
+  id: CanvasPinColor;
+  label: string;
+  dotClass: string;
+  hex: string;
+}> = [
+  { id: 'neutral', label: '中性灰', dotClass: 'bg-[#64748B]', hex: '#64748B' },
+  { id: 'blue', label: '工作室蓝', dotClass: 'bg-[#2563EB]', hex: '#2563EB' },
+  { id: 'emerald', label: '通过绿', dotClass: 'bg-[#16A34A]', hex: '#16A34A' },
+  { id: 'amber', label: '靛蓝标记', dotClass: 'bg-[#4F46E5]', hex: '#4F46E5' },
+  { id: 'rose', label: '重点红', dotClass: 'bg-[#DC2626]', hex: '#DC2626' },
+  { id: 'violet', label: '创意紫', dotClass: 'bg-[#7C3AED]', hex: '#7C3AED' },
+];
+
+export function pinColorMeta(color?: CanvasPinColor | string | null) {
+  return PIN_COLORS.find((item) => item.id === color) ?? null;
+}
 
 export type NodeRunState = {
   status: 'idle' | 'running' | 'ok' | 'error';
@@ -90,12 +112,35 @@ export type CustomNodeData = {
   authEnvVar?: string;
   customFields?: Record<string, string>;
   variableBindings?: NodeVariableBinding[];
+  pinColor?: CanvasPinColor;
+  referenceNodeIds?: string[];
+  // Group node fields
+  nodeIds?: string[];
+  color?: CanvasPinColor;
+  width?: number;
+  height?: number;
+  templateId?: string | null;
+  templateName?: string | null;
+  collapsed?: boolean;
+  summary?: string;
+  // Selection Gate node fields
+  topK?: number;
+  gateStatus?: 'idle' | 'paused' | 'selected' | 'passed';
+  runId?: string | null;
+  candidates?: SelectionGateCandidate[];
+  selectedNodeIds?: string[];
+  selectedTaskIds?: string[];
+  note?: string;
   // Transient runtime execution & UI callbacks (stripped during canvas persistence)
   nodeType?: string;
   inspectorOpen?: boolean;
   runState?: NodeRunState;
   commentCount?: number;
   isSelected?: boolean;
+  outputUrl?: string | null;
+  isPickReferenceMode?: boolean;
+  isPickReferenceTarget?: boolean;
+  isReferencePicked?: boolean;
   onSelectNode?: (nodeId: string, tab?: 'params' | 'chat') => void;
   onOpenInspector?: (nodeId: string, tab?: 'params' | 'chat' | 'comfy') => void;
   onAskCopilot?: (nodeId: string, label: string) => void;
@@ -109,6 +154,21 @@ export type CustomNodeData = {
   onExecuteNode?: (nodeId: string) => void;
   onOpenStudio?: (taskId: string) => void;
   onSliceGrid?: (taskId: string) => void;
+  onSetPinColor?: (nodeId: string, color: CanvasPinColor | undefined) => void;
+  onTogglePickReference?: (nodeId: string) => void;
+  onRemoveReferenceNode?: (nodeId: string, refNodeId: string) => void;
+  onPickReferenceCandidate?: (candidateNodeId: string) => void;
+  onRunGroup?: (groupId: string) => void;
+  onArrangeGroup?: (groupId: string) => void;
+  onOpenGroupTemplateModal?: (groupId: string) => void;
+  onUngroup?: (groupId: string) => void;
+  onDownloadGroup?: (groupId: string) => void;
+  onReleaseGate?: (nodeId: string, selectedNodeIds: string[], selectedTaskIds: string[]) => void;
+  onToggleGateCandidate?: (
+    nodeId: string,
+    candidateNodeId: string,
+    candidateTaskId?: string | null
+  ) => void;
   canRun?: boolean;
   hasOutput?: boolean;
   canSliceGrid?: boolean;
@@ -160,11 +220,13 @@ export function LovartNodeToolbar({
   data: CustomNodeData;
 }) {
   const [inlineExpanded, setInlineExpanded] = useState(true);
-  const isVisible = Boolean(selected || data.isSelected);
+  const [pinMenuOpen, setPinMenuOpen] = useState(false);
+  const isVisible = Boolean(selected || data.isSelected) && !data.isPickReferenceMode;
   const isRunning = data.runState?.status === 'running';
   const showRenderRun = Boolean(data.taskId && data.canRun);
   const showStepRun = !data.taskId && Boolean(data.onExecuteNode);
   const showInlineEditor = isVisible && inlineExpanded && !data.inspectorOpen;
+  const activePin = pinColorMeta(data.pinColor);
 
   return (
     <>
@@ -293,6 +355,60 @@ export function LovartNodeToolbar({
             <SlidersHorizontal className="h-3 w-3" />
             高级
           </button>
+          <div className="relative">
+            <button
+              type="button"
+              data-testid={`node-pin-btn-${nodeId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPinMenuOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 rounded-full p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              title="6 色 Pin 标记"
+            >
+              <Pin className="h-3 w-3" />
+              {activePin && (
+                <span className={`h-1.5 w-1.5 rounded-full ${activePin.dotClass}`} />
+              )}
+            </button>
+            {pinMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute left-1/2 top-full z-50 mt-1.5 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 shadow-[var(--ef-shadow-float)]"
+              >
+                {PIN_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-label={`标记为 ${c.label}`}
+                    onClick={() => {
+                      data.onSetPinColor?.(
+                        nodeId,
+                        data.pinColor === c.id ? undefined : c.id
+                      );
+                      setPinMenuOpen(false);
+                    }}
+                    className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-125 ${c.dotClass} ${
+                      data.pinColor === c.id
+                        ? 'ring-2 ring-[var(--ef-ink)] ring-offset-1'
+                        : ''
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          {data.outputUrl && (
+            <a
+              href={data.outputUrl}
+              download
+              onClick={(e) => e.stopPropagation()}
+              className="rounded-full p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              title="下载输出图"
+            >
+              <Download className="h-3 w-3" />
+            </a>
+          )}
           <button
             type="button"
             onClick={(e) => {

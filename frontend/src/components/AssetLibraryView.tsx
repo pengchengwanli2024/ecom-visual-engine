@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   CheckSquare,
+  Copy,
   Download,
   ExternalLink,
   Film,
@@ -19,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useWorkbenchStore, type AssetHubTab } from '../store/useWorkbenchStore';
+import type { MediaReviewTarget } from '../api/client';
 import type {
   AssetType,
   ExtractedMediaItem,
@@ -26,6 +28,7 @@ import type {
   ResearchReport,
   SupportedLanguageCode,
 } from '../types/workbench';
+import { MediaReviewDialog } from './MediaReviewDialog';
 import { SafeImage } from './SafeImage';
 import { ProductFoldersPanel } from './ProductFoldersPanel';
 import {
@@ -101,27 +104,39 @@ const RAW_ASSET_TYPE_ENUMS = new Set([
   'cutout',
 ]);
 
-function resolveAssetSkuCode(skuCode: string | null | undefined, tags: string[]): string | undefined {
+function resolveAssetSkuCode(
+  skuCode: string | null | undefined,
+  tags?: string[] | null
+): string | undefined {
   if (skuCode && skuCode.trim()) return skuCode.trim();
-  if (tags.length >= 3 && (tags[0] === 'direct_polish' || tags[0] === 'grid_slice')) {
-    const candidate = tags[2]?.trim();
+  const safeTags = Array.isArray(tags) ? tags : [];
+  if (
+    safeTags.length >= 3 &&
+    (safeTags[0] === 'direct_polish' || safeTags[0] === 'grid_slice')
+  ) {
+    const candidate = safeTags[2]?.trim();
     if (candidate && candidate !== 'polish') return candidate;
   }
   return undefined;
 }
 
-function resolveAssetLabel(label: string, assetType: string, tags: string[]): string {
+function resolveAssetLabel(
+  label: string | null | undefined,
+  assetType: string,
+  tags?: string[] | null
+): string {
   const trimmed = (label || '').trim();
   if (trimmed && !RAW_ASSET_TYPE_ENUMS.has(trimmed)) {
     return trimmed;
   }
-  if (tags.length >= 2 && tags[0] === 'direct_polish') {
-    return POLISH_TITLE_LABELS[tags[1]] || '直接精修';
+  const safeTags = Array.isArray(tags) ? tags : [];
+  if (safeTags.length >= 2 && safeTags[0] === 'direct_polish') {
+    return POLISH_TITLE_LABELS[safeTags[1]] || '直接精修';
   }
-  if (tags.length >= 2 && tags[0] === 'grid_slice') {
-    return `${tags[1]} 分镜切片`;
+  if (safeTags.length >= 2 && safeTags[0] === 'grid_slice') {
+    return `${safeTags[1]} 分镜切片`;
   }
-  if (tags[0] === 'imported') {
+  if (safeTags[0] === 'imported') {
     return '外链导入素材';
   }
   return ASSET_TAG_LABELS[trimmed || assetType] || trimmed || assetType;
@@ -146,11 +161,15 @@ export function AssetLibraryView() {
   const {
     assets,
     skus,
+    tasks,
     brands,
+    currentUser,
     researchReports,
     selectedSkuId,
     statePagination,
     loadMoreSkus,
+    fetchState,
+    invalidateMediaReviews,
     assetHubTab,
     pendingExtractUrls,
     pendingResearchContext,
@@ -162,6 +181,7 @@ export function AssetLibraryView() {
     openExtractorWithUrls,
     clearPendingExtractUrls,
     openCanvasForSku,
+    openStudioForTask,
     runKeywordResearch,
     deleteResearchReport,
     extractMediaFromUrls,
@@ -173,8 +193,10 @@ export function AssetLibraryView() {
 
   // --- Library state ---
   const [typeFilter, setTypeFilter] = useState<'all' | AssetType>('all');
+  const [skuFilter, setSkuFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [loadingMoreAssets, setLoadingMoreAssets] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<MediaReviewTarget | null>(null);
 
   // --- Keyword Research state ---
   const [keyword, setKeyword] = useState('');
@@ -234,20 +256,35 @@ export function AssetLibraryView() {
   const filteredAssets = useMemo(() => {
     const q = query.trim().toLowerCase();
     return assets.filter((a) => {
-      if (typeFilter !== 'all' && a.asset_type !== typeFilter) return false;
+      const safeTags = Array.isArray(a.tags) ? a.tags : [];
+      if (typeFilter === 'cutout') {
+        const isCutout =
+          a.asset_type === 'cutout' ||
+          safeTags.includes('remove_bg') ||
+          safeTags.includes('cutout') ||
+          /cutout|remove_bg/i.test(a.url || '');
+        if (!isCutout) return false;
+      } else if (typeFilter !== 'all' && a.asset_type !== typeFilter) {
+        return false;
+      }
+      const skuCode = resolveAssetSkuCode(a.sku_code, safeTags) || '';
+      if (skuFilter !== 'all' && skuCode !== skuFilter) return false;
       if (q) {
-        const displayLabel = resolveAssetLabel(a.label, a.asset_type, a.tags);
-        const skuCode = resolveAssetSkuCode(a.sku_code, a.tags) || '';
+        const displayLabel = resolveAssetLabel(a.label, a.asset_type, safeTags);
         return (
-          a.label.toLowerCase().includes(q) ||
+          (a.label || '').toLowerCase().includes(q) ||
           displayLabel.toLowerCase().includes(q) ||
           skuCode.toLowerCase().includes(q) ||
-          a.tags.some((t) => t.toLowerCase().includes(q) || (ASSET_TAG_LABELS[t] || '').toLowerCase().includes(q))
+          safeTags.some(
+            (t) =>
+              t.toLowerCase().includes(q) ||
+              (ASSET_TAG_LABELS[t] || '').toLowerCase().includes(q)
+          )
         );
       }
       return true;
     });
-  }, [assets, typeFilter, query]);
+  }, [assets, typeFilter, skuFilter, query]);
 
   const allExtractedItems = useMemo(() => {
     const list: ExtractedMediaItem[] = [];
@@ -517,17 +554,35 @@ export function AssetLibraryView() {
 
       {/* SUB-TAB 1: ASSET INSIGHTS / LIBRARY */}
       {assetHubTab === 'library' && (
-        <div className="space-y-5">
-          <SurfaceCard padding="sm" className="flex flex-wrap items-center justify-between gap-3">
-            <div className="w-full sm:w-64">
-              <Input
-                inputSize="sm"
-                aria-label="搜索素材库"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜 SKU / 标签 / 素材..."
-                leftIcon={<Search className="h-3.5 w-3.5" />}
-              />
+        <div className="min-w-0 space-y-5">
+          <SurfaceCard padding="sm" className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 w-full flex-wrap items-center gap-2 sm:w-auto">
+              <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
+                <Input
+                  inputSize="sm"
+                  aria-label="搜索素材库"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜 SKU / 标签 / 素材..."
+                  leftIcon={<Search className="h-3.5 w-3.5" />}
+                />
+              </div>
+              {skus.length > 0 && (
+                <Select
+                  inputSize="sm"
+                  aria-label="按 SKU 筛选素材"
+                  value={skuFilter}
+                  onChange={(e) => setSkuFilter(e.target.value)}
+                  className="w-full sm:w-40"
+                >
+                  <option value="all">全部 SKU</option>
+                  {skus.map((s) => (
+                    <option key={s.id} value={s.sku_code}>
+                      {s.sku_code}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </div>
 
             <SegmentedTabs<'all' | AssetType>
@@ -539,6 +594,7 @@ export function AssetLibraryView() {
                 { id: 'all', label: '全部' },
                 { id: 'source', label: '货源图' },
                 { id: 'competitor', label: '竞品参考' },
+                { id: 'cutout', label: '抠图' },
                 { id: 'generated', label: 'AI 生成图' },
                 { id: 'video', label: '视频成片' },
                 { id: 'logo', label: 'Logo 贴图' },
@@ -557,22 +613,45 @@ export function AssetLibraryView() {
               }
             />
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
               {filteredAssets.map((asset) => {
-                const effectiveSkuCode = resolveAssetSkuCode(asset.sku_code, asset.tags);
-                const displayLabel = resolveAssetLabel(asset.label, asset.asset_type, asset.tags);
-                const displayTags = asset.tags
+                const safeTags = Array.isArray(asset.tags) ? asset.tags : [];
+                const effectiveSkuCode = resolveAssetSkuCode(asset.sku_code, safeTags);
+                const displayLabel = resolveAssetLabel(asset.label, asset.asset_type, safeTags);
+                const displayTags = safeTags
                   .filter((tag) => !effectiveSkuCode || tag !== effectiveSkuCode)
                   .map((tag) => ASSET_TAG_LABELS[tag] || tag);
                 const matchedSku = effectiveSkuCode
                   ? skus.find((s) => s.sku_code === effectiveSkuCode)
                   : undefined;
+                const matchedTask = tasks.find(
+                  (t) =>
+                    asset.id === `task_${t.id}` ||
+                    (Boolean(t.output_url) && t.output_url === asset.url)
+                );
+                const assetSkuId = (asset as { sku_id?: string }).sku_id;
+                const reviewSkuId = matchedTask?.sku_id || assetSkuId || matchedSku?.id;
+                const assetReviewTarget: MediaReviewTarget | null = matchedTask
+                  ? {
+                      skuId: matchedTask.sku_id,
+                      kind: 'task',
+                      id: matchedTask.id,
+                      label: displayLabel,
+                    }
+                  : reviewSkuId
+                  ? {
+                      skuId: reviewSkuId,
+                      kind: asset.id.startsWith('task_') ? 'task' : 'artifact',
+                      id: asset.id.replace(/^(task_|artifact_)/, ''),
+                      label: displayLabel,
+                    }
+                  : null;
                 return (
                   <SurfaceCard
                     key={asset.id}
                     variant="interactive"
                     padding="none"
-                    className="group overflow-hidden"
+                    className="group min-w-0 overflow-hidden"
                   >
                     <div className="ef-checkerboard relative aspect-square overflow-hidden">
                       <SafeImage
@@ -581,43 +660,83 @@ export function AssetLibraryView() {
                         className="ef-media-zoom h-full w-full object-contain"
                         videoControls={asset.asset_type === 'video'}
                       />
-                      <a
-                        href={asset.url}
-                        download={`${effectiveSkuCode || 'asset'}_${asset.id}`}
+                      <div
                         data-photo-scrim="true"
-                        className="absolute right-2 top-2 rounded-lg bg-black/75 p-1.5 text-white opacity-0 transition-opacity hover:bg-black group-hover:opacity-100"
-                        title="下载原文件"
+                        className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
                       >
-                        <Download className="h-3.5 w-3.5" />
-                      </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                              void navigator.clipboard.writeText(asset.url);
+                              setNotice({ type: 'info', text: '素材链接已复制' });
+                            }
+                          }}
+                          className="rounded-lg bg-black/75 p-1.5 text-white hover:bg-black"
+                          title="复制链接"
+                          aria-label="复制素材链接"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <a
+                          href={asset.url}
+                          download={`${effectiveSkuCode || 'asset'}_${asset.id}`}
+                          className="rounded-lg bg-black/75 p-1.5 text-white hover:bg-black"
+                          title="下载原文件"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
                     </div>
-                    <div className="p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
+                    <div className="min-w-0 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="min-w-0 truncate text-xs font-medium text-[var(--ef-ink)]">
                           {displayLabel}
                         </div>
-                        {matchedSku && (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            className="h-6 px-1.5 text-[10px]"
-                            onClick={() => openCanvasForSku(matchedSku.id)}
-                          >
-                            工作流
-                          </Button>
-                        )}
+                        <div className="flex shrink-0 flex-wrap items-center gap-1">
+                          {assetReviewTarget && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              className="h-6 px-1.5 text-[10px]"
+                              onClick={() => setReviewTarget(assetReviewTarget)}
+                            >
+                              素材审校
+                            </Button>
+                          )}
+                          {matchedTask && matchedTask.task_type !== 'video' && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              className="h-6 px-1.5 text-[10px]"
+                              onClick={() => openStudioForTask(matchedTask.id)}
+                            >
+                              精修台
+                            </Button>
+                          )}
+                          {matchedSku && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              className="h-6 px-1.5 text-[10px]"
+                              onClick={() => openCanvasForSku(matchedSku.id)}
+                            >
+                              工作流
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
+                      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                         {effectiveSkuCode && (
                           <>
-                            <span className="font-mono-tabular text-[var(--ef-ink-secondary)]">
+                            <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-secondary)]">
                               {effectiveSkuCode}
                             </span>
                             {displayTags.length > 0 && <span aria-hidden="true">·</span>}
                           </>
                         )}
                         {displayTags.length > 0 && (
-                          <span className="truncate">{displayTags.join(' · ')}</span>
+                          <span className="min-w-0 truncate">{displayTags.join(' · ')}</span>
                         )}
                       </div>
                     </div>
@@ -724,7 +843,7 @@ export function AssetLibraryView() {
           ) : (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               {/* Left History List */}
-              <div className="space-y-2 lg:col-span-3">
+              <div className="min-w-0 space-y-2 lg:col-span-3">
                 <div className="text-[11px] font-medium text-[var(--ef-ink-muted)]">
                   历史报告 ({researchReports.length})
                 </div>
@@ -765,7 +884,7 @@ export function AssetLibraryView() {
 
               {/* Right Report Detail + Direct Production Handoff */}
               {activeReport && (
-                <div className="space-y-4 lg:col-span-9">
+                <div className="min-w-0 space-y-4 lg:col-span-9">
                   <SurfaceCard>
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ef-border)] pb-3.5">
                       <div>
@@ -1088,7 +1207,7 @@ export function AssetLibraryView() {
                           </p>
                         </div>
                         {page.role_reason && (
-                          <p className="max-w-72 text-[10px] leading-4 text-[var(--ef-ink-muted)]">
+                          <p className="min-w-0 max-w-full text-[10px] leading-4 text-[var(--ef-ink-muted)] sm:max-w-72">
                             {page.role_reason}
                             {page.role_confidence != null
                               ? ` · ${Math.round(page.role_confidence * 100)}%`
@@ -1109,7 +1228,7 @@ export function AssetLibraryView() {
                               [page.source_url]: event.target.value as AssetRole,
                             }))
                           }
-                          className="w-28"
+                          className="w-full sm:w-28"
                         >
                           <option value="source">{ROLE_LABELS.source}</option>
                           <option value="competitor">{ROLE_LABELS.competitor}</option>
@@ -1143,7 +1262,7 @@ export function AssetLibraryView() {
                             : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                         }`}
                       >
-                        <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
+                        <div className="ef-checkerboard relative aspect-square overflow-hidden">
                           {item.media_type === 'video' ? (
                             <video
                               src={item.url}
@@ -1153,7 +1272,7 @@ export function AssetLibraryView() {
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <SafeImage src={item.url} alt={item.alt || '提取图片'} />
+                            <SafeImage src={item.url} alt={item.alt || '提取图片'} className="h-full w-full object-contain" />
                           )}
 
                           <div
@@ -1311,13 +1430,13 @@ export function AssetLibraryView() {
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-3">
                     {importMode === 'create_sku' ? (
-                      <div className="flex items-center gap-2 text-[11px] text-[var(--ef-ink-muted)]">
-                        <span>绑定品牌套件：</span>
+                      <div className="flex w-full flex-wrap items-center gap-2 text-[11px] text-[var(--ef-ink-muted)] sm:w-auto">
+                        <span className="shrink-0">绑定品牌套件：</span>
                         <Select
                           inputSize="sm"
                           value={newBrandId}
                           onChange={(e) => setNewBrandId(e.target.value)}
-                          className="w-40"
+                          className="w-full sm:w-40"
                         >
                           {brands.map((b) => (
                             <option key={b.id} value={b.id}>
@@ -1357,6 +1476,27 @@ export function AssetLibraryView() {
             </div>
           )}
         </div>
+      )}
+      {reviewTarget && (
+        <MediaReviewDialog
+          target={reviewTarget}
+          canReview={Boolean(currentUser && currentUser.role !== 'viewer')}
+          onClose={() => setReviewTarget(null)}
+          onReviewed={(review) => {
+            const targetSkuId = reviewTarget.skuId;
+            const isArtifact = reviewTarget.kind === 'artifact';
+            setReviewTarget(null);
+            setNotice({
+              type: 'info',
+              text: review.status === 'APPROVED' ? '素材审校已通过' : '素材已退回',
+            });
+            if (isArtifact) {
+              invalidateMediaReviews([targetSkuId]);
+            } else {
+              void fetchState();
+            }
+          }}
+        />
       )}
     </PageShell>
   );

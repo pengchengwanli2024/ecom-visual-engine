@@ -32,6 +32,13 @@ export type ExecutionEngine = 'gemini_cloud' | 'comfyui_api';
 
 export type ProductionMode = 'image_only' | 'video_only' | 'image_and_video';
 export type MarketplaceProfile = 'general' | 'ozon_product_image';
+export type CommercePlatform =
+  | 'amazon'
+  | 'tiktok'
+  | 'ozon'
+  | 'mercadolibre'
+  | 'independent';
+export type AuditMarketplace = 'auto' | CommercePlatform | 'general';
 
 export interface ProductImageBrief {
   profile: MarketplaceProfile;
@@ -223,6 +230,7 @@ export interface VideoStoryboard {
 }
 
 export type DirectPolishOperation = 'clean_texture' | 'remove_bg' | 'upscale_4k';
+export type DirectPolishExtendedOperation = DirectPolishOperation | 'split_layers';
 
 export interface SliceGridCustomOptions {
   row_splits?: number[];
@@ -235,7 +243,7 @@ export interface SliceGridCustomOptions {
 export type SliceGridOptions = SliceGridCustomOptions;
 
 export interface DirectPolishRequest {
-  operation: DirectPolishOperation;
+  operation: DirectPolishExtendedOperation;
   image_url: string;
   sku_id?: string | null;
   task_id?: string | null;
@@ -253,11 +261,27 @@ export interface DirectPolishSummary {
   changed: boolean;
   has_alpha: boolean;
   engine_used: string;
-  operation: DirectPolishOperation;
+  operation: DirectPolishExtendedOperation;
   artifact_id?: string | null;
   replaced_task_output?: boolean;
   original_output_url?: string | null;
   transparent_ratio?: number;
+  foreground_url?: string;
+  background_url?: string;
+  foreground_artifact_id?: string | null;
+  background_artifact_id?: string | null;
+  foreground_sha256?: string;
+  background_sha256?: string;
+}
+
+export interface SplitLayersResult extends DirectPolishSummary {
+  operation: 'split_layers';
+  foreground_url: string;
+  background_url: string;
+  foreground_artifact_id?: string | null;
+  background_artifact_id?: string | null;
+  foreground_sha256: string;
+  background_sha256: string;
 }
 
 export type DirectPolishResult = DirectPolishSummary;
@@ -472,7 +496,15 @@ export interface DesignElement {
 
 export interface CopilotStudioAction {
   id: string;
-  type: 'add_element' | 'add_text' | 'update_title' | 'apply_preset';
+  type:
+    | 'add_element'
+    | 'add_text'
+    | 'update_title'
+    | 'apply_preset'
+    | 'direct_polish'
+    | 'split_layers';
+  operation?: DirectPolishExtendedOperation | string;
+  prompt?: string;
   payload: Record<string, unknown>;
 }
 
@@ -713,9 +745,54 @@ export interface NodeModuleDefinition {
   updated_at?: string;
 }
 
+export type CanvasPinColor =
+  | 'neutral'
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'violet';
+
+export type ExtendedCanvasNodeType =
+  | CanvasNodeType
+  | 'groupNode'
+  | 'selectionGateNode';
+
+export interface WorkflowGroupNodeData {
+  label: string;
+  nodeIds: string[];
+  color?: CanvasPinColor | string;
+  width?: number;
+  height?: number;
+  templateId?: string | null;
+  templateName?: string | null;
+  collapsed?: boolean;
+  summary?: string;
+}
+
+export interface SelectionGateCandidate {
+  node_id: string;
+  task_id?: string | null;
+  label?: string;
+  image_url?: string | null;
+  output_url?: string | null;
+  score?: number | null;
+}
+
+export interface SelectionGateNodeData {
+  label: string;
+  topK?: number;
+  status?: 'idle' | 'paused' | 'selected' | 'passed';
+  runId?: string | null;
+  candidates?: SelectionGateCandidate[];
+  selectedNodeIds?: string[];
+  selectedTaskIds?: string[];
+  note?: string;
+}
+
 export interface CanvasNodeSerialized {
   id: string;
-  type: CanvasNodeType;
+  type: ExtendedCanvasNodeType;
   position: { x: number; y: number };
   data: Record<string, unknown>;
 }
@@ -752,6 +829,15 @@ export interface WorkflowValidationResult {
   published_at?: string | null;
 }
 
+export type WorkflowRunStatus =
+  | 'RUNNING'
+  | 'CANCELLING'
+  | 'PAUSED_FOR_SELECTION'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'TIMED_OUT';
+
 export interface WorkflowRun {
   id: string;
   sku_id: string;
@@ -761,13 +847,7 @@ export interface WorkflowRun {
   input_sha256?: string | null;
   execution_canvas?: CanvasJson;
   resumed_from_run_id?: string | null;
-  status:
-    | 'RUNNING'
-    | 'CANCELLING'
-    | 'COMPLETED'
-    | 'FAILED'
-    | 'CANCELLED'
-    | 'TIMED_OUT';
+  status: WorkflowRunStatus;
   node_count: number;
   success_count: number;
   error_count: number;
@@ -1507,4 +1587,156 @@ export interface MarketplaceLaunchResponse {
   ok: boolean;
   item: MarketplaceItem;
   launch_target: MarketplaceLaunchTarget;
+}
+
+export interface ExtractedFrameItem {
+  index: number;
+  timestamp_sec: number;
+  url: string;
+  width?: number;
+  height?: number;
+  sha256?: string;
+  artifact_id?: string | null;
+  beat_label?: string;
+  camera_hint?: string;
+}
+
+export interface FrameDeconstructResult {
+  sku_id: string;
+  source_ref: string;
+  duration_sec?: number;
+  frames: ExtractedFrameItem[];
+  breakdown?: VideoBreakdownResult | null;
+  extracted_at?: string;
+}
+
+export interface TimelineExportResult {
+  sku_id: string;
+  url: string;
+  artifact_id?: string | null;
+  sha256?: string;
+  duration_sec?: number;
+  width?: number;
+  height?: number;
+  mute_enforced?: boolean;
+  original_audio_decibel?: number;
+  exported_at?: string;
+}
+
+export interface WhiteBoxCameraConfig {
+  view_mode: 'director' | 'camera';
+  orbit_yaw_deg: number;
+  orbit_pitch_deg: number;
+  fov_deg: number;
+  zoom: number;
+  motion_preset: 'orbit' | 'push' | 'pull' | 'pan' | 'static';
+  light_azimuth_deg: number;
+  light_elevation_deg: number;
+  light_intensity: number;
+  light_kelvin: number;
+  rim_light?: boolean;
+  fps?: 30 | 60;
+}
+
+export interface CodeVideoCardConfig {
+  brand_primary: string;
+  brand_accent?: string;
+  title: string;
+  price_label: string;
+  selling_points: string[];
+  fps: 30 | 60;
+  duration_sec: number;
+  aspect_ratio: '9:16' | '16:9' | '1:1';
+}
+
+export type AutonomyMode = 'manual' | 'copilot_draft' | 'autonomous_guarded';
+
+export interface ProactiveRoutinesConfig {
+  canvas_compliance_patrol: boolean;
+  competitor_visual_watch: boolean;
+  campaign_calendar_prep: boolean;
+  auto_memory_skill_evolution: boolean;
+}
+
+export interface AutonomyGuardrails {
+  min_margin_rate: number;
+  max_auto_retries_per_cycle: number;
+  auto_run_compliance: boolean;
+  auto_prepare_restock_draft: boolean;
+  auto_prepare_listing_draft: boolean;
+  require_four_eyes_for_external_write: boolean;
+}
+
+export interface AutonomyPolicy {
+  mode: AutonomyMode;
+  enabled_platforms: CommercePlatform[];
+  proactive_routines: ProactiveRoutinesConfig;
+  guardrails: AutonomyGuardrails;
+  updated_at?: string;
+  updated_by?: string | null;
+}
+
+export type AutonomousDecisionStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'executed'
+  | 'held';
+
+export interface AutonomousDecisionItem {
+  id: string;
+  sku_id: string;
+  sku_code?: string;
+  platform: CommercePlatform | string;
+  action_type:
+    | 'listing_draft'
+    | 'price_adjust_draft'
+    | 'restock_draft'
+    | 'compliance_fix'
+    | 'retry_task'
+    | string;
+  risk_level: 'L1' | 'L2' | 'L3';
+  status: AutonomousDecisionStatus;
+  title: string;
+  summary: string;
+  payload?: Record<string, unknown>;
+  sweep_actor_id: string;
+  reviewer_id?: string | null;
+  reviewed_at?: string | null;
+  review_note?: string | null;
+  created_at: string;
+}
+
+export interface AutonomousCycleSummary {
+  id: string;
+  mode: AutonomyMode;
+  actor_id: string;
+  idempotency_key?: string | null;
+  platforms: CommercePlatform[];
+  scanned_skus: number;
+  auto_executed_count: number;
+  drafts_created_count: number;
+  held_count: number;
+  auto_executed_items?: Array<Record<string, unknown>>;
+  held_items?: Array<{
+    sku_id: string;
+    sku_code?: string;
+    reason: string;
+    status: 'HOLD' | 'CIRCUIT_BREAKER' | string;
+  }>;
+  started_at: string;
+  finished_at: string;
+}
+
+export interface AutonomousOpsState {
+  workspace_id?: string;
+  policy: AutonomyPolicy;
+  cycles: AutonomousCycleSummary[];
+  decisions: AutonomousDecisionItem[];
+  evolution_log?: Array<{
+    id: string;
+    summary: string;
+    created_at: string;
+    source?: string;
+  }>;
 }

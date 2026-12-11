@@ -401,7 +401,7 @@ export function CommerceOverviewPanel({
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <SurfaceCard as="section">
+        <SurfaceCard as="section" className="min-w-0">
           <SectionHeader title="经营概览" icon={BarChart3} />
           {loading ? (
             <div className="mt-4 flex min-h-60 items-center justify-center text-xs text-[var(--ef-ink-muted)]">

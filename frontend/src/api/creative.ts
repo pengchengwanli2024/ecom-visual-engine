@@ -1,18 +1,24 @@
 import type {
+  AuditMarketplace,
   ComplianceAuditResult,
   ContinuityLedger,
   ContinuityLedgerResponse,
+  ContinuitySceneTwin,
   DirectPolishRequest,
   DirectPolishResult,
+  FrameDeconstructResult,
   GridSliceCell,
   RippleCheckRequest,
   RippleCheckResponse,
+  SkuArtifact,
   SupportedLanguageCode,
+  TimelineExportResult,
   VideoBreakdownResult,
   VideoStoryboard,
   VideoStoryboardPlatform,
   VideoStoryboardShot,
   VideoTimelineConfig,
+  WorkflowRun,
 } from '../types/workbench';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
@@ -42,9 +48,26 @@ async function parseJsonResponse<T>(res: Response, fallbackError: string): Promi
     /* non-JSON body */
   }
   if (!res.ok) {
+    const detailObj =
+      data.detail && typeof data.detail === 'object' && !Array.isArray(data.detail)
+        ? (data.detail as Record<string, unknown>)
+        : null;
+    const statusLabel =
+      (typeof data.status === 'string' && data.status.trim()) ||
+      (detailObj && typeof detailObj.status === 'string' && detailObj.status.trim()) ||
+      '';
+    const reasonLabel =
+      (typeof data.reason === 'string' && data.reason.trim()) ||
+      (detailObj && typeof detailObj.reason === 'string' && detailObj.reason.trim()) ||
+      '';
+    const reasonMessage =
+      statusLabel && reasonLabel
+        ? `${statusLabel}: ${reasonLabel}`
+        : reasonLabel || statusLabel;
     const detail =
       (typeof data.error === 'string' && data.error) ||
       (typeof data.detail === 'string' && data.detail) ||
+      reasonMessage ||
       (data.detail ? JSON.stringify(data.detail) : '') ||
       fallbackError;
     throw new Error(detail);
@@ -54,8 +77,8 @@ async function parseJsonResponse<T>(res: Response, fallbackError: string): Promi
 
 export interface SliceGridRequest {
   image_url: string;
-  rows: 2 | 3 | 4;
-  cols: 2 | 3 | 4;
+  rows: 2 | 3 | 4 | 5;
+  cols: 2 | 3 | 4 | 5;
   sku_id?: string | null;
   save_to_folder?: 'output' | 'source' | null;
   padding_px?: number;
@@ -312,7 +335,7 @@ export async function saveVideoStoryboardTimeline(
 }
 
 export interface ComplianceAuditRequest {
-  marketplace?: 'ozon' | 'amazon' | 'tiktok' | 'auto' | string;
+  marketplace?: AuditMarketplace | string;
   target_lang?: SupportedLanguageCode | string;
 }
 
@@ -334,4 +357,179 @@ export async function runComplianceAudit(
 
 export function getProposalHtmlUrl(skuId: string): string {
   return `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/proposal-html`;
+}
+
+export interface ExtractVideoFramesRequest {
+  source_ref: string;
+  mode?: 'scene' | 'uniform';
+  max_frames?: number;
+  timestamps?: number[];
+}
+
+export async function extractVideoFrames(
+  skuId: string,
+  payload: ExtractVideoFramesRequest
+): Promise<FrameDeconstructResult> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/video-storyboard/extract-frames`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<FrameDeconstructResult>(res, '逐帧拉片抽帧失败');
+}
+
+export async function exportTimelineVideo(
+  skuId: string,
+  payload: Record<string, unknown>
+): Promise<TimelineExportResult> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/video-storyboard/export-video`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<TimelineExportResult>(res, '时间轴混音视频导出失败');
+}
+
+export interface SetVideoFallbackFrameRequest {
+  frame_url: string;
+  label?: string;
+}
+
+export interface SetVideoFallbackFrameResponse {
+  ok?: boolean;
+  sku_id: string;
+  artifact: SkuArtifact;
+}
+
+export async function setVideoFallbackFrame(
+  skuId: string,
+  payload: SetVideoFallbackFrameRequest
+): Promise<SetVideoFallbackFrameResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/video-storyboard/set-fallback-frame`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<SetVideoFallbackFrameResponse>(res, '设为同源封面失败');
+}
+
+export interface GenerateSceneTwinView2Request {
+  view1_url: string;
+  camera_angle?: string;
+  prompt?: string;
+}
+
+export interface GenerateSceneTwinView2Response {
+  sku_id: string;
+  view2_url: string;
+  scene_twin?: ContinuitySceneTwin;
+  ledger?: ContinuityLedger;
+}
+
+export async function generateSceneTwinView2(
+  skuId: string,
+  payload: GenerateSceneTwinView2Request
+): Promise<GenerateSceneTwinView2Response> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/continuity-ledger/scene-twin-view2`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<GenerateSceneTwinView2Response>(
+    res,
+    '生成空景互补视角 2 失败'
+  );
+}
+
+export interface CheckCharacterTurnaroundRequest {
+  character_name: string;
+  traits?: string;
+  reference_urls?: string[];
+}
+
+export interface CheckCharacterTurnaroundResponse {
+  sku_id: string;
+  compliant: boolean;
+  verdict?: string;
+  issues?: string[];
+  suggestion?: string;
+}
+
+export async function checkCharacterTurnaroundCompliance(
+  skuId: string,
+  payload: CheckCharacterTurnaroundRequest
+): Promise<CheckCharacterTurnaroundResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/continuity-ledger/character-turnaround-check`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<CheckCharacterTurnaroundResponse>(
+    res,
+    '角色三视图肖像合规校验失败'
+  );
+}
+
+export interface RunWorkflowGroupRequest {
+  node_ids?: string[];
+  mode?: string;
+}
+
+export async function runWorkflowGroup(
+  skuId: string,
+  groupId: string,
+  payload: RunWorkflowGroupRequest = {}
+): Promise<WorkflowRun> {
+  const res = await fetch(
+    `${API_BASE}/api/skus/${encodeURIComponent(skuId)}/workflow/groups/${encodeURIComponent(groupId)}/run`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<WorkflowRun>(res, '工作流节点组执行失败');
+}
+
+export interface SelectWorkflowGateRequest {
+  selected_node_ids: string[];
+  selected_task_ids?: string[];
+}
+
+export async function selectWorkflowGate(
+  runId: string,
+  nodeId: string,
+  payload: SelectWorkflowGateRequest
+): Promise<WorkflowRun> {
+  const res = await fetch(
+    `${API_BASE}/api/workflow/runs/${encodeURIComponent(runId)}/gates/${encodeURIComponent(nodeId)}/select`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse<WorkflowRun>(res, 'Selection Gate 放行失败');
 }

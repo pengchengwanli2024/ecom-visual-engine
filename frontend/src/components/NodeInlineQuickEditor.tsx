@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   FolderOpen,
+  ImagePlus,
   Loader2,
   Play,
+  Plus,
   Save,
   Sparkles,
   X,
@@ -62,6 +64,9 @@ export function NodeInlineQuickEditor({
       ) ?? null
     : null;
   const nodeType = data.nodeType || '';
+  const referenceNodeIds = Array.isArray(data.referenceNodeIds)
+    ? data.referenceNodeIds
+    : [];
 
   // Source node inline draft
   const [skuName, setSkuName] = useState(sku?.product_name || '');
@@ -370,6 +375,48 @@ export function NodeInlineQuickEditor({
 
         <div className="space-y-2">
           <div className="block text-[10px] text-[var(--ef-ink-muted)]">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span>画布参考图 ({referenceNodeIds.length}/20)</span>
+              <button
+                type="button"
+                data-testid={`pick-reference-trigger-${nodeId}`}
+                onClick={() => data.onTogglePickReference?.(nodeId)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                  data.isPickReferenceTarget
+                    ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                    : 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] hover:opacity-90'
+                }`}
+              >
+                <Plus className="h-2.5 w-2.5" />
+                从画布选择参考
+              </button>
+            </div>
+            {referenceNodeIds.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap gap-1">
+                {referenceNodeIds.map((refId) => (
+                  <span
+                    key={refId}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ef-ink)]"
+                  >
+                    <ImagePlus className="h-2.5 w-2.5 text-[var(--ef-ink-muted)]" />
+                    <span className="max-w-[96px] truncate font-mono-tabular">
+                      {refId}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`移除参考 ${refId}`}
+                      onClick={() => data.onRemoveReferenceNode?.(nodeId, refId)}
+                      className="rounded-full p-0.5 text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="block text-[10px] text-[var(--ef-ink-muted)]">
             <div className="mb-1">提示词 (输入 @ 引用)</div>
             <AutoLinkPromptInput
               rows={3}
@@ -639,6 +686,25 @@ export function NodeInlineQuickEditor({
             onBlur={(e) => commitNodePatch({ codeBody: e.target.value })}
             className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-[11px]"
           />
+        )}
+
+        {nodeType === 'selectionGateNode' && (
+          <div className="space-y-2">
+            <label className="block text-[10px] text-[var(--ef-ink-muted)]">
+              选优放行上限 (Top K)
+              <input
+                type="number"
+                min={1}
+                max={12}
+                defaultValue={data.topK || 1}
+                onBlur={(e) => {
+                  const next = Math.max(1, Math.min(12, Number(e.target.value) || 1));
+                  commitNodePatch({ topK: next });
+                }}
+                className="mt-1 w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 font-mono-tabular text-xs"
+              />
+            </label>
+          </div>
         )}
 
         {nodeType === 'triggerNode' && (

@@ -65,6 +65,74 @@ const SOURCE_VISUAL_ICON: Record<MarketplaceSource, typeof Sparkles> = {
   ecommerce: Globe,
 };
 
+const CANONICAL_TARGET_VIEWS = new Set([
+  'home',
+  'workspace',
+  'batch',
+  'matrix',
+  'brands',
+  'workflow',
+  'canvas',
+  'studio',
+  'video',
+  'smart-ops',
+  'commerce',
+  'intel',
+  'marketplace',
+  'research',
+  'assets',
+  'settings',
+]);
+
+function mergeCatalogWithRemote(
+  remoteItems: MarketplaceItem[]
+): MarketplaceItem[] {
+  const baseCatalog = buildFallbackMarketplaceResponse().items;
+  const baseMap = new Map(baseCatalog.map((entry) => [entry.id, entry]));
+  const seen = new Set<string>();
+  const merged: MarketplaceItem[] = [];
+
+  for (const base of baseCatalog) {
+    const remote = remoteItems.find((r) => r.id === base.id);
+    seen.add(base.id);
+    if (!remote) {
+      merged.push(base);
+      continue;
+    }
+    merged.push({
+      ...base,
+      ...remote,
+      capabilities:
+        remote.capabilities && remote.capabilities.length > 0
+          ? remote.capabilities
+          : base.capabilities,
+      contracts:
+        remote.contracts && remote.contracts.length > 0
+          ? remote.contracts
+          : base.contracts,
+      trigger_keywords:
+        remote.trigger_keywords && remote.trigger_keywords.length > 0
+          ? remote.trigger_keywords
+          : base.trigger_keywords,
+      suggested_prompts:
+        remote.suggested_prompts && remote.suggested_prompts.length > 0
+          ? remote.suggested_prompts
+          : base.suggested_prompts,
+      launch_target: {
+        ...base.launch_target,
+        ...(remote.launch_target ?? {}),
+      },
+    });
+  }
+
+  for (const remote of remoteItems) {
+    if (!seen.has(remote.id) && !baseMap.has(remote.id)) {
+      merged.push(remote);
+    }
+  }
+  return merged;
+}
+
 export function MarketplaceView() {
   const skus = useWorkbenchStore((s) => s.skus);
   const tasks = useWorkbenchStore((s) => s.tasks);
@@ -102,7 +170,7 @@ export function MarketplaceView() {
     try {
       const res = await listMarketplaceItems({}, signal);
       if (res && Array.isArray(res.items) && res.items.length > 0) {
-        setItems(res.items);
+        setItems(mergeCatalogWithRemote(res.items));
       }
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') return;
@@ -249,7 +317,6 @@ export function MarketplaceView() {
   const handleToggleItem = async (item: MarketplaceItem) => {
     if (togglingIds[item.id]) return;
     const nextEnabled = !item.enabled;
-    const previousItems = items;
 
     setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
     setItems((prev) =>
@@ -270,7 +337,11 @@ export function MarketplaceView() {
         text: `${nextEnabled ? '已启用' : '已停用'}「${item.title_zh}」`,
       });
     } catch (error) {
-      setItems(previousItems);
+      setItems((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id ? { ...entry, enabled: !nextEnabled } : entry
+        )
+      );
       setNotice({
         type: 'error',
         text:
@@ -297,7 +368,15 @@ export function MarketplaceView() {
           )
         );
       }
-      return res?.launch_target ?? item.launch_target;
+      const returnedTarget = res?.launch_target;
+      if (
+        returnedTarget &&
+        typeof returnedTarget.view === 'string' &&
+        CANONICAL_TARGET_VIEWS.has(returnedTarget.view)
+      ) {
+        return returnedTarget;
+      }
+      return item.launch_target;
     } catch {
       return item.launch_target;
     }
@@ -311,10 +390,18 @@ export function MarketplaceView() {
     try {
       const target = await recordLaunchBestEffort(item);
       setDetailItemId(null);
-      await navigateForMarketplaceTarget(target, navDriver, {
-        applyBlueprint,
-        itemTitle: item.title_zh,
-      });
+      try {
+        await navigateForMarketplaceTarget(target, navDriver, {
+          applyBlueprint,
+          itemTitle: item.title_zh,
+        });
+      } catch {
+        const skillCommand = item.launch_target.copilot_skill_id || item.slug;
+        const body = (item.suggested_prompts[0] || item.summary).trim();
+        openCopilot({
+          prompt: body.startsWith('/') ? body : `/${skillCommand} ${body}`,
+        });
+      }
     } finally {
       setLaunchingId(null);
     }
@@ -350,9 +437,9 @@ export function MarketplaceView() {
         variant="glass"
         padding="sm"
         data-testid="marketplace-toolbar"
-        className="flex flex-wrap items-center justify-between gap-2.5"
+        className="flex min-w-0 flex-wrap items-center justify-between gap-2.5"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-2.5">
           <SegmentedTabs
             ariaLabel="按能力来源筛选"
             items={sourceTabs}
@@ -360,6 +447,7 @@ export function MarketplaceView() {
             onChange={setSourceFilter}
             size="sm"
             variant="pill"
+            className="max-w-full"
           />
 
           <div
@@ -389,8 +477,8 @@ export function MarketplaceView() {
           </div>
         </div>
 
-        <div className="flex w-full items-center gap-2 sm:w-auto">
-          <div className="flex-1 sm:w-56 sm:flex-none">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
             <Input
               data-testid="marketplace-search-input"
               aria-label="搜索应用市场能力"
@@ -429,7 +517,7 @@ export function MarketplaceView() {
       ) : (
         <div
           data-testid="marketplace-grid"
-          className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+          className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
         >
           {filteredItems.map((item) => {
             const sourceMeta = MARKETPLACE_SOURCE_META[item.source];
@@ -510,7 +598,7 @@ export function MarketplaceView() {
                   </div>
 
                   {/* Action Footer */}
-                  <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
                     <Button
                       variant="ghost"
                       size="xs"
@@ -522,7 +610,7 @@ export function MarketplaceView() {
                       详情
                     </Button>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Button
                         variant="secondary"
                         size="xs"
@@ -559,6 +647,7 @@ export function MarketplaceView() {
         open={Boolean(detailItem)}
         onClose={() => setDetailItemId(null)}
         mode="drawer"
+        maxWidthClass="w-full sm:max-w-[440px]"
         title={detailItem?.title_zh ?? ''}
         subtitle={
           detailItem
@@ -627,6 +716,9 @@ export function MarketplaceView() {
           >
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="outline">
+                  {MARKETPLACE_SOURCE_META[detailItem.source]?.label ?? detailItem.source}
+                </Badge>
                 <Badge variant="outline" mono>
                   {detailItem.slug}
                 </Badge>
@@ -636,6 +728,11 @@ export function MarketplaceView() {
                 >
                   {detailItem.enabled ? '已启用' : '已停用'}
                 </Badge>
+                {detailItem.launch_target.blueprint_id && (
+                  <Badge variant="accent" mono>
+                    模板 {detailItem.launch_target.blueprint_id}
+                  </Badge>
+                )}
                 {typeof detailItem.usage_count === 'number' &&
                   detailItem.usage_count > 0 && (
                     <Badge variant="outline" mono>

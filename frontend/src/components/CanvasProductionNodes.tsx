@@ -39,6 +39,7 @@ import type {
 import {
   LovartNodeToolbar,
   NodeExecutionFooter,
+  pinColorMeta,
   type CustomNodeData,
 } from './CanvasExtraNodes';
 import { SafeImage } from './SafeImage';
@@ -122,6 +123,12 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
   };
 
   const hasSource = Boolean(sku.source_images[0] || sku.cutout_image_url);
+  const pinMeta = pinColorMeta(data.pinColor);
+  const pickRing = data.isReferencePicked
+    ? 'border-[#2563EB] ring-2 ring-[#2563EB]/35'
+    : data.isPickReferenceMode
+    ? 'hover:border-[#3B82F6] hover:ring-2 hover:ring-[#3B82F6]/25'
+    : '';
 
   return (
     <div
@@ -131,35 +138,54 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[264px] overflow-hidden rounded-2xl border bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-card)] transition-all ${nodeFrameClass(
-        Boolean(selected)
-      )}`}
+      className="w-[248px] text-[var(--ef-ink)] focus:outline-none"
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
 
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-        <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
-          {data.label || '货源与竞品输入'}
-        </span>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-            {sku.sku_code}
-          </span>
+      {/* Minimal External Top Edge: Status Dot + Title + 6-Color Pin Tag */}
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span
-            className={`h-1.5 w-1.5 rounded-full ${
+            className={`h-2 w-2 shrink-0 rounded-full ${
               hasSource ? 'bg-[#16A34A]' : 'bg-[var(--ef-border-strong)]'
             }`}
           />
+          <span className="truncate text-[11.5px] font-semibold text-[var(--ef-ink)]">
+            {data.label || '货源与竞品输入'}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {pinMeta && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--ef-ink-secondary)]">
+              <span className={`h-1.5 w-1.5 rounded-full ${pinMeta.dotClass}`} />
+              Pin
+            </span>
+          )}
+          {data.isReferencePicked && (
+            <span className="rounded-full bg-[#2563EB] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+              已选参考
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="space-y-2 px-2.5 pb-2.5">
-        <div className="grid grid-cols-2 gap-2">
+      {/* Pure Image-First Full-Bleed Card */}
+      <div
+        className={`relative overflow-hidden rounded-2xl border bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] transition-all ${nodeFrameClass(
+          Boolean(selected)
+        )} ${pickRing}`}
+      >
+        <div className="relative h-[204px] w-full overflow-hidden">
           <button
             type="button"
             aria-label="上传或替换货源底图"
             disabled={uploadingSlot !== null}
             onClick={(event) => {
+              if (data.isPickReferenceMode) {
+                event.stopPropagation();
+                data.onPickReferenceCandidate?.(id);
+                return;
+              }
               event.stopPropagation();
               sourceInputRef.current?.click();
             }}
@@ -168,24 +194,27 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               event.stopPropagation();
             }}
             onDrop={(event) => handleDrop(event, 'source')}
-            className="nodrag group relative aspect-square w-full overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-left transition-colors hover:border-[var(--ef-border-strong)] disabled:opacity-70"
+            className="nodrag group relative h-full w-full overflow-hidden ef-checkerboard text-left disabled:opacity-70"
           >
             <SafeImage
               src={sku.source_images[0] || sku.cutout_image_url}
               alt={sku.product_name}
               fallbackLabel="货源图"
+              className="ef-media-zoom h-full w-full object-contain"
             />
-            <span
-              data-photo-scrim="true"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-            >
-              {uploadingSlot === 'source' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <CloudUpload className="h-3.5 w-3.5" />
-              )}
-              {uploadingSlot === 'source' ? '上传中' : '替换原图'}
-            </span>
+            {!data.isPickReferenceMode && (
+              <span
+                data-photo-scrim="true"
+                className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/50 text-[10.5px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              >
+                {uploadingSlot === 'source' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="h-4 w-4" />
+                )}
+                {uploadingSlot === 'source' ? '上传中' : '替换原图'}
+              </span>
+            )}
           </button>
           <input
             ref={sourceInputRef}
@@ -198,6 +227,7 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
             }}
           />
 
+          {/* Compact Corner Competitor Reference Upload Slot */}
           <button
             type="button"
             aria-label="上传或替换竞品参考图"
@@ -211,23 +241,24 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               event.stopPropagation();
             }}
             onDrop={(event) => handleDrop(event, 'competitor')}
-            className="nodrag group relative aspect-square w-full overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-left transition-colors hover:border-[var(--ef-border-strong)] disabled:opacity-70"
+            title="上传或替换竞品参考图"
+            className="nodrag group absolute bottom-2 right-2 h-12 w-12 overflow-hidden rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)]/95 shadow-md backdrop-blur-sm transition-transform hover:scale-105 disabled:opacity-70"
           >
             <SafeImage
               src={sku.competitor_images[0]}
               alt="竞品参考"
-              fallbackLabel="参考图"
+              fallbackLabel="参考"
+              className="h-full w-full object-cover"
             />
             <span
               data-photo-scrim="true"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              className="absolute inset-0 flex items-center justify-center bg-black/55 text-[9px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
             >
               {uploadingSlot === 'competitor' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
-                <CloudUpload className="h-3.5 w-3.5" />
+                <CloudUpload className="h-3 w-3" />
               )}
-              {uploadingSlot === 'competitor' ? '上传中' : '替换参考'}
             </span>
           </button>
           <input
@@ -240,10 +271,6 @@ export function SourceNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               event.target.value = '';
             }}
           />
-        </div>
-
-        <div className="truncate px-1 text-[11px] font-medium text-[var(--ef-ink-secondary)]">
-          {sku.product_name}
         </div>
       </div>
 
@@ -533,22 +560,35 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
     : task.status === 'COMPLETED'
     ? 'bg-[#16A34A]'
     : 'bg-[var(--ef-border-strong)]';
+  const pinMeta = pinColorMeta(data.pinColor);
+  const pickRing = data.isReferencePicked
+    ? 'border-[#2563EB] ring-2 ring-[#2563EB]/35'
+    : data.isPickReferenceMode
+    ? 'hover:border-[#3B82F6] hover:ring-2 hover:ring-[#3B82F6]/25'
+    : '';
 
   return (
     <div
       tabIndex={0}
       role="group"
       aria-label={`${task.title}生成节点，按 Enter 打开属性面板`}
-      onClick={() => data.onSelectTask?.(task.id)}
+      onClick={(event) => {
+        if (data.isPickReferenceMode) {
+          event.stopPropagation();
+          data.onPickReferenceCandidate?.(id);
+          return;
+        }
+        data.onSelectTask?.(task.id);
+      }}
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectTask?.(task.id))
       }
       onDoubleClick={() => {
-        if (task.output_url) openStudioForTask(task.id);
+        if (!data.isPickReferenceMode && task.output_url) {
+          openStudioForTask(task.id);
+        }
       }}
-      className={`group w-[248px] overflow-hidden rounded-2xl border bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-card)] transition-all ${nodeFrameClass(
-        isActive
-      )}`}
+      className="group w-[248px] text-[var(--ef-ink)] focus:outline-none"
     >
       <LovartNodeToolbar
         nodeId={id}
@@ -558,6 +598,7 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
           taskId: task.id,
           canRun: !isBusy,
           hasOutput: Boolean(task.output_url),
+          outputUrl: task.output_url,
         }}
       />
       <Handle
@@ -568,25 +609,42 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
         title="分镜输入端口 (plan-in)"
       />
 
-      {/* Image-First Clean 1-Line Header */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-        <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
-          {task.title}
-        </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+      {/* Minimal External Top Edge: Status Dot + Title + QA + 6-Color Pin Tag */}
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${statusDotColor}`} />
+          <span className="truncate text-[11.5px] font-semibold text-[var(--ef-ink)]">
+            {task.title}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           {task.qa_score !== null && (
             <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
               {task.qa_score.toFixed(1)}
             </span>
           )}
-          <span className={`h-1.5 w-1.5 rounded-full ${statusDotColor}`} />
+          {pinMeta && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--ef-ink-secondary)]">
+              <span className={`h-1.5 w-1.5 rounded-full ${pinMeta.dotClass}`} />
+              Pin
+            </span>
+          )}
+          {data.isReferencePicked && (
+            <span className="rounded-full bg-[#2563EB] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+              已选参考
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Full-Bleed Edge-to-Edge Gallery Media Preview (RGBA checkerboard keeps alpha cutouts legible in Obsidian Dark) */}
-      <div className="px-2.5 pb-2">
+      {/* Pure Image-First Full-Bleed Card */}
+      <div
+        className={`relative overflow-hidden rounded-2xl border bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] transition-all ${nodeFrameClass(
+          isActive
+        )} ${pickRing}`}
+      >
         <div
-          className={`relative h-[168px] w-full overflow-hidden rounded-xl border border-[var(--ef-border)] ${
+          className={`relative h-[204px] w-full overflow-hidden ${
             task.output_url ? 'ef-checkerboard' : 'bg-[var(--ef-surface-subtle)]'
           }`}
         >
@@ -616,62 +674,59 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
               </span>
             </div>
           )}
+
+          {/* Subtle Hover Corner Quick Action */}
+          {!data.isPickReferenceMode && (
+            <div className="nodrag absolute bottom-2 right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+              {isBusy || isVideoGate ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void cancelTask(task.id);
+                  }}
+                  title="取消"
+                  className="inline-flex h-6 items-center gap-1 rounded-full bg-black/75 px-2 text-[10px] font-medium text-white backdrop-blur-md hover:bg-[#DC2626]"
+                >
+                  <X className="h-3 w-3" />
+                  取消
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void enqueueTask(task.id);
+                  }}
+                  title={task.output_url ? '重跑' : '渲染'}
+                  className="inline-flex h-6 items-center gap-1 rounded-full bg-black/75 px-2 text-[10px] font-medium text-white backdrop-blur-md hover:bg-black"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  {task.output_url ? '重跑' : '渲染'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Minimal Monochrome Action Footer */}
-      <div className="nodrag flex items-center justify-between gap-1 border-t border-[var(--ef-border)] px-2.5 py-1.5">
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={(e) => {
-            e.stopPropagation();
-            void enqueueTask(task.id);
-          }}
-          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45"
-        >
-          <RotateCcw className="h-3 w-3 shrink-0" />
-          {isVideoGate ? '触发' : task.output_url ? '重跑' : '渲染'}
-        </button>
-
-        {(isBusy || isVideoGate) && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void cancelTask(task.id);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium text-[#DC2626] hover:bg-[var(--ef-surface-subtle)]"
+        {/* Ultra-slim Status Strip ONLY when running / error / paused */}
+        {(isBusy || isFailed || isVideoGate) && (
+          <div
+            className={`flex items-center justify-between border-t px-2.5 py-1 text-[10px] ${
+              isFailed
+                ? 'border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
+                : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-accent)]'
+            }`}
           >
-            <X className="h-3 w-3 shrink-0" />
-            取消
-          </button>
-        )}
-
-        {task.output_url ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openStudioForTask(task.id);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-          >
-            <Paintbrush className="h-3 w-3 shrink-0" />
-            精修
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onSelectTask?.(task.id);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <SlidersHorizontal className="h-3 w-3 shrink-0" />
-            参数
-          </button>
+            <span className="truncate font-medium">
+              {isBusy
+                ? '正在渲染…'
+                : isFailed
+                ? task.qa_feedback || '执行失败'
+                : '等待首帧放行'}
+            </span>
+            <span className="font-mono-tabular uppercase">{task.task_type}</span>
+          </div>
         )}
       </div>
 

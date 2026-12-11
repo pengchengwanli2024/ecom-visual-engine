@@ -894,7 +894,7 @@ function costCsvMessage(error: string): string {
   return COST_CSV_MESSAGES[error] ?? (field ? `${field}格式或数值不符合要求` : error);
 }
 
-const COST_CURRENCIES = ['EUR', 'USD', 'CNY', 'RUB'];
+const COST_CURRENCIES = ['EUR', 'USD', 'CNY', 'RUB', 'MXN'];
 const COST_MONEY_FIELDS = [
   'price',
   'purchase_cost',
@@ -1110,7 +1110,7 @@ function SkuCostSection({
   const importFailures = (importResult?.rows ?? []).filter((row) => !row.ok);
 
   return (
-    <SurfaceCard as="section" id="intel-cost-profiles-section">
+    <SurfaceCard as="section" id="intel-cost-profiles-section" className="min-w-0">
       <SectionHeader
         title="成本档案"
         icon={CircleDollarSign}

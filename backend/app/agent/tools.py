@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from app.commerce import operations as ops
 from app.commerce.ozon_publisher import ozon_preflight_errors
+from app.commerce.platform_adapters import FIVE_PLATFORMS, preflight_platform_draft
 
 Handler = Callable[[dict[str, Any]], Any]
 
@@ -435,6 +436,190 @@ async def _maintenance_retention_preview(payload: dict[str, Any]) -> dict[str, A
     return {"status": "ok", **summary, "marketplace_writes": False}
 
 
+def _commerce_platform_preflight(payload: dict[str, Any]) -> dict[str, Any]:
+    """Unified 5-platform read-only draft preflight (Amazon/TikTok/Ozon/MercadoLibre/Independent)."""
+    platform = str(payload.get("platform") or "")
+    draft = payload.get("draft")
+    if not isinstance(draft, dict):
+        draft = {}
+    return preflight_platform_draft(
+        platform,
+        draft,
+        market=payload.get("market"),
+        store_ref=payload.get("store_ref"),
+        currency=payload.get("currency"),
+    )
+
+
+_CREATIVE_MODEL_CONTRACTS: dict[str, dict[str, Any]] = {
+    "comfy-image": {
+        "model_id": "comfy-image",
+        "kind": "image",
+        "inputContract": {
+            "required": ["positive_prompt"],
+            "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16"],
+            "image_sizes": ["1K", "2K", "4K"],
+            "max_reference_images": 20,
+            "supports_optics": True,
+            "supports_anti_text_leak": True,
+        },
+    },
+    "gemini-nano-banana-3": {
+        "model_id": "gemini-nano-banana-3",
+        "kind": "image",
+        "inputContract": {
+            "required": ["positive_prompt"],
+            "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16"],
+            "image_sizes": ["1K", "2K", "4K"],
+            "max_reference_images": 14,
+            "supports_optics": True,
+            "supports_anti_text_leak": True,
+        },
+    },
+    "kling-v2-video": {
+        "model_id": "kling-v2-video",
+        "kind": "video",
+        "inputContract": {
+            "required": ["positive_prompt", "first_frame_ref"],
+            "aspect_ratios": ["16:9", "9:16", "1:1"],
+            "durations_sec": ["5s", "8s", "10s"],
+            "fps": [30, 60],
+            "audio_mute_decibel": -60,
+            "requires_selection_gate": True,
+        },
+    },
+    "seedance-2.0": {
+        "model_id": "seedance-2.0",
+        "kind": "video",
+        "inputContract": {
+            "required": ["positive_prompt", "first_frame_ref"],
+            "aspect_ratios": ["9:16", "16:9"],
+            "durations_sec": ["5s", "8s", "10s"],
+            "fps": [30],
+            "requires_portrait_compliance": True,
+            "requires_selection_gate": True,
+        },
+    },
+    "3d-box-previs": {
+        "model_id": "3d-box-previs",
+        "kind": "previs",
+        "inputContract": {
+            "required": ["camera_config"],
+            "view_modes": ["director", "camera"],
+            "motion_presets": ["orbit", "push", "pull", "pan", "static"],
+            "fps": [30, 60],
+            "credit_cost": 0,
+        },
+    },
+}
+
+
+def _creative_model_contract(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return `get_model.inputContract` metadata without invoking generation."""
+    model_id = str(payload.get("model_id") or "").strip()
+    if model_id:
+        contract = _CREATIVE_MODEL_CONTRACTS.get(model_id)
+        if contract is None:
+            raise ValueError(f"unknown_model_id:{model_id}")
+        return {"status": "ok", "contract": contract, "marketplace_writes": False}
+    return {
+        "status": "ok",
+        "contracts": list(_CREATIVE_MODEL_CONTRACTS.values()),
+        "marketplace_writes": False,
+    }
+
+
+def _creative_stage_workflow_dry_run(payload: dict[str, Any]) -> dict[str, Any]:
+    """Zero-credit `run=false` dry-run stage plan with Selection Gate & 5-platform preflight."""
+    sku_code = str(payload.get("sku_code") or "SKU-DRAFT").strip()
+    platforms = payload.get("platforms") or list(FIVE_PLATFORMS)
+    image_count = int(payload.get("image_count") or 4)
+    video_count = int(payload.get("video_count") or 1)
+    include_selection_gate = bool(payload.get("include_selection_gate", True))
+    stages = [
+        {
+            "stage": 1,
+            "id": "stage_image_render",
+            "title": "静图批量渲染",
+            "node_count": image_count,
+            "run": False,
+            "estimated_credits": 0,
+        },
+        *(
+            [
+                {
+                    "stage": 2,
+                    "id": "selection_gate",
+                    "title": "Selection Gate 人工选优硬暂停",
+                    "top_k": min(2, max(1, image_count)),
+                    "blocks_downstream_video_credits": True,
+                    "run": False,
+                }
+            ]
+            if include_selection_gate
+            else []
+        ),
+        {
+            "stage": 3 if include_selection_gate else 2,
+            "id": "stage_video_director",
+            "title": "视频生成与 -60dB 静音轨导出",
+            "node_count": video_count,
+            "run": False,
+            "estimated_credits": 0,
+        },
+        {
+            "stage": 4 if include_selection_gate else 3,
+            "id": "stage_five_platform_preflight",
+            "title": "5 平台草案预检",
+            "platforms": [str(p) for p in platforms if str(p) in FIVE_PLATFORMS],
+            "run": False,
+            "marketplace_writes": False,
+        },
+    ]
+    return {
+        "status": "DRY_RUN_PLANNED",
+        "run": False,
+        "sku_code": sku_code,
+        "stages": stages,
+        "total_credits_charged": 0,
+        "marketplace_writes": False,
+    }
+
+
+async def _intel_autonomous_state(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read-only snapshot of workspace autonomous ops policy, cycles, and decisions."""
+    try:
+        from app.intel.autonomous import get_state
+        from app.workbench.workspaces import current_workspace_id
+    except (ImportError, AttributeError):
+        return {"status": "not_ready", "reason": "autonomous_module_not_available", "marketplace_writes": False}
+
+    state = await get_state(current_workspace_id())
+    return {"status": "ok", **state, "marketplace_writes": False}
+
+
+async def _intel_autonomous_sweep(payload: dict[str, Any]) -> dict[str, Any]:
+    """Controlled read-only dry-run autonomous sweep evaluation across 5 platforms."""
+    try:
+        from app.database import AsyncSessionLocal
+        from app.intel.autonomous import run_autonomous_sweep
+        from app.workbench.workspaces import current_user_id, current_workspace_id, current_workspace_role
+    except (ImportError, AttributeError):
+        return {"status": "not_ready", "reason": "autonomous_module_not_available", "marketplace_writes": False}
+
+    platforms = payload.get("platforms")
+    async with AsyncSessionLocal() as session:
+        result = await run_autonomous_sweep(
+            session,
+            workspace_id=current_workspace_id(),
+            actor_id=current_user_id() or "mcp",
+            actor_role=current_workspace_role() or "editor",
+            platforms=list(platforms) if isinstance(platforms, list) else None,
+            dry_run=True,
+        )
+    return {"status": "ok", **result, "marketplace_writes": False}
+
+
 _V1_TOOLS: tuple[AgentTool, ...] = (
     AgentTool(
         name="commerce.unit_economics",
@@ -639,6 +824,107 @@ _V1_TOOLS: tuple[AgentTool, ...] = (
         required_role="admin",
         readonly=True,
         handler=_maintenance_retention_preview,
+    ),
+    AgentTool(
+        name="commerce.platform_preflight",
+        title="五平台统一上架草案预检",
+        description=(
+            "面向 Amazon / TikTok / Ozon / 美客多 / 独立站的统一只读草案预检，校验标题、配图、价格、币种与 SKU；"
+            "不写平台、不猜默认值。"
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["platform", "draft"],
+            "properties": {
+                "platform": {
+                    "type": "string",
+                    "enum": ["amazon", "tiktok", "ozon", "mercadolibre", "independent"],
+                    "description": "目标跨境平台。",
+                },
+                "market": {"type": "string", "maxLength": 16},
+                "store_ref": {"type": "string", "maxLength": 120},
+                "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+                "draft": {"type": "object", "additionalProperties": True},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_platform_preflight,
+    ),
+    AgentTool(
+        name="creative.model_contract",
+        title="创意模型输入契约查询",
+        description="只读查询生图/视频/3D白模模型的 inputContract（比例、时长、参考图上限与安全锁要求）。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "model_id": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "可选模型 ID；省略则返回全部模型契约。",
+                }
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_creative_model_contract,
+    ),
+    AgentTool(
+        name="creative.stage_workflow_dry_run",
+        title="工作流零积分预演编排",
+        description="执行 run=false 预编排演练（静图 -> Selection Gate -> 视频 -> 5 平台预检），零积分消耗且不落库。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "sku_code": {"type": "string", "maxLength": 100},
+                "image_count": {"type": "integer", "minimum": 1, "maximum": 20},
+                "video_count": {"type": "integer", "minimum": 0, "maximum": 10},
+                "include_selection_gate": {"type": "boolean"},
+                "platforms": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["amazon", "tiktok", "ozon", "mercadolibre", "independent"],
+                    },
+                },
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_creative_stage_workflow_dry_run,
+    ),
+    AgentTool(
+        name="intel.autonomous_state",
+        title="自主运营策略与台账状态",
+        description="只读查看当前工作区的自主托管策略、最近巡检周期与待四眼审批草案。",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        required_role="viewer",
+        readonly=True,
+        handler=_intel_autonomous_state,
+    ),
+    AgentTool(
+        name="intel.autonomous_sweep",
+        title="自主运营巡检预演",
+        description="以只读 dry_run 模式评估 5 平台合规、毛利警戒与草案就绪情况，不写库不写平台。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "platforms": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["amazon", "tiktok", "ozon", "mercadolibre", "independent"],
+                    },
+                }
+            },
+            "additionalProperties": False,
+        },
+        required_role="editor",
+        readonly=True,
+        handler=_intel_autonomous_sweep,
     ),
     AgentTool(
         name="system.health",

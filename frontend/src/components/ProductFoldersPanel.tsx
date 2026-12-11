@@ -820,9 +820,9 @@ export function ProductFoldersPanel() {
   const activeRule = editingRuleIdx !== null ? refRules[editingRuleIdx] ?? null : null;
 
   return (
-    <div className="grid w-full grid-cols-1 gap-5 lg:grid-cols-12">
+    <div className="grid w-full min-w-0 grid-cols-1 gap-5 lg:grid-cols-12">
       {/* Slim Monochrome Left Rail */}
-      <SurfaceCard padding="none" className="flex flex-col lg:col-span-3">
+      <SurfaceCard padding="none" className="flex min-w-0 flex-col lg:col-span-3">
         <div className="border-b border-[var(--ef-border)] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--ef-ink)]">产品目录</span>
@@ -900,7 +900,7 @@ export function ProductFoldersPanel() {
       </SurfaceCard>
 
       {/* Right Gallery Workspace */}
-      <div className="space-y-4 lg:col-span-9">
+      <div className="min-w-0 space-y-4 lg:col-span-9">
         {!activeSku || !draft ? (
           <EmptyState
             icon={FolderOpen}
@@ -1166,7 +1166,7 @@ export function ProductFoldersPanel() {
             )}
 
             {/* Gallery-First Folder Media Grid */}
-            <SurfaceCard as="section" padding="sm">
+            <SurfaceCard as="section" padding="sm" className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] pb-3">
                 <SegmentedTabs<FolderFilter>
                   ariaLabel="目录素材分类"
@@ -1184,7 +1184,7 @@ export function ProductFoldersPanel() {
                   ]}
                 />
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 w-full flex-wrap items-center gap-1.5 sm:w-auto">
                   <Select
                     id="sku-delivery-profile"
                     inputSize="sm"
@@ -1332,7 +1332,7 @@ export function ProductFoldersPanel() {
                                   item.url
                                 )
                               }
-                              className="rounded-md bg-black/75 p-1 text-white hover:bg-[#DC2626]"
+                              className="rounded-md bg-black/75 p-1 text-white hover:bg-[var(--ef-blocked)]"
                               title="移除"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -1586,7 +1586,7 @@ export function ProductFoldersPanel() {
 
                   {activeRule && editingRuleIdx !== null && (
                     <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 lg:grid-cols-12 lg:items-end">
-                      <div className="lg:col-span-3">
+                      <div className="min-w-0 lg:col-span-3">
                         <Field label="参考角色">
                           <Select
                             inputSize="sm"
@@ -1606,7 +1606,7 @@ export function ProductFoldersPanel() {
                           </Select>
                         </Field>
                       </div>
-                      <div className="lg:col-span-4">
+                      <div className="min-w-0 lg:col-span-4">
                         <Field label="允许挂载">
                           <Input
                             inputSize="sm"
@@ -1620,7 +1620,7 @@ export function ProductFoldersPanel() {
                           />
                         </Field>
                       </div>
-                      <div className="lg:col-span-4">
+                      <div className="min-w-0 lg:col-span-4">
                         <Field label="严禁边界">
                           <Input
                             inputSize="sm"

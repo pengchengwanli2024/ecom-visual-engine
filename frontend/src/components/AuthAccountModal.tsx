@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, LogIn, LogOut, ShieldCheck, X } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { Badge, Button, Input } from './ui';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: '管理员',
@@ -55,6 +56,18 @@ export function AuthAccountModal() {
       void fetchAuthMe();
     }
   }, [fetchAuthMe, isAuthModalOpen]);
+
+  useEffect(() => {
+    if (!isAuthModalOpen || !currentUser) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setAuthModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser, isAuthModalOpen, setAuthModalOpen]);
 
   if (!isAuthModalOpen) return null;
 
@@ -123,24 +136,18 @@ export function AuthAccountModal() {
     }
   };
 
-  const fieldClass =
-    'w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none transition-colors';
-
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-account-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-sm sm:p-4"
       onClick={() => {
         if (currentUser) setAuthModalOpen(false);
       }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && currentUser) setAuthModalOpen(false);
-      }}
     >
       <div
-        className="grid w-full max-w-[680px] grid-cols-1 overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-float)] sm:grid-cols-12"
+        className="ef-modal-enter grid max-h-[92vh] w-full max-w-[680px] grid-cols-1 overflow-y-auto overflow-x-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:grid-cols-12"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Left Minimal Architectural Studio Frame */}
@@ -191,13 +198,13 @@ export function AuthAccountModal() {
         </div>
 
         {/* Right Clean Monochrome Account Form */}
-        <div className="flex flex-col sm:col-span-7">
-          <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[var(--ef-ink-secondary)]" />
+        <div className="flex min-w-0 flex-col sm:col-span-7">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-divider)] px-4 py-3.5 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2">
+              <KeyRound className="h-4 w-4 shrink-0 text-[var(--ef-ink-secondary)]" aria-hidden="true" />
               <span
                 id="auth-account-modal-title"
-                className="font-display text-sm font-semibold text-[var(--ef-ink)]"
+                className="truncate font-display text-sm font-semibold text-[var(--ef-ink)]"
               >
                 账号与会话
               </span>
@@ -205,65 +212,69 @@ export function AuthAccountModal() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(false)}
-              className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
               aria-label="关闭"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="flex-1 space-y-4 p-5 text-xs">
+          <div className="flex-1 space-y-4 p-4 text-xs sm:p-5">
             {currentUser && (
-              <div className="flex items-center justify-between rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3.5 py-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-xs font-semibold text-[var(--ef-ink)]">
                     {currentUser.name.slice(0, 1)}
                   </span>
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-[var(--ef-ink)]">
-                      {currentUser.name}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-semibold text-[var(--ef-ink)]">
+                        {currentUser.name}
+                      </span>
+                      <Badge variant="neutral" dot="verified">
+                        {ROLE_LABEL[currentUser.role]}
+                      </Badge>
                     </div>
                     <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
-                      {currentUser.email} · {ROLE_LABEL[currentUser.role]}
+                      {currentUser.email}
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="xs"
+                  pill
+                  leftIcon={<LogOut className="h-3 w-3" aria-hidden="true" />}
                   onClick={() => void logoutUser()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-blocked-border)] hover:text-[var(--ef-blocked)]"
                 >
-                  <LogOut className="h-3 w-3" />
                   退出
-                </button>
+                </Button>
               </div>
             )}
 
             {currentUser && showPasswordForm && (
               <div className="space-y-2.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-3.5">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--ef-ink)]">
-                  <KeyRound className="h-3.5 w-3.5" />
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                   修改登录密码
                 </div>
-                <input
+                <Input
                   type="password"
                   autoComplete="current-password"
                   aria-label="当前密码"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="输入当前密码"
-                  className={fieldClass}
                 />
-                <input
+                <Input
                   type="password"
                   autoComplete="new-password"
                   aria-label="新密码"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="新密码（至少 8 位）"
-                  className={fieldClass}
                 />
-                <input
+                <Input
                   type="password"
                   autoComplete="new-password"
                   aria-label="确认新密码"
@@ -273,11 +284,12 @@ export function AuthAccountModal() {
                     if (e.key === 'Enter') void handlePasswordChange();
                   }}
                   placeholder="再次输入新密码"
-                  className={fieldClass}
                 />
                 <div className="flex justify-end gap-2 pt-0.5">
-                  <button
-                    type="button"
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    pill
                     onClick={() => {
                       setShowPasswordForm(false);
                       setCurrentPassword('');
@@ -285,12 +297,14 @@ export function AuthAccountModal() {
                       setConfirmPassword('');
                       setError('');
                     }}
-                    className="rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
                   >
                     取消
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    pill
+                    loading={busy}
                     disabled={
                       busy ||
                       !currentPassword ||
@@ -298,26 +312,26 @@ export function AuthAccountModal() {
                       confirmPassword.length < 8
                     }
                     onClick={() => void handlePasswordChange()}
-                    className="rounded-full bg-[var(--ef-primary)] px-3.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                   >
                     保存新密码
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
 
             {currentUser && !showPasswordForm && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="md"
+                leftIcon={<KeyRound className="h-3.5 w-3.5" aria-hidden="true" />}
                 onClick={() => {
                   setShowPasswordForm(true);
                   setError('');
                 }}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] py-2 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                className="w-full"
               >
-                <KeyRound className="h-3.5 w-3.5" />
                 修改登录密码
-              </button>
+              </Button>
             )}
 
             {error && (
@@ -346,14 +360,15 @@ export function AuthAccountModal() {
 
             {authReady && authError && (
               <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-2 text-[11px] leading-5 text-[var(--ef-blocked)]">
-                <span>{authError}</span>
-                <button
-                  type="button"
+                <span className="min-w-0 break-words">{authError}</span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  pill
                   onClick={() => void fetchAuthMe()}
-                  className="shrink-0 rounded-full border border-[var(--ef-blocked-border)] bg-[var(--ef-surface)] px-2.5 py-0.5 text-[11px] font-medium"
                 >
                   重试
-                </button>
+                </Button>
               </div>
             )}
 
@@ -369,11 +384,11 @@ export function AuthAccountModal() {
             {authReady && !adminClaimed && adminClaimAllowed && (
               <div className="rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-3.5">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--ef-ink)]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--ef-accent)]" />
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--ef-accent)]" aria-hidden="true" />
                   首次安全初始化：认领管理员密码
                 </div>
-                <div className="mt-2.5 flex gap-2">
-                  <input
+                <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+                  <Input
                     id="claim-admin-password"
                     type="password"
                     autoComplete="new-password"
@@ -381,16 +396,18 @@ export function AuthAccountModal() {
                     value={claimPassword}
                     onChange={(e) => setClaimPassword(e.target.value)}
                     placeholder="设置 6 位以上管理员密码"
-                    className={`flex-1 ${fieldClass}`}
+                    className="min-w-0 flex-1"
                   />
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="md"
+                    pill
+                    loading={busy}
                     disabled={busy || claimPassword.length < 6}
                     onClick={() => void handleClaim()}
-                    className="rounded-full bg-[var(--ef-primary)] px-3.5 py-2 text-xs font-medium text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
                   >
                     认领管理员
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -417,7 +434,7 @@ export function AuthAccountModal() {
                 >
                   成员邮箱
                 </label>
-                <input
+                <Input
                   id="login-email"
                   type="email"
                   autoComplete="username"
@@ -425,7 +442,6 @@ export function AuthAccountModal() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className={fieldClass}
                 />
                 <datalist id="workspace-user-emails">
                   {users.map((u) => (
@@ -443,25 +459,28 @@ export function AuthAccountModal() {
                 >
                   密码
                 </label>
-                <input
+                <Input
                   id="login-password"
                   type="password"
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="至少 6 位密码"
-                  className={fieldClass}
                 />
               </div>
 
-              <button
+              <Button
                 type="submit"
+                variant="primary"
+                size="lg"
+                pill
+                loading={busy}
                 disabled={busy || !email.trim() || password.length < 6}
-                className="ef-spring inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--ef-primary)] py-2.5 text-xs font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
+                leftIcon={<LogIn className="h-3.5 w-3.5" aria-hidden="true" />}
+                className="w-full"
               >
-                <LogIn className="h-3.5 w-3.5" />
                 登录 / 切换成员账号
-              </button>
+              </Button>
             </form>
           </div>
         </div>

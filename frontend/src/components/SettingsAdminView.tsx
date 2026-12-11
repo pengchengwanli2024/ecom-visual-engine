@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   Blocks,
   Bot,
@@ -13,8 +13,6 @@ import {
   KeyRound,
   Layers,
   Link2,
-  Loader2,
-  LogOut,
   Moon,
   Pencil,
   Pin,
@@ -31,6 +29,7 @@ import {
   Video,
   Wand2,
   Workflow,
+  LogOut,
 } from 'lucide-react';
 import {
   AGENT_PERSONA_PRESETS,
@@ -79,6 +78,21 @@ import type {
   WorkflowKey,
 } from '../types/workbench';
 import { NodeModuleEditorModal } from './NodeModuleEditorModal';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  ModalShell,
+  PageShell,
+  SectionHeader,
+  SegmentedTabs,
+  Select,
+  SurfaceCard,
+  Textarea,
+  type SegmentedTabItem,
+} from './ui';
 
 const SAMPLER_OPTIONS = ['euler', 'euler_ancestral', 'dpmpp_2m', 'dpmpp_sde', 'uni_pc'];
 
@@ -139,16 +153,17 @@ interface AuditEventItem {
 const SIDEBAR_TABS: Array<{
   id: EngineDrawerTab;
   label: string;
+  pageTitle: string;
   icon: typeof Users;
 }> = [
-  { id: 'members', label: '成员与权限', icon: Users },
-  { id: 'nodes', label: '节点模块', icon: Blocks },
-  { id: 'skills', label: '技能插件', icon: Sparkles },
-  { id: 'memory', label: '记忆进化', icon: Brain },
-  { id: 'engine', label: '引擎模型', icon: Cpu },
-  { id: 'workflows', label: 'ComfyUI', icon: Workflow },
-  { id: 'oauth', label: 'OAuth', icon: KeyRound },
-  { id: 'connectors', label: '连接器', icon: PlugZap },
+  { id: 'members', label: '成员与权限', pageTitle: '团队成员与权限', icon: Users },
+  { id: 'nodes', label: '节点模块', pageTitle: '节点模块', icon: Blocks },
+  { id: 'skills', label: '技能插件', pageTitle: '技能与插件', icon: Sparkles },
+  { id: 'memory', label: '记忆进化', pageTitle: '记忆与进化', icon: Brain },
+  { id: 'engine', label: '引擎模型', pageTitle: '引擎与模型', icon: Cpu },
+  { id: 'workflows', label: 'ComfyUI', pageTitle: 'ComfyUI 工作流', icon: Workflow },
+  { id: 'oauth', label: 'OAuth', pageTitle: 'OAuth 集成', icon: KeyRound },
+  { id: 'connectors', label: '连接器', pageTitle: 'MCP 与连接器', icon: PlugZap },
 ];
 
 const SKILL_CATEGORIES: Array<{ id: SkillCategory; label: string }> = [
@@ -382,7 +397,7 @@ export function SettingsAdminView() {
     }
   }, [engineDrawerTab, loadRuntimeStatus]);
 
-  // 切换工作区或后端配置刷新时，同步引擎与智能体表单草稿，避免拿旧工作区参数覆盖新工作区。
+  // Sync engine & agent form drafts on workspace switch or server refresh
   useEffect(() => {
     setExecutionEngine(engineConfig.execution_engine);
     setServerUrl(engineConfig.server_url);
@@ -435,6 +450,7 @@ export function SettingsAdminView() {
   const [skillDesc, setSkillDesc] = useState('');
   const [skillKeywords, setSkillKeywords] = useState('');
   const [skillInstructions, setSkillInstructions] = useState('');
+  const [savingSkill, setSavingSkill] = useState(false);
   const [optimizingSkillId, setOptimizingSkillId] = useState<string | null>(null);
   const [lastOptLog, setLastOptLog] = useState<{ id: string; text: string } | null>(null);
 
@@ -448,32 +464,47 @@ export function SettingsAdminView() {
     'dream_consolidation' | 'hermes_evolution' | null
   >(null);
 
+  const buildWorkspaceHeaders = useCallback(
+    (includeJson = false): Record<string, string> => {
+      const headers: Record<string, string> = {};
+      if (includeJson) headers['Content-Type'] = 'application/json';
+      if (currentWorkspaceId) headers['X-Workspace-Id'] = currentWorkspaceId;
+      return headers;
+    },
+    [currentWorkspaceId]
+  );
+
   const loadOAuthStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/oauth/status');
+      const res = await fetch('/api/oauth/status', {
+        credentials: 'include',
+        headers: buildWorkspaceHeaders(false),
+      });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         setOAuthStatuses(data.providers || []);
       }
     } catch {
       // ignore
     }
-  }, []);
+  }, [buildWorkspaceHeaders]);
 
   const previewOrphanAssets = async () => {
     setScanningOrphans(true);
     try {
       const response = await fetch(
-        '/api/maintenance/orphan-assets?older_than_hours=24'
+        '/api/maintenance/orphan-assets?older_than_hours=24',
+        {
+          credentials: 'include',
+          headers: buildWorkspaceHeaders(false),
+        }
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || '孤立资产扫描失败');
       setOrphanPreview(data);
       setNotice({
         type: 'info',
-        text: data.count
-          ? `发现 ${data.count} 个孤立媒体`
-          : '无孤立媒体',
+        text: data.count ? `发现 ${data.count} 个孤立媒体` : '无孤立媒体',
       });
     } catch (error) {
       setNotice({
@@ -490,7 +521,8 @@ export function SettingsAdminView() {
     try {
       const response = await fetch('/api/maintenance/orphan-assets/cleanup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: buildWorkspaceHeaders(true),
         body: JSON.stringify({ confirm: true, olderThanHours: 24 }),
       });
       const data = await response.json().catch(() => ({}));
@@ -515,7 +547,11 @@ export function SettingsAdminView() {
     setScanningRetention(true);
     try {
       const response = await fetch(
-        `/api/maintenance/retention?older_than_days=${encodeURIComponent(String(days))}`
+        `/api/maintenance/retention?older_than_days=${encodeURIComponent(String(days))}`,
+        {
+          credentials: 'include',
+          headers: buildWorkspaceHeaders(false),
+        }
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || '数据保留统计获取失败');
@@ -541,7 +577,8 @@ export function SettingsAdminView() {
     try {
       const response = await fetch('/api/maintenance/retention/cleanup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: buildWorkspaceHeaders(true),
         body: JSON.stringify({
           confirm: true,
           olderThanDays: retentionDays,
@@ -567,13 +604,19 @@ export function SettingsAdminView() {
   const loadAuditEvents = useCallback(async () => {
     if (currentUser?.role !== 'admin') return;
     try {
-      const response = await fetch('/api/audit-events?limit=20');
+      const response = await fetch('/api/audit-events?limit=20', {
+        credentials: 'include',
+        headers: buildWorkspaceHeaders(false),
+      });
       if (!response.ok) return;
-      setAuditEvents((await response.json()) as AuditEventItem[]);
+      const data = await response.json().catch(() => []);
+      if (Array.isArray(data)) {
+        setAuditEvents(data as AuditEventItem[]);
+      }
     } catch {
       // The activity feed remains available if the audit panel cannot load.
     }
-  }, [currentUser?.role, currentWorkspaceId]);
+  }, [currentUser?.role, buildWorkspaceHeaders]);
 
   useEffect(() => {
     setOrphanPreview(null);
@@ -619,8 +662,45 @@ export function SettingsAdminView() {
   }, [loadOAuthStatus, fetchState, setNotice]);
 
   const isAdmin = currentUser?.role === 'admin';
-  const canEditNodes = currentUser && ['admin', 'editor'].includes(currentUser.role);
-  const onlineUserIds = new Set(onlinePresence.map((p) => p.user_id));
+  const canEditNodes = Boolean(
+    currentUser && ['admin', 'editor'].includes(currentUser.role)
+  );
+  const onlineUserIds = useMemo(
+    () => new Set(onlinePresence.map((p) => p.user_id)),
+    [onlinePresence]
+  );
+
+  const pendingEvoCount = useMemo(
+    () => evolutionProposals.filter((p) => p.status === 'pending').length,
+    [evolutionProposals]
+  );
+
+  const mobileTabItems = useMemo<ReadonlyArray<SegmentedTabItem<EngineDrawerTab>>>(
+    () =>
+      SIDEBAR_TABS.map((item) => ({
+        id: item.id,
+        label: item.label,
+        icon: item.icon,
+        dot: item.id === 'memory' && pendingEvoCount > 0 ? 'accent' : undefined,
+        count:
+          item.id === 'members'
+            ? users.length
+            : item.id === 'nodes'
+              ? nodeModules.length
+              : item.id === 'skills'
+                ? skills.length
+                : item.id === 'memory'
+                  ? memories.length
+                  : undefined,
+        testId: `settings-tab-${item.id}`,
+      })),
+    [users.length, nodeModules.length, skills.length, memories.length, pendingEvoCount]
+  );
+
+  const activeTabMeta = useMemo(
+    () => SIDEBAR_TABS.find((t) => t.id === engineDrawerTab) ?? SIDEBAR_TABS[0],
+    [engineDrawerTab]
+  );
 
   const handleAddMember = async () => {
     if (!newMemberEmail.trim() || !newMemberName.trim() || addingMember) return;
@@ -657,6 +737,7 @@ export function SettingsAdminView() {
   };
 
   const handleSaveEngineAll = async () => {
+    if (!isAdmin) return;
     setSavingEngine(true);
     try {
       await updateEngineConfig({
@@ -702,7 +783,7 @@ export function SettingsAdminView() {
   };
 
   const handleSaveWorkflow = async () => {
-    if (!wfDraft) return;
+    if (!wfDraft || !isAdmin) return;
     let parsedJson: Record<string, unknown> | null = null;
     if (wfJsonText.trim()) {
       try {
@@ -736,17 +817,31 @@ export function SettingsAdminView() {
   };
 
   const handleConnectOAuth = async (provider: OAuthProviderId) => {
-    const res = await fetch(`/api/oauth/${provider}/url`);
-    const data = await res.json();
-    if (!res.ok) {
-      setNotice({ type: 'error', text: data.error || '无法发起 OAuth 授权' });
-      return;
+    if (!isAdmin) return;
+    try {
+      const res = await fetch(`/api/oauth/${provider}/url`, {
+        credentials: 'include',
+        headers: buildWorkspaceHeaders(false),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        url?: string;
+      };
+      if (!res.ok || !data.url) {
+        setNotice({ type: 'error', text: data.error || '无法发起 OAuth 授权' });
+        return;
+      }
+      window.open(data.url, `oauth_${provider}`, 'width=600,height=720');
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '无法发起 OAuth 授权',
+      });
     }
-    window.open(data.url, `oauth_${provider}`, 'width=600,height=720');
   };
 
   const handleAddConnector = async () => {
-    if (!newConnName.trim() || !newConnUrl.trim()) return;
+    if (!isAdmin || !newConnName.trim() || !newConnUrl.trim()) return;
     const created = await createConnector({
       name: newConnName.trim(),
       type: newConnType,
@@ -762,54 +857,326 @@ export function SettingsAdminView() {
     }
   };
 
+  const handleSaveSkillModal = async () => {
+    if (!editingSkill || !skillName.trim() || !skillInstructions.trim() || savingSkill) {
+      return;
+    }
+    setSavingSkill(true);
+    try {
+      const kw = skillKeywords
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (editingSkill === 'new') {
+        await createSkill({
+          name: skillName.trim(),
+          category: skillCat,
+          description: skillDesc.trim(),
+          instructions: skillInstructions.trim(),
+          trigger_keywords: kw,
+        });
+      } else {
+        await updateSkill(editingSkill.id, {
+          name: skillName.trim(),
+          category: skillCat,
+          description: skillDesc.trim(),
+          instructions: skillInstructions.trim(),
+          trigger_keywords: kw,
+        });
+      }
+      setEditingSkill(null);
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
   const currentOAuthStatus = oauthStatuses.find(
     (s) => s.provider === selectedOAuthProvider
   );
 
-  const primaryBtnCls =
-    'ef-spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45';
-  const ghostBtnCls =
-    'ef-spring inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45';
-  const inputCls =
-    'rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none';
-  const selectCls =
-    'rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none';
+  const filteredNodeModules = useMemo(
+    () =>
+      nodeModules.filter(
+        (m) => nodeFilterCat === 'all' || m.category === nodeFilterCat
+      ),
+    [nodeModules, nodeFilterCat]
+  );
+
+  const filteredMemories = useMemo(
+    () =>
+      memories.filter(
+        (m) => memFilterTier === 'all' || m.tier === memFilterTier
+      ),
+    [memories, memFilterTier]
+  );
+
+  const installableSkills = useMemo(
+    () =>
+      INSTALLABLE_SKILL_GALLERY.filter(
+        (g) => !skills.some((s) => s.slug === g.slug)
+      ),
+    [skills]
+  );
+
+  const readOnlyAdminBadge = !isAdmin ? (
+    <Badge variant="neutral" dot="muted" data-testid="settings-readonly-badge">
+      仅管理员可编辑
+    </Badge>
+  ) : undefined;
+
+  const readOnlyEditorBadge = !canEditNodes ? (
+    <Badge variant="neutral" dot="muted" data-testid="settings-readonly-badge">
+      只读查看
+    </Badge>
+  ) : undefined;
+
+  const pageHeaderBadge = (() => {
+    switch (engineDrawerTab) {
+      case 'members':
+      case 'engine':
+      case 'workflows':
+      case 'oauth':
+      case 'connectors':
+        return readOnlyAdminBadge;
+      case 'nodes':
+      case 'skills':
+      case 'memory':
+        return readOnlyEditorBadge;
+      default:
+        return undefined;
+    }
+  })();
+
+  const pageHeaderActions = (() => {
+    switch (engineDrawerTab) {
+      case 'members':
+        return (
+          <>
+            {!adminClaimed && (
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                onClick={() => setAuthModalOpen(true)}
+              >
+                认领管理员
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAuthModalOpen(true)}
+            >
+              切换账号
+            </Button>
+          </>
+        );
+      case 'nodes':
+        return (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canEditNodes}
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => void resetBuiltinNodeModules()}
+            >
+              重置
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canEditNodes}
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => setEditingNodeModule('new')}
+            >
+              新建模块
+            </Button>
+          </>
+        );
+      case 'skills':
+        return (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canEditNodes}
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setEditingSkill('new');
+              setSkillName('');
+              setSkillCat('visual');
+              setSkillDesc('');
+              setSkillKeywords('');
+              setSkillInstructions('');
+            }}
+          >
+            新建技能
+          </Button>
+        );
+      case 'memory':
+        return (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canEditNodes || runningEvolution !== null}
+              loading={runningEvolution === 'dream_consolidation'}
+              leftIcon={<Moon className="h-3.5 w-3.5" />}
+              onClick={async () => {
+                setRunningEvolution('dream_consolidation');
+                try {
+                  await runDreamEvolution('dream_consolidation');
+                } finally {
+                  setRunningEvolution(null);
+                }
+              }}
+            >
+              记忆沉淀
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canEditNodes || runningEvolution !== null}
+              loading={runningEvolution === 'hermes_evolution'}
+              leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={async () => {
+                setRunningEvolution('hermes_evolution');
+                try {
+                  await runDreamEvolution('hermes_evolution');
+                } finally {
+                  setRunningEvolution(null);
+                }
+              }}
+            >
+              技能复盘
+            </Button>
+          </>
+        );
+      case 'engine':
+        return (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => void loadRuntimeStatus()}
+            >
+              刷新
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!isAdmin || savingEngine}
+              loading={savingEngine}
+              leftIcon={<Save className="h-3.5 w-3.5" />}
+              onClick={() => void handleSaveEngineAll()}
+            >
+              保存配置
+            </Button>
+          </>
+        );
+      case 'workflows':
+        return wfDraft ? (
+          <>
+            <input
+              ref={wfUploadRef}
+              type="file"
+              accept="application/json"
+              onChange={handleWfFileUpload}
+              className="hidden"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!isAdmin}
+              leftIcon={<Upload className="h-3.5 w-3.5" />}
+              onClick={() => wfUploadRef.current?.click()}
+            >
+              导入 JSON
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!isAdmin}
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => void resetComfyWorkflow(wfDraft.workflow_key)}
+            >
+              重置
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!isAdmin}
+              leftIcon={<Save className="h-3.5 w-3.5" />}
+              onClick={() => void handleSaveWorkflow()}
+            >
+              保存模板
+            </Button>
+          </>
+        ) : null;
+      case 'oauth':
+        return oauthDraft ? (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!isAdmin}
+            leftIcon={<Save className="h-3.5 w-3.5" />}
+            onClick={() =>
+              void updateOAuthConfig(oauthDraft.provider, {
+                client_id: oauthDraft.client_id,
+                secret_env_var: oauthDraft.secret_env_var,
+                scopes: oauthDraft.scopes,
+                shop_domain: oauthDraft.shop_domain,
+                auth_url: oauthDraft.auth_url,
+                token_url: oauthDraft.token_url,
+                sync_target: oauthDraft.sync_target,
+                sync_branch: oauthDraft.sync_branch,
+                sync_path: oauthDraft.sync_path,
+                auto_sync: oauthDraft.auto_sync,
+              })
+            }
+          >
+            保存配置
+          </Button>
+        ) : null;
+      default:
+        return null;
+    }
+  })();
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] md:flex-row">
-      {/* Admin Navigation (Horizontal Tabs on Mobile, Slim Left Rail on Desktop) */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 md:w-[208px] md:border-b-0 md:border-r md:p-3">
-        <nav className="flex gap-1 overflow-x-auto pb-0.5 md:block md:space-y-0.5 md:overflow-visible md:pb-0">
+    <div className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] lg:flex-row">
+      {/* Desktop Left Navigation Rail (lg+) */}
+      <aside className="hidden lg:flex lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--ef-border)] lg:bg-[var(--ef-surface)] lg:p-3">
+        <nav aria-label="系统设置分类" className="space-y-0.5">
           {SIDEBAR_TABS.map((item) => {
             const Icon = item.icon;
             const active = engineDrawerTab === item.id;
-            const pendingEvo = evolutionProposals.filter(
-              (p) => p.status === 'pending'
-            ).length;
             const countText =
               item.id === 'members'
                 ? String(users.length)
                 : item.id === 'nodes'
-                ? String(nodeModules.length)
-                : item.id === 'skills'
-                ? String(skills.length)
-                : item.id === 'memory'
-                ? pendingEvo > 0
-                  ? `${memories.length} · ${pendingEvo}`
-                  : String(memories.length)
-                : null;
+                  ? String(nodeModules.length)
+                  : item.id === 'skills'
+                    ? String(skills.length)
+                    : item.id === 'memory'
+                      ? pendingEvoCount > 0
+                        ? `${memories.length} · ${pendingEvoCount}`
+                        : String(memories.length)
+                      : null;
+
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setEngineDrawerTab(item.id)}
-                className={`ef-spring flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap md:w-full ${
+                className={`ef-spring flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] ${
                   active
-                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                    ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]'
                     : 'text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5 truncate">
+                <span className="inline-flex min-w-0 items-center gap-2.5 truncate">
                   <Icon
                     className={`h-3.5 w-3.5 shrink-0 ${
                       active ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)]'
@@ -820,7 +1187,7 @@ export function SettingsAdminView() {
                 {countText && (
                   <span
                     className={`shrink-0 font-mono-tabular text-[10px] ${
-                      item.id === 'memory' && pendingEvo > 0
+                      item.id === 'memory' && pendingEvoCount > 0
                         ? 'text-[var(--ef-accent)]'
                         : 'text-[var(--ef-ink-muted)]'
                     }`}
@@ -833,11 +1200,11 @@ export function SettingsAdminView() {
           })}
         </nav>
 
-        <div className="mt-auto hidden border-t border-[var(--ef-border)] pt-3 md:block">
+        <div className="mt-auto border-t border-[var(--ef-border)] pt-3">
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            className="ef-spring flex w-full items-center gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-left hover:border-[var(--ef-border-strong)]"
+            className="ef-spring flex w-full items-center gap-2.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-left hover:border-[var(--ef-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ef-primary)] text-xs font-semibold text-[var(--ef-primary-ink)]">
               {(currentUser?.name || 'U').slice(0, 1)}
@@ -856,155 +1223,172 @@ export function SettingsAdminView() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-        <div className="mx-auto max-w-5xl space-y-5">
+      {/* Mobile & Tablet (< lg) Horizontal Tab Switcher */}
+      <div className="flex w-full min-w-0 shrink-0 items-center gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 lg:hidden">
+        <div className="min-w-0 flex-1">
+          <SegmentedTabs
+            ariaLabel="设置分类"
+            items={mobileTabItems}
+            value={engineDrawerTab}
+            onChange={setEngineDrawerTab}
+            size="sm"
+            variant="pill"
+            className="w-full"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setAuthModalOpen(true)}
+          aria-label="切换账号或登录"
+          className="ef-spring flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-primary)] text-xs font-semibold text-[var(--ef-primary-ink)]"
+        >
+          {(currentUser?.name || 'U').slice(0, 1)}
+        </button>
+      </div>
+
+      {/* Main Content Area via PageShell */}
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <PageShell
+          ariaLabel={activeTabMeta.pageTitle}
+          title={activeTabMeta.pageTitle}
+          badge={pageHeaderBadge}
+          actions={pageHeaderActions}
+          maxWidth="6xl"
+          compact
+          bodyClassName="space-y-4"
+        >
           {/* 1. Members & Multi-User RBAC */}
           {engineDrawerTab === 'members' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  团队成员与权限
-                </h2>
-                <div className="flex items-center gap-2">
-                  {!adminClaimed && (
-                    <button
-                      type="button"
-                      onClick={() => setAuthModalOpen(true)}
-                      className={primaryBtnCls}
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      认领管理员
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setAuthModalOpen(true)}
-                    className={ghostBtnCls}
-                  >
-                    切换账号
-                  </button>
-                </div>
-              </div>
-
               {isAdmin && (
-                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xs font-semibold text-[var(--ef-ink)]">工作区</span>
-                      <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                <SurfaceCard padding="sm">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="shrink-0 text-xs font-semibold text-[var(--ef-ink)]">
+                        工作区
+                      </span>
+                      <Badge variant="outline" mono className="max-w-[200px] truncate">
                         {workspaces.find((item) => item.id === currentWorkspaceId)?.name ||
                           '默认工作区'}
-                      </span>
+                      </Badge>
                     </div>
-                    <div className="flex w-full min-w-0 flex-1 flex-wrap justify-end gap-2 sm:w-auto sm:min-w-[280px]">
-                      <input
-                        type="text"
-                        value={newWorkspaceName}
-                        onChange={(event) => setNewWorkspaceName(event.target.value)}
-                        placeholder="新工作区名称"
-                        aria-label="新工作区名称"
-                        className={`min-w-0 flex-1 ${inputCls}`}
-                      />
-                      <button
-                        type="button"
+                    <div className="flex min-w-0 w-full flex-col gap-2 sm:w-auto sm:min-w-[280px] sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1">
+                        <Input
+                          inputSize="sm"
+                          type="text"
+                          value={newWorkspaceName}
+                          onChange={(event) => setNewWorkspaceName(event.target.value)}
+                          placeholder="新工作区名称"
+                          aria-label="新工作区名称"
+                        />
+                      </div>
+                      <Button
+                        variant="primary"
+                        size="sm"
                         disabled={creatingWorkspace || !newWorkspaceName.trim()}
+                        loading={creatingWorkspace}
+                        leftIcon={<Plus className="h-3.5 w-3.5" />}
                         onClick={() => void handleCreateWorkspace()}
-                        className={primaryBtnCls}
                       >
-                        <Plus className="h-3.5 w-3.5" />
                         新建工作区
-                      </button>
+                      </Button>
                     </div>
                   </div>
-                </div>
+                </SurfaceCard>
               )}
 
               {isAdmin && (
-                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[var(--ef-ink)]">审计日志</span>
-                    <button
-                      type="button"
-                      onClick={() => void loadAuditEvents()}
-                      className={ghostBtnCls}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      刷新
-                    </button>
-                  </div>
-                  <div className="mt-3 space-y-1.5">
-                    {auditEvents.length === 0 ? (
-                      <div className="rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-[11px] text-[var(--ef-ink-muted)]">
-                        暂无记录
+                <SurfaceCard padding="sm" className="space-y-3">
+                  <SectionHeader
+                    title="审计日志"
+                    actions={
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        leftIcon={<RotateCcw className="h-3 w-3" />}
+                        onClick={() => void loadAuditEvents()}
+                      >
+                        刷新
+                      </Button>
+                    }
+                  />
+                  {auditEvents.length === 0 ? (
+                    <EmptyState compact title="暂无审计记录" />
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <div className="min-w-0 space-y-1.5">
+                        {auditEvents.slice(0, 8).map((event) => (
+                          <div
+                            key={event.id}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
+                          >
+                            <span className="min-w-0 truncate text-[var(--ef-ink-secondary)]">
+                              {event.action} {event.target}
+                            </span>
+                            <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-muted)]">
+                              {event.status_code} ·{' '}
+                              {new Date(event.created_at).toLocaleTimeString()}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ) : (
-                      auditEvents.slice(0, 8).map((event) => (
-                        <div
-                          key={event.id}
-                          className="flex items-center justify-between gap-3 rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px]"
-                        >
-                          <span className="min-w-0 truncate text-[var(--ef-ink-secondary)]">
-                            {event.action} {event.target}
-                          </span>
-                          <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-muted)]">
-                            {event.status_code} ·{' '}
-                            {new Date(event.created_at).toLocaleTimeString()}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+                    </div>
+                  )}
+                </SurfaceCard>
               )}
 
               {isAdmin && (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
+                  <SurfaceCard padding="sm" className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--ef-ink)]">
                         孤立资产清理
                       </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="xs"
                           disabled={scanningOrphans}
+                          loading={scanningOrphans}
                           onClick={() => void previewOrphanAssets()}
-                          className={ghostBtnCls}
                         >
                           {scanningOrphans ? '扫描中…' : '预览'}
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="xs"
                           disabled={
                             cleaningOrphans || !orphanPreview || orphanPreview.count === 0
                           }
+                          loading={cleaningOrphans}
+                          leftIcon={<Trash2 className="h-3 w-3" />}
                           onClick={() => void cleanupOrphanAssets()}
-                          className="ef-spring inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[#DC2626] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
                           {cleaningOrphans ? '清理中…' : '清理'}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                     {orphanPreview && (
-                      <div className="mt-2.5 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                      <div className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                         {orphanPreview.count} 项 ·{' '}
                         {(orphanPreview.total_bytes / 1024 / 1024).toFixed(2)} MB
                       </div>
                     )}
-                  </div>
+                  </SurfaceCard>
 
-                  <div
-                    className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+                  <SurfaceCard
+                    padding="sm"
                     data-testid="admin-retention-panel"
+                    className="space-y-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--ef-ink)]">
                         数据保留策略
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <select
+                        <Select
+                          inputSize="sm"
                           aria-label="数据保留天数"
                           value={retentionDays}
                           onChange={(e) => {
@@ -1012,39 +1396,41 @@ export function SettingsAdminView() {
                             setRetentionDays(next);
                             setRetentionPreview(null);
                           }}
-                          className={selectCls}
+                          className="w-24"
                         >
                           {[7, 30, 90, 180].map((days) => (
                             <option key={days} value={days}>
                               {days} 天
                             </option>
                           ))}
-                        </select>
-                        <button
-                          type="button"
+                        </Select>
+                        <Button
+                          variant="outline"
+                          size="xs"
                           disabled={scanningRetention}
+                          loading={scanningRetention}
                           onClick={() => void previewRetentionPolicy()}
-                          className={ghostBtnCls}
                         >
                           {scanningRetention ? '统计中…' : '预览'}
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="xs"
                           disabled={
                             cleaningRetention ||
                             !retentionPreview ||
                             retentionPreview.prunable.total === 0
                           }
+                          loading={cleaningRetention}
+                          leftIcon={<Trash2 className="h-3 w-3" />}
                           onClick={() => void cleanupRetentionRecords()}
-                          className="ef-spring inline-flex items-center gap-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-medium text-[#DC2626] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
                           {cleaningRetention ? '清理中…' : '清理'}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                     {retentionPreview && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
                         <span>
                           可清理{' '}
                           <strong className="text-[var(--ef-ink)]">
@@ -1062,184 +1448,294 @@ export function SettingsAdminView() {
                         <span>审计受保护 {retentionPreview.protected.audit_events}</span>
                       </div>
                     )}
-                  </div>
+                  </SurfaceCard>
                 </div>
               )}
 
               {isAdmin && (
-                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
-                  <div className="mb-3 text-xs font-semibold text-[var(--ef-ink)]">添加成员</div>
+                <SurfaceCard padding="sm" className="space-y-3">
+                  <div className="text-xs font-semibold text-[var(--ef-ink)]">添加成员</div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
-                    <input
+                    <Input
+                      inputSize="sm"
                       type="text"
                       value={newMemberName}
                       onChange={(e) => setNewMemberName(e.target.value)}
                       placeholder="姓名"
-                      className={inputCls}
+                      className="min-w-0 w-full"
                     />
-                    <input
+                    <Input
+                      inputSize="sm"
                       type="email"
                       value={newMemberEmail}
                       onChange={(e) => setNewMemberEmail(e.target.value)}
                       placeholder="邮箱"
-                      className={`${inputCls} sm:col-span-2`}
+                      className="min-w-0 w-full sm:col-span-2"
                     />
-                    <select
+                    <Select
+                      inputSize="sm"
                       value={newMemberRole}
                       onChange={(e) => setNewMemberRole(e.target.value as UserRole)}
-                      className={selectCls}
+                      className="min-w-0 w-full"
                     >
                       {ROLE_OPTIONS.map((r) => (
                         <option key={r.value} value={r.value}>
                           {r.label}
                         </option>
                       ))}
-                    </select>
-                    <input
+                    </Select>
+                    <Input
+                      inputSize="sm"
                       type="password"
                       value={newMemberPass}
                       onChange={(e) => setNewMemberPass(e.target.value)}
                       placeholder="密码(可选)"
-                      className={inputCls}
+                      className="min-w-0 w-full"
                     />
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
+                      size="sm"
                       disabled={
                         addingMember || !newMemberName.trim() || !newMemberEmail.trim()
                       }
+                      loading={addingMember}
+                      leftIcon={<Plus className="h-3.5 w-3.5" />}
                       onClick={() => void handleAddMember()}
-                      className={primaryBtnCls}
+                      className="w-full"
                     >
-                      <Plus className="h-3.5 w-3.5" />
                       添加
-                    </button>
+                    </Button>
                   </div>
-                </div>
+                </SurfaceCard>
               )}
 
-              {/* Member Directory Table */}
-              <div className="overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)]">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[11px] text-[var(--ef-ink-muted)]">
-                    <tr>
-                      <th className="px-4 py-2.5 font-medium">成员</th>
-                      <th className="px-4 py-2.5 font-medium">角色</th>
-                      <th className="px-4 py-2.5 font-medium">状态</th>
-                      <th className="px-4 py-2.5 text-right font-medium">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--ef-border)]">
-                    {users.map((u) => {
-                      const online = onlineUserIds.has(u.id);
-                      return (
-                        <tr key={u.id} className="hover:bg-[var(--ef-surface-subtle)]">
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2.5">
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-xs font-semibold text-[var(--ef-ink)]">
-                                {u.name.slice(0, 1)}
-                              </span>
-                              <div>
-                                <div className="font-medium text-[var(--ef-ink)]">
-                                  {u.name}
-                                  {currentUser?.id === u.id && (
-                                    <span className="ml-1.5 text-[10px] text-[var(--ef-accent)]">
-                                      当前
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-[var(--ef-ink-muted)]">
-                                  {u.email}
-                                  {u.title ? ` · ${u.title}` : ''}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            {isAdmin ? (
-                              <select
-                                value={u.role}
-                                onChange={(e) =>
-                                  void updateWorkspaceUser(u.id, {
-                                    role: e.target.value as UserRole,
-                                  })
-                                }
-                                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                              >
-                                {ROLE_OPTIONS.map((r) => (
-                                  <option key={r.value} value={r.value}>
-                                    {r.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className="text-[var(--ef-ink-secondary)]">
-                                {ROLE_OPTIONS.find((r) => r.value === u.role)?.label}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-[11px] text-[var(--ef-ink-secondary)]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  online
-                                    ? 'bg-[#16A34A]'
-                                    : u.status === 'disabled'
-                                    ? 'bg-[#DC2626]'
-                                    : 'bg-[var(--ef-ink-subtle)]'
-                                }`}
-                              />
-                              {online
-                                ? '在线'
-                                : u.status === 'disabled'
+              {/* Member Directory: Desktop Table + Mobile Stacked Cards */}
+              <SurfaceCard padding="none" className="overflow-hidden">
+                {users.length === 0 ? (
+                  <div className="p-4">
+                    <EmptyState compact icon={Users} title="暂无成员记录" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden overflow-x-auto sm:block">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[11px] text-[var(--ef-ink-muted)]">
+                          <tr>
+                            <th className="px-4 py-2.5 font-medium">成员</th>
+                            <th className="px-4 py-2.5 font-medium">角色</th>
+                            <th className="px-4 py-2.5 font-medium">状态</th>
+                            <th className="px-4 py-2.5 text-right font-medium">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--ef-divider)]">
+                          {users.map((u) => {
+                            const online = onlineUserIds.has(u.id);
+                            const statusDot = online
+                              ? 'verified'
+                              : u.status === 'disabled'
+                                ? 'blocked'
+                                : 'muted';
+                            const statusLabel = online
+                              ? '在线'
+                              : u.status === 'disabled'
                                 ? '停用'
                                 : u.status === 'invited'
-                                ? '待激活'
-                                : '离线'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            {isAdmin && (
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
+                                  ? '待激活'
+                                  : '离线';
+                            return (
+                              <tr key={u.id} className="hover:bg-[var(--ef-surface-subtle)]">
+                                <td className="px-4 py-3">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-xs font-semibold text-[var(--ef-ink)]">
+                                      {u.name.slice(0, 1)}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="truncate font-medium text-[var(--ef-ink)]">
+                                        {u.name}
+                                        {currentUser?.id === u.id && (
+                                          <span className="ml-1.5 text-[10px] text-[var(--ef-accent)]">
+                                            当前
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                                        {u.email}
+                                        {u.title ? ` · ${u.title}` : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  {isAdmin ? (
+                                    <Select
+                                      inputSize="sm"
+                                      value={u.role}
+                                      onChange={(e) =>
+                                        void updateWorkspaceUser(u.id, {
+                                          role: e.target.value as UserRole,
+                                        })
+                                      }
+                                      className="w-28"
+                                    >
+                                      {ROLE_OPTIONS.map((r) => (
+                                        <option key={r.value} value={r.value}>
+                                          {r.label}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  ) : (
+                                    <span className="text-[var(--ef-ink-secondary)]">
+                                      {ROLE_OPTIONS.find((r) => r.value === u.role)?.label}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <Badge variant="neutral" dot={statusDot}>
+                                    {statusLabel}
+                                  </Badge>
+                                </td>
+                                <td className="px-4 py-3 text-right">
+                                  {isAdmin && (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <Button
+                                        variant="outline"
+                                        size="xs"
+                                        onClick={() =>
+                                          void updateWorkspaceUser(u.id, {
+                                            status:
+                                              u.status === 'disabled'
+                                                ? 'active'
+                                                : 'disabled',
+                                          })
+                                        }
+                                      >
+                                        {u.status === 'disabled' ? '启用' : '停用'}
+                                      </Button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void deleteWorkspaceUser(u.id)}
+                                        className="rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:text-[var(--ef-blocked)]"
+                                        aria-label={`移除 ${u.name}`}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Stacked Member Cards (< sm) */}
+                    <div className="divide-y divide-[var(--ef-divider)] sm:hidden">
+                      {users.map((u) => {
+                        const online = onlineUserIds.has(u.id);
+                        const statusDot = online
+                          ? 'verified'
+                          : u.status === 'disabled'
+                            ? 'blocked'
+                            : 'muted';
+                        const statusLabel = online
+                          ? '在线'
+                          : u.status === 'disabled'
+                            ? '停用'
+                            : u.status === 'invited'
+                              ? '待激活'
+                              : '离线';
+                        return (
+                          <div key={u.id} className="space-y-2.5 p-3.5 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-xs font-semibold text-[var(--ef-ink)]">
+                                  {u.name.slice(0, 1)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-[var(--ef-ink)]">
+                                    {u.name}
+                                    {currentUser?.id === u.id && (
+                                      <span className="ml-1.5 text-[10px] text-[var(--ef-accent)]">
+                                        当前
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                                    {u.email}
+                                  </div>
+                                </div>
+                              </div>
+                              <Badge variant="neutral" dot={statusDot}>
+                                {statusLabel}
+                              </Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              {isAdmin ? (
+                                <Select
+                                  inputSize="sm"
+                                  value={u.role}
+                                  onChange={(e) =>
                                     void updateWorkspaceUser(u.id, {
-                                      status:
-                                        u.status === 'disabled' ? 'active' : 'disabled',
+                                      role: e.target.value as UserRole,
                                     })
                                   }
-                                  className="rounded-lg border border-[var(--ef-border)] px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
+                                  className="w-28"
                                 >
-                                  {u.status === 'disabled' ? '启用' : '停用'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteWorkspaceUser(u.id)}
-                                  className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
-                                  aria-label={`移除 ${u.name}`}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                  {ROLE_OPTIONS.map((r) => (
+                                    <option key={r.value} value={r.value}>
+                                      {r.label}
+                                    </option>
+                                  ))}
+                                </Select>
+                              ) : (
+                                <span className="text-[11px] text-[var(--ef-ink-secondary)]">
+                                  {ROLE_OPTIONS.find((r) => r.value === u.role)?.label}
+                                </span>
+                              )}
+                              {isAdmin && (
+                                <div className="flex items-center gap-1.5">
+                                  <Button
+                                    variant="outline"
+                                    size="xs"
+                                    onClick={() =>
+                                      void updateWorkspaceUser(u.id, {
+                                        status:
+                                          u.status === 'disabled' ? 'active' : 'disabled',
+                                      })
+                                    }
+                                  >
+                                    {u.status === 'disabled' ? '启用' : '停用'}
+                                  </Button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void deleteWorkspaceUser(u.id)}
+                                    className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:text-[var(--ef-blocked)]"
+                                    aria-label={`移除 ${u.name}`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </SurfaceCard>
 
               {activityLog.length > 0 && (
-                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
-                  <div className="mb-2.5 text-xs font-semibold text-[var(--ef-ink)]">最近动态</div>
+                <SurfaceCard padding="sm" className="space-y-2.5">
+                  <div className="text-xs font-semibold text-[var(--ef-ink)]">最近动态</div>
                   <div className="space-y-2 text-xs">
                     {activityLog.slice(0, 8).map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2 last:border-0 last:pb-0"
+                        className="flex items-center justify-between gap-3 border-b border-[var(--ef-divider)] pb-2 last:border-0 last:pb-0"
                       >
-                        <div className="truncate text-[var(--ef-ink-secondary)]">
+                        <div className="min-w-0 truncate text-[var(--ef-ink-secondary)]">
                           <span className="font-medium text-[var(--ef-ink)]">
                             {item.actor_name}
                           </span>{' '}
@@ -1259,7 +1755,7 @@ export function SettingsAdminView() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </SurfaceCard>
               )}
             </>
           )}
@@ -1267,69 +1763,37 @@ export function SettingsAdminView() {
           {/* 2. Node Module Library Management */}
           {engineDrawerTab === 'nodes' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  节点模块
-                </h2>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!canEditNodes}
-                    onClick={() => void resetBuiltinNodeModules()}
-                    className={ghostBtnCls}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    重置
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canEditNodes}
-                    onClick={() => setEditingNodeModule('new')}
-                    className={primaryBtnCls}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    新建模块
-                  </button>
-                </div>
-              </div>
-
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
+                <Button
+                  variant={nodeFilterCat === 'all' ? 'primary' : 'outline'}
+                  size="xs"
+                  pill
                   onClick={() => setNodeFilterCat('all')}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                    nodeFilterCat === 'all'
-                      ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                      : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-                  }`}
                 >
                   全部 ({nodeModules.length})
-                </button>
+                </Button>
                 {NODE_MODULE_CATEGORIES.map((cat) => (
-                  <button
+                  <Button
                     key={cat.id}
-                    type="button"
+                    variant={nodeFilterCat === cat.id ? 'primary' : 'outline'}
+                    size="xs"
+                    pill
                     onClick={() => setNodeFilterCat(cat.id)}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                      nodeFilterCat === cat.id
-                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-                    }`}
                   >
                     {cat.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {nodeModules
-                  .filter(
-                    (m) => nodeFilterCat === 'all' || m.category === nodeFilterCat
-                  )
-                  .map((mod) => (
-                    <div
+              {filteredNodeModules.length === 0 ? (
+                <EmptyState compact icon={Blocks} title="当前分类暂无节点模块" />
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {filteredNodeModules.map((mod) => (
+                    <SurfaceCard
                       key={mod.key}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3"
+                      padding="sm"
+                      className="flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
@@ -1337,12 +1801,12 @@ export function SettingsAdminView() {
                           <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
                             {mod.name}
                           </span>
-                          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                          <Badge variant="outline" mono>
                             {mod.badge}
-                          </span>
+                          </Badge>
                         </div>
-                        <div className="mt-1 flex items-center gap-2 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                          <span>{mod.nodeType}</span>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                          <span className="truncate">{mod.nodeType}</span>
                           <span>·</span>
                           <span>
                             IN {(mod.inputs || []).length} / OUT{' '}
@@ -1364,255 +1828,139 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => void deleteNodeModule(mod.key)}
-                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-blocked)]"
                             aria-label={`删除 ${mod.name}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       )}
-                    </div>
+                    </SurfaceCard>
                   ))}
-              </div>
+                </div>
+              )}
             </>
           )}
 
-          {/* 2B. Skills & Plugins */}
+          {/* 3. Skills & Plugins */}
           {engineDrawerTab === 'skills' && (
             <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  技能与插件
-                </h2>
-                <button
-                  type="button"
-                  disabled={!canEditNodes}
-                  onClick={() => {
-                    setEditingSkill('new');
-                    setSkillName('');
-                    setSkillCat('visual');
-                    setSkillDesc('');
-                    setSkillKeywords('');
-                    setSkillInstructions('');
-                  }}
-                  className={primaryBtnCls}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  新建技能
-                </button>
-              </div>
-
-              {editingSkill && (
-                <div className="space-y-3 rounded-2xl border border-[var(--ef-primary)] bg-[var(--ef-surface)] p-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[var(--ef-ink)]">
-                      {editingSkill === 'new' ? '新建技能' : `编辑：${editingSkill.name}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingSkill(null)}
-                      className="text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
-                    >
-                      取消
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      value={skillName}
-                      onChange={(e) => setSkillName(e.target.value)}
-                      placeholder="名称"
-                      className={inputCls}
-                    />
-                    <select
-                      value={skillCat}
-                      onChange={(e) => setSkillCat(e.target.value as SkillCategory)}
-                      className={selectCls}
-                    >
-                      {SKILL_CATEGORIES.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={skillKeywords}
-                      onChange={(e) => setSkillKeywords(e.target.value)}
-                      placeholder="关键词（逗号分隔）"
-                      className={inputCls}
-                    />
-                  </div>
-                  <input
-                    type="text"
-                    value={skillDesc}
-                    onChange={(e) => setSkillDesc(e.target.value)}
-                    placeholder="简介"
-                    className={`w-full ${inputCls}`}
-                  />
-                  <textarea
-                    rows={4}
-                    value={skillInstructions}
-                    onChange={(e) => setSkillInstructions(e.target.value)}
-                    placeholder="SKILL.md 指令内容"
-                    className={`w-full font-mono-tabular ${inputCls}`}
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={!skillName.trim() || !skillInstructions.trim()}
-                      onClick={async () => {
-                        const kw = skillKeywords
-                          .split(/[,，\s]+/)
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        if (editingSkill === 'new') {
-                          await createSkill({
-                            name: skillName.trim(),
-                            category: skillCat,
-                            description: skillDesc.trim(),
-                            instructions: skillInstructions.trim(),
-                            trigger_keywords: kw,
-                          });
-                        } else {
-                          await updateSkill(editingSkill.id, {
-                            name: skillName.trim(),
-                            category: skillCat,
-                            description: skillDesc.trim(),
-                            instructions: skillInstructions.trim(),
-                            trigger_keywords: kw,
-                          });
-                        }
-                        setEditingSkill(null);
-                      }}
-                      className={primaryBtnCls}
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      保存
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                {skills.map((skill) => (
-                  <div
-                    key={skill.id}
-                    className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[var(--ef-ink)]">
-                            {skill.name}
-                          </span>
-                          <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                            v{skill.version}
-                          </span>
-                          <span className="rounded-md bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]">
-                            {SKILL_CATEGORIES.find((c) => c.id === skill.category)?.label ||
-                              skill.category}
-                          </span>
-                          {skill.optimized_count > 0 && (
-                            <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                              优化 {skill.optimized_count}
+              {skills.length === 0 ? (
+                <EmptyState compact icon={Sparkles} title="暂无自定义技能" />
+              ) : (
+                <div className="space-y-2.5">
+                  {skills.map((skill) => (
+                    <SurfaceCard key={skill.id} padding="sm" className="text-xs">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-[var(--ef-ink)]">
+                              {skill.name}
                             </span>
+                            <Badge variant="outline" mono>
+                              v{skill.version}
+                            </Badge>
+                            <Badge variant="neutral">
+                              {SKILL_CATEGORIES.find((c) => c.id === skill.category)?.label ||
+                                skill.category}
+                            </Badge>
+                            {skill.optimized_count > 0 && (
+                              <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                                优化 {skill.optimized_count}
+                              </span>
+                            )}
+                          </div>
+                          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                            {skill.instructions}
+                          </pre>
+                          {lastOptLog?.id === skill.id && (
+                            <div className="mt-2">
+                              <Badge variant="neutral" dot="verified">
+                                {lastOptLog.text}
+                              </Badge>
+                            </div>
                           )}
                         </div>
-                        <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
-                          {skill.instructions}
-                        </pre>
-                        {lastOptLog?.id === skill.id && (
-                          <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
-                            {lastOptLog.text}
+
+                        {canEditNodes && (
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              disabled={optimizingSkillId === skill.id}
+                              loading={optimizingSkillId === skill.id}
+                              leftIcon={<Wand2 className="h-3 w-3" />}
+                              onClick={async () => {
+                                setOptimizingSkillId(skill.id);
+                                try {
+                                  const res = await optimizeSkill(skill.id);
+                                  if (res?.changelog) {
+                                    setLastOptLog({ id: skill.id, text: res.changelog });
+                                  }
+                                } finally {
+                                  setOptimizingSkillId(null);
+                                }
+                              }}
+                            >
+                              优化
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateSkill(skill.id, { enabled: !skill.enabled })
+                              }
+                              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{
+                                  backgroundColor: skill.enabled
+                                    ? 'var(--ef-verified)'
+                                    : 'var(--ef-ink-subtle)',
+                                }}
+                              />
+                              {skill.enabled ? '启用' : '停用'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSkill(skill);
+                                setSkillName(skill.name);
+                                setSkillCat(skill.category);
+                                setSkillDesc(skill.description);
+                                setSkillKeywords(skill.trigger_keywords.join(', '));
+                                setSkillInstructions(skill.instructions);
+                              }}
+                              className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                              aria-label={`编辑 ${skill.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteSkill(skill.id)}
+                              className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-blocked)]"
+                              aria-label={`卸载 ${skill.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         )}
                       </div>
+                    </SurfaceCard>
+                  ))}
+                </div>
+              )}
 
-                      {canEditNodes && (
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={optimizingSkillId === skill.id}
-                            onClick={async () => {
-                              setOptimizingSkillId(skill.id);
-                              try {
-                                const res = await optimizeSkill(skill.id);
-                                if (res?.changelog) {
-                                  setLastOptLog({ id: skill.id, text: res.changelog });
-                                }
-                              } finally {
-                                setOptimizingSkillId(null);
-                              }
-                            }}
-                            className={ghostBtnCls}
-                          >
-                            {optimizingSkillId === skill.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Wand2 className="h-3 w-3" />
-                            )}
-                            优化
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void updateSkill(skill.id, { enabled: !skill.enabled })
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                skill.enabled ? 'bg-[#16A34A]' : 'bg-[var(--ef-ink-subtle)]'
-                              }`}
-                            />
-                            {skill.enabled ? '启用' : '停用'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingSkill(skill);
-                              setSkillName(skill.name);
-                              setSkillCat(skill.category);
-                              setSkillDesc(skill.description);
-                              setSkillKeywords(skill.trigger_keywords.join(', '));
-                              setSkillInstructions(skill.instructions);
-                            }}
-                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-                            aria-label={`编辑 ${skill.name}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void deleteSkill(skill.id)}
-                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
-                            aria-label={`卸载 ${skill.name}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {INSTALLABLE_SKILL_GALLERY.some(
-                (g) => !skills.some((s) => s.slug === g.slug)
-              ) && (
+              {installableSkills.length > 0 && (
                 <div className="space-y-2.5 pt-1">
-                  <div className="text-xs font-semibold text-[var(--ef-ink-secondary)]">
-                    技能市场
-                  </div>
+                  <SectionHeader title="可安装技能模板" />
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {INSTALLABLE_SKILL_GALLERY.filter(
-                      (g) => !skills.some((s) => s.slug === g.slug)
-                    ).map((item) => (
-                      <div
+                    {installableSkills.map((item) => (
+                      <SurfaceCard
                         key={item.slug}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
+                        padding="sm"
+                        className="flex items-center justify-between gap-3 text-xs"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium text-[var(--ef-ink)]">
@@ -1622,15 +1970,15 @@ export function SettingsAdminView() {
                             {SKILL_CATEGORIES.find((c) => c.id === item.category)?.label}
                           </div>
                         </div>
-                        <button
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="xs"
                           disabled={!canEditNodes}
                           onClick={() => void createSkill(item)}
-                          className={ghostBtnCls}
                         >
                           安装
-                        </button>
-                      </div>
+                        </Button>
+                      </SurfaceCard>
                     ))}
                   </div>
                 </div>
@@ -1638,165 +1986,132 @@ export function SettingsAdminView() {
             </>
           )}
 
-          {/* 2C. Layered Memory & Evolution */}
+          {/* 4. Layered Memory & Evolution */}
           {engineDrawerTab === 'memory' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  记忆与进化
-                </h2>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!canEditNodes || runningEvolution !== null}
-                    onClick={async () => {
-                      setRunningEvolution('dream_consolidation');
-                      try {
-                        await runDreamEvolution('dream_consolidation');
-                      } finally {
-                        setRunningEvolution(null);
-                      }
-                    }}
-                    className={ghostBtnCls}
-                  >
-                    {runningEvolution === 'dream_consolidation' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Moon className="h-3.5 w-3.5" />
-                    )}
-                    记忆沉淀
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canEditNodes || runningEvolution !== null}
-                    onClick={async () => {
-                      setRunningEvolution('hermes_evolution');
-                      try {
-                        await runDreamEvolution('hermes_evolution');
-                      } finally {
-                        setRunningEvolution(null);
-                      }
-                    }}
-                    className={primaryBtnCls}
-                  >
-                    {runningEvolution === 'hermes_evolution' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    技能复盘
-                  </button>
-                </div>
-              </div>
-
-              {evolutionProposals.some((p) => p.status === 'pending') && (
+              {pendingEvoCount > 0 && (
                 <div className="space-y-2.5">
-                  <div className="text-xs font-semibold text-[var(--ef-ink)]">
-                    待审核提案 ({evolutionProposals.filter((p) => p.status === 'pending').length})
-                  </div>
+                  <SectionHeader
+                    title={`待审核提案 (${pendingEvoCount})`}
+                    icon={Sparkles}
+                  />
                   {evolutionProposals
                     .filter((p) => p.status === 'pending')
                     .map((prop) => (
-                      <div
+                      <SurfaceCard
                         key={prop.id}
-                        className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-xs"
+                        padding="sm"
+                        className="border-[var(--ef-border-strong)] text-xs"
                       >
-                        <div className="flex items-start justify-between gap-3">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-semibold text-[var(--ef-ink)]">
                                 {prop.title}
                               </span>
-                              <span className="rounded-md bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                              <Badge variant="neutral" mono>
                                 {prop.kind === 'upgrade_skill' ? '升级技能' : '新技能'}
-                              </span>
+                              </Badge>
                             </div>
                             <p className="mt-1 text-[11px] text-[var(--ef-ink-muted)]">
                               {prop.rationale}
                             </p>
                             {prop.proposed_instructions && (
-                              <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] text-[var(--ef-ink-secondary)]">
+                              <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2 font-sans text-[11px] text-[var(--ef-ink-secondary)]">
                                 {prop.proposed_instructions}
                               </pre>
                             )}
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
+                            <Button
+                              variant="primary"
+                              size="xs"
+                              disabled={!canEditNodes}
                               onClick={() => void applyEvolutionProposal(prop.id)}
-                              className={primaryBtnCls}
                             >
                               采纳
-                            </button>
-                            <button
-                              type="button"
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              disabled={!canEditNodes}
                               onClick={() => void dismissEvolutionProposal(prop.id)}
-                              className={ghostBtnCls}
                             >
                               忽略
-                            </button>
+                            </Button>
                           </div>
                         </div>
-                      </div>
+                      </SurfaceCard>
                     ))}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 sm:grid-cols-6">
-                <input
-                  type="text"
-                  value={newMemTitle}
-                  onChange={(e) => setNewMemTitle(e.target.value)}
-                  placeholder="标题"
-                  className={`${inputCls} sm:col-span-2`}
-                />
-                <select
-                  value={newMemTier}
-                  onChange={(e) => setNewMemTier(e.target.value as MemoryTier)}
-                  className={selectCls}
-                >
-                  <option value="semantic">语义</option>
-                  <option value="procedural">流程</option>
-                  <option value="episodic">情景</option>
-                </select>
-                <select
-                  value={newMemScope}
-                  onChange={(e) => setNewMemScope(e.target.value as MemoryScope)}
-                  className={selectCls}
-                >
-                  <option value="global">全局</option>
-                  <option value="brand">品牌</option>
-                  <option value="sku">SKU</option>
-                  <option value="locale">语种</option>
-                </select>
-                <input
-                  type="text"
-                  value={newMemContent}
-                  onChange={(e) => setNewMemContent(e.target.value)}
-                  placeholder="内容"
-                  className={inputCls}
-                />
-                <button
-                  type="button"
-                  disabled={!newMemTitle.trim() || !newMemContent.trim()}
-                  onClick={async () => {
-                    const created = await createMemory({
-                      title: newMemTitle.trim(),
-                      tier: newMemTier,
-                      scope: newMemScope,
-                      content: newMemContent.trim(),
-                    });
-                    if (created) {
-                      setNewMemTitle('');
-                      setNewMemContent('');
-                    }
-                  }}
-                  className={primaryBtnCls}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  写入
-                </button>
-              </div>
+              <SurfaceCard padding="sm">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+                  <Input
+                    inputSize="sm"
+                    type="text"
+                    value={newMemTitle}
+                    onChange={(e) => setNewMemTitle(e.target.value)}
+                    placeholder="标题"
+                    disabled={!canEditNodes}
+                    className="min-w-0 w-full sm:col-span-2"
+                  />
+                  <Select
+                    inputSize="sm"
+                    value={newMemTier}
+                    onChange={(e) => setNewMemTier(e.target.value as MemoryTier)}
+                    disabled={!canEditNodes}
+                    className="min-w-0 w-full"
+                  >
+                    <option value="semantic">语义</option>
+                    <option value="procedural">流程</option>
+                    <option value="episodic">情景</option>
+                  </Select>
+                  <Select
+                    inputSize="sm"
+                    value={newMemScope}
+                    onChange={(e) => setNewMemScope(e.target.value as MemoryScope)}
+                    disabled={!canEditNodes}
+                    className="min-w-0 w-full"
+                  >
+                    <option value="global">全局</option>
+                    <option value="brand">品牌</option>
+                    <option value="sku">SKU</option>
+                    <option value="locale">语种</option>
+                  </Select>
+                  <Input
+                    inputSize="sm"
+                    type="text"
+                    value={newMemContent}
+                    onChange={(e) => setNewMemContent(e.target.value)}
+                    placeholder="内容"
+                    disabled={!canEditNodes}
+                    className="min-w-0 w-full"
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!canEditNodes || !newMemTitle.trim() || !newMemContent.trim()}
+                    leftIcon={<Plus className="h-3.5 w-3.5" />}
+                    onClick={async () => {
+                      const created = await createMemory({
+                        title: newMemTitle.trim(),
+                        tier: newMemTier,
+                        scope: newMemScope,
+                        content: newMemContent.trim(),
+                      });
+                      if (created) {
+                        setNewMemTitle('');
+                        setNewMemContent('');
+                      }
+                    }}
+                    className="w-full"
+                  >
+                    写入
+                  </Button>
+                </div>
+              </SurfaceCard>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
@@ -1807,28 +2122,27 @@ export function SettingsAdminView() {
                     { id: 'episodic', label: '情景' },
                   ] as const
                 ).map((t) => (
-                  <button
+                  <Button
                     key={t.id}
-                    type="button"
+                    variant={memFilterTier === t.id ? 'primary' : 'outline'}
+                    size="xs"
+                    pill
                     onClick={() => setMemFilterTier(t.id)}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                      memFilterTier === t.id
-                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-                    }`}
                   >
                     {t.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
-              <div className="space-y-2">
-                {memories
-                  .filter((m) => memFilterTier === 'all' || m.tier === memFilterTier)
-                  .map((mem) => (
-                    <div
+              {filteredMemories.length === 0 ? (
+                <EmptyState compact icon={Brain} title="暂无记忆条目" />
+              ) : (
+                <div className="space-y-2">
+                  {filteredMemories.map((mem) => (
+                    <SurfaceCard
                       key={mem.id}
-                      className="flex items-start justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
+                      padding="sm"
+                      className="flex items-start justify-between gap-3 text-xs"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1844,10 +2158,11 @@ export function SettingsAdminView() {
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
+                          disabled={!canEditNodes}
                           onClick={() =>
                             void updateMemory(mem.id, { pinned: !mem.pinned })
                           }
-                          className={`rounded-lg p-1.5 transition-colors ${
+                          className={`rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
                             mem.pinned
                               ? 'text-[var(--ef-accent)]'
                               : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
@@ -1860,31 +2175,34 @@ export function SettingsAdminView() {
                           <button
                             type="button"
                             onClick={() => void deleteMemory(mem.id)}
-                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:text-[#DC2626]"
+                            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:text-[var(--ef-blocked)]"
                             aria-label="删除记忆"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
-                    </div>
+                    </SurfaceCard>
                   ))}
-              </div>
+                </div>
+              )}
 
               {evolutionHistory.length > 0 && (
-                <div className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4">
-                  <div className="mb-2.5 text-xs font-semibold text-[var(--ef-ink)]">进化记录</div>
+                <SurfaceCard padding="sm" className="space-y-2.5">
+                  <div className="text-xs font-semibold text-[var(--ef-ink)]">进化记录</div>
                   <div className="space-y-2 text-xs">
                     {evolutionHistory.slice(0, 6).map((cyc) => (
                       <div
                         key={cyc.id}
-                        className="flex items-start justify-between gap-3 border-b border-[var(--ef-border)] pb-2 last:border-0 last:pb-0"
+                        className="flex items-start justify-between gap-3 border-b border-[var(--ef-divider)] pb-2 last:border-0 last:pb-0"
                       >
                         <div className="min-w-0 flex-1">
                           <span className="font-mono-tabular text-[10px] text-[var(--ef-accent)]">
                             {cyc.mode === 'dream_consolidation' ? 'DREAM' : 'HERMES'}
                           </span>
-                          <span className="ml-2 text-[var(--ef-ink-secondary)]">{cyc.summary}</span>
+                          <span className="ml-2 text-[var(--ef-ink-secondary)]">
+                            {cyc.summary}
+                          </span>
                         </div>
                         <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
                           +{cyc.memories_created} / +{cyc.proposals_created}
@@ -1892,129 +2210,98 @@ export function SettingsAdminView() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </SurfaceCard>
               )}
             </>
           )}
 
-          {/* 3. Engine & AI Models — Lovart Light × TapNow Dark Monochrome Compute Center */}
+          {/* 5. Engine & AI Models — Lovart Light × TapNow Dark Monochrome Compute Center */}
           {engineDrawerTab === 'engine' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  引擎与模型
-                </h2>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void loadRuntimeStatus()}
-                    className={ghostBtnCls}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    刷新
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingEngine}
-                    onClick={() => void handleSaveEngineAll()}
-                    className={primaryBtnCls}
-                  >
-                    {savingEngine ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
-                    保存配置
-                  </button>
-                </div>
-              </div>
-
               {/* Compact Monochrome Status Strip */}
-              <div
+              <SurfaceCard
+                padding="sm"
                 data-testid="engine-cost-transparency-strip"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 text-xs"
               >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      routingPolicy === 'local_batch'
-                        ? 'bg-[#16A34A]'
-                        : 'bg-[var(--ef-accent)]'
-                    }`}
-                  />
-                  <span className="font-medium text-[var(--ef-ink)]">
-                    {routingPolicy === 'local_batch'
-                      ? '本地免费 ¥0'
-                      : routingPolicy === 'cloud_flagship'
+                <Badge
+                  variant="neutral"
+                  dot={routingPolicy === 'local_batch' ? 'verified' : 'accent'}
+                >
+                  {routingPolicy === 'local_batch'
+                    ? '本地免费 ¥0'
+                    : routingPolicy === 'cloud_flagship'
                       ? '云端旗舰'
                       : '混合路由'}
-                  </span>
-                </div>
+                </Badge>
                 <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-                  <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
-                    IMG: {engineConfig.effective_image_mode || engineHealth?.runtime.image_renderer.mode || runtimeStatus?.image_renderer.mode || 'local'}
-                  </span>
-                  <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
-                    VID: {engineConfig.effective_video_mode || engineHealth?.runtime.video_renderer.mode || runtimeStatus?.video_renderer.mode || 'offline'}
-                  </span>
+                  <Badge variant="outline" mono>
+                    IMG:{' '}
+                    {engineConfig.effective_image_mode ||
+                      engineHealth?.runtime?.image_renderer?.mode ||
+                      runtimeStatus?.image_renderer?.mode ||
+                      'local'}
+                  </Badge>
+                  <Badge variant="outline" mono>
+                    VID:{' '}
+                    {engineConfig.effective_video_mode ||
+                      engineHealth?.runtime?.video_renderer?.mode ||
+                      runtimeStatus?.video_renderer?.mode ||
+                      'offline'}
+                  </Badge>
                   {runtimeStatus && (
-                    <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5">
+                    <Badge variant="outline" mono>
                       {runtimeStatus.app_env}
-                    </span>
+                    </Badge>
                   )}
                 </div>
-              </div>
+              </SurfaceCard>
 
               {/* 3-Way Hybrid Compute Routing Policy Cards */}
               <section className="space-y-2.5" aria-label="混合算力路由策略">
-                <div className="flex items-center gap-2">
-                  <Layers className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-                  <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
-                    算力路由策略
-                  </h3>
-                </div>
+                <SectionHeader title="算力路由策略" icon={Layers} />
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   {COMPUTE_ROUTING_PRESETS.map((preset) => {
                     const selected = routingPolicy === preset.id;
-                    const dotClass =
-                      preset.tier === 'local_free'
-                        ? 'bg-[#16A34A]'
-                        : 'bg-[var(--ef-accent)]';
                     return (
                       <button
                         key={preset.id}
                         type="button"
+                        disabled={!isAdmin}
                         data-testid={`routing-policy-card-${preset.id}`}
                         aria-pressed={selected}
                         onClick={() => setRoutingPolicy(preset.id)}
-                        className={`ef-spring flex flex-col justify-between rounded-2xl border p-4 text-left ${
+                        className={`ef-spring flex flex-col justify-between rounded-2xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-60 ${
                           selected
-                            ? 'border-[var(--ef-primary)] bg-[var(--ef-surface)] ring-1 ring-[var(--ef-primary)]'
+                            ? 'border-[var(--ef-primary)] bg-[var(--ef-surface)] ring-1 ring-[var(--ef-primary)] shadow-[var(--ef-shadow-card)]'
                             : 'border-[var(--ef-border)] bg-[var(--ef-surface)] hover:border-[var(--ef-border-strong)]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex w-full items-center justify-between gap-2">
                           <span className="font-display text-xs font-semibold text-[var(--ef-ink)]">
                             {preset.title}
                           </span>
-                          <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-medium text-[var(--ef-ink-muted)]">
-                            <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                          <Badge
+                            variant="neutral"
+                            mono
+                            dot={preset.tier === 'local_free' ? 'verified' : 'accent'}
+                          >
                             {preset.tier === 'local_free'
                               ? '¥0'
                               : preset.tier === 'hybrid'
-                              ? '混合'
-                              : '按量'}
-                          </span>
+                                ? '混合'
+                                : '按量'}
+                          </Badge>
                         </div>
-                        <div className="mt-3 space-y-1 border-t border-[var(--ef-border)] pt-2.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
-                          <div className="flex items-center justify-between">
+                        <div className="mt-3 w-full space-y-1 border-t border-[var(--ef-divider)] pt-2.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                          <div className="flex items-center justify-between gap-2">
                             <span className="text-[var(--ef-ink-muted)]">初稿</span>
-                            <span>{preset.draftRoute}</span>
+                            <span className="truncate">{preset.draftRoute}</span>
                           </div>
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span className="text-[var(--ef-ink-muted)]">终渲</span>
-                            <span>{preset.finalRoute}</span>
+                            <span className="truncate">{preset.finalRoute}</span>
                           </div>
                         </div>
                       </button>
@@ -2026,21 +2313,21 @@ export function SettingsAdminView() {
               {/* Side-by-Side Local First-Class vs Cloud Additive Engine Cards */}
               <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {/* LEFT: Local First-Class Compute */}
-                <div
+                <SurfaceCard
+                  padding="sm"
                   data-testid="local-first-class-engines-card"
-                  className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
+                  className="space-y-3 text-xs"
                 >
-                  <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2.5">
+                  <div className="flex items-center justify-between border-b border-[var(--ef-divider)] pb-2.5">
                     <div className="flex items-center gap-2">
                       <HardDrive className="h-3.5 w-3.5 text-[var(--ef-ink)]" />
                       <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
                         本地算力
                       </h3>
                     </div>
-                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                    <Badge variant="neutral" mono dot="verified">
                       本地 ¥0
-                    </span>
+                    </Badge>
                   </div>
 
                   {/* Local ComfyUI GPU */}
@@ -2050,34 +2337,40 @@ export function SettingsAdminView() {
                         <Server className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         <span className="font-medium text-[var(--ef-ink)]">ComfyUI GPU</span>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            engineHealth?.local_first_class.local_comfyui.configured
-                              ? 'bg-[#16A34A]'
-                              : 'bg-[var(--ef-ink-subtle)]'
-                          }`}
-                        />
-                        {engineHealth?.local_first_class.local_comfyui.active
+                      <Badge
+                        variant="neutral"
+                        dot={
+                          engineHealth?.local_first_class?.local_comfyui?.configured
+                            ? 'verified'
+                            : 'muted'
+                        }
+                      >
+                        {engineHealth?.local_first_class?.local_comfyui?.active
                           ? '生效'
-                          : engineHealth?.local_first_class.local_comfyui.configured
-                          ? '本地就绪'
-                          : '未配置'}
-                      </span>
+                          : engineHealth?.local_first_class?.local_comfyui?.configured
+                            ? '本地就绪'
+                            : '未配置'}
+                      </Badge>
                     </div>
 
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        value={serverUrl}
-                        onChange={(e) => setServerUrl(e.target.value)}
-                        placeholder="http://127.0.0.1:8188"
-                        aria-label="ComfyUI 服务地址"
-                        className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={testingComfy}
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <div className="min-w-0 flex-1">
+                        <Input
+                          inputSize="sm"
+                          mono
+                          type="url"
+                          value={serverUrl}
+                          disabled={!isAdmin}
+                          onChange={(e) => setServerUrl(e.target.value)}
+                          placeholder="http://127.0.0.1:8188"
+                          aria-label="ComfyUI 服务地址"
+                        />
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={testingComfy || !isAdmin}
+                        loading={testingComfy}
                         onClick={async () => {
                           setTestingComfy(true);
                           try {
@@ -2087,19 +2380,18 @@ export function SettingsAdminView() {
                             setTestingComfy(false);
                           }
                         }}
-                        className={ghostBtnCls}
                       >
                         {testingComfy ? '测试中' : '测通'}
-                      </button>
+                      </Button>
                     </div>
 
-                    <div className="flex items-center justify-between font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                      <span className="truncate">
+                    <div className="flex items-center justify-between gap-2 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      <span className="min-w-0 truncate">
                         {engineConfig.last_ping_message || '未测试'}
                       </span>
                       <span className="shrink-0">
                         GPU Lease:{' '}
-                        {engineHealth?.local_first_class.local_comfyui.gpu_lease_enabled !== false
+                        {engineHealth?.local_first_class?.local_comfyui?.gpu_lease_enabled !== false
                           ? 'ON'
                           : 'OFF'}
                       </span>
@@ -2113,9 +2405,11 @@ export function SettingsAdminView() {
                         <Cpu className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         <span className="font-medium text-[var(--ef-ink)]">本地 VLM</span>
                       </div>
-                      <button
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="xs"
                         disabled={testingVlm}
+                        loading={testingVlm}
                         onClick={async () => {
                           setTestingVlm(true);
                           try {
@@ -2129,38 +2423,30 @@ export function SettingsAdminView() {
                             setTestingVlm(false);
                           }
                         }}
-                        className={ghostBtnCls}
                       >
-                        {testingVlm && <Loader2 className="h-3 w-3 animate-spin" />}
                         测通
-                      </button>
+                      </Button>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                      <div className="truncate">
+                    <div className="grid grid-cols-1 gap-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)] sm:grid-cols-2">
+                      <div className="min-w-0 truncate">
                         <span className="text-[var(--ef-ink-muted)]">Planner </span>
-                        {engineHealth?.local_first_class.local_vlm.model || 'qwen3-1.7b'}
+                        {engineHealth?.local_first_class?.local_vlm?.model || 'qwen3-1.7b'}
                       </div>
-                      <div className="truncate">
+                      <div className="min-w-0 truncate">
                         <span className="text-[var(--ef-ink-muted)]">QA </span>
-                        {engineHealth?.local_first_class.local_vlm.qa_model ||
+                        {engineHealth?.local_first_class?.local_vlm?.qa_model ||
                           'qwen2.5-vl-3b-instruct'}
                       </div>
                     </div>
                     <div className="truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                      {engineHealth?.local_first_class.local_vlm.base_url ||
+                      {engineHealth?.local_first_class?.local_vlm?.base_url ||
                         'http://127.0.0.1:1234/v1'}
                     </div>
                     {vlmProbe && (
-                      <div
-                        role="status"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)]"
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            vlmProbe.ok ? 'bg-[#16A34A]' : 'bg-[#DC2626]'
-                          }`}
-                        />
-                        {vlmProbe.message}
+                      <div role="status" className="pt-0.5">
+                        <Badge variant="neutral" dot={vlmProbe.ok ? 'verified' : 'blocked'}>
+                          {vlmProbe.message}
+                        </Badge>
                       </div>
                     )}
                   </div>
@@ -2168,78 +2454,77 @@ export function SettingsAdminView() {
                   {/* Offline Preview */}
                   <div className="flex items-center justify-between rounded-xl bg-[var(--ef-surface-subtle)] px-3 py-2.5">
                     <span className="font-medium text-[var(--ef-ink)]">离线影棚预览</span>
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                    <Badge variant="neutral" dot="verified">
                       本地就绪
-                    </span>
+                    </Badge>
                   </div>
-                </div>
+                </SurfaceCard>
 
                 {/* RIGHT: Cloud-Additive Flagship Engines */}
-                <div
+                <SurfaceCard
+                  padding="sm"
                   data-testid="cloud-additive-engines-card"
-                  className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs"
+                  className="space-y-3 text-xs"
                 >
-                  <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-2.5">
+                  <div className="flex items-center justify-between border-b border-[var(--ef-divider)] pb-2.5">
                     <div className="flex items-center gap-2">
                       <Cloud className="h-3.5 w-3.5 text-[var(--ef-ink)]" />
                       <h3 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
                         云端引擎
                       </h3>
                     </div>
-                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--ef-accent)]" />
+                    <Badge variant="neutral" mono dot="accent">
                       按量计费
-                    </span>
+                    </Badge>
                   </div>
 
                   {/* Nano Banana Cloud Image */}
                   <div className="space-y-2 rounded-xl bg-[var(--ef-surface-subtle)] p-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                         <span className="font-medium text-[var(--ef-ink)]">Nano Banana</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              engineHealth?.cloud_engines.nano_banana.configured
-                                ? 'bg-[#16A34A]'
-                                : 'bg-[var(--ef-ink-subtle)]'
-                            }`}
-                          />
-                          {engineHealth?.cloud_engines.nano_banana.configured
+                        <Badge
+                          variant="neutral"
+                          dot={
+                            engineHealth?.cloud_engines?.nano_banana?.configured
+                              ? 'verified'
+                              : 'muted'
+                          }
+                        >
+                          {engineHealth?.cloud_engines?.nano_banana?.configured
                             ? '云端可用'
                             : '未配置'}
-                        </span>
-                        <button
-                          type="button"
+                        </Badge>
+                        <Button
+                          variant="outline"
+                          size="xs"
                           disabled={testingCloudProvider === 'nano_banana'}
+                          loading={testingCloudProvider === 'nano_banana'}
                           onClick={() => void handleTestCloudProvider('nano_banana')}
-                          className={ghostBtnCls}
                         >
-                          {testingCloudProvider === 'nano_banana' && (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          )}
                           探活
-                        </button>
+                        </Button>
                       </div>
                     </div>
 
-                    <select
+                    <Select
                       id="nano-banana-model-select"
+                      inputSize="sm"
+                      mono
                       aria-label="Nano Banana 模型"
                       value={nanoBananaModel}
+                      disabled={!isAdmin}
                       onChange={(e) => setNanoBananaModel(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                     >
                       {NANO_BANANA_MODEL_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
                           {opt.id}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
 
                   {/* Cloud Video Matrix */}
@@ -2251,12 +2536,12 @@ export function SettingsAdminView() {
 
                     <div className="space-y-1.5">
                       {CLOUD_VIDEO_PROVIDER_OPTIONS.map((prov) => {
-                        const statusInfo = engineHealth?.cloud_engines[prov.id];
+                        const statusInfo = engineHealth?.cloud_engines?.[prov.id];
                         const selected = cloudVideoProvider === prov.id;
                         return (
                           <div
                             key={prov.id}
-                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
                               selected
                                 ? 'border-[var(--ef-primary)] bg-[var(--ef-surface)]'
                                 : 'border-[var(--ef-border)] bg-[var(--ef-surface)]'
@@ -2264,11 +2549,12 @@ export function SettingsAdminView() {
                           >
                             <button
                               type="button"
+                              disabled={!isAdmin}
                               onClick={() => {
                                 setCloudVideoProvider(prov.id);
                                 setCloudVideoModel(statusInfo?.model || prov.defaultModel);
                               }}
-                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed"
                             >
                               <span
                                 className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${
@@ -2289,67 +2575,66 @@ export function SettingsAdminView() {
                               </span>
                             </button>
                             <div className="flex shrink-0 items-center gap-2">
-                              <span className="inline-flex items-center gap-1 text-[10px] text-[var(--ef-ink-muted)]">
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    statusInfo?.configured
-                                      ? 'bg-[#16A34A]'
-                                      : 'bg-[var(--ef-ink-subtle)]'
-                                  }`}
-                                />
+                              <Badge
+                                variant="neutral"
+                                dot={statusInfo?.configured ? 'verified' : 'muted'}
+                              >
                                 {statusInfo?.configured ? '可用' : '未配置'}
-                              </span>
-                              <button
-                                type="button"
+                              </Badge>
+                              <Button
+                                variant="outline"
+                                size="xs"
                                 disabled={testingCloudProvider === prov.id}
+                                loading={testingCloudProvider === prov.id}
                                 onClick={() => void handleTestCloudProvider(prov.id)}
-                                className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-45"
                               >
                                 {testingCloudProvider === prov.id ? '检测' : '探活'}
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         );
                       })}
                     </div>
 
-                    <div className="flex items-center gap-2 pt-0.5">
+                    <div className="flex flex-col gap-1.5 pt-0.5 sm:flex-row sm:items-center">
                       <label
                         htmlFor="cloud-video-model-input"
                         className="shrink-0 text-[11px] text-[var(--ef-ink-muted)]"
                       >
                         模型 ID
                       </label>
-                      <input
-                        id="cloud-video-model-input"
-                        type="text"
-                        value={cloudVideoModel}
-                        onChange={(e) => setCloudVideoModel(e.target.value)}
-                        placeholder="模型 ID"
-                        className="flex-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                      />
+                      <div className="min-w-0 flex-1">
+                        <Input
+                          id="cloud-video-model-input"
+                          inputSize="sm"
+                          mono
+                          type="text"
+                          value={cloudVideoModel}
+                          disabled={!isAdmin}
+                          onChange={(e) => setCloudVideoModel(e.target.value)}
+                          placeholder="模型 ID"
+                        />
+                      </div>
                     </div>
                   </div>
 
                   {cloudProbe && (
-                    <div
-                      role="status"
-                      className="inline-flex w-full items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]"
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          cloudProbe.ok ? 'bg-[#16A34A]' : 'bg-[#DC2626]'
-                        }`}
-                      />
-                      <span className="truncate">{cloudProbe.message}</span>
+                    <div role="status">
+                      <Badge
+                        variant="neutral"
+                        dot={cloudProbe.ok ? 'verified' : 'blocked'}
+                        className="max-w-full whitespace-normal"
+                      >
+                        {cloudProbe.message}
+                      </Badge>
                     </div>
                   )}
-                </div>
+                </SurfaceCard>
               </section>
 
               {/* Execution Preferences & Agent Brain */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
+                <SurfaceCard padding="sm" className="space-y-3 text-xs">
                   <div className="flex items-center gap-2 font-display text-xs font-semibold text-[var(--ef-ink)]">
                     <Server className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                     默认引擎与模型
@@ -2362,69 +2647,60 @@ export function SettingsAdminView() {
                         { id: 'gemini_cloud', label: '云端引擎' },
                       ] as const
                     ).map((opt) => (
-                      <button
+                      <Button
                         key={opt.id}
-                        type="button"
+                        variant={executionEngine === opt.id ? 'primary' : 'secondary'}
+                        size="sm"
+                        disabled={!isAdmin}
                         onClick={() => setExecutionEngine(opt.id)}
-                        className={`ef-spring rounded-xl border py-2 text-xs font-medium ${
-                          executionEngine === opt.id
-                            ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                            : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-                        }`}
                       >
                         {opt.label}
-                      </button>
+                      </Button>
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        图像路由
-                      </label>
-                      <select
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <Field label="图像路由">
+                      <Select
+                        inputSize="sm"
                         value={imageModePref}
+                        disabled={!isAdmin}
                         onChange={(e) =>
                           setImageModePref(e.target.value as 'inherit' | ImageEngineMode)
                         }
-                        className={`w-full ${selectCls}`}
                       >
                         {IMAGE_MODE_PREFERENCE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        视频路由
-                      </label>
-                      <select
+                      </Select>
+                    </Field>
+                    <Field label="视频路由">
+                      <Select
+                        inputSize="sm"
                         value={videoModePref}
+                        disabled={!isAdmin}
                         onChange={(e) =>
                           setVideoModePref(e.target.value as 'inherit' | VideoEngineMode)
                         }
-                        className={`w-full ${selectCls}`}
                       >
                         {VIDEO_MODE_PREFERENCE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
+                      </Select>
+                    </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        生图模型
-                      </label>
-                      <select
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <Field label="生图模型">
+                      <Select
+                        inputSize="sm"
                         value={defaultImageModel}
+                        disabled={!isAdmin}
                         onChange={(e) => setDefaultImageModel(e.target.value)}
-                        className={`w-full ${selectCls}`}
                       >
                         {!IMAGE_MODEL_OPTIONS.some((m) => m.id === defaultImageModel) &&
                           defaultImageModel && (
@@ -2435,16 +2711,14 @@ export function SettingsAdminView() {
                             {m.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        视频模型
-                      </label>
-                      <select
+                      </Select>
+                    </Field>
+                    <Field label="视频模型">
+                      <Select
+                        inputSize="sm"
                         value={defaultVideoModel}
+                        disabled={!isAdmin}
                         onChange={(e) => setDefaultVideoModel(e.target.value)}
-                        className={`w-full ${selectCls}`}
                       >
                         {!VIDEO_MODEL_OPTIONS.some((m) => m.id === defaultVideoModel) &&
                           defaultVideoModel && (
@@ -2455,74 +2729,67 @@ export function SettingsAdminView() {
                             {m.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
+                      </Select>
+                    </Field>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        画质
-                      </label>
-                      <select
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <Field label="画质">
+                      <Select
+                        inputSize="sm"
                         value={defaultImageSize}
+                        disabled={!isAdmin}
                         onChange={(e) =>
                           setDefaultImageSize(e.target.value as '1K' | '2K' | '4K')
                         }
-                        className={`w-full ${selectCls}`}
                       >
                         <option value="1K">1K</option>
                         <option value="2K">2K</option>
                         <option value="4K">4K</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        时长
-                      </label>
-                      <select
+                      </Select>
+                    </Field>
+                    <Field label="时长">
+                      <Select
+                        inputSize="sm"
                         value={defaultVideoDuration}
+                        disabled={!isAdmin}
                         onChange={(e) =>
                           setDefaultVideoDuration(e.target.value as '5s' | '8s' | '10s')
                         }
-                        className={`w-full ${selectCls}`}
                       >
                         <option value="5s">5s</option>
                         <option value="8s">8s</option>
                         <option value="10s">10s</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        并发
-                      </label>
-                      <input
+                      </Select>
+                    </Field>
+                    <Field label="并发">
+                      <Input
+                        inputSize="sm"
+                        mono
                         type="number"
                         min={1}
                         max={6}
                         value={maxConcurrent}
+                        disabled={!isAdmin}
                         onChange={(e) => setMaxConcurrent(Number(e.target.value) || 2)}
-                        className={`w-full font-mono-tabular ${inputCls}`}
                       />
-                    </div>
+                    </Field>
                   </div>
-                </div>
+                </SurfaceCard>
 
                 {/* Agent & VLM Card */}
-                <div className="space-y-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
+                <SurfaceCard padding="sm" className="space-y-3 text-xs">
                   <div className="flex items-center gap-2 font-display text-xs font-semibold text-[var(--ef-ink)]">
                     <Bot className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
                     Agent 与 VLM
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        策划 VLM
-                      </label>
-                      <select
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <Field label="策划 VLM">
+                      <Select
+                        inputSize="sm"
                         value={defaultVlm}
+                        disabled={!isAdmin}
                         onChange={(e) => setDefaultVlm(e.target.value)}
-                        className={`w-full ${selectCls}`}
                       >
                         {!VLM_MODEL_OPTIONS.some((m) => m.id === defaultVlm) && defaultVlm && (
                           <option value={defaultVlm}>{defaultVlm}</option>
@@ -2532,40 +2799,36 @@ export function SettingsAdminView() {
                             {m.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        角色预设
-                      </label>
-                      <select
+                      </Select>
+                    </Field>
+                    <Field label="角色预设">
+                      <Select
+                        inputSize="sm"
                         value={agentPersona}
+                        disabled={!isAdmin}
                         onChange={(e) => {
                           const p = e.target.value as AgentPersonaKey;
                           setAgentPersona(p);
                           const preset = AGENT_PERSONA_PRESETS.find((x) => x.key === p);
                           if (preset) setAgentPrompt(preset.systemPrompt);
                         }}
-                        className={`w-full ${selectCls}`}
                       >
                         {AGENT_PERSONA_PRESETS.map((p) => (
                           <option key={p.key} value={p.key}>
                             {p.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
+                      </Select>
+                    </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        推理模型
-                      </label>
-                      <select
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <Field label="推理模型">
+                      <Select
+                        inputSize="sm"
                         value={agentModel}
+                        disabled={!isAdmin}
                         onChange={(e) => setAgentModel(e.target.value)}
-                        className={`w-full ${selectCls}`}
                       >
                         {!VLM_MODEL_OPTIONS.some((m) => m.id === agentModel) && agentModel && (
                           <option value={agentModel}>{agentModel}</option>
@@ -2575,45 +2838,42 @@ export function SettingsAdminView() {
                             {m.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                        思考深度
-                      </label>
-                      <select
+                      </Select>
+                    </Field>
+                    <Field label="思考深度">
+                      <Select
+                        inputSize="sm"
                         value={agentThinking}
+                        disabled={!isAdmin}
                         onChange={(e) =>
                           setAgentThinking(e.target.value as AgentThinkingLevel)
                         }
-                        className={`w-full ${selectCls}`}
                       >
                         <option value="LOW">LOW</option>
                         <option value="MEDIUM">MEDIUM</option>
                         <option value="HIGH">HIGH</option>
-                      </select>
-                    </div>
+                      </Select>
+                    </Field>
                   </div>
 
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      System Prompt
-                    </label>
-                    <textarea
+                  <Field label="System Prompt">
+                    <Textarea
                       rows={3}
                       value={agentPrompt}
+                      disabled={!isAdmin}
                       onChange={(e) => setAgentPrompt(e.target.value)}
-                      className={`w-full resize-none ${inputCls}`}
+                      className="resize-none"
                     />
-                  </div>
-                </div>
+                  </Field>
+                </SurfaceCard>
               </div>
 
-              <details className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs">
-                <summary className="cursor-pointer font-medium text-[var(--ef-ink-secondary)]">
-                  环境变量 (.env)
-                </summary>
-                <pre className="mt-2.5 overflow-x-auto rounded-xl bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
+              <SurfaceCard padding="sm" className="text-xs">
+                <details>
+                  <summary className="cursor-pointer font-medium text-[var(--ef-ink-secondary)]">
+                    环境变量 (.env)
+                  </summary>
+                  <pre className="mt-2.5 overflow-x-auto rounded-xl bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[10px] leading-relaxed text-[var(--ef-ink-secondary)]">
 {`VLM_PROVIDER=local
 LOCAL_VLM_BASE_URL=http://127.0.0.1:1234/v1
 COMFYUI_MODE=local
@@ -2624,547 +2884,586 @@ GEMINI_API_KEY=<env>
 KLING_API_KEY=<env>
 SEEDANCE_API_BASE_URL=https://<endpoint>
 SEEDANCE_API_KEY=<env>`}
-                </pre>
-              </details>
+                  </pre>
+                </details>
+              </SurfaceCard>
             </>
           )}
 
-          {/* 4. ComfyUI Workflows */}
-          {engineDrawerTab === 'workflows' && wfDraft && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  ComfyUI 工作流
-                </h2>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={wfUploadRef}
-                    type="file"
-                    accept="application/json"
-                    onChange={handleWfFileUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => wfUploadRef.current?.click()}
-                    className={ghostBtnCls}
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    导入 JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void resetComfyWorkflow(wfDraft.workflow_key)}
-                    className={ghostBtnCls}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    重置
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveWorkflow()}
-                    className={primaryBtnCls}
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    保存模板
-                  </button>
+          {/* 6. ComfyUI Workflows */}
+          {engineDrawerTab === 'workflows' && (
+            wfDraft ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {engineConfig.workflows.map((wf) => (
+                    <Button
+                      key={wf.workflow_key}
+                      variant={selectedWfKey === wf.workflow_key ? 'primary' : 'outline'}
+                      size="xs"
+                      onClick={() => setSelectedWfKey(wf.workflow_key)}
+                    >
+                      {wf.name}
+                    </Button>
+                  ))}
                 </div>
-              </div>
 
-              <div className="flex flex-wrap gap-2">
-                {engineConfig.workflows.map((wf) => (
-                  <button
-                    key={wf.workflow_key}
-                    type="button"
-                    onClick={() => setSelectedWfKey(wf.workflow_key)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      selectedWfKey === wf.workflow_key
-                        ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                        : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                    }`}
-                  >
-                    {wf.name}
-                  </button>
-                ))}
-              </div>
+                <SurfaceCard padding="sm" className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <Field label="基础模型">
+                        <Input
+                          inputSize="sm"
+                          mono
+                          type="text"
+                          value={wfDraft.default_model}
+                          disabled={!isAdmin}
+                          onChange={(e) =>
+                            setWfDraft({ ...wfDraft, default_model: e.target.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                    <Field label="采样器">
+                      <Select
+                        inputSize="sm"
+                        mono
+                        value={wfDraft.sampler_name}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setWfDraft({ ...wfDraft, sampler_name: e.target.value })
+                        }
+                      >
+                        {SAMPLER_OPTIONS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label="Steps">
+                        <Input
+                          inputSize="sm"
+                          mono
+                          type="number"
+                          value={wfDraft.steps}
+                          disabled={!isAdmin}
+                          onChange={(e) =>
+                            setWfDraft({ ...wfDraft, steps: Number(e.target.value) })
+                          }
+                        />
+                      </Field>
+                      <Field label="CFG">
+                        <Input
+                          inputSize="sm"
+                          mono
+                          type="number"
+                          step="0.5"
+                          value={wfDraft.cfg}
+                          disabled={!isAdmin}
+                          onChange={(e) =>
+                            setWfDraft({ ...wfDraft, cfg: Number(e.target.value) })
+                          }
+                        />
+                      </Field>
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs sm:grid-cols-4">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                    基础模型
-                  </label>
-                  <input
-                    type="text"
-                    value={wfDraft.default_model}
-                    onChange={(e) =>
-                      setWfDraft({ ...wfDraft, default_model: e.target.value })
-                    }
-                    className={`w-full font-mono-tabular ${inputCls}`}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                    采样器
-                  </label>
-                  <select
-                    value={wfDraft.sampler_name}
-                    onChange={(e) =>
-                      setWfDraft({ ...wfDraft, sampler_name: e.target.value })
-                    }
-                    className={`w-full font-mono-tabular ${selectCls}`}
-                  >
-                    {SAMPLER_OPTIONS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Steps
-                    </label>
-                    <input
-                      type="number"
-                      value={wfDraft.steps}
-                      onChange={(e) =>
-                        setWfDraft({ ...wfDraft, steps: Number(e.target.value) })
-                      }
-                      className={`w-full font-mono-tabular ${inputCls}`}
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-[11px] text-[var(--ef-ink-muted)]">
+                        API Workflow JSON
+                      </span>
+                      {wfJsonText && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const blob = new Blob([wfJsonText], {
+                              type: 'application/json',
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `${wfDraft.workflow_key}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] hover:underline"
+                        >
+                          <Download className="h-3 w-3" />
+                          导出
+                        </button>
+                      )}
+                    </div>
+                    <Textarea
+                      rows={10}
+                      mono
+                      value={wfJsonText}
+                      disabled={!isAdmin}
+                      onChange={(e) => setWfJsonText(e.target.value)}
+                      placeholder='{ "3": { "class_type": "KSampler", ... } }'
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      CFG
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={wfDraft.cfg}
-                      onChange={(e) =>
-                        setWfDraft({ ...wfDraft, cfg: Number(e.target.value) })
-                      }
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
+                </SurfaceCard>
+              </>
+            ) : (
+              <EmptyState compact icon={Workflow} title="暂无可用 ComfyUI 工作流模板" />
+            )
+          )}
+
+          {/* 7. External Integrations & OAuth */}
+          {engineDrawerTab === 'oauth' && (
+            oauthDraft ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {(['github', 'notion', 'shopify', 'custom'] as OAuthProviderId[]).map(
+                    (pid) => {
+                      const st = oauthStatuses.find((x) => x.provider === pid);
+                      const isSelected = selectedOAuthProvider === pid;
+                      return (
+                        <Button
+                          key={pid}
+                          variant={isSelected ? 'primary' : 'outline'}
+                          size="xs"
+                          onClick={() => setSelectedOAuthProvider(pid)}
+                        >
+                          <span>{OAUTH_META[pid].label}</span>
+                          {st?.hasActiveSession && (
+                            <span
+                              aria-hidden="true"
+                              className="h-1.5 w-1.5 rounded-full bg-[var(--ef-verified)]"
+                            />
+                          )}
+                        </Button>
+                      );
+                    }
+                  )}
                 </div>
 
-                <div className="col-span-2 sm:col-span-4">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-[11px] text-[var(--ef-ink-muted)]">
-                      API Workflow JSON
-                    </span>
-                    {wfJsonText && (
+                <SurfaceCard padding="sm" className="space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-divider)] pb-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-semibold text-[var(--ef-ink)]">
+                        {OAUTH_META[selectedOAuthProvider].label}
+                      </span>
+                      <Badge
+                        variant="neutral"
+                        mono
+                        dot={currentOAuthStatus?.secretConfigured ? 'verified' : 'muted'}
+                      >
+                        {currentOAuthStatus?.secretConfigured
+                          ? `Secret 就绪 · ${currentOAuthStatus.secretEnvVar}`
+                          : `待配 ${oauthDraft.secret_env_var}`}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {currentOAuthStatus?.hasActiveSession ? (
+                        <Button
+                          variant="danger"
+                          size="xs"
+                          disabled={!isAdmin}
+                          leftIcon={<LogOut className="h-3.5 w-3.5" />}
+                          onClick={() => void disconnectOAuth(selectedOAuthProvider)}
+                        >
+                          断开授权
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          disabled={!isAdmin}
+                          leftIcon={<ExternalLink className="h-3.5 w-3.5" />}
+                          onClick={() => void handleConnectOAuth(selectedOAuthProvider)}
+                        >
+                          授权登录
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="Client ID">
+                      <Input
+                        inputSize="sm"
+                        mono
+                        type="text"
+                        value={oauthDraft.client_id}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, client_id: e.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Secret 环境变量">
+                      <Input
+                        inputSize="sm"
+                        mono
+                        type="text"
+                        value={oauthDraft.secret_env_var}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, secret_env_var: e.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Scopes">
+                      <Input
+                        inputSize="sm"
+                        mono
+                        type="text"
+                        value={oauthDraft.scopes}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, scopes: e.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="同步目标">
+                      <Input
+                        inputSize="sm"
+                        mono
+                        type="text"
+                        value={oauthDraft.sync_target || ''}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, sync_target: e.target.value })
+                        }
+                        placeholder="Repo / Page ID / URL"
+                      />
+                    </Field>
+                  </div>
+
+                  {selectedOAuthProvider === 'shopify' && (
+                    <Field label="Shopify 域名">
+                      <Input
+                        inputSize="sm"
+                        mono
+                        type="text"
+                        value={oauthDraft.shop_domain || ''}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, shop_domain: e.target.value })
+                        }
+                        placeholder="my-store.myshopify.com"
+                      />
+                    </Field>
+                  )}
+
+                  {currentOAuthStatus?.redirectUri && (
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
+                      <span className="min-w-0 truncate">
+                        {currentOAuthStatus.redirectUri}
+                      </span>
                       <button
                         type="button"
                         onClick={() => {
-                          const blob = new Blob([wfJsonText], {
-                            type: 'application/json',
-                          });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `${wfDraft.workflow_key}.json`;
-                          a.click();
-                          URL.revokeObjectURL(url);
+                          void navigator.clipboard.writeText(
+                            currentOAuthStatus.redirectUri
+                          );
+                          setNotice({ type: 'info', text: '已复制回调 URI' });
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] hover:underline"
+                        className="shrink-0 text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                        aria-label="复制回调 URI"
                       >
-                        <Download className="h-3 w-3" />
-                        导出
+                        <Copy className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                  </div>
-                  <textarea
-                    rows={10}
-                    value={wfJsonText}
-                    onChange={(e) => setWfJsonText(e.target.value)}
-                    placeholder='{ "3": { "class_type": "KSampler", ... } }'
-                    className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3 font-mono-tabular text-[11px] text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[var(--ef-accent)] focus:outline-none"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* 5. External Integrations & OAuth */}
-          {engineDrawerTab === 'oauth' && oauthDraft && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  OAuth 集成
-                </h2>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateOAuthConfig(oauthDraft.provider, {
-                      client_id: oauthDraft.client_id,
-                      secret_env_var: oauthDraft.secret_env_var,
-                      scopes: oauthDraft.scopes,
-                      shop_domain: oauthDraft.shop_domain,
-                      auth_url: oauthDraft.auth_url,
-                      token_url: oauthDraft.token_url,
-                      sync_target: oauthDraft.sync_target,
-                      sync_branch: oauthDraft.sync_branch,
-                      sync_path: oauthDraft.sync_path,
-                      auto_sync: oauthDraft.auto_sync,
-                    })
-                  }
-                  className={primaryBtnCls}
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  保存配置
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {(['github', 'notion', 'shopify', 'custom'] as OAuthProviderId[]).map(
-                  (pid) => {
-                    const st = oauthStatuses.find((x) => x.provider === pid);
-                    const isSelected = selectedOAuthProvider === pid;
-                    return (
-                      <button
-                        key={pid}
-                        type="button"
-                        onClick={() => setSelectedOAuthProvider(pid)}
-                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          isSelected
-                            ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                            : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-                        }`}
-                      >
-                        <span>{OAUTH_META[pid].label}</span>
-                        {st?.hasActiveSession && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
-                        )}
-                      </button>
-                    );
-                  }
-                )}
-              </div>
-
-              <div className="space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-semibold text-[var(--ef-ink)]">
-                      {OAUTH_META[selectedOAuthProvider].label}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          currentOAuthStatus?.secretConfigured
-                            ? 'bg-[#16A34A]'
-                            : 'bg-[var(--ef-ink-subtle)]'
-                        }`}
-                      />
-                      {currentOAuthStatus?.secretConfigured
-                        ? `Secret 就绪 · ${currentOAuthStatus.secretEnvVar}`
-                        : `待配 ${oauthDraft.secret_env_var}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {currentOAuthStatus?.hasActiveSession ? (
-                      <button
-                        type="button"
-                        onClick={() => void disconnectOAuth(selectedOAuthProvider)}
-                        className={`${ghostBtnCls} hover:text-[#DC2626]`}
-                      >
-                        <LogOut className="h-3.5 w-3.5" />
-                        断开授权
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleConnectOAuth(selectedOAuthProvider)}
-                        className={primaryBtnCls}
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        授权登录
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Client ID
-                    </label>
-                    <input
-                      type="text"
-                      value={oauthDraft.client_id}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, client_id: e.target.value })
-                      }
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Secret 环境变量
-                    </label>
-                    <input
-                      type="text"
-                      value={oauthDraft.secret_env_var}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, secret_env_var: e.target.value })
-                      }
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Scopes
-                    </label>
-                    <input
-                      type="text"
-                      value={oauthDraft.scopes}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, scopes: e.target.value })
-                      }
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      同步目标
-                    </label>
-                    <input
-                      type="text"
-                      value={oauthDraft.sync_target || ''}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, sync_target: e.target.value })
-                      }
-                      placeholder="Repo / Page ID / URL"
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
-                </div>
-
-                {selectedOAuthProvider === 'shopify' && (
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
-                      Shopify 域名
-                    </label>
-                    <input
-                      type="text"
-                      value={oauthDraft.shop_domain || ''}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, shop_domain: e.target.value })
-                      }
-                      placeholder="my-store.myshopify.com"
-                      className={`w-full font-mono-tabular ${inputCls}`}
-                    />
-                  </div>
-                )}
-
-                {currentOAuthStatus?.redirectUri && (
-                  <div className="flex items-center justify-between rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]">
-                    <span className="truncate">
-                      {currentOAuthStatus.redirectUri}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(
-                          currentOAuthStatus.redirectUri
-                        );
-                        setNotice({ type: 'info', text: '已复制回调 URI' });
-                      }}
-                      className="ml-2 shrink-0 text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
-                      aria-label="复制回调 URI"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={oauthDraft.auto_sync}
-                      onChange={(e) =>
-                        setOAuthDraft({ ...oauthDraft, auto_sync: e.target.checked })
-                      }
-                      className="accent-[var(--ef-accent)]"
-                    />
-                    渲染后自动同步
-                  </label>
-
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={syncSkuId}
-                      onChange={(e) => setSyncSkuId(e.target.value)}
-                      className={selectCls}
-                    >
-                      {skus.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.sku_code}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={syncingOAuth || !syncSkuId}
-                      onClick={async () => {
-                        setSyncingOAuth(true);
-                        try {
-                          await syncOAuthAssets(selectedOAuthProvider, syncSkuId);
-                        } finally {
-                          setSyncingOAuth(false);
-                        }
-                      }}
-                      className={`${ghostBtnCls} disabled:opacity-45`}
-                    >
-                      <CloudUpload className="h-3.5 w-3.5" />
-                      {syncingOAuth ? '同步中...' : '立即同步'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* 6. MCP & Plugins */}
-          {engineDrawerTab === 'connectors' && (
-            <>
-              <div className="flex items-center justify-between border-b border-[var(--ef-border)] pb-3">
-                <h2 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-                  MCP 与连接器
-                </h2>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 sm:grid-cols-6">
-                <input
-                  type="text"
-                  value={newConnName}
-                  onChange={(e) => setNewConnName(e.target.value)}
-                  placeholder="名称"
-                  className={inputCls}
-                />
-                <select
-                  value={newConnType}
-                  onChange={(e) => setNewConnType(e.target.value as ConnectorType)}
-                  className={selectCls}
-                >
-                  <option value="mcp">MCP HTTP</option>
-                  <option value="webhook">Webhook</option>
-                </select>
-                <input
-                  type="url"
-                  value={newConnUrl}
-                  onChange={(e) => setNewConnUrl(e.target.value)}
-                  placeholder="https://..."
-                  className={`font-mono-tabular sm:col-span-2 ${inputCls}`}
-                />
-                <input
-                  type="text"
-                  value={newConnAuthEnv}
-                  onChange={(e) => setNewConnAuthEnv(e.target.value)}
-                  placeholder="鉴权 Env"
-                  className={`font-mono-tabular ${inputCls}`}
-                />
-                <button
-                  type="button"
-                  disabled={!newConnName.trim() || !newConnUrl.trim()}
-                  onClick={() => void handleAddConnector()}
-                  className={`${primaryBtnCls} justify-center`}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  接入
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {connectors.map((conn) => (
-                  <div
-                    key={conn.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-3 text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
-                        <span className="font-semibold text-[var(--ef-ink)]">
-                          {conn.name}
-                        </span>
-                        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                          {conn.type.toUpperCase()}
-                        </span>
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            conn.status === 'connected'
-                              ? 'bg-[#16A34A]'
-                              : conn.status === 'error'
-                              ? 'bg-[#DC2626]'
-                              : 'bg-[var(--ef-ink-subtle)]'
-                          }`}
-                        />
-                        <span className="text-[10px] text-[var(--ef-ink-muted)]">
-                          {conn.status === 'connected'
-                            ? '已连通'
-                            : conn.status === 'error'
-                            ? '失败'
-                            : '待测'}
-                        </span>
-                      </div>
-                      <div className="mt-1 truncate font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
-                        {conn.endpoint_url || conn.provider}
-                        {conn.last_message ? ` · ${conn.last_message}` : ''}
-                      </div>
                     </div>
+                  )}
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={testingConnId === conn.id}
+                  <div className="flex flex-col gap-3 border-t border-[var(--ef-divider)] pt-3 sm:flex-row sm:items-center sm:justify-between">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ef-ink-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={oauthDraft.auto_sync}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setOAuthDraft({ ...oauthDraft, auto_sync: e.target.checked })
+                        }
+                      />
+                      渲染后自动同步
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select
+                        inputSize="sm"
+                        value={syncSkuId}
+                        disabled={!isAdmin || skus.length === 0}
+                        onChange={(e) => setSyncSkuId(e.target.value)}
+                        className="w-36"
+                      >
+                        {skus.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.sku_code}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!isAdmin || syncingOAuth || !syncSkuId}
+                        loading={syncingOAuth}
+                        leftIcon={<CloudUpload className="h-3.5 w-3.5" />}
                         onClick={async () => {
-                          setTestingConnId(conn.id);
+                          setSyncingOAuth(true);
                           try {
-                            await testConnector(conn.id);
+                            await syncOAuthAssets(selectedOAuthProvider, syncSkuId);
                           } finally {
-                            setTestingConnId(null);
+                            setSyncingOAuth(false);
                           }
                         }}
-                        className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                       >
-                        {testingConnId === conn.id ? '测试中' : '测通'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateConnector(conn.id, { enabled: !conn.enabled })
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors ${
-                          conn.enabled
-                            ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] font-medium text-[var(--ef-ink)]'
-                            : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            conn.enabled ? 'bg-[#16A34A]' : 'bg-[var(--ef-ink-subtle)]'
-                          }`}
-                        />
-                        {conn.enabled ? '已启用' : '已暂停'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteConnector(conn.id)}
-                        className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[#DC2626]"
-                        aria-label="删除连接器"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                        {syncingOAuth ? '同步中...' : '立即同步'}
+                      </Button>
                     </div>
                   </div>
-                ))}
-              </div>
+                </SurfaceCard>
+              </>
+            ) : (
+              <EmptyState compact icon={KeyRound} title="暂无 OAuth 配置" />
+            )
+          )}
+
+          {/* 8. MCP & Connectors */}
+          {engineDrawerTab === 'connectors' && (
+            <>
+              <SurfaceCard padding="sm">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
+                  <Input
+                    inputSize="sm"
+                    type="text"
+                    value={newConnName}
+                    disabled={!isAdmin}
+                    onChange={(e) => setNewConnName(e.target.value)}
+                    placeholder="名称"
+                    className="min-w-0 w-full"
+                  />
+                  <Select
+                    inputSize="sm"
+                    value={newConnType}
+                    disabled={!isAdmin}
+                    onChange={(e) => setNewConnType(e.target.value as ConnectorType)}
+                    className="min-w-0 w-full"
+                  >
+                    <option value="mcp">MCP HTTP</option>
+                    <option value="webhook">Webhook</option>
+                  </Select>
+                  <Input
+                    inputSize="sm"
+                    mono
+                    type="url"
+                    value={newConnUrl}
+                    disabled={!isAdmin}
+                    onChange={(e) => setNewConnUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="min-w-0 w-full sm:col-span-2"
+                  />
+                  <Input
+                    inputSize="sm"
+                    mono
+                    type="text"
+                    value={newConnAuthEnv}
+                    disabled={!isAdmin}
+                    onChange={(e) => setNewConnAuthEnv(e.target.value)}
+                    placeholder="鉴权 Env"
+                    className="min-w-0 w-full"
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!isAdmin || !newConnName.trim() || !newConnUrl.trim()}
+                    leftIcon={<Plus className="h-3.5 w-3.5" />}
+                    onClick={() => void handleAddConnector()}
+                    className="w-full"
+                  >
+                    接入
+                  </Button>
+                </div>
+              </SurfaceCard>
+
+              {connectors.length === 0 ? (
+                <EmptyState compact icon={PlugZap} title="暂未接入连接器" />
+              ) : (
+                <div className="space-y-2">
+                  {connectors.map((conn) => (
+                    <SurfaceCard
+                      key={conn.id}
+                      padding="sm"
+                      className="flex flex-col gap-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                          <span className="truncate font-semibold text-[var(--ef-ink)]">
+                            {conn.name}
+                          </span>
+                          <Badge variant="outline" mono>
+                            {conn.type.toUpperCase()}
+                          </Badge>
+                          <Badge
+                            variant="neutral"
+                            dot={
+                              conn.status === 'connected'
+                                ? 'verified'
+                                : conn.status === 'error'
+                                  ? 'blocked'
+                                  : 'muted'
+                            }
+                          >
+                            {conn.status === 'connected'
+                              ? '已连通'
+                              : conn.status === 'error'
+                                ? '失败'
+                                : '待测'}
+                          </Badge>
+                        </div>
+                        <div className="mt-1 truncate font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                          {conn.endpoint_url || conn.provider}
+                          {conn.last_message ? ` · ${conn.last_message}` : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          disabled={!isAdmin || testingConnId === conn.id}
+                          loading={testingConnId === conn.id}
+                          onClick={async () => {
+                            setTestingConnId(conn.id);
+                            try {
+                              await testConnector(conn.id);
+                            } finally {
+                              setTestingConnId(null);
+                            }
+                          }}
+                        >
+                          {testingConnId === conn.id ? '测试中' : '测通'}
+                        </Button>
+                        <button
+                          type="button"
+                          disabled={!isAdmin}
+                          onClick={() =>
+                            void updateConnector(conn.id, { enabled: !conn.enabled })
+                          }
+                          className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] transition-colors disabled:opacity-45 ${
+                            conn.enabled
+                              ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] font-medium text-[var(--ef-ink)]'
+                              : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
+                          }`}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor: conn.enabled
+                                ? 'var(--ef-verified)'
+                                : 'var(--ef-ink-subtle)',
+                            }}
+                          />
+                          {conn.enabled ? '已启用' : '已暂停'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isAdmin}
+                          onClick={() => void deleteConnector(conn.id)}
+                          className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-blocked)] disabled:opacity-40"
+                          aria-label="删除连接器"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </SurfaceCard>
+                  ))}
+                </div>
+              )}
             </>
           )}
-        </div>
+        </PageShell>
       </div>
+
+      {/* Skill Create / Edit Modal */}
+      <ModalShell
+        open={Boolean(editingSkill)}
+        onClose={() => setEditingSkill(null)}
+        title={
+          editingSkill === 'new'
+            ? '新建技能'
+            : editingSkill
+              ? `编辑技能 · ${editingSkill.name}`
+              : '技能编辑'
+        }
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setEditingSkill(null)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!skillName.trim() || !skillInstructions.trim() || savingSkill}
+              loading={savingSkill}
+              leftIcon={<Save className="h-3.5 w-3.5" />}
+              onClick={() => void handleSaveSkillModal()}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <Field label="名称" required>
+              <Input
+                inputSize="sm"
+                type="text"
+                value={skillName}
+                onChange={(e) => setSkillName(e.target.value)}
+                placeholder="技能名称"
+              />
+            </Field>
+            <Field label="分类">
+              <Select
+                inputSize="sm"
+                value={skillCat}
+                onChange={(e) => setSkillCat(e.target.value as SkillCategory)}
+              >
+                {SKILL_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="关键词">
+              <Input
+                inputSize="sm"
+                type="text"
+                value={skillKeywords}
+                onChange={(e) => setSkillKeywords(e.target.value)}
+                placeholder="逗号分隔"
+              />
+            </Field>
+          </div>
+          <Field label="简介">
+            <Input
+              inputSize="sm"
+              type="text"
+              value={skillDesc}
+              onChange={(e) => setSkillDesc(e.target.value)}
+              placeholder="简短功能说明"
+            />
+          </Field>
+          <Field label="SKILL.md 指令内容" required>
+            <Textarea
+              rows={5}
+              mono
+              value={skillInstructions}
+              onChange={(e) => setSkillInstructions(e.target.value)}
+              placeholder="SKILL.md 指令内容"
+            />
+          </Field>
+        </div>
+      </ModalShell>
 
       {editingNodeModule && (
         <NodeModuleEditorModal

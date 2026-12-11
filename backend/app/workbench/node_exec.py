@@ -777,6 +777,97 @@ def execute_node(body: dict, context: dict | None = None) -> dict:
             started,
         )
 
+    if node_type == "groupNode":
+        return _finish(
+            node_type,
+            "ok",
+            "节点组容器已跳过（非执行节点）",
+            {"group": True, "skipped": True},
+            started,
+        )
+
+    if node_type == "selectionGateNode":
+        upstream_by_id = _upstream_by_id(body)
+        tasks_by_id = {str(t.get("id") or ""): t for t in tasks if t.get("id")}
+        tasks_by_node = {str(t.get("node_id") or ""): t for t in tasks if t.get("node_id")}
+        candidates: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for src_id, val in upstream_by_id.items():
+            if not isinstance(val, dict):
+                continue
+            task_id = str(val.get("enqueued_task_id") or val.get("task_id") or "")
+            task_row = tasks_by_id.get(task_id) or tasks_by_node.get(src_id)
+            if task_row and not task_id:
+                task_id = str(task_row.get("id") or "")
+            image_url = (
+                val.get("output_url")
+                or val.get("image_url")
+                or (task_row.get("output_url") if task_row else None)
+            )
+            if not image_url and isinstance(val.get("source_images"), list) and val["source_images"]:
+                image_url = val["source_images"][0]
+            key = f"{src_id}:{task_id}"
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            candidates.append(
+                {
+                    "node_id": src_id,
+                    "task_id": task_id or None,
+                    "label": (task_row.get("title") if task_row else None) or src_id,
+                    "image_url": image_url,
+                    "output_url": image_url,
+                    "score": task_row.get("qa_score") if task_row else None,
+                }
+            )
+        if not candidates and tasks:
+            for task_row in tasks:
+                if task_row.get("task_type") == "video":
+                    continue
+                if task_row.get("output_url"):
+                    nid = str(task_row.get("node_id") or task_row.get("id"))
+                    candidates.append(
+                        {
+                            "node_id": nid,
+                            "task_id": task_row.get("id"),
+                            "label": task_row.get("title") or nid,
+                            "image_url": task_row.get("output_url"),
+                            "output_url": task_row.get("output_url"),
+                            "score": task_row.get("qa_score"),
+                        }
+                    )
+        try:
+            top_k = max(1, int(data.get("topK") or 1))
+        except (TypeError, ValueError):
+            top_k = 1
+        task_contracts = [
+            {
+                "task_id": task.get("id"),
+                "node_id": task.get("node_id"),
+                "task_type": task.get("task_type"),
+                "title": task.get("title"),
+                "status": task.get("status"),
+                "prompt_payload": task.get("prompt_payload") or {},
+            }
+            for task in tasks
+        ]
+        result = _finish(
+            node_type,
+            "ok",
+            f"选优检查点：收集到 {len(candidates)} 个候选（Top {top_k} 放行）",
+            {
+                "contract_version": 1,
+                "port_kind": "plan",
+                "pause_for_selection": True,
+                "top_k": top_k,
+                "candidates": candidates,
+                "tasks": task_contracts,
+            },
+            started,
+        )
+        result["pause_for_selection"] = True
+        return result
+
     if node_type in {"promptNode", "llmNode", "customNode"}:
         variables = _vars(context, upstream, resolved)
         template = str(

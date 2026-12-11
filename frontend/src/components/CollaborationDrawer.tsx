@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import { InfoTip } from './InfoTip';
+import { Badge, Button, SegmentedTabs, Textarea } from './ui';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: '管理员',
@@ -116,23 +116,25 @@ export function CollaborationDrawer() {
   };
 
   return (
-    <div className="fixed inset-y-0 right-0 z-40 flex w-[360px] flex-col border-l border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]">
+    <aside
+      role="complementary"
+      aria-label="团队协作"
+      className="ef-drawer-enter fixed inset-y-0 right-0 z-40 flex w-full max-w-full flex-col overflow-x-hidden border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:top-[48px] sm:w-[360px]"
+    >
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-[var(--ef-ink)]" />
-          <span className="text-xs font-semibold text-[var(--ef-ink)]">团队协作</span>
-          <InfoTip
-            content="实时同步在线成员、节点批注与操作记录。"
-            title="团队协作"
-          />
+        <div className="flex min-w-0 items-center gap-2">
+          <Users className="h-4 w-4 shrink-0 text-[var(--ef-ink)]" aria-hidden="true" />
+          <span className="truncate font-display text-xs font-semibold text-[var(--ef-ink)]">
+            团队协作
+          </span>
         </div>
         <button
           type="button"
           onClick={() => setCollabDrawerOpen(false)}
-          className="rounded-lg p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
           aria-label="关闭协作面板"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -140,10 +142,9 @@ export function CollaborationDrawer() {
       <div className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-2.5">
         <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ef-ink-muted)]">
           <span>在线协作者</span>
-          <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[var(--ef-ink-secondary)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" aria-hidden="true" />
+          <Badge variant="neutral" dot="verified" mono>
             {uniqueOnline.length} 在线
-          </span>
+          </Badge>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {uniqueOnline.length === 0 ? (
@@ -170,36 +171,29 @@ export function CollaborationDrawer() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-2">
-        <div className="flex items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
-          <button
-            type="button"
-            onClick={() => setTab('comments')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-              tab === 'comments'
-                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <MessageSquare className="h-3 w-3" />
-            批注 ({skuComments.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('activity')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-              tab === 'activity'
-                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                : 'text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <Clock className="h-3 w-3" />
-            动态 ({activityLog.length})
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] px-4 py-2">
+        <SegmentedTabs
+          ariaLabel="协作视图切换"
+          value={tab}
+          onChange={setTab}
+          items={[
+            {
+              id: 'comments',
+              label: '批注',
+              count: skuComments.length,
+              icon: MessageSquare,
+            },
+            {
+              id: 'activity',
+              label: '动态',
+              count: activityLog.length,
+              icon: Clock,
+            },
+          ]}
+        />
 
         {tab === 'comments' && (
-          <label className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--ef-ink-muted)]">
+          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
             <input
               type="checkbox"
               checked={showResolved}
@@ -264,10 +258,10 @@ export function CollaborationDrawer() {
                         type="button"
                         onClick={() => void toggleCommentResolved(c.id)}
                         title={c.resolved ? '重新打开' : '标记已解决'}
-                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[#16A34A]"
+                        className="rounded p-1 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-verified)]"
                       >
                         {c.resolved ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[#16A34A]" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ef-verified)]" />
                         ) : (
                           <Circle className="h-3.5 w-3.5" />
                         )}
@@ -347,7 +341,7 @@ export function CollaborationDrawer() {
         <div className="border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
           {canComment ? (
             <div className="flex items-end gap-2">
-              <textarea
+              <Textarea
                 rows={2}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -362,29 +356,32 @@ export function CollaborationDrawer() {
                     ? `针对 ${collabTargetNodeId} 写下修改意见...`
                     : `给 ${activeSku?.sku_code || '当前项目'} 添加批注...`
                 }
-                className="flex-1 resize-none rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
+                className="min-w-0 flex-1 resize-none"
               />
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="md"
+                loading={sending}
                 disabled={!draft.trim() || sending}
                 onClick={() => void handleSubmit()}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
                 aria-label="发送批注"
+                className="w-9 px-0"
               >
-                <Send className="h-3.5 w-3.5" />
-              </button>
+                {!sending && <Send className="h-3.5 w-3.5" aria-hidden="true" />}
+              </Button>
             </div>
           ) : (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="md"
               onClick={() => setAuthModalOpen(true)}
-              className="w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
+              className="w-full"
             >
               登录具备批注权限的账号
-            </button>
+            </Button>
           )}
         </div>
       )}
-    </div>
+    </aside>
   );
 }

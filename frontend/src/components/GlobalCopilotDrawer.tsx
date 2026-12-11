@@ -21,7 +21,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { StarterCard } from './ui';
+import { Badge, Button, StarterCard } from './ui';
 import {
   sendCopilotChat,
   type CopilotActionItem,
@@ -32,6 +32,7 @@ import {
 } from '../api/copilot';
 import {
   directPolishImage,
+  extractVideoFrames,
   getProposalHtmlUrl,
   runComplianceAudit,
   runRippleCheck,
@@ -40,14 +41,17 @@ import {
 import {
   normalizeView,
   useWorkbenchStore,
+  type SmartOpsTab,
+  type VideoDirectorTab,
   type WorkbenchView,
 } from '../store/useWorkbenchStore';
-import type { DirectPolishOperation } from '../types/workbench';
+import type { DirectPolishExtendedOperation } from '../types/workbench';
 
 interface ChatEntry {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  isError?: boolean;
   rationale?: CopilotRationaleItem[];
   actions?: CopilotActionItem[];
   followUps?: string[];
@@ -68,6 +72,10 @@ interface SlashSkillDef {
   source: SkillSourceTag;
   desc: string;
   defaultPrompt: string;
+  directExecute?: {
+    kind: string;
+    payload?: Record<string, unknown>;
+  };
 }
 
 const SOURCE_TAG_STYLES: Record<SkillSourceTag, string> = {
@@ -81,7 +89,7 @@ const SOURCE_TAG_STYLES: Record<SkillSourceTag, string> = {
     'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]',
 };
 
-const SLASH_SKILLS: SlashSkillDef[] = [
+export const SLASH_SKILLS: SlashSkillDef[] = [
   // Lovart (7)
   {
     id: 'ecommerce-strategy',
@@ -278,6 +286,55 @@ const SLASH_SKILLS: SlashSkillDef[] = [
     desc: '关键词价格带与痛点洞察 → 一键提图并转入批量任务与工作流',
     defaultPrompt: '请结合竞品调研提炼差异化视觉卖点，规划从调研提图到批量生产的最短链路',
   },
+  // Direct Studio / Director / Autonomous Actions
+  {
+    id: 'split-layers',
+    command: '/split-layers',
+    label: '拆分前后景图层',
+    source: 'Lovart',
+    desc: '立即将当前主图拆分为透明 RGBA 前景与干净背景底板',
+    defaultPrompt: '请将当前商品主图拆分为独立透明前景层与干净背景底板',
+    directExecute: {
+      kind: 'split_layers',
+      payload: { operation: 'split_layers' },
+    },
+  },
+  {
+    id: 'whitebox-previs',
+    command: '/whitebox-previs',
+    label: '3D 白模预演导演台',
+    source: 'LibTV',
+    desc: '直达 0 积分 3D 白模机位预演、球形打光与代码视频舞台',
+    defaultPrompt: '打开视频导演 3D 白模预演舞台并设置环绕运镜与 5600K 主光',
+    directExecute: {
+      kind: 'whitebox-previs',
+      payload: {},
+    },
+  },
+  {
+    id: 'extract-frames',
+    command: '/extract-frames',
+    label: '逐帧拉片拆解',
+    source: 'LibTV',
+    desc: '抽取参考视频关键帧并拆解叙事、运镜、动作与音频四轴',
+    defaultPrompt: '对当前 SKU 视频执行逐帧拉片抽帧并生成同源封面候选',
+    directExecute: {
+      kind: 'extract_frames',
+      payload: { mode: 'scene', max_frames: 8 },
+    },
+  },
+  {
+    id: 'autonomous-sweep',
+    command: '/autonomous-sweep',
+    label: '5 平台 AI 自主巡检',
+    source: '跨境电商',
+    desc: '进入智能自主托管面板，巡检 Amazon/TikTok/Ozon/美客多/独立站',
+    defaultPrompt: '切换到智能自主运营中心并启动 5 平台风控、补货与上架草案巡检',
+    directExecute: {
+      kind: 'autonomous_sweep',
+      payload: {},
+    },
+  },
 ];
 
 const WIZARD_STEPS: Array<{
@@ -451,8 +508,12 @@ export function GlobalCopilotDrawer() {
     setCopilotOpen,
     clearCopilotSeedPrompt,
     setActiveView,
+    setSmartOpsTab,
     openWorkspaceTab,
+    openStudioForTask,
     openVideoDirector,
+    setPendingVideoAction,
+    setPendingAutonomousSweep,
     fetchState,
     setNewSkuModalOpen,
     setEditingSkuId,
@@ -631,7 +692,7 @@ export function GlobalCopilotDrawer() {
     {
       id: 'copilot_welcome',
       role: 'assistant',
-      content: '输入 `/` 调用 24 项融合技能，`@` 引用资产，或直接提问。',
+      content: `输入 \`/\` 调用 ${SLASH_SKILLS.length} 项融合技能，\`@\` 引用资产，或直接提问。`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -711,15 +772,50 @@ export function GlobalCopilotDrawer() {
           },
         ]);
       } catch (error) {
+        const matchedSkill = resolvedSkillId
+          ? SLASH_SKILLS.find((s) => s.id === resolvedSkillId) ?? null
+          : null;
+        const fallbackActions: CopilotActionItem[] = [
+          ...(matchedSkill?.directExecute
+            ? [
+                {
+                  id: `fallback_skill_${matchedSkill.id}`,
+                  label: `本地执行：${matchedSkill.label}`,
+                  kind: matchedSkill.directExecute.kind as CopilotActionItem['kind'],
+                  payload: matchedSkill.directExecute.payload ?? {},
+                },
+              ]
+            : []),
+          {
+            id: 'fallback_smart_ops',
+            label: '打开智能运营',
+            kind: 'navigate',
+            payload: { view: 'smart-ops', smart_ops_tab: 'ops' },
+          },
+          {
+            id: 'fallback_studio',
+            label: '打开图像精修',
+            kind: 'navigate',
+            payload: { view: 'studio' },
+          },
+          {
+            id: 'fallback_workflow',
+            label: '打开工作流',
+            kind: 'navigate',
+            payload: { view: 'workflow' },
+          },
+        ];
         setMessages((prev) => [
           ...prev,
           {
             id: `err_${Date.now()}`,
             role: 'assistant',
+            isError: true,
             content:
               error instanceof Error
-                ? `请求失败：${error.message}。请确认当前账号已登录，或刷新后重试。`
-                : 'AI 副驾驶暂时无法响应，请稍后重试。',
+                ? `请求失败：${error.message}。已保留本地快捷入口，可直接跳转或调用技能。`
+                : 'AI 副驾驶暂时无法响应，已保留本地快捷入口，可直接跳转或调用技能。',
+            actions: fallbackActions,
           },
         ]);
       } finally {
@@ -884,8 +980,19 @@ export function GlobalCopilotDrawer() {
 
   const executeAction = async (msgId: string, action: CopilotActionItem) => {
     const key = `${msgId}:${action.id}`;
-    switch (action.kind) {
+    const actionKind = action.kind as string;
+    switch (actionKind) {
       case 'navigate': {
+        const smartOpsTab = action.payload.smart_ops_tab as SmartOpsTab | undefined;
+        const videoDirectorTab = action.payload.video_director_tab as VideoDirectorTab | undefined;
+        if (smartOpsTab) setSmartOpsTab(smartOpsTab);
+        if (videoDirectorTab) {
+          openVideoDirector(
+            videoDirectorTab,
+            String(action.payload.sku_id || '') || activeSku?.id || null
+          );
+          break;
+        }
         const targetView = action.payload.view as WorkbenchView | undefined;
         if (targetView) setActiveView(targetView);
         break;
@@ -1024,19 +1131,39 @@ export function GlobalCopilotDrawer() {
         });
         break;
       }
-      case 'direct_polish': {
+      case 'direct_polish':
+      case 'split_layers': {
         const targetImageUrl =
           String(action.payload.image_url || '').trim() ||
           activeTask?.output_url ||
           activeSku?.source_images?.[0] ||
           '';
-        const rawOp = String(action.payload.operation || 'clean_texture');
-        const operation: DirectPolishOperation =
-          rawOp === 'remove_bg' || rawOp === 'upscale_4k'
+        const rawOp = String(
+          action.payload.operation ||
+            (actionKind === 'split_layers' ? 'split_layers' : 'clean_texture')
+        );
+        const operation: DirectPolishExtendedOperation =
+          rawOp === 'remove_bg' ||
+          rawOp === 'upscale_4k' ||
+          rawOp === 'split_layers'
             ? rawOp
             : 'clean_texture';
+        const navigateToStudio = () => {
+          if (activeTask) openStudioForTask(activeTask.id);
+          else openWorkspaceTab('studio');
+        };
         if (!targetImageUrl) {
-          openWorkspaceTab('studio');
+          navigateToStudio();
+          dispatchStudioAction({
+            id: `${Date.now()}`,
+            type: operation === 'split_layers' ? 'split_layers' : 'direct_polish',
+            operation,
+            prompt:
+              typeof action.payload.prompt === 'string'
+                ? action.payload.prompt
+                : undefined,
+            payload: action.payload,
+          });
           setNotice({
             type: 'info',
             text: '请先在图像精修载入商品图后再执行精修',
@@ -1049,14 +1176,51 @@ export function GlobalCopilotDrawer() {
             image_url: targetImageUrl,
             sku_id: activeSku?.id ?? null,
             task_id: activeTask?.id ?? null,
-            replace_task_output: true,
+            replace_task_output: operation !== 'split_layers',
           });
           await fetchState();
+          if (!isInStudio) navigateToStudio();
+          if (operation === 'split_layers' && polished.foreground_url && polished.background_url) {
+            dispatchStudioAction({
+              id: `${Date.now()}`,
+              type: 'split_layers',
+              operation: 'split_layers',
+              prompt:
+                typeof action.payload.prompt === 'string'
+                  ? action.payload.prompt
+                  : undefined,
+              payload: {
+                ...action.payload,
+                completed: true,
+                dispatch_to_studio: true,
+                url: polished.url,
+                foreground_url: polished.foreground_url,
+                background_url: polished.background_url,
+              },
+            });
+          } else if (
+            action.payload.prompt &&
+            !action.payload.operation &&
+            operation === 'clean_texture'
+          ) {
+            dispatchStudioAction({
+              id: `${Date.now()}`,
+              type: 'direct_polish',
+              prompt: String(action.payload.prompt),
+              payload: {
+                completed: true,
+                url: polished.url,
+              },
+            });
+          }
           setNotice({
             type: 'info',
-            text: `2D 直操精修完成（${operation} · ${polished.engine_used} · SHA-256 已校验${
-              polished.has_alpha ? ' · RGBA 透明通道通过' : ''
-            }）`,
+            text:
+              operation === 'split_layers'
+                ? `图层拆分完成（前景 RGBA + 背景底板 · ${polished.engine_used}）`
+                : `2D 直操精修完成（${operation} · ${polished.engine_used} · SHA-256 已校验${
+                    polished.has_alpha ? ' · RGBA 透明通道通过' : ''
+                  }）`,
           });
         } catch (error) {
           setNotice({
@@ -1067,6 +1231,88 @@ export function GlobalCopilotDrawer() {
                 : '2D 直操精修失败，请检查底图路径后重试',
           });
         }
+        break;
+      }
+      case 'whitebox-previs':
+      case 'whitebox_previs':
+      case 'open_whitebox_previs': {
+        const targetSkuId =
+          String(action.payload.sku_id || '') || activeSku?.id || null;
+        openVideoDirector('whitebox-previs', targetSkuId);
+        setNotice({
+          type: 'info',
+          text: '已进入「视频导演 · 3D 白模预演」',
+        });
+        break;
+      }
+      case 'extract_frames': {
+        const targetSkuId =
+          String(action.payload.sku_id || '').trim() || activeSku?.id || '';
+        const sourceRef =
+          String(action.payload.source_ref || '').trim() ||
+          activeSku?.extra_videos?.[0] ||
+          '';
+        if (!targetSkuId) {
+          setNotice({
+            type: 'error',
+            text: '当前未选中 SKU，无法执行逐帧拉片',
+          });
+          break;
+        }
+        if (!sourceRef) {
+          setPendingVideoAction({
+            type: 'open_frame_deconstruct',
+            skuId: targetSkuId,
+          });
+          openVideoDirector('script', targetSkuId);
+          setNotice({
+            type: 'info',
+            text: '已进入视频导演台，请上传或输入视频链接后执行逐帧拉片',
+          });
+          break;
+        }
+        try {
+          const res = await extractVideoFrames(targetSkuId, {
+            source_ref: sourceRef,
+            mode: action.payload.mode === 'uniform' ? 'uniform' : 'scene',
+            max_frames:
+              typeof action.payload.max_frames === 'number'
+                ? action.payload.max_frames
+                : 8,
+          });
+          await fetchState();
+          setPendingVideoAction({
+            type: 'open_frame_deconstruct',
+            skuId: targetSkuId,
+            result: res,
+          });
+          openVideoDirector('script', targetSkuId);
+          setNotice({
+            type: 'info',
+            text: `逐帧拉片完成：共抽取 ${res.frames?.length ?? 0} 帧关键画面`,
+          });
+        } catch (error) {
+          setNotice({
+            type: 'error',
+            text:
+              error instanceof Error ? error.message : '逐帧拉片抽帧失败',
+          });
+        }
+        break;
+      }
+      case 'autonomous_sweep': {
+        setPendingAutonomousSweep({
+          trigger: action.payload.trigger !== false,
+          ...(typeof action.payload.platform === 'string'
+            ? { platform: action.payload.platform }
+            : {}),
+        });
+        setSmartOpsTab('autonomous');
+        setActiveView('smart-ops');
+        setNotice({
+          type: 'info',
+          text: '已进入「智能运营 · AI 自主托管」',
+        });
         break;
       }
       case 'slice_grid': {
@@ -1164,11 +1410,6 @@ export function GlobalCopilotDrawer() {
     setExecutedIds((prev) => ({ ...prev, [key]: true }));
   };
 
-  if (!isCopilotOpen) return null;
-
-  const activeSkillMeta = SLASH_SKILLS.find((s) => s.id === activeSkillId) || null;
-  const quickPrompts =
-    QUICK_PROMPTS_BY_VIEW[effectiveContextView] || QUICK_PROMPTS_BY_VIEW.home;
   const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : '';
   const visibleSlashSkills = useMemo(() => {
     if (!slashQuery) return SLASH_SKILLS;
@@ -1180,6 +1421,12 @@ export function GlobalCopilotDrawer() {
         s.desc.toLowerCase().includes(slashQuery)
     );
   }, [slashQuery]);
+
+  if (!isCopilotOpen) return null;
+
+  const activeSkillMeta = SLASH_SKILLS.find((s) => s.id === activeSkillId) || null;
+  const quickPrompts =
+    QUICK_PROMPTS_BY_VIEW[effectiveContextView] || QUICK_PROMPTS_BY_VIEW.home;
 
   const completeWizard = () => {
     const answers = { ...wizardDraft };
@@ -1204,7 +1451,7 @@ export function GlobalCopilotDrawer() {
     <aside
       role="complementary"
       aria-label="EcomFlow AI 副驾驶"
-      className="ef-drawer-enter fixed bottom-0 right-0 top-[52px] z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:w-[420px]"
+      className="ef-drawer-enter fixed inset-y-0 right-0 z-40 flex w-full max-w-full flex-col overflow-x-hidden border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:top-[48px] sm:w-[420px]"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
@@ -1246,7 +1493,7 @@ export function GlobalCopilotDrawer() {
                 {
                   id: 'copilot_welcome',
                   role: 'assistant',
-                  content: '输入 `/` 调用 24 项融合技能，`@` 引用资产，或直接提问。',
+                  content: `输入 \`/\` 调用 ${SLASH_SKILLS.length} 项融合技能，\`@\` 引用资产，或直接提问。`,
                 },
               ]);
               setExecutedIds({});
@@ -1369,7 +1616,7 @@ export function GlobalCopilotDrawer() {
             <div className="space-y-1 px-0.5 pt-2">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>EcomFlow Agent · 24 项融合技能</span>
+                <span>EcomFlow Agent · {SLASH_SKILLS.length} 项融合技能</span>
               </div>
               <h3 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)]">
                 今天一起创作点什么？
@@ -1474,7 +1721,9 @@ export function GlobalCopilotDrawer() {
                             className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{
                               backgroundColor:
-                                step.status === 'warn' ? '#DC2626' : '#16A34A',
+                                step.status === 'warn'
+                                  ? 'var(--ef-blocked)'
+                                  : 'var(--ef-verified)',
                             }}
                           />
                           <div className="min-w-0">
@@ -1493,12 +1742,30 @@ export function GlobalCopilotDrawer() {
               )}
 
               <div
-                className={`max-w-[94%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
-                  msg.role === 'user'
-                    ? 'border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
-                    : 'border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
+                className={`max-w-[94%] break-words whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                  msg.isError
+                    ? 'border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
+                    : msg.role === 'user'
+                      ? 'border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                      : 'border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
                 }`}
               >
+                {msg.role === 'assistant' && msg.isError && (
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium">
+                    <Badge variant="neutral" dot="blocked">
+                      本地快捷降级
+                    </Badge>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setPickerMode('slash');
+                      }}
+                    >
+                      打开 / 技能
+                    </Button>
+                  </div>
+                )}
                 {msg.role === 'assistant' && msg.mode && (
                   <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--ef-ink-muted)]">
                     <Bot className="h-3 w-3" />
@@ -1543,9 +1810,9 @@ export function GlobalCopilotDrawer() {
                             style={{
                               backgroundColor:
                                 item.tone === 'good'
-                                  ? '#16A34A'
+                                  ? 'var(--ef-verified)'
                                   : item.tone === 'warn'
-                                    ? '#DC2626'
+                                    ? 'var(--ef-blocked)'
                                     : 'var(--ef-accent)',
                             }}
                           />
@@ -1702,18 +1969,18 @@ export function GlobalCopilotDrawer() {
           <div
             role="listbox"
             data-testid="slash-skill-menu"
-            aria-label="调用 Lovart · TapNow · LibTV · 跨境电商 24 项融合技能"
+            aria-label={`调用 Lovart · TapNow · LibTV · 跨境电商 ${SLASH_SKILLS.length} 项融合技能`}
             className="absolute bottom-full left-3 right-3 z-20 mb-2 max-h-80 overflow-y-auto rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
           >
             <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
-              <span>24 项融合技能（{visibleSlashSkills.length}）</span>
+              <span>{SLASH_SKILLS.length} 项融合技能（{visibleSlashSkills.length}）</span>
               <button type="button" onClick={() => setPickerMode(null)}>
                 <X className="h-3 w-3" />
               </button>
             </div>
             {visibleSlashSkills.length === 0 ? (
               <div className="px-2.5 py-4 text-center text-[10px] text-[var(--ef-ink-muted)]">
-                未找到匹配的技能，可清空筛选查看全部 24 项
+                未找到匹配的技能，可清空筛选查看全部 {SLASH_SKILLS.length} 项
               </div>
             ) : (
               visibleSlashSkills.map((skill) => (
@@ -1724,7 +1991,15 @@ export function GlobalCopilotDrawer() {
                   onClick={() => {
                     setActiveSkillId(skill.id);
                     setPickerMode(null);
-                    if (skill.id === 'ecommerce-strategy') {
+                    if (skill.directExecute) {
+                      setInput('');
+                      void executeAction('slash', {
+                        id: skill.id,
+                        label: skill.label,
+                        kind: skill.directExecute.kind as CopilotActionItem['kind'],
+                        payload: skill.directExecute.payload ?? {},
+                      });
+                    } else if (skill.id === 'ecommerce-strategy') {
                       setWizardOpen(true);
                       setWizardStep(0);
                       setInput('');
@@ -1877,7 +2152,7 @@ export function GlobalCopilotDrawer() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                title="调用 24 项融合技能 (/)"
+                title={`调用 ${SLASH_SKILLS.length} 项融合技能 (/)`}
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'slash' ? null : 'slash'))
                 }

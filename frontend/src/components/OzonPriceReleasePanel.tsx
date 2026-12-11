@@ -7,7 +7,7 @@ import {
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 
 const panel = 'min-w-0 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5';
-const field = 'mt-1.5 min-h-10 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none disabled:opacity-50';
+const field = 'mt-1.5 min-h-10 w-full min-w-0 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none disabled:opacity-50';
 const primary = 'min-h-10 rounded-xl bg-[var(--ef-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-45';
 const secondary = 'min-h-10 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-45';
 const muted = 'text-xs leading-5 text-[var(--ef-ink-muted)]';
@@ -44,7 +44,7 @@ function PricePair({ before, after, currency }: { before: string; after: string;
   return (
     <div className="relative rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
       <ArrowRight aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[var(--ef-ink-muted)]" />
-      <dl className="grid grid-cols-2 gap-8">
+      <dl className="grid grid-cols-2 gap-4 sm:gap-8">
         <div>
           <dt className={muted}>原售价</dt>
           <dd className="mt-1 break-words font-mono-tabular text-sm text-[var(--ef-ink-secondary)]">{before} {currency}</dd>

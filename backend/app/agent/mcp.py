@@ -73,7 +73,8 @@ def initialize_result(params: dict[str, Any] | None) -> dict[str, Any]:
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": {"name": SERVER_NAME, "version": _server_version()},
         "instructions": (
-            "EcomFlow Studio 工具面：只读的运营简报、经营测算与上架预检。"
+            "EcomFlow Studio 工具面：只读的运营简报、自主巡检预演、经营测算、创意模型契约/预编排"
+            "与 5 平台（Amazon/TikTok/Ozon/美客多/独立站）上架预检。"
             "不会向任何平台写入，也不会修改任务状态。"
         ),
     }

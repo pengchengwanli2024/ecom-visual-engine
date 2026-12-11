@@ -63,7 +63,8 @@ async function json(response, status = 200) {
 }
 
 async function selectListing(page, release) {
-  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "经营测算", exact: true }).click();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "智能运营", exact: true }).click();
+  await page.getByRole("tab", { name: "上架发布", exact: true }).click();
   await page.getByRole("tab", { name: "上架审批", exact: true }).click();
   await page.getByRole("button", { name: `${release.frozen.sku} · ${release.frozen.title}` }).click();
 }

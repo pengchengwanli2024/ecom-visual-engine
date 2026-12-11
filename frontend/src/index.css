@@ -148,6 +148,7 @@
   body,
   #root {
     height: 100%;
+    max-width: 100%;
     font-family: var(--font-sans);
     background-color: var(--ef-bg);
     color: var(--ef-ink);

@@ -486,26 +486,33 @@ def _sanitize_storyboard(raw: dict[str, Any], existing: dict[str, Any] | None = 
         shot_dur = 3 if isinstance(raw_dur, bool) else max(1, min(20, int(raw_dur or 3)))
         raw_reshoot = item.get("reshoot_count", 0)
         reshoot_count = 0 if isinstance(raw_reshoot, bool) else max(0, int(raw_reshoot or 0))
-        shots.append(
-            {
-                "id": str(item.get("id") or f"shot_{idx}").strip()[:48],
-                "shot_no": idx,
-                "phase": phase,
-                "duration_sec": shot_dur,
-                "shot_size": str(item.get("shot_size") or "MS 中景").strip()[:60],
-                "camera_movement": str(item.get("camera_movement") or "slow push in").strip()[:100],
-                "camera_body": str(item.get("camera_body") or camera_body).strip()[:80],
-                "lens": str(item.get("lens") or lens).strip()[:80],
-                "aperture": str(item.get("aperture") or "f/2.8").strip()[:20],
-                "lighting_kelvin": _clamp_kelvin(item.get("lighting_kelvin", lighting_kelvin)),
-                "visual_prompt": str(item.get("visual_prompt") or "").strip()[:1200],
-                "voiceover": str(item.get("voiceover") or "").strip()[:400],
-                "subtitle_safe_zone": str(item.get("subtitle_safe_zone") or spec["safe_zone"]).strip()[:80],
-                "status": status,
-                "reshoot_count": reshoot_count,
-                "director_note": str(item.get("director_note") or "").strip()[:400],
-            }
-        )
+        shot_entry: dict[str, Any] = {
+            "id": str(item.get("id") or f"shot_{idx}").strip()[:48],
+            "shot_no": idx,
+            "phase": phase,
+            "duration_sec": shot_dur,
+            "shot_size": str(item.get("shot_size") or "MS 中景").strip()[:60],
+            "camera_movement": str(item.get("camera_movement") or "slow push in").strip()[:100],
+            "camera_body": str(item.get("camera_body") or camera_body).strip()[:80],
+            "lens": str(item.get("lens") or lens).strip()[:80],
+            "aperture": str(item.get("aperture") or "f/2.8").strip()[:20],
+            "lighting_kelvin": _clamp_kelvin(item.get("lighting_kelvin", lighting_kelvin)),
+            "visual_prompt": str(item.get("visual_prompt") or "").strip()[:1200],
+            "voiceover": str(item.get("voiceover") or "").strip()[:400],
+            "subtitle_safe_zone": str(item.get("subtitle_safe_zone") or spec["safe_zone"]).strip()[:80],
+            "status": status,
+            "reshoot_count": reshoot_count,
+            "director_note": str(item.get("director_note") or "").strip()[:400],
+        }
+        for opt_key, max_len in (
+            ("head_frame_url", 500),
+            ("tail_frame_url", 500),
+            ("sound_sfx", 200),
+            ("lighting_mood", 160),
+        ):
+            if item.get(opt_key):
+                shot_entry[opt_key] = str(item[opt_key]).strip()[:max_len]
+        shots.append(shot_entry)
 
     raw_locks = raw.get("asset_locks")
     if not isinstance(raw_locks, list):
@@ -1380,18 +1387,19 @@ def _sanitize_timeline_payload(
         for idx, item in enumerate(raw_vo[:48], start=1):
             if not isinstance(item, dict):
                 continue
-            voiceover_track.append(
-                {
-                    "id": str(item.get("id") or f"vo{idx}").strip()[:48],
-                    "shot_id": str(item.get("shot_id") or "").strip()[:48],
-                    "text": str(item.get("text") or "").strip()[:400],
-                    "lang": str(item.get("lang") or default_lang).strip()[:16],
-                    "voice_id": str(item.get("voice_id") or "voice_warm_neutral_01").strip()[:80],
-                    "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
-                    "duration_sec": _parse_pos_sec(item.get("duration_sec"), 3.0),
-                    "gain_db": _format_db(_parse_decibel(item.get("gain_db"), default=0.0)),
-                }
-            )
+            vo_entry: dict[str, Any] = {
+                "id": str(item.get("id") or f"vo{idx}").strip()[:48],
+                "shot_id": str(item.get("shot_id") or "").strip()[:48],
+                "text": str(item.get("text") or "").strip()[:400],
+                "lang": str(item.get("lang") or default_lang).strip()[:16],
+                "voice_id": str(item.get("voice_id") or "voice_warm_neutral_01").strip()[:80],
+                "start_sec": _parse_nonneg_sec(item.get("start_sec"), 0.0),
+                "duration_sec": _parse_pos_sec(item.get("duration_sec"), 3.0),
+                "gain_db": _format_db(_parse_decibel(item.get("gain_db"), default=0.0)),
+            }
+            if item.get("audio_url"):
+                vo_entry["audio_url"] = str(item["audio_url"]).strip()[:500]
+            voiceover_track.append(vo_entry)
     else:
         voiceover_track = default_vo
 
@@ -1411,6 +1419,8 @@ def _sanitize_timeline_payload(
             }
             if isinstance(item.get("bpm"), (int, float)) and not isinstance(item.get("bpm"), bool):
                 entry["bpm"] = max(40, min(220, int(item["bpm"])))
+            if item.get("audio_url"):
+                entry["audio_url"] = str(item["audio_url"]).strip()[:500]
             music_track.append(entry)
     else:
         music_track = [

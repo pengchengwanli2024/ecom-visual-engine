@@ -335,8 +335,9 @@ MARKETPLACE_CATALOG: tuple[dict[str, Any], ...] = (
             "切片后直接归档到当前 SKU 成品目录",
         ],
         "launch_target": {
-            "view": "studio",
-            "copilot_skill_id": "grid-storyboard",
+            "view": "video",
+            "sub_tab": "whitebox-previs",
+            "copilot_skill_id": "tapnow-code-video-pipeline",
         },
     },
     {

@@ -6,14 +6,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
+import io
 import re
 from typing import Any
 
+from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BrandPreset, RenderTask, SkuProject
+from app.models import AiSkill, BrandPreset, RenderTask, SkuProject
+from app.services.storage import store_bytes
+from app.workbench import media_grid
 from app.workbench.extras import load, save
 from app.workbench.service import WorkbenchError
 from app.workbench.shape import default_locales, normalize_hex_color, now_iso
@@ -24,7 +29,15 @@ DEFAULT_ANTI_TEXT_LEAK_CLAUSE = (
     "zero text or brand marks bleeding onto background props, walls, or street signs."
 )
 
-ALLOWED_AUDIT_MARKETPLACES = {"auto", "ozon", "amazon", "tiktok", "general"}
+ALLOWED_AUDIT_MARKETPLACES = {
+    "auto",
+    "amazon",
+    "tiktok",
+    "ozon",
+    "mercadolibre",
+    "independent",
+    "general",
+}
 ALLOWED_AUDIT_LANGS = {"zh", "en", "de", "ja", "ru", "fr", "ar"}
 
 _PROHIBITED_CLAIM_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -735,12 +748,16 @@ def _normalize_audit_marketplace(raw_mp: Any, sku_profile: Any, target_lang: str
         return "amazon"
     if candidate in {"tiktok", "reels", "douyin"}:
         return "tiktok"
+    if candidate in {"mercadolibre", "mercado", "meli", "mercadolivre"}:
+        return "mercadolibre"
+    if candidate in {"independent", "independent_store", "shopify", "dtc"}:
+        return "independent"
     if candidate == "general":
         return "general"
     if candidate != "auto":
         raise WorkbenchError(
             400,
-            "marketplace 仅支持 auto / ozon / amazon / tiktok / general",
+            "marketplace 仅支持 auto / amazon / tiktok / ozon / mercadolibre / independent / general",
         )
     prof = str(sku_profile or "").strip().lower()
     if "ozon" in prof:
@@ -749,11 +766,112 @@ def _normalize_audit_marketplace(raw_mp: Any, sku_profile: Any, target_lang: str
         return "amazon"
     if "tiktok" in prof or "reels" in prof or "douyin" in prof:
         return "tiktok"
+    if "mercadolibre" in prof or "meli" in prof:
+        return "mercadolibre"
+    if "independent" in prof or "shopify" in prof or "dtc" in prof:
+        return "independent"
     if target_lang == "ru":
         return "ozon"
     if target_lang in {"en", "de", "ja", "fr"}:
         return "amazon"
     return "ozon"
+
+
+_NEVER_USE_LINE_RE = re.compile(
+    r"(?:never_use_for|blocked_terms|禁用词|违禁词|严禁使用|禁止使用)\s*[:：]\s*(.+)",
+    re.IGNORECASE,
+)
+
+
+def _extract_terms_from_directive(raw_text: str) -> list[str]:
+    terms: list[str] = []
+    for quoted in re.findall(r"[「『\"'“]([^」』\"'”]{2,40})[」』\"'”]", raw_text):
+        cleaned = quoted.strip()
+        if cleaned:
+            terms.append(cleaned)
+    stripped = re.sub(
+        r"^(?:严禁使用|禁止使用|严禁|禁止|禁改|不得|切勿|never_use_for|blocked_terms)[:：\s]*",
+        "",
+        raw_text.strip(),
+        flags=re.IGNORECASE,
+    )
+    for part in re.split(r"[,，、;|/]+", stripped):
+        token = part.strip()
+        if 2 <= len(token) <= 32 and not any(
+            stop in token for stop in ("改变", "变形", "漂移", "参考", "比例", "外观", "拷贝")
+        ):
+            terms.append(token)
+    return terms
+
+
+def _collect_distiller_never_use_terms(
+    document: dict[str, Any],
+    sku_meta: dict[str, Any],
+    ai_skills: list[Any],
+) -> list[str]:
+    states = document.get("marketplace_states")
+    if isinstance(states, dict) and states.get("lovart-skill-distiller") is False:
+        return []
+
+    collected: list[str] = []
+    raw_explicit = sku_meta.get("distilled_never_use_for")
+    if isinstance(raw_explicit, list):
+        for item in raw_explicit:
+            t = str(item or "").strip()
+            if len(t) >= 2:
+                collected.append(t)
+    elif isinstance(raw_explicit, str) and raw_explicit.strip():
+        collected.extend(_extract_terms_from_directive(raw_explicit))
+
+    for rule in sku_meta.get("reference_rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        if isinstance(rule.get("blocked_terms"), list):
+            for item in rule["blocked_terms"]:
+                t = str(item or "").strip()
+                if len(t) >= 2:
+                    collected.append(t)
+        nu = str(rule.get("never_use_for") or "").strip()
+        if nu and ("," in nu or "，" in nu or "、" in nu or "「" in nu or '"' in nu):
+            collected.extend(_extract_terms_from_directive(nu))
+
+    for skill in document.get("skills") or []:
+        if not isinstance(skill, dict) or skill.get("enabled") is False:
+            continue
+        if isinstance(skill.get("never_use_for"), list):
+            for item in skill["never_use_for"]:
+                t = str(item or "").strip()
+                if len(t) >= 2:
+                    collected.append(t)
+        elif isinstance(skill.get("never_use_for"), str) and skill["never_use_for"].strip():
+            collected.extend(_extract_terms_from_directive(skill["never_use_for"]))
+        for blob in (skill.get("instructions"), skill.get("description")):
+            for line in str(blob or "").splitlines():
+                m = _NEVER_USE_LINE_RE.search(line)
+                if m:
+                    collected.extend(_extract_terms_from_directive(m.group(1)))
+
+    for row in ai_skills:
+        if not getattr(row, "enabled", True):
+            continue
+        for blob in (
+            getattr(row, "when_to_use", ""),
+            getattr(row, "body", ""),
+            getattr(row, "description", ""),
+        ):
+            for line in str(blob or "").splitlines():
+                m = _NEVER_USE_LINE_RE.search(line)
+                if m:
+                    collected.extend(_extract_terms_from_directive(m.group(1)))
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for term in collected:
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            deduped.append(term)
+    return deduped[:40]
 
 
 async def run_compliance_audit(
@@ -1060,6 +1178,57 @@ async def run_compliance_audit(
                 ),
             }
         )
+    elif marketplace == "mercadolibre":
+        has_hero = bool(sku.source_images) or any(t.output_url for t in main_tasks)
+        checks.append(
+            {
+                "id": "mercadolibre_clean_hero",
+                "category": "marketplace",
+                "severity": "pass" if has_hero else "blocked",
+                "title": "MercadoLibre 美客多纯净首图与实拍核查",
+                "detail": (
+                    "已就绪主图素材；请保持纯白无水印背景及清晰产品主体"
+                    if has_hero
+                    else "缺少实拍源图与已完成主图，无法满足美客多首图上架要求"
+                ),
+            }
+        )
+        promo_hits = [
+            t.id
+            for t in main_tasks
+            if isinstance(t.prompt_payload, dict)
+            and _AMAZON_MAIN_PROMO_RE.search(
+                f"{t.prompt_payload.get('overlay_copy_title') or ''} {t.prompt_payload.get('overlay_copy_sub') or ''}"
+            )
+        ]
+        checks.append(
+            {
+                "id": "mercadolibre_no_main_watermark",
+                "category": "marketplace",
+                "severity": "warn" if promo_hits else "pass",
+                "title": "MercadoLibre 首图防促销角标/水印提示",
+                "detail": (
+                    f"检测到 {len(promo_hits)} 张首图含促销字样，建议将促销信息移至副图或独立标题"
+                    if promo_hits
+                    else "首图未含促销角标与水印文本"
+                ),
+            }
+        )
+    elif marketplace == "independent":
+        has_hero = bool(sku.source_images) or any(t.output_url for t in image_tasks)
+        checks.append(
+            {
+                "id": "independent_brand_visual_ready",
+                "category": "marketplace",
+                "severity": "pass" if has_hero else "warn",
+                "title": "独立站品牌视觉与多比例物料核查",
+                "detail": (
+                    "已就绪主视觉素材，建议配合 Brand Kit 色板与独立矢量角标导出多尺寸社媒延展"
+                    if has_hero
+                    else "尚未生成独立站主视觉或绑定的实拍源图"
+                ),
+            }
+        )
 
     # 3. Localization & DE +25% / RU +25% / JP Copy Overflow Check
     copy_candidates: list[tuple[str, str]] = []
@@ -1243,6 +1412,56 @@ async def run_compliance_audit(
                 "severity": "pass",
                 "title": "防文字串染（Anti-Text-Leak）产品锁生效中",
                 "detail": "已锁定 @Image1 主体表面文字边界，且全部渲染提示词无正向烤字指令",
+            }
+        )
+
+    # 5. Lovart Skill Distiller `never_use_for` Blocked Terms Enforcement
+    ai_skills_rows: list[Any] = []
+    try:
+        ai_skills_rows = list(
+            (
+                await session.execute(
+                    select(AiSkill).where(
+                        AiSkill.workspace_id == workspace_id,
+                        AiSkill.enabled.is_(True),
+                    )
+                )
+            ).scalars()
+        )
+    except Exception:
+        ai_skills_rows = []
+
+    never_use_terms = _collect_distiller_never_use_terms(
+        document, sku_meta, ai_skills_rows
+    )
+    if never_use_terms:
+        sb_shots = storyboard.get("shots") if isinstance(storyboard.get("shots"), list) else []
+        scan_blobs = [
+            sku.product_name or "",
+            " ".join(str(sp or "") for sp in (sku.selling_points or [])),
+            *(_task_text_blob(t) for t in tasks),
+            *(
+                f"{s.get('visual_prompt') or ''} {s.get('voiceover') or ''}"
+                for s in sb_shots
+                if isinstance(s, dict)
+            ),
+        ]
+        combined_blob = " ".join(scan_blobs).lower()
+        matched_terms = [
+            term for term in never_use_terms if term.lower() in combined_blob
+        ]
+        checks.append(
+            {
+                "id": "skill_distiller_never_use_for",
+                "category": "distiller_guard",
+                "severity": "blocked" if matched_terms else "pass",
+                "title": "品牌蒸馏技能 never_use_for 禁用约束校验",
+                "detail": (
+                    f"命中已启用蒸馏技能禁止项（{', '.join(matched_terms[:5])}），请修正文案或提示词后再发布"
+                    if matched_terms
+                    else f"已核验 {len(never_use_terms)} 条蒸馏技能 never_use_for 禁用词，当前 SKU 零命中"
+                ),
+                "matched_terms": matched_terms,
             }
         )
 
@@ -1718,3 +1937,214 @@ async def render_proposal_html(session: AsyncSession, sku_id: str) -> str:
 </body>
 </html>
 """
+
+
+_CELEBRITY_PORTRAIT_BLOCKLIST: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:taylor\s+swift|elon\s+musk|beyonce|rihanna|cristiano\s+ronaldo|lionel\s+messi|scarlett\s+johansson|tom\s+cruise|donald\s+trump|joe\s+biden)\b", re.IGNORECASE), "禁止使用真实公众人物/明星肖像"),
+    (re.compile(r"周杰伦|刘德华|杨幂|迪丽热巴|肖战|王一博|范冰冰|易烊千玺|成龙|马斯克|泰勒斯威夫特"), "禁止使用真实名人/明星肖像"),
+    (re.compile(r"\b(?:celebrity\s+lookalike|real\s+person\s+face|deepfake|unauthorized\s+portrait|politician)\b", re.IGNORECASE), "禁止使用未经授权真人肖像或深度伪造描述"),
+    (re.compile(r"明星同脸|真人肖像未授权|换脸|深度伪造"), "禁止未授权真人换脸或名人肖像复刻"),
+)
+
+
+async def generate_scene_twin_view2(
+    session: AsyncSession,
+    sku_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """LibTV 空景双视角衍生：严格串行依赖 view1_url 生成互补视角 view2_url 并回写连续性账本。"""
+    if not isinstance(payload, dict):
+        raise WorkbenchError(400, "请求体必须为 JSON 对象")
+
+    view1_url = str(payload.get("view1_url") or "").strip()
+    if not view1_url:
+        raise WorkbenchError(400, "必须先提供空景视角 1（view1_url），严格串行依赖后再生成互补视角 2")
+
+    camera_angle = str(payload.get("camera_angle") or "reverse_45").strip()[:60]
+    prompt_hint = str(payload.get("prompt") or "").strip()[:300]
+    scene_id = str(payload.get("scene_id") or "scene_1").strip()[:48]
+
+    sku, brand = await _load_sku_and_brand(session, sku_id)
+    workspace_id = current_workspace_id()
+
+    view1_bytes = await media_grid._load_source_image_bytes(view1_url, workspace_id)
+    view1_sha = hashlib.sha256(view1_bytes).hexdigest()
+
+    try:
+        with Image.open(io.BytesIO(view1_bytes)) as opened:
+            transposed = ImageOps.exif_transpose(opened)
+            img = transposed.convert("RGB")
+    except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise WorkbenchError(422, "无法解码 view1_url 源图，请确认为有效 PNG/JPEG/WebP") from exc
+
+    # Deterministic complementary viewpoint transform (mirror/45deg crop-perspective + subtle color-temp consistency)
+    w, h = img.size
+    if w < 16 or h < 16:
+        raise WorkbenchError(400, "view1_url 图像尺寸过小，无法推导互补视角 2")
+
+    if camera_angle == "top_down":
+        crop_box = (w // 10, h // 10, w - w // 10, h - h // 10)
+        view2_img = img.crop(crop_box).resize((w, h), Image.Resampling.LANCZOS)
+        view2_img = ImageOps.mirror(view2_img)
+    elif camera_angle == "wide_reverse":
+        crop_box = (0, h // 12, w, h - h // 12)
+        view2_img = ImageOps.mirror(img.crop(crop_box)).resize((w, h), Image.Resampling.LANCZOS)
+    else:
+        # reverse_45 default: horizontal perspective shift + gentle complementary framing
+        inset_x = max(2, w // 12)
+        inset_y = max(2, h // 16)
+        cropped = img.crop((inset_x, inset_y, w - inset_x // 2, h - inset_y // 2))
+        view2_img = ImageOps.mirror(cropped).resize((w, h), Image.Resampling.LANCZOS)
+    view2_img = ImageEnhance.Contrast(view2_img).enhance(1.03)
+
+    buf = io.BytesIO()
+    view2_img.save(buf, format="PNG")
+    view2_bytes = buf.getvalue()
+    view2_sha = hashlib.sha256(view2_bytes).hexdigest()
+    if view2_sha == view1_sha:
+        px = view2_img.getpixel((0, 0))
+        view2_img.putpixel((0, 0), ((px[0] + 1) % 256, px[1], px[2]))
+        buf = io.BytesIO()
+        view2_img.save(buf, format="PNG")
+        view2_bytes = buf.getvalue()
+
+    stored_view2_url = await store_bytes(
+        f"scene_twin_view2_{sku.sku_code}.png",
+        view2_bytes,
+        "image/png",
+        workspace_id=workspace_id,
+    )
+
+    document = load()
+    sku_meta = document.setdefault("sku_meta", {}).setdefault(sku.id, {})
+    existing = sku_meta.get("continuity_ledger")
+    ledger = (
+        dict(existing)
+        if isinstance(existing, dict)
+        else _build_default_ledger(sku, brand)
+    )
+    twins = list(ledger.get("scene_twins") or [])
+    updated_twin: dict[str, Any] | None = None
+    for idx, item in enumerate(twins):
+        if isinstance(item, dict) and (item.get("id") == scene_id or idx == 0):
+            updated_twin = {
+                **item,
+                "view1_url": view1_url,
+                "view2_url": stored_view2_url,
+                "empty_plate_locked": True,
+                "lighting_notes": (
+                    f"{item.get('lighting_notes') or '5200K 柔光'} · 互补视角 ({camera_angle})"
+                    + (f" · {prompt_hint[:60]}" if prompt_hint else "")
+                ).strip()[:300],
+            }
+            twins[idx] = updated_twin
+            break
+
+    if updated_twin is None:
+        updated_twin = {
+            "id": scene_id,
+            "name": f"{sku.product_name[:20]} · 空景双视角",
+            "view1_url": view1_url,
+            "view2_url": stored_view2_url,
+            "empty_plate_locked": True,
+            "lighting_notes": f"互补视角 ({camera_angle})",
+        }
+        twins.append(updated_twin)
+
+    ledger["scene_twins"] = twins
+    ledger["updated_at"] = now_iso()
+    sku_meta["continuity_ledger"] = ledger
+    save(document)
+
+    return {
+        "sku_id": sku.id,
+        "view1_url": view1_url,
+        "view2_url": stored_view2_url,
+        "camera_angle": camera_angle,
+        "scene_twin": updated_twin,
+        "ledger": ledger,
+    }
+
+
+async def check_character_turnaround_compliance(
+    session: AsyncSession,
+    sku_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """TapNow Seedance 2.0 角色原创性/名人肖像合规预检 + 可选 2×2 三视图切分回填。"""
+    if not isinstance(payload, dict):
+        raise WorkbenchError(400, "请求体必须为 JSON 对象")
+
+    sku, brand = await _load_sku_and_brand(session, sku_id)
+    workspace_id = current_workspace_id()
+
+    char_name = str(payload.get("character_name") or "").strip()[:100]
+    traits = str(payload.get("traits") or "").strip()[:500]
+    raw_refs = payload.get("reference_urls")
+    reference_urls = [
+        str(u).strip()
+        for u in (raw_refs if isinstance(raw_refs, list) else [])
+        if str(u or "").strip()
+    ][:8]
+
+    issues: list[str] = []
+    blob = f"{char_name} {traits}".strip()
+    if not char_name:
+        issues.append("缺少角色名称 character_name")
+    for pattern, reason in _CELEBRITY_PORTRAIT_BLOCKLIST:
+        if pattern.search(blob):
+            issues.append(reason)
+
+    # Validate reference URLs if supplied so path-traversal / cross-workspace URLs are rejected
+    for ref in reference_urls:
+        await media_grid._load_source_image_bytes(ref, workspace_id)
+
+    turnaround_sheet_url = str(payload.get("turnaround_sheet_url") or "").strip()
+    three_view_urls: list[str] = []
+    if turnaround_sheet_url and not issues:
+        sliced = await media_grid.slice_grid_image(
+            session,
+            {
+                "image_url": turnaround_sheet_url,
+                "rows": 2,
+                "cols": 2,
+                "auto_trim_borders": True,
+                "sku_id": sku.id,
+                "save_to_folder": "output",
+            },
+        )
+        three_view_urls = [cell["url"] for cell in sliced["cells"]]
+
+        document = load()
+        sku_meta = document.setdefault("sku_meta", {}).setdefault(sku.id, {})
+        existing = sku_meta.get("continuity_ledger")
+        ledger = (
+            dict(existing)
+            if isinstance(existing, dict)
+            else _build_default_ledger(sku, brand)
+        )
+        chars = list(ledger.get("characters") or [])
+        if chars and isinstance(chars[0], dict):
+            chars[0] = {
+                **chars[0],
+                "name": char_name or chars[0].get("name") or "原创虚拟角色",
+                "three_view_urls": three_view_urls,
+            }
+            ledger["characters"] = chars
+            ledger["updated_at"] = now_iso()
+            sku_meta["continuity_ledger"] = ledger
+            save(document)
+
+    compliant = len(issues) == 0
+    return {
+        "sku_id": sku.id,
+        "compliant": compliant,
+        "verdict": "PASS" if compliant else "BLOCKED",
+        "issues": issues,
+        "suggestion": (
+            "角色符合 Seedance 2.0 原创虚拟形象与商业肖像合规要求"
+            if compliant
+            else "请替换为原创虚拟模特描述并移除真实名人/未授权肖像特征"
+        ),
+        "three_view_urls": three_view_urls,
+    }

@@ -95,7 +95,7 @@ _IMAGE_TYPES = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
-_EXT_TYPES = {value: key for key, value in _IMAGE_TYPES.items()}
+_EXT_TYPES = {**{value: key for key, value in _IMAGE_TYPES.items()}, ".jpeg": "image/jpeg"}
 _MAX_UPLOAD = 15 * 1024 * 1024
 _SINGLE_BYTE_RANGE = re.compile(r"bytes=([0-9]{0,19})-([0-9]{0,19})", re.IGNORECASE)
 
@@ -937,7 +937,16 @@ async def upload_asset(file: UploadFile = File(...)) -> dict[str, str]:
         mime = _EXT_TYPES.get(ext, "")
     if mime not in _IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="仅支持 png、jpeg、webp、gif")
-    detected_mime = mime_for_content("upload.bin", content)
+    detected_mime = mime_for_content("upload", content)
+    if detected_mime not in _IMAGE_TYPES:
+        if content.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
+        elif content.startswith(b"\xff\xd8\xff"):
+            detected_mime = "image/jpeg"
+        elif content.startswith((b"GIF87a", b"GIF89a")):
+            detected_mime = "image/gif"
+        elif content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+            detected_mime = "image/webp"
     if detected_mime not in _IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="文件内容与支持的图片格式不匹配")
     url = await store_bytes(filename, content, detected_mime)

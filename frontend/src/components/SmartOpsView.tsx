@@ -10,6 +10,7 @@ import {
   Languages,
   Layers,
   Paintbrush,
+  Radar,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -17,9 +18,10 @@ import {
 import type { RestockSnapshotBasis } from '../api/client';
 import { runComplianceAudit } from '../api/creative';
 import { useWorkbenchStore, type SmartOpsTab } from '../store/useWorkbenchStore';
-import type { ComplianceAuditResult, SkuProject } from '../types/workbench';
+import type { AuditMarketplace, ComplianceAuditResult, SkuProject } from '../types/workbench';
 import { CommerceOperationsView, type CommerceTab } from './CommerceOperationsView';
 import { OpsIntelPanel } from './OpsIntelPanel';
+import { AutonomousOpsPanel } from './SmartOps/AutonomousOpsPanel';
 import {
   Badge,
   Button,
@@ -34,7 +36,7 @@ import {
   type SegmentedTabItem,
 } from './ui';
 
-type ComplianceMarketplace = 'auto' | 'amazon' | 'ozon' | 'tiktok';
+type ComplianceMarketplace = AuditMarketplace;
 
 interface GrowthSkillCardDef {
   id: string;
@@ -279,12 +281,14 @@ function ComplianceRiskRadarCard({
               aria-label="合规风控目标平台"
               value={marketplace}
               onChange={(event) => setMarketplace(event.target.value as ComplianceMarketplace)}
-              className="w-28"
+              className="w-36"
             >
               <option value="auto">自动平台</option>
               <option value="amazon">Amazon</option>
-              <option value="ozon">Ozon 3:4</option>
               <option value="tiktok">TikTok</option>
+              <option value="ozon">Ozon 3:4</option>
+              <option value="mercadolibre">美客多 (ML)</option>
+              <option value="independent">独立站</option>
             </Select>
             <Button
               variant="primary"
@@ -462,6 +466,12 @@ export function SmartOpsView() {
   }, [commerceReleaseTarget, currentWorkspaceId, setSmartOpsTab]);
 
   const tabItems: ReadonlyArray<SegmentedTabItem<SmartOpsTab>> = [
+    {
+      id: 'autonomous',
+      label: '自主托管',
+      icon: Radar,
+      testId: 'smartops-tab-autonomous',
+    },
     { id: 'ops', label: '运营风控', icon: Activity, testId: 'smartops-tab-ops' },
     { id: 'economics', label: '经营测算', icon: Calculator, testId: 'smartops-tab-economics' },
     {
@@ -563,6 +573,7 @@ export function SmartOpsView() {
           ariaLabel="智能运营子模块"
           size="sm"
           variant="pill"
+          className="max-w-[calc(100vw-2rem)] sm:max-w-full"
         />
       }
       actions={
@@ -582,6 +593,8 @@ export function SmartOpsView() {
         </Button>
       }
     >
+      {smartOpsTab === 'autonomous' && <AutonomousOpsPanel />}
+
       {smartOpsTab === 'ops' && (
         <div className="space-y-6" data-testid="smartops-panel-ops">
           <ComplianceRiskRadarCard autoTriggerSignal={autoAuditSignal} />

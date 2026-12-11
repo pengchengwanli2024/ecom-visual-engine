@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   Copy,
   Film,
   ImagePlus,
   Layers,
+  Link2,
   Loader2,
   Lock,
   Palette,
   Plus,
+  Rocket,
   Sparkles,
   Trash2,
   Upload,
@@ -17,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { BrandPreset, ReferenceBoardRule } from '../types/workbench';
+import { LogoMaterialPreview } from './Brand/LogoMaterialPreview';
 import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { SafeImage } from './SafeImage';
 import {
@@ -38,6 +42,7 @@ export interface BrandLibraryViewProps {
 }
 
 type BrandSectionTab = 'dna' | 'continuity';
+type BrandKitCategory = 'brand_kit' | 'character' | 'product' | 'custom';
 
 const DISPLAY_FONTS = [
   'Plus Jakarta Sans',
@@ -197,7 +202,55 @@ interface BrandDraft {
   moodboard_urls: string[];
 }
 
+const DEFAULT_ATTACH_WHEN = '棚拍主图 / 3C 详情页';
+const DEFAULT_NEVER_USE_FOR = '高饱和促销海报 / 卡通插画';
+
+function parseGuidelineRules(raw?: string): {
+  cleanGuidelines: string;
+  attachWhen: string;
+  neverUseFor: string;
+} {
+  let attachWhen = DEFAULT_ATTACH_WHEN;
+  let neverUseFor = DEFAULT_NEVER_USE_FOR;
+  const remaining: string[] = [];
+  for (const line of (raw || '').split('\n')) {
+    const trimmed = line.trim();
+    const attachMatch = trimmed.match(/^-?\s*attach_when\s*:\s*(.+)$/i);
+    if (attachMatch) {
+      attachWhen = attachMatch[1].trim() || DEFAULT_ATTACH_WHEN;
+      continue;
+    }
+    const neverMatch = trimmed.match(/^-?\s*never_use_for\s*:\s*(.+)$/i);
+    if (neverMatch) {
+      neverUseFor = neverMatch[1].trim() || DEFAULT_NEVER_USE_FOR;
+      continue;
+    }
+    remaining.push(line);
+  }
+  return {
+    cleanGuidelines: remaining.join('\n').trim(),
+    attachWhen,
+    neverUseFor,
+  };
+}
+
+function serializeGuidelineRules(
+  cleanGuidelines: string,
+  attachWhen: string,
+  neverUseFor: string
+): string {
+  const base = parseGuidelineRules(cleanGuidelines).cleanGuidelines;
+  const lines: string[] = [];
+  if (base) lines.push(base);
+  const attach = attachWhen.trim();
+  const never = neverUseFor.trim();
+  if (attach) lines.push(`attach_when: ${attach}`);
+  if (never) lines.push(`never_use_for: ${never}`);
+  return lines.join('\n');
+}
+
 function toDraft(brand: BrandPreset): BrandDraft {
+  const parsed = parseGuidelineRules(brand.visual_guidelines);
   return {
     name: brand.name,
     tagline: brand.tagline || '',
@@ -215,7 +268,7 @@ function toDraft(brand: BrandPreset): BrandDraft {
     lighting_style: brand.lighting_style || '',
     camera_lens: brand.camera_lens || '',
     material_keywords_text: (brand.material_keywords || []).join(', '),
-    visual_guidelines: brand.visual_guidelines || '',
+    visual_guidelines: parsed.cleanGuidelines,
     negative_prompts: brand.negative_prompts || '',
     moodboard_urls: [...(brand.moodboard_urls || [])],
   };
@@ -238,6 +291,7 @@ export function BrandLibraryView({
     updateSkuProfile,
     refreshSkus,
     openVideoDirector,
+    openWorkspaceTab,
     setNewSkuModalOpen,
     setNotice,
   } = useWorkbenchStore();
@@ -245,7 +299,12 @@ export function BrandLibraryView({
   const [selectedBrandId, setSelectedBrandId] = useState<string>(
     brands[0]?.id || ''
   );
+  const [kitCategory, setKitCategory] = useState<BrandKitCategory>('brand_kit');
   const [sectionTab, setSectionTab] = useState<BrandSectionTab>('dna');
+  const [assetUrlInput, setAssetUrlInput] = useState('');
+  const [dropActive, setDropActive] = useState(false);
+  const [attachWhenTag, setAttachWhenTag] = useState('棚拍主图 / 3C 详情页');
+  const [neverUseForTag, setNeverUseForTag] = useState('高饱和促销海报 / 卡通插画');
   const [draft, setDraft] = useState<BrandDraft | null>(
     brands[0] ? toDraft(brands[0]) : null
   );
@@ -289,13 +348,18 @@ export function BrandLibraryView({
   useEffect(() => {
     if (!activeBrand) {
       setDraft(null);
+      setAttachWhenTag(DEFAULT_ATTACH_WHEN);
+      setNeverUseForTag(DEFAULT_NEVER_USE_FOR);
       setIsDirty(false);
       return;
     }
     if (selectedBrandId !== activeBrand.id) {
       setSelectedBrandId(activeBrand.id);
     }
+    const parsedRules = parseGuidelineRules(activeBrand.visual_guidelines);
     setDraft(toDraft(activeBrand));
+    setAttachWhenTag(parsedRules.attachWhen);
+    setNeverUseForTag(parsedRules.neverUseFor);
     setIsDirty(false);
     setConfirmDelete(false);
     setDistilledOk(false);
@@ -395,7 +459,11 @@ export function BrandLibraryView({
           .split(/[,，、/]/)
           .map((s) => s.trim())
           .filter(Boolean),
-        visual_guidelines: draft.visual_guidelines.trim(),
+        visual_guidelines: serializeGuidelineRules(
+          draft.visual_guidelines,
+          attachWhenTag,
+          neverUseForTag
+        ),
         negative_prompts: draft.negative_prompts.trim(),
         moodboard_urls: draft.moodboard_urls,
       });
@@ -427,6 +495,8 @@ export function BrandLibraryView({
         `- 材质：${materials}`,
         `- 构图规范：${draft.visual_guidelines.trim() || '主体 60%，留白清晰'}`,
         `- 禁用词：${draft.negative_prompts.trim() || 'text, watermark, cluttered props'}`,
+        `- attach_when: ${attachWhenTag.trim() || DEFAULT_ATTACH_WHEN}`,
+        `- never_use_for: ${neverUseForTag.trim() || DEFAULT_NEVER_USE_FOR}`,
         `- 防文字串染锁（@Image1）：Strictly lock product logo/text to @Image1 product surface only.`,
       ].join('\n');
 
@@ -541,6 +611,71 @@ export function BrandLibraryView({
     } finally {
       setUploadingSlot(null);
     }
+  };
+
+  const handleImportAssetUrl = () => {
+    const cleaned = assetUrlInput.trim();
+    if (!cleaned || !draft) return;
+    if (!/^https?:\/\/|^\/media\/|^\/studio-assets\/|^data:image\//i.test(cleaned)) {
+      setNotice({ type: 'error', text: '请输入有效的图片 URL 或受控媒体路径' });
+      return;
+    }
+    patchDraft({ moodboard_urls: [...draft.moodboard_urls, cleaned] });
+    setAssetUrlInput('');
+    setNotice({ type: 'info', text: '已导入品牌参考素材，请记得保存套件' });
+  };
+
+  const handleDropAssets = async (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDropActive(false);
+    if (!draft) return;
+    const files = Array.from(event.dataTransfer.files || []).filter(
+      (f) => f.type.startsWith('image/') && f.type !== 'image/svg+xml'
+    );
+    if (files.length === 0) return;
+    setUploadingSlot('moodboard');
+    try {
+      const added: string[] = [];
+      for (const file of files.slice(0, 4)) {
+        const dataUrl = await readFileAsDataUrl(file);
+        const savedUrl = await uploadMediaFile(dataUrl, 'brand_moodboard');
+        if (savedUrl) added.push(savedUrl);
+      }
+      if (added.length > 0) {
+        patchDraft({ moodboard_urls: [...draft.moodboard_urls, ...added] });
+        setNotice({ type: 'info', text: `已上传 ${added.length} 张品牌参考素材` });
+      }
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
+  const handleSaveMaterialReference = async (
+    dataUrl: string,
+    materialLabel: string
+  ) => {
+    if (!draft) return;
+    const savedUrl = await uploadMediaFile(dataUrl, 'brand_material');
+    if (savedUrl) {
+      patchDraft({ moodboard_urls: [...draft.moodboard_urls, savedUrl] });
+      setNotice({
+        type: 'info',
+        text: `已保存「${materialLabel}」样机预览至参考图廊`,
+      });
+    }
+  };
+
+  const handleUseAssetsCreateProject = () => {
+    if (continuitySku) {
+      setSelectedSkuId(continuitySku.id);
+      openWorkspaceTab('studio', continuitySku.id);
+      setNotice({
+        type: 'info',
+        text: `已载入「${activeBrand?.name || '品牌套件'}」与 ${continuitySku.sku_code} 至精修工作台`,
+      });
+      return;
+    }
+    setNewSkuModalOpen(true);
   };
 
   const handleCopyHex = async (hex: string) => {
@@ -661,7 +796,7 @@ export function BrandLibraryView({
                     setContinuitySkuOverride(e.target.value);
                     setSelectedSkuId(e.target.value);
                   }}
-                  className="w-auto min-w-[180px] max-w-[260px]"
+                  className="w-full min-w-0 sm:w-auto sm:min-w-[180px] sm:max-w-[260px]"
                 >
                   {skus.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -864,71 +999,253 @@ export function BrandLibraryView({
     </section>
   );
 
+  const categoryStats = useMemo(() => {
+    const charCount = skus.reduce(
+      (sum, item) => sum + (item.continuity_ledger?.characters?.length || 0),
+      0
+    );
+    const customCount = brands.reduce(
+      (sum, b) => sum + (b.moodboard_urls?.length || 0),
+      0
+    );
+    return {
+      brand_kit: brands.length,
+      character: charCount,
+      product: skus.length,
+      custom: customCount,
+    };
+  }, [brands, skus]);
+
+  const characterSetItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      name: string;
+      role: string;
+      skuId: string;
+      skuCode: string;
+      thumb?: string;
+    }> = [];
+    for (const s of skus) {
+      for (const ch of s.continuity_ledger?.characters || []) {
+        items.push({
+          id: `${s.id}:${ch.id}`,
+          name: ch.name,
+          role: ch.role || '角色',
+          skuId: s.id,
+          skuCode: s.sku_code,
+          thumb: ch.three_view_urls?.[0],
+        });
+      }
+    }
+    return items;
+  }, [skus]);
+
   return (
     <div
       data-testid="brand-library-view"
       className="flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--ef-bg)]"
     >
-      {/* Slim Monochrome Left Brand Rail */}
-      <aside className="hidden w-[220px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex">
-        {!embedded && (
-          <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3">
-            <h1 className="font-display text-sm font-semibold text-[var(--ef-ink)]">
-              品牌套件
-            </h1>
-            <Badge mono variant="neutral">
-              {brands.length}
-            </Badge>
+      {/* Column 1: Lovart Asset Category Rail */}
+      <aside
+        data-testid="brand-category-rail"
+        className="hidden w-[168px] shrink-0 flex-col justify-between border-r border-[var(--ef-border)] bg-[var(--ef-surface)] md:flex"
+      >
+        <div className="space-y-1 p-3">
+          <div className="px-2 pb-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+            资产分类
           </div>
-        )}
-
-        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2.5">
-          {brands.map((brand) => {
-            const selected = activeBrand?.id === brand.id;
+          {(
+            [
+              { id: 'brand_kit' as const, label: '品牌套件', count: categoryStats.brand_kit },
+              { id: 'character' as const, label: '角色', count: categoryStats.character },
+              { id: 'product' as const, label: '产品', count: categoryStats.product },
+              { id: 'custom' as const, label: '自定义', count: categoryStats.custom },
+            ] as const
+          ).map((cat) => {
+            const active = kitCategory === cat.id;
             return (
               <button
-                key={brand.id}
+                key={cat.id}
                 type="button"
-                onClick={() => setSelectedBrandId(brand.id)}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                  selected
+                data-testid={`brand-category-${cat.id}`}
+                aria-pressed={active}
+                onClick={() => {
+                  setKitCategory(cat.id);
+                  if (cat.id === 'character') {
+                    setSectionTab('continuity');
+                  } else if (cat.id === 'brand_kit') {
+                    setSectionTab('dna');
+                  }
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs transition-colors ${
+                  active
                     ? 'bg-[var(--ef-surface-subtle)] font-semibold text-[var(--ef-ink)]'
                     : 'font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-bg)] hover:text-[var(--ef-ink)]'
                 }`}
               >
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    selected
-                      ? 'bg-[var(--ef-accent)]'
-                      : 'bg-[var(--ef-ink-subtle)]'
-                  }`}
-                />
-                <span className="min-w-0 flex-1 truncate">{brand.name}</span>
-                {(skuCountByBrand[brand.id] || 0) > 0 && (
-                  <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
-                    {skuCountByBrand[brand.id]}
-                  </span>
-                )}
+                <span>{cat.label}</span>
+                <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                  {cat.count}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="border-t border-[var(--ef-divider)] p-2.5">
+        <div className="border-t border-[var(--ef-divider)] p-3">
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
             leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => void handleCreateBlankBrand()}
-            className="w-full justify-start"
+            className="w-full justify-center"
           >
-            新建品牌套件
+            新建套件
           </Button>
         </div>
       </aside>
 
-      {/* Right Gallery & Continuity Workspace */}
+      {/* Column 2: Middle Set List (Brand Kits / Characters / Products / Custom) */}
+      <aside
+        data-testid="brand-set-list"
+        className="hidden w-[240px] shrink-0 flex-col border-r border-[var(--ef-border)] bg-[var(--ef-surface)] lg:flex"
+      >
+        <div className="flex items-center justify-between border-b border-[var(--ef-divider)] px-4 py-3">
+          <h1 className="font-display text-xs font-semibold text-[var(--ef-ink)]">
+            {kitCategory === 'brand_kit'
+              ? '品牌套件库'
+              : kitCategory === 'character'
+                ? '角色主体库'
+                : kitCategory === 'product'
+                  ? '产品视觉库'
+                  : '自定义参考'}
+          </h1>
+          <Badge mono variant="neutral">
+            {kitCategory === 'brand_kit'
+              ? `${brands.length} 套件`
+              : kitCategory === 'character'
+                ? `${characterSetItems.length} 角色`
+                : `${skus.length} 产品`}
+          </Badge>
+        </div>
+
+        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {(kitCategory === 'brand_kit' || kitCategory === 'custom') &&
+            brands.map((brand) => {
+              const selected = activeBrand?.id === brand.id;
+              const assetCount =
+                (brand.moodboard_urls?.length || 0) +
+                (skuCountByBrand[brand.id] || 0) +
+                (brand.logo_url ? 1 : 0) +
+                5;
+              return (
+                <button
+                  key={brand.id}
+                  type="button"
+                  data-testid={`brand-set-card-${brand.id}`}
+                  onClick={() => setSelectedBrandId(brand.id)}
+                  className={`flex w-full flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${
+                    selected
+                      ? 'border-[var(--ef-accent)] bg-[var(--ef-surface)] shadow-sm ring-1 ring-[var(--ef-accent)]/20'
+                      : 'border-[var(--ef-border)] bg-[var(--ef-surface)] hover:border-[var(--ef-border-strong)]'
+                  }`}
+                >
+                  <div className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                    {brand.name}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      {[
+                        brand.color_palette.primary,
+                        brand.color_palette.bg,
+                        brand.color_palette.secondary || '#525866',
+                        brand.color_palette.accent,
+                      ].map((hex, i) => (
+                        <span
+                          key={`${brand.id}_dot_${i}`}
+                          className="h-2.5 w-2.5 rounded-full border border-black/10"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <span className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                      {assetCount} 资产
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+
+          {kitCategory === 'product' &&
+            skus.map((item) => {
+              const selected = continuitySku?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setContinuitySkuOverride(item.id);
+                    setSelectedSkuId(item.id);
+                    if (item.brand_id) setSelectedBrandId(item.brand_id);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-colors ${
+                    selected
+                      ? 'border-[var(--ef-accent)] bg-[var(--ef-surface-subtle)]'
+                      : 'border-[var(--ef-border)] bg-[var(--ef-surface)] hover:border-[var(--ef-border-strong)]'
+                  }`}
+                >
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+                    {item.source_images?.[0] ? (
+                      <SafeImage src={item.source_images[0]} alt={item.product_name} />
+                    ) : null}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                      {item.sku_code}
+                    </div>
+                    <div className="truncate text-[11px] text-[var(--ef-ink-muted)]">
+                      {item.product_name}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+
+          {kitCategory === 'character' &&
+            (characterSetItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--ef-border)] p-4 text-center text-xs text-[var(--ef-ink-muted)]">
+                暂无角色主体，请在连续性资产中添加
+              </div>
+            ) : (
+              characterSetItems.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    setContinuitySkuOverride(ch.skuId);
+                    setSelectedSkuId(ch.skuId);
+                    setSectionTab('continuity');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5 text-left hover:border-[var(--ef-border-strong)]"
+                >
+                  <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+                    {ch.thumb ? <SafeImage src={ch.thumb} alt={ch.name} /> : null}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                      {ch.name}
+                    </div>
+                    <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
+                      {ch.skuCode} · {ch.role}
+                    </div>
+                  </div>
+                </button>
+              ))
+            ))}
+        </div>
+      </aside>
+
+      {/* Column 3: Right Detail Editor & Continuity Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Minimal Action & Sub-Tab Header */}
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-4 py-2 sm:px-6">
@@ -1067,7 +1384,7 @@ export function BrandLibraryView({
                   }
                 }}
                 placeholder="输入品牌定位..."
-                className="min-w-[240px] flex-1"
+                className="min-w-0 w-full sm:w-auto sm:min-w-[240px] flex-1"
               />
               <Input
                 inputSize="sm"
@@ -1098,7 +1415,7 @@ export function BrandLibraryView({
         )}
 
         {/* Spacious Monochrome Brand Gallery & Continuity Workspace */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {!activeBrand || !draft ? (
             <EmptyState
               icon={Palette}
@@ -1121,7 +1438,146 @@ export function BrandLibraryView({
               {renderContinuityAndReferenceSection()}
             </div>
           ) : (
-            <div className="mx-auto max-w-6xl space-y-6 pb-10">
+            <div className="mx-auto max-w-6xl space-y-5 pb-10">
+              {/* Top Dropzone / URL Import + 使用此素材创建项目 CTA */}
+              <div
+                data-testid="brand-asset-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropActive(true);
+                }}
+                onDragLeave={() => setDropActive(false)}
+                onDrop={(e) => void handleDropAssets(e)}
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 transition-colors ${
+                  dropActive
+                    ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)]'
+                }`}
+              >
+                <div className="flex min-w-0 w-full sm:w-auto sm:min-w-[240px] flex-1 items-center gap-2">
+                  <Link2 className="h-4 w-4 shrink-0 text-[var(--ef-ink-muted)]" />
+                  <input
+                    type="text"
+                    value={assetUrlInput}
+                    onChange={(e) => setAssetUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleImportAssetUrl();
+                      }
+                    }}
+                    placeholder="拖拽素材或粘贴 URL 导入品牌资产…"
+                    className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
+                  />
+                  {assetUrlInput.trim() && (
+                    <Button variant="outline" size="xs" onClick={handleImportAssetUrl}>
+                      导入 URL
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => moodboardInputRef.current?.click()}
+                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                  >
+                    选择文件
+                  </button>
+                </div>
+
+                <Button
+                  variant="primary"
+                  size="sm"
+                  pill
+                  data-testid="brand-create-project-cta"
+                  leftIcon={<Rocket className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={handleUseAssetsCreateProject}
+                >
+                  使用此素材创建项目
+                </Button>
+              </div>
+
+              {/* Markdown 设计指南 (SKILL.md) Card */}
+              <SurfaceCard
+                data-testid="brand-design-guidelines-card"
+                padding="md"
+                className="space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-[var(--ef-ink)]" />
+                    <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                      设计指南
+                    </span>
+                  </div>
+                  <span className="font-mono-tabular text-[11px] text-[var(--ef-ink-muted)]">
+                    SKILL.md
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                      视觉基调
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--ef-ink)]">
+                      {draft.voice_tone_text || '极简工业美学 · 高对比单色光影'} ·{' '}
+                      {draft.material_keywords_text || '真实材质'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+                    <div className="text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                      构图规范
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--ef-ink)]">
+                      {draft.visual_guidelines || '居中留白 30% · 45° 侧逆光轮廓，禁止杂乱背景'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <label className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px]">
+                    <span className="shrink-0 font-mono-tabular text-[var(--ef-ink-muted)]">
+                      attach_when:
+                    </span>
+                    <input
+                      type="text"
+                      aria-label="attach_when 适用规则"
+                      value={attachWhenTag}
+                      onChange={(e) => {
+                        setAttachWhenTag(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-[var(--ef-ink)] focus:outline-none sm:w-40"
+                    />
+                  </label>
+                  <label className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-2.5 py-1 text-[11px]">
+                    <span className="shrink-0 font-mono-tabular text-[var(--ef-blocked)]">
+                      never_use_for:
+                    </span>
+                    <input
+                      type="text"
+                      aria-label="never_use_for 禁用规则"
+                      value={neverUseForTag}
+                      onChange={(e) => {
+                        setNeverUseForTag(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-[var(--ef-blocked)] focus:outline-none sm:w-44"
+                    />
+                  </label>
+                </div>
+              </SurfaceCard>
+
+              {/* Lovart 3D Logo Material Explorer & Mockup Preview */}
+              <LogoMaterialPreview
+                brandName={draft.name}
+                initials={initials}
+                logoUrl={draft.logo_url}
+                logoDarkUrl={draft.logo_dark_url}
+                primaryColor={draft.primary}
+                accentColor={draft.accent}
+                onSaveMaterialReference={handleSaveMaterialReference}
+              />
+
               {/* Row 1: 5 Architectural Swatch Cards + Typography Specimen Card */}
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 xl:col-span-8">

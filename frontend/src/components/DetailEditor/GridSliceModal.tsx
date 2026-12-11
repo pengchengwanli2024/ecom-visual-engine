@@ -22,12 +22,12 @@ export interface GridSliceModalProps {
   imageUrl: string;
   imageWidth?: number;
   imageHeight?: number;
-  initialGridSize?: 2 | 3 | 4;
+  initialGridSize?: 2 | 3 | 4 | 5;
   busy?: boolean;
   onClose: () => void;
   onConfirmSlice: (
-    rows: 2 | 3 | 4,
-    cols: 2 | 3 | 4,
+    rows: 2 | 3 | 4 | 5,
+    cols: 2 | 3 | 4 | 5,
     rowSplits: number[],
     colSplits: number[],
     autoTrim: boolean
@@ -69,7 +69,7 @@ export function GridSliceModal({
   onClose,
   onConfirmSlice,
 }: GridSliceModalProps) {
-  const [gridSize, setGridSize] = useState<2 | 3 | 4>(initialGridSize);
+  const [gridSize, setGridSize] = useState<2 | 3 | 4 | 5>(initialGridSize);
   const [rowSplits, setRowSplits] = useState<number[]>(() =>
     buildEvenSplits(initialGridSize)
   );
@@ -115,7 +115,7 @@ export function GridSliceModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, busy, submitting, onClose]);
 
-  const handleSelectPreset = (size: 2 | 3 | 4) => {
+  const handleSelectPreset = (size: 2 | 3 | 4 | 5) => {
     setGridSize(size);
     setRowSplits(buildEvenSplits(size));
     setColSplits(buildEvenSplits(size));
@@ -249,7 +249,14 @@ export function GridSliceModal({
     if (isBusy) return;
     setSubmitting(true);
     try {
-      await onConfirmSlice(gridSize, gridSize, rowSplits, colSplits, autoTrim);
+      // Backend media_grid.py explicitly supports 5x5 (25-grid comic mode) while keeping 2..4 general max.
+      await onConfirmSlice(
+        gridSize,
+        gridSize,
+        rowSplits,
+        colSplits,
+        autoTrim
+      );
       onClose();
     } finally {
       setSubmitting(false);
@@ -268,7 +275,7 @@ export function GridSliceModal({
       }}
     >
       <div
-        className="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+        className="flex max-h-[90vh] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Minimal Monochrome Header */}
@@ -297,7 +304,7 @@ export function GridSliceModal({
         </div>
 
         {/* Preset Strip */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-border)] px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] px-4 py-2">
           <div
             role="group"
             aria-label="选择宫格切分规格"
@@ -308,6 +315,7 @@ export function GridSliceModal({
                 { size: 2 as const, label: '2×2', icon: Grid2X2 },
                 { size: 3 as const, label: '3×3', icon: Grid3X3 },
                 { size: 4 as const, label: '4×4', icon: LayoutGrid },
+                { size: 5 as const, label: '5×5', icon: LayoutGrid },
               ] as const
             ).map((preset) => {
               const Icon = preset.icon;
@@ -345,7 +353,7 @@ export function GridSliceModal({
         </div>
 
         {/* Interactive Image + Draggable Studio Blue Cutlines Stage */}
-        <div className="flex flex-col items-center justify-center bg-[var(--ef-bg)] px-5 py-4">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto bg-[var(--ef-bg)] px-3 py-3 sm:px-5 sm:py-4">
           <div
             ref={stageBoxRef}
             data-testid="grid-slice-stage"

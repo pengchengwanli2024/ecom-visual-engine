@@ -1,3 +1,4 @@
+import type { VideoDirectorTab } from '../store/useWorkbenchStore';
 import type {
   MarketplaceItem,
   MarketplaceKind,
@@ -359,9 +360,8 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     ],
     enabled: true,
     launch_target: {
-      view: 'workspace',
-      sub_tab: 'workflow',
-      blueprint_id: 'bp_tiktok_video',
+      view: 'video',
+      sub_tab: 'whitebox-previs',
       copilot_skill_id: 'tapnow-code-video-pipeline',
     },
   },
@@ -782,7 +782,7 @@ export interface MarketplaceNavigationDriver {
   openCanvasForSku: (skuId: string) => void;
   openStudioForTask: (taskId: string) => void;
   openVideoDirector: (
-    tab?: 'script' | 'continuity' | 'optics-reshoot' | 'timeline-proposal',
+    tab?: VideoDirectorTab,
     skuId?: string | null
   ) => void;
   openCopilot: (options?: { prompt?: string; nodeId?: string | null }) => void;
@@ -796,11 +796,12 @@ export interface MarketplaceNavigationDriver {
   setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
 }
 
-const VALID_VIDEO_TABS = new Set([
+const VALID_VIDEO_TABS = new Set<VideoDirectorTab>([
   'script',
   'continuity',
   'optics-reshoot',
   'timeline-proposal',
+  'whitebox-previs',
 ]);
 
 export async function navigateForMarketplaceTarget(
@@ -865,12 +866,8 @@ export async function navigateForMarketplaceTarget(
   switch (target.view) {
     case 'video': {
       const tab =
-        target.sub_tab && VALID_VIDEO_TABS.has(target.sub_tab)
-          ? (target.sub_tab as
-              | 'script'
-              | 'continuity'
-              | 'optics-reshoot'
-              | 'timeline-proposal')
+        target.sub_tab && VALID_VIDEO_TABS.has(target.sub_tab as VideoDirectorTab)
+          ? (target.sub_tab as VideoDirectorTab)
           : 'script';
       driver.openVideoDirector(tab, skuId);
       return;

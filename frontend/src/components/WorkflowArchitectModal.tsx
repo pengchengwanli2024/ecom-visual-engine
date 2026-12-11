@@ -27,7 +27,6 @@ import type {
   WorkflowCapabilityGap,
   WorkflowChecklistItem,
 } from '../types/workbench';
-import { InfoTip } from './InfoTip';
 
 interface WorkflowArchitectModalProps {
   sku: SkuProject;
@@ -151,7 +150,7 @@ export function WorkflowArchitectModal({
       setActiveView('studio');
     } else if (entry === 'extractor') {
       onClose();
-      setActiveView('assets');
+      setActiveView('research');
       setAssetHubTab('extractor');
     }
   };
@@ -261,10 +260,6 @@ export function WorkflowArchitectModal({
               <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
                 工作流架构师
               </span>
-              <InfoTip
-                align="left"
-                content="多轮确认市场语种、产出清单、画幅串联与同步链路，发现冲突或能力边界时给出替代方案，确认后写入画布。"
-              />
               <span
                 className={`shrink-0 font-mono-tabular text-[10px] font-medium ${
                   latestStage === 'confirming' || latestStage === 'ready'

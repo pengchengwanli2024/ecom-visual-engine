@@ -15,6 +15,7 @@ export type TaskPatchField = (typeof TASK_PATCH_FIELDS)[number];
 
 export interface WorkflowGraphNode {
   id: string;
+  type?: string;
 }
 
 export interface WorkflowGraphEdge {
@@ -140,6 +141,28 @@ export function serializeCanvasJson(
         ...(n.data.endpointUrl !== undefined ? { endpointUrl: n.data.endpointUrl } : {}),
         ...(n.data.authEnvVar !== undefined ? { authEnvVar: n.data.authEnvVar } : {}),
         ...(n.data.customFields ? { customFields: n.data.customFields } : {}),
+        ...(n.data.pinColor ? { pinColor: n.data.pinColor } : {}),
+        ...(Array.isArray(n.data.referenceNodeIds) && n.data.referenceNodeIds.length > 0
+          ? { referenceNodeIds: n.data.referenceNodeIds.slice(0, 20) }
+          : {}),
+        ...(Array.isArray(n.data.nodeIds)
+          ? { nodeIds: n.data.nodeIds }
+          : {}),
+        ...(n.data.color ? { color: n.data.color } : {}),
+        ...(typeof n.data.width === 'number' ? { width: n.data.width } : {}),
+        ...(typeof n.data.height === 'number' ? { height: n.data.height } : {}),
+        ...(n.data.templateId !== undefined ? { templateId: n.data.templateId } : {}),
+        ...(n.data.templateName !== undefined ? { templateName: n.data.templateName } : {}),
+        ...(n.data.collapsed !== undefined ? { collapsed: n.data.collapsed } : {}),
+        ...(n.data.summary !== undefined ? { summary: n.data.summary } : {}),
+        ...(typeof n.data.topK === 'number' ? { topK: n.data.topK } : {}),
+        ...(Array.isArray(n.data.selectedNodeIds) && n.data.selectedNodeIds.length > 0
+          ? { selectedNodeIds: n.data.selectedNodeIds }
+          : {}),
+        ...(Array.isArray(n.data.selectedTaskIds) && n.data.selectedTaskIds.length > 0
+          ? { selectedTaskIds: n.data.selectedTaskIds }
+          : {}),
+        ...(n.data.note !== undefined ? { note: n.data.note } : {}),
         ...(n.data.variableBindings
           ? { variableBindings: n.data.variableBindings }
           : {}),
@@ -168,10 +191,11 @@ export function topologicalWorkflowOrder(
   nodes: WorkflowGraphNode[],
   edges: WorkflowGraphEdge[],
 ): TopologicalWorkflowResult {
-  const ids = new Set(nodes.map((node) => node.id));
+  const executableNodes = nodes.filter((node) => node.type !== 'groupNode');
+  const ids = new Set(executableNodes.map((node) => node.id));
   const indegree = new Map<string, number>();
   const outgoing = new Map<string, string[]>();
-  for (const node of nodes) {
+  for (const node of executableNodes) {
     indegree.set(node.id, 0);
     outgoing.set(node.id, []);
   }
@@ -181,7 +205,7 @@ export function topologicalWorkflowOrder(
     indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1);
   }
 
-  const queue = nodes
+  const queue = executableNodes
     .filter((node) => (indegree.get(node.id) ?? 0) === 0)
     .map((node) => node.id);
   const order: string[] = [];
@@ -198,7 +222,7 @@ export function topologicalWorkflowOrder(
 
   return {
     order,
-    cycleNodeIds: nodes
+    cycleNodeIds: executableNodes
       .filter((node) => !order.includes(node.id))
       .map((node) => node.id),
   };

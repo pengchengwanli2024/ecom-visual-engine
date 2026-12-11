@@ -8,7 +8,6 @@ import type {
   NodeModuleFieldSpec,
   TaskType,
 } from '../types/workbench';
-import { InfoTip } from './InfoTip';
 
 interface NodeModuleEditorModalProps {
   initial?: NodeModuleDefinition | null;
@@ -168,10 +167,6 @@ export function NodeModuleEditorModal({
             <span className="text-sm font-semibold text-[var(--ef-ink)]">
               {initial ? '编辑节点模块' : '新建节点模块'}
             </span>
-            <InfoTip
-              title="自定义节点模块"
-              content="定义节点类型、输入输出端口与参数字段后，即可拖拽到画布编排工作流。"
-            />
           </div>
           <button
             type="button"
@@ -183,8 +178,8 @@ export function NodeModuleEditorModal({
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">节点名称</label>
               <input
@@ -207,7 +202,7 @@ export function NodeModuleEditorModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">所属分组</label>
               <select
@@ -239,7 +234,7 @@ export function NodeModuleEditorModal({
           </div>
 
           {nodeType === 'renderNode' && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">渲染槽位类型</label>
                 <select
@@ -274,7 +269,7 @@ export function NodeModuleEditorModal({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                 输入端口（逗号分隔）
@@ -299,7 +294,7 @@ export function NodeModuleEditorModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">英文副标题</label>
               <input
@@ -360,7 +355,7 @@ export function NodeModuleEditorModal({
                 </button>
               </div>
               {fields.map((f, idx) => (
-                <div key={idx} className="grid grid-cols-[1fr_1fr_92px_28px] gap-2">
+                <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_92px_28px]">
                   <input
                     type="text"
                     value={f.label}
@@ -372,7 +367,7 @@ export function NodeModuleEditorModal({
                       )
                     }
                     placeholder="字段名"
-                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink)]"
+                    className="min-w-0 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   />
                   <input
                     type="text"
@@ -383,7 +378,7 @@ export function NodeModuleEditorModal({
                       )
                     }
                     placeholder="key"
-                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
+                    className="min-w-0 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
                   />
                   <select
                     value={f.type}
@@ -396,7 +391,7 @@ export function NodeModuleEditorModal({
                         )
                       )
                     }
-                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
+                    className="min-w-0 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   >
                     <option value="text">文本</option>
                     <option value="textarea">多行</option>

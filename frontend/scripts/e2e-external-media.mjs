@@ -11,8 +11,8 @@ import { marketplaceProfiles } from "./marketplace-delivery-timing.mjs";
 const docker = promisify(execFile);
 
 async function openProductFolder(page) {
-  await page.getByRole("button", { name: "调研素材", exact: true }).click();
-  await page.getByRole("tab", { name: /^产品文件夹/ }).click();
+  await page.getByRole("button", { name: "调研与数据", exact: true }).click();
+  await page.getByRole("tab", { name: /^产品目录/ }).click();
 }
 
 function reviewResponse(page, route, method, side = null, timeout = 30_000) {
@@ -193,7 +193,7 @@ export async function verifyExternalMedia({ browser, page, baseUrl, sku, fixture
   assert.equal(image.metadata.provider, "imagegen");
   const imageReview = `${skuRoute}/media-review/artifact/${image.id}`;
   const openArchived = (target, artifact) => target.getByText(artifact.label, { exact: true }).locator("../..")
-    .getByRole("button", { name: "素材审校", exact: true }).click();
+    .getByRole("button", { name: "审校", exact: true }).click();
   const openImage = (target) => openArchived(target, image);
   await assertSelfApprovalDenied(imageReview, () => openImage(page));
 
@@ -214,7 +214,11 @@ export async function verifyExternalMedia({ browser, page, baseUrl, sku, fixture
     assert.equal((await request.get(exportUrl)).status(), 409);
     const exerciseRecovery = profile.id === "ozon_images" && process.env.E2E_MINIO_CONTAINER;
     if (exerciseRecovery) await reviewerPage.setViewportSize({ width: 390, height: 844 });
-    if (profile.id === "ozon_images") await openProductFolder(reviewerPage);
+    if (profile.id === "ozon_images") {
+      await openProductFolder(reviewerPage);
+    } else {
+      await reviewerPage.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "批量任务", exact: true }).click();
+    }
     const { dialog, detail } = await reviewDialog(reviewerPage, profile.route, () => profile.open(reviewerPage));
     const sha256 = createHash("sha256").update(await fs.readFile(profile.fixture)).digest("hex");
     assert.equal(detail.output_sha256, sha256);
@@ -270,7 +274,7 @@ export async function verifyExternalMedia({ browser, page, baseUrl, sku, fixture
       page.waitForResponse((response) => new URL(response.url()).pathname === `${skuRoute}/export`
         && new URL(response.url()).searchParams.get("profile") === profileId),
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "导出正式交付包", exact: true }).click(),
+      page.getByRole("button", { name: "导出", exact: true }).click(),
     ]);
     assert.equal(response.status(), 200);
   }

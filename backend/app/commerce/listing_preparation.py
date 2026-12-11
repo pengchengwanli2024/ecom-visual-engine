@@ -12,6 +12,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce.listing_release import ReleaseError, digest
+from app.commerce.platform_adapters import (
+    FIVE_PLATFORMS,
+    normalize_platform,
+    preflight_platform_draft,
+    prepare_platform_draft_bundle,
+)
 from app.commerce.public_listing_media import LISTING_IMAGE_MAX_BYTES, is_canonical_public_image, verify_public_images
 from app.models import SkuArtifact, SkuProject
 from app.services.delivery_profiles import DELIVERY_PROFILES, DeliveryMediaMismatch, verify_delivery_media
@@ -319,3 +325,47 @@ async def inspect_listing_preparation(
         "input": pack.model_dump(mode="json", by_alias=True),
         "media": media,
     }
+
+
+def prepare_five_platform_drafts(
+    *,
+    sku_id: str,
+    sku_code: str,
+    product_name: str,
+    images: list[str],
+    platforms: list[str] | tuple[str, ...] | None = None,
+    price: Any = None,
+    currency: str | None = None,
+    selling_points: list[str] | None = None,
+    store_ref: str | None = None,
+    extra_by_platform: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build non-destructive preflight draft bundles across the 5 supported platforms."""
+    target_platforms = [normalize_platform(p) for p in (platforms or FIVE_PLATFORMS)]
+    results: list[dict[str, Any]] = []
+    for plat in target_platforms:
+        if plat not in FIVE_PLATFORMS:
+            results.append(
+                {
+                    "platform": plat,
+                    "draft": {},
+                    "preflight": preflight_platform_draft(plat, {}),
+                }
+            )
+            continue
+        extra = (extra_by_platform or {}).get(plat)
+        results.append(
+            prepare_platform_draft_bundle(
+                sku_id=sku_id,
+                sku_code=sku_code,
+                product_name=product_name,
+                platform=plat,
+                images=images,
+                price=price,
+                currency=currency,
+                selling_points=selling_points,
+                store_ref=store_ref,
+                extra_draft_fields=extra,
+            )
+        )
+    return results

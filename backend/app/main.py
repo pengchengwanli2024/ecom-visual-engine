@@ -31,11 +31,14 @@ from app.commerce.routes import router as commerce_router
 from app.agent.router import mcp_router, router as agent_router
 from app.ai.routes import bridge_router as ai_bridge_router, router as ai_router
 from app.database import AsyncSessionLocal, engine, get_db_session
+from app.intel.autonomous_routes import router as intel_autonomous_router
 from app.intel.routes import router as intel_router
 from app.models import AuditEvent, Base, BrandPreset, RenderTask, SkuArtifact, SkuProject, utc_now
 from app.realtime import publish_task_event, ws_hub
 from app.routes import router
 from app.workbench.routes import router as workbench_router
+from app.workbench.video_director_extra import router as video_director_extra_router
+from app.workbench.workflow_gate_routes import router as workflow_gate_router
 from app.workbench.authz import required_write_role, role_allows
 from app.workbench.extras import load
 from app.workbench.sessions import (
@@ -209,12 +212,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="EcomFlow Studio API", version="0.2.0", lifespan=lifespan)
 configure_telemetry("ecomflow-api", fastapi_app=app)
 app.include_router(workbench_router)
+app.include_router(workflow_gate_router)
+app.include_router(video_director_extra_router)
 app.include_router(commerce_router)
 app.include_router(commerce_listing_router)
 app.include_router(commerce_ozon_price_router)
 app.include_router(commerce_ozon_fbs_router)
 app.include_router(commerce_collection_router)
 app.include_router(intel_router)
+app.include_router(intel_autonomous_router)
 app.include_router(agent_router)
 app.include_router(mcp_router)
 app.include_router(ai_router)

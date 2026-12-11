@@ -62,7 +62,7 @@ async function waitFor(fetch, complete, description) {
 }
 
 async function openSkuForm() {
-  await page.getByRole("button", { name: /新建 SKU/ }).click();
+  await page.getByRole("banner").getByRole("button", { name: /新建 SKU/ }).click();
   return page.getByRole("dialog", { name: "批量创建 SKU 视觉生产批次" });
 }
 
@@ -121,7 +121,7 @@ async function createSkuFromUi() {
   await form.getByLabel("SKU 编号前缀", { exact: true }).fill(skuCode);
   await form.getByLabel("绑定品牌基因包", { exact: true }).selectOption(brand);
   await form.getByLabel("商品名称", { exact: true }).fill(productName);
-  await form.getByLabel(/^核心卖点列表/).fill(sellingPoints.join("，"));
+  await form.getByLabel(/^核心卖点（逗号分隔）/).fill(sellingPoints.join("，"));
   await form.getByRole("checkbox", { name: "创建后生成分镜并将图片加入渲染队列" }).uncheck();
   const { sku, submitted } = await confirmSku(form);
   assert.ok(submitted.source_image_url === sourceImage, "form used unexpected source bytes");
@@ -137,7 +137,7 @@ async function createSkuFromUi() {
 }
 
 async function planSkuFromCanvas(sku) {
-  await page.getByRole("button", { name: "节点画布", exact: true }).click();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "工作流", exact: true }).click();
   await page.locator(".react-flow__node-plannerNode").click();
   const response = eventResponse(page, `/api/skus/${sku.id}/plan`, "POST");
   await page.getByRole("button", { name: "仅规划 10 格", exact: true }).click();
@@ -157,7 +157,7 @@ async function planSkuFromCanvas(sku) {
   await assertStatus(await page.request.patch(new URL(`/api/tasks/${clipSlot.id}`, baseUrl).href, {
     data: { aspect_ratio: "9:16", video_duration: "8s" },
   }), 200, "the published video format");
-  await page.getByRole("button", { name: "批量矩阵", exact: true }).click();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "批量任务", exact: true }).click();
 }
 
 async function verifyExplicitExample() {
@@ -262,7 +262,7 @@ try {
     );
   }
   await page.locator("#login-password").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "节点画布" }).waitFor();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "工作流", exact: true }).waitFor();
   await assertBrowserSession(page, baseUrl);
 
   let sku;
@@ -288,17 +288,19 @@ try {
   }
 
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByText(productName, { exact: true }).first().waitFor();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "批量任务", exact: true }).click();
+  const matrixTable = page.locator("table");
+  await matrixTable.getByText(productName, { exact: true }).first().waitFor();
   await assertBrowserSession(page, baseUrl);
   for (const slot of ["主图", "场景 1", "场景 4", "细节 3", "视频 2"]) {
-    await page.getByText(slot, { exact: true }).first().waitFor();
+    await matrixTable.getByText(slot, { exact: true }).first().waitFor();
   }
   await page.screenshot({
     path: path.join(outputDir, "matrix-desktop.png"),
     fullPage: true,
   });
 
-  await page.getByRole("button", { name: "节点画布", exact: true }).click();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "工作流", exact: true }).click();
   await page.getByText("货源图", { exact: true }).waitFor();
   await page.locator(".react-flow__node-sourceNode").click();
   await page.getByText("货源与竞品素材").waitFor();
@@ -309,17 +311,17 @@ try {
   const workflowResult = workflowAcceptance ? await verifyWorkflow(sku) : null;
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "批量矩阵" }).click();
-  await page.getByText(productName, { exact: true }).first().waitFor();
+  await page.getByRole("navigation", { name: "主工作台视图" }).getByRole("button", { name: "批量任务", exact: true }).click();
+  await page.getByTestId("matrix-mobile-cards").getByText(productName, { exact: true }).first().waitFor();
   if (workflowResult) {
     const stats = page.getByRole("group", { name: "图片质检统计" });
     await stats.getByText("本地预览 8", { exact: true }).waitFor();
     await stats.getByText("0", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "图片已达标" }).press("Space");
-    await page.getByRole("button", { name: "图片已达标", pressed: true }).waitFor();
-    await page.getByText("当前筛选条件下暂无 SKU 批次", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "全部批次" }).click();
-    await page.getByText(productName, { exact: true }).first().waitFor();
+    await page.getByRole("group", { name: "矩阵状态筛选" }).getByRole("button", { name: "已达标", exact: true }).press("Space");
+    await page.getByRole("group", { name: "矩阵状态筛选" }).getByRole("button", { name: "已达标", exact: true, pressed: true }).waitFor();
+    await page.getByText("暂无匹配批次", { exact: true }).waitFor();
+    await page.getByRole("group", { name: "矩阵状态筛选" }).getByRole("button", { name: "全部", exact: true }).click();
+    await page.getByTestId("matrix-mobile-cards").getByText(productName, { exact: true }).first().waitFor();
     workflowResult.matrix_vision_passed = 0;
     workflowResult.matrix_previews_excluded_from_passed_filter = true;
   }

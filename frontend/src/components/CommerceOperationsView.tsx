@@ -60,7 +60,7 @@ const RELEASE_TABS = {
 } as const satisfies Record<CommerceReleaseKind, CommerceTab>;
 
 export interface PlatformCostPreset {
-  id: 'amazon_us' | 'ozon_ru' | 'tiktok_shop' | 'eu_de';
+  id: 'amazon_us' | 'tiktok_shop' | 'ozon_ru' | 'mercadolibre_mx' | 'independent_store';
   label: string;
   currency: string;
   fields: {
@@ -98,24 +98,6 @@ export const PLATFORM_COST_PRESETS: ReadonlyArray<PlatformCostPreset> = [
     },
   },
   {
-    id: 'ozon_ru',
-    label: 'Ozon RU',
-    currency: 'RUB',
-    fields: {
-      currency: 'RUB',
-      price: '2490',
-      purchase_cost: '680',
-      domestic_shipping: '160',
-      packaging: '65',
-      fulfillment_cost: '290',
-      electronic_fee: '45',
-      commission_rate: '0.19',
-      payment_rate: '0.025',
-      return_rate: '0.06',
-      ad_rate: '0.09',
-    },
-  },
-  {
     id: 'tiktok_shop',
     label: 'TikTok Shop',
     currency: 'USD',
@@ -134,21 +116,57 @@ export const PLATFORM_COST_PRESETS: ReadonlyArray<PlatformCostPreset> = [
     },
   },
   {
-    id: 'eu_de',
-    label: 'EU DE',
-    currency: 'EUR',
+    id: 'ozon_ru',
+    label: 'Ozon RU',
+    currency: 'RUB',
     fields: {
-      currency: 'EUR',
-      price: '29.90',
-      purchase_cost: '7.80',
-      domestic_shipping: '1.40',
-      packaging: '0.80',
-      fulfillment_cost: '3.20',
-      electronic_fee: '0.35',
-      commission_rate: '0.15',
+      currency: 'RUB',
+      price: '2490',
+      purchase_cost: '680',
+      domestic_shipping: '160',
+      packaging: '65',
+      fulfillment_cost: '290',
+      electronic_fee: '45',
+      commission_rate: '0.19',
       payment_rate: '0.025',
+      return_rate: '0.06',
+      ad_rate: '0.09',
+    },
+  },
+  {
+    id: 'mercadolibre_mx',
+    label: 'MercadoLibre MX/BR',
+    currency: 'MXN',
+    fields: {
+      currency: 'MXN',
+      price: '599',
+      purchase_cost: '145',
+      domestic_shipping: '45',
+      packaging: '18',
+      fulfillment_cost: '89',
+      electronic_fee: '10',
+      commission_rate: '0.16',
+      payment_rate: '0.035',
+      return_rate: '0.05',
+      ad_rate: '0.10',
+    },
+  },
+  {
+    id: 'independent_store',
+    label: 'Independent Store',
+    currency: 'USD',
+    fields: {
+      currency: 'USD',
+      price: '39.90',
+      purchase_cost: '8.20',
+      domestic_shipping: '1.60',
+      packaging: '1.10',
+      fulfillment_cost: '4.50',
+      electronic_fee: '0.30',
+      commission_rate: '0.02',
+      payment_rate: '0.029',
       return_rate: '0.04',
-      ad_rate: '0.08',
+      ad_rate: '0.22',
     },
   },
 ];
@@ -326,8 +344,9 @@ function EconomicsPanel() {
   };
 
   const fillEconomicsSample = () => {
-    const euPreset = PLATFORM_COST_PRESETS.find((p) => p.id === 'eu_de') ?? PLATFORM_COST_PRESETS[0];
-    applyPreset(euPreset);
+    const defaultPreset =
+      PLATFORM_COST_PRESETS.find((p) => p.id === 'amazon_us') ?? PLATFORM_COST_PRESETS[0];
+    applyPreset(defaultPreset);
   };
 
   const submit = async (event: FormEvent) => {
@@ -438,7 +457,7 @@ function EconomicsPanel() {
 
   return (
     <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-      <SurfaceCard>
+      <SurfaceCard className="min-w-0">
         <form onSubmit={submit}>
           <SectionHeader
             title="贡献毛利测算"
@@ -566,7 +585,7 @@ function EconomicsPanel() {
         </form>
       </SurfaceCard>
 
-      <SurfaceCard as="section" className="flex min-h-72 flex-col gap-3">
+      <SurfaceCard as="section" className="flex min-h-72 min-w-0 flex-col gap-3">
         <SectionHeader
           title="决策结果"
           icon={CircleDollarSign}
@@ -1057,7 +1076,7 @@ function RestockPanel({
 
   return (
     <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-      <SurfaceCard>
+      <SurfaceCard className="min-w-0">
         <form onSubmit={submit}>
           <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -1142,7 +1161,7 @@ function RestockPanel({
         </form>
       </SurfaceCard>
 
-      <SurfaceCard as="section" className="flex min-h-72 flex-col gap-3">
+      <SurfaceCard as="section" className="flex min-h-72 min-w-0 flex-col gap-3">
         <SectionHeader
           title="补货决策"
           icon={PackageSearch}

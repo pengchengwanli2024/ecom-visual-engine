@@ -8,14 +8,18 @@ import {
   Download,
   ExternalLink,
   Film,
+  Grid3X3,
+  Link2,
   Loader2,
   Lock,
   Pause,
   Play,
+  Plus,
   Radar,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Table2,
   Video,
   Wand2,
 } from 'lucide-react';
@@ -27,6 +31,7 @@ import {
   reshootVideoStoryboardShot,
   runRippleCheck,
   saveOrGenerateVideoStoryboard,
+  sliceGridImage,
 } from '../api/creative';
 import {
   useWorkbenchStore,
@@ -34,6 +39,7 @@ import {
 } from '../store/useWorkbenchStore';
 import type {
   BrandPreset,
+  FrameDeconstructResult,
   RippleAlert,
   RippleCheckResponse,
   SkuProject,
@@ -44,7 +50,10 @@ import type {
 } from '../types/workbench';
 import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
+import { GridSliceModal } from './DetailEditor/GridSliceModal';
 import { SafeImage } from './SafeImage';
+import { FrameDeconstructPanel } from './Video/FrameDeconstructPanel';
+import { WhiteBoxPrevisStage } from './Video/WhiteBoxPrevisStage';
 import { VideoTimelineDock } from './VideoTimelineDock';
 import {
   Badge,
@@ -183,6 +192,8 @@ export function VideoStoryboardPanel({
 }: Props) {
   const storeTasks = useWorkbenchStore((s) => s.tasks);
   const engineConfig = useWorkbenchStore((s) => s.engineConfig);
+  const pendingVideoAction = useWorkbenchStore((s) => s.pendingVideoAction);
+  const setPendingVideoAction = useWorkbenchStore((s) => s.setPendingVideoAction);
   const [storyboard, setStoryboard] = useState<VideoStoryboard | null>(
     sku.video_storyboard ?? null
   );
@@ -201,9 +212,20 @@ export function VideoStoryboardPanel({
     sku.video_storyboard?.shots?.[0]?.id ?? null
   );
 
-  // Inner script/breakdown/ripple tabs (used standalone/compact or inside `script` section)
+  // Inner script/breakdown/deconstruct/ripple tabs (used standalone/compact or inside `script` section)
   const [activeTab, setActiveTab] = useState<LegacyDirectorTab>('script');
-  const [scriptSubTab, setScriptSubTab] = useState<'shots' | 'breakdown'>('shots');
+  const [scriptSubTab, setScriptSubTab] = useState<'shots' | 'breakdown' | 'deconstruct'>('shots');
+  const [deconstructSeedResult, setDeconstructSeedResult] =
+    useState<FrameDeconstructResult | null>(null);
+  const [scriptV2Step, setScriptV2Step] = useState<1 | 2 | 3>(1);
+  const [shotViewMode, setShotViewMode] = useState<'cards' | 'table'>('cards');
+  const [tailHeadLinked, setTailHeadLinked] = useState<boolean>(true);
+  const [compilingAllPrompts, setCompilingAllPrompts] = useState(false);
+  const [newAssetRole, setNewAssetRole] = useState<'character' | 'scene' | 'prop'>('character');
+  const [newAssetLabel, setNewAssetLabel] = useState('');
+  const [newAssetRule, setNewAssetRule] = useState('');
+  const [gridSliceOpen, setGridSliceOpen] = useState(false);
+  const [slicingGrid, setSlicingGrid] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [expandedShotIds, setExpandedShotIds] = useState<Record<string, boolean>>({});
 
@@ -260,6 +282,21 @@ export function VideoStoryboardPanel({
   useEffect(() => {
     setClientMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!pendingVideoAction || pendingVideoAction.type !== 'open_frame_deconstruct') {
+      return;
+    }
+    if (pendingVideoAction.skuId && pendingVideoAction.skuId !== sku.id) {
+      return;
+    }
+    setScriptSubTab('deconstruct');
+    setActiveTab('breakdown');
+    if (pendingVideoAction.result && typeof pendingVideoAction.result === 'object') {
+      setDeconstructSeedResult(pendingVideoAction.result as FrameDeconstructResult);
+    }
+    setPendingVideoAction(null);
+  }, [pendingVideoAction, sku.id, setPendingVideoAction]);
 
   useEffect(() => {
     const initial = sku.video_storyboard ?? null;
@@ -819,6 +856,81 @@ export function VideoStoryboardPanel({
     });
   };
 
+  const handleAddAssetLockSlot = async () => {
+    if (!storyboard) return;
+    const label = newAssetLabel.trim();
+    const rule = newAssetRule.trim();
+    if (!label || !rule) {
+      onNotice?.({ type: 'error', text: '请填写资产槽位名称与约束规则' });
+      return;
+    }
+    const nextLocks = [
+      ...(storyboard.asset_locks || []),
+      {
+        role: newAssetRole,
+        label,
+        rule,
+        never_use_for: '严禁改变主体几何结构与材质比例',
+      },
+    ];
+    try {
+      const res = await saveOrGenerateVideoStoryboard(sku.id, {
+        storyboard: { ...storyboard, asset_locks: nextLocks },
+      });
+      setStoryboard(res.storyboard);
+      setNewAssetLabel('');
+      setNewAssetRule('');
+      onStoryboardChange?.(res.storyboard);
+      onNotice?.({ type: 'info', text: `已新增资产槽位「${label}」` });
+    } catch (error) {
+      onNotice?.({
+        type: 'error',
+        text: error instanceof Error ? error.message : '新增资产槽位失败',
+      });
+    }
+  };
+
+  const handleCompileAllPrompts = async () => {
+    if (!storyboard || compilingAllPrompts) return;
+    setCompilingAllPrompts(true);
+    try {
+      const lockClause =
+        storyboard.asset_locks?.[0]?.rule ||
+        `@Image1 strict geometry lock for ${sku.product_name}`;
+      const compiledShots = storyboard.shots.map((shot, idx) => {
+        const bridgeClause =
+          tailHeadLinked && idx > 0
+            ? `Continuous match-cut from Shot #${storyboard.shots[idx - 1].shot_no} tail frame.`
+            : '';
+        const base = (shot.visual_prompt || '').replace(
+          /\s*\[ScriptV2 Compiled:[\s\S]*?\]$/,
+          ''
+        );
+        const compiled = `${base} [ScriptV2 Compiled: ${shot.camera_body} ${shot.lens} ${shot.lighting_kelvin}K; ${lockClause.slice(0, 80)}; ${bridgeClause}]`.trim();
+        return {
+          ...shot,
+          visual_prompt: compiled.slice(0, 1180),
+        };
+      });
+      const res = await saveOrGenerateVideoStoryboard(sku.id, {
+        storyboard: { ...storyboard, shots: compiledShots },
+      });
+      setStoryboard(res.storyboard);
+      onStoryboardChange?.(res.storyboard);
+      onNotice?.({
+        type: 'info',
+        text: `已一键合成全部 ${res.storyboard.shots.length} 镜最终提示词`,
+      });
+    } catch (error) {
+      onNotice?.({
+        type: 'error',
+        text: error instanceof Error ? error.message : '合成提示词失败',
+      });
+    } finally {
+      setCompilingAllPrompts(false);
+    }
+  };
+
   const breakdown = storyboard?.breakdown ?? null;
   const highRippleAlert =
     rippleResult?.alerts.find((a) => a.severity === 'high') ??
@@ -1156,6 +1268,19 @@ export function VideoStoryboardPanel({
                 )}
 
                 {/* Compact Monochrome Footer Actions: Deduce Before / After + Reshoot / Optics */}
+                {tailHeadLinked && idx < storyboard.shots.length - 1 && (
+                  <div
+                    data-testid={`one-take-bridge-${shot.id}`}
+                    className="mt-2 flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]"
+                  >
+                    <Link2 className="h-3 w-3 shrink-0 text-[var(--ef-accent)]" />
+                    <span className="truncate">
+                      一镜到底：镜 {shot.shot_no} 尾帧 → 镜{' '}
+                      {storyboard.shots[idx + 1].shot_no} 首帧
+                    </span>
+                  </div>
+                )}
+
                 <div
                   onClick={(e) => e.stopPropagation()}
                   className="mt-auto flex flex-wrap items-center justify-end gap-1 pt-2.5"
@@ -1224,13 +1349,334 @@ export function VideoStoryboardPanel({
     );
   };
 
-  // Render reusable 4-Axis Breakdown panel
+  // Render LibTV 10-Column Script Table + Script V2 3-Step Stepper
+  const renderScript10ColTable = () => {
+    if (!storyboard) return renderShotCardsGrid();
+    return (
+      <div
+        data-testid="script-v2-10col-table"
+        className="overflow-x-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
+      >
+        <table className="min-w-[980px] w-full border-collapse text-left text-[11px]">
+          <thead className="border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[10px] font-semibold text-[var(--ef-ink-muted)]">
+            <tr>
+              <th className="px-2.5 py-2">镜号</th>
+              <th className="px-2.5 py-2">时长</th>
+              <th className="px-2.5 py-2">画面描述</th>
+              <th className="px-2.5 py-2">景别</th>
+              <th className="px-2.5 py-2">光影氛围</th>
+              <th className="px-2.5 py-2">对白·旁白</th>
+              <th className="px-2.5 py-2">音效</th>
+              <th className="px-2.5 py-2">运镜</th>
+              <th className="px-2.5 py-2">最终提示词</th>
+              <th className="px-2.5 py-2 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--ef-border)]">
+            {storyboard.shots.map((shot, idx) => (
+              <tr
+                key={shot.id}
+                onClick={() => setSelectedShotId(shot.id)}
+                className={
+                  selectedShotId === shot.id
+                    ? 'bg-[var(--ef-accent-tint)]/30'
+                    : 'hover:bg-[var(--ef-surface-subtle)]'
+                }
+              >
+                <td className="px-2.5 py-2 font-mono-tabular font-semibold">
+                  #{String(shot.shot_no).padStart(2, '0')}
+                  {tailHeadLinked && idx < storyboard.shots.length - 1 && (
+                    <div className="mt-0.5 text-[9px] text-[var(--ef-accent)]">
+                      → #{shot.shot_no + 1}
+                    </div>
+                  )}
+                </td>
+                <td className="px-2.5 py-2 font-mono-tabular">{shot.duration_sec}s</td>
+                <td className="max-w-[160px] truncate px-2.5 py-2 text-[var(--ef-ink-secondary)]">
+                  {shot.director_note || shot.phase}
+                </td>
+                <td className="px-2.5 py-2">{shot.shot_size}</td>
+                <td className="px-2.5 py-2 font-mono-tabular">
+                  {shot.lighting_kelvin}K
+                </td>
+                <td className="max-w-[160px] truncate px-2.5 py-2">
+                  {shot.voiceover || '—'}
+                </td>
+                <td className="px-2.5 py-2 text-[var(--ef-ink-muted)]">
+                  {shot.phase === 'hook' ? 'Rising Whoosh' : 'Studio Ambience'}
+                </td>
+                <td className="px-2.5 py-2">{shot.camera_movement}</td>
+                <td className="max-w-[200px] truncate px-2.5 py-2 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                  {shot.visual_prompt}
+                </td>
+                <td
+                  onClick={(e) => e.stopPropagation()}
+                  className="px-2.5 py-2 text-right"
+                >
+                  <div className="inline-flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeduce(shot, 'after')}
+                      className="rounded border border-[var(--ef-border)] px-1.5 py-0.5 text-[10px] hover:bg-[var(--ef-surface-subtle)]"
+                    >
+                      +桥接
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openReshootEditor(shot)}
+                      className="rounded border border-[var(--ef-border)] px-1.5 py-0.5 text-[10px] hover:bg-[var(--ef-surface-subtle)]"
+                    >
+                      重拍
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const renderScriptV2WorkspaceBody = () => {
+    if (!storyboard) return renderShotCardsGrid();
+    return (
+      <div className="space-y-3">
+        {/* LibTV Script V2 3-Step Stepper + 一镜到底 & 5×5 Slice Controls */}
+        <div
+          data-testid="script-v2-stepper"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { step: 1 as const, label: '1 确认镜头' },
+                { step: 2 as const, label: '2 准备资产' },
+                { step: 3 as const, label: '3 合成提示词' },
+              ] as const
+            ).map((item) => {
+              const active = scriptV2Step === item.step;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  data-testid={`script-v2-step-${item.step}`}
+                  aria-pressed={active}
+                  onClick={() => setScriptV2Step(item.step)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="toggle-one-take-bridge-btn"
+              aria-pressed={tailHeadLinked}
+              onClick={() => setTailHeadLinked((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
+                tailHeadLinked
+                  ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                  : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]'
+              }`}
+            >
+              <Link2 className="h-3 w-3" />
+              一镜到底首尾帧
+            </button>
+
+            {scriptV2Step === 1 && (
+              <div className="inline-flex rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
+                <button
+                  type="button"
+                  data-testid="script-view-cards-btn"
+                  onClick={() => setShotViewMode('cards')}
+                  className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                    shotViewMode === 'cards'
+                      ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'text-[var(--ef-ink-secondary)]'
+                  }`}
+                >
+                  卡片
+                </button>
+                <button
+                  type="button"
+                  data-testid="script-view-table-btn"
+                  onClick={() => setShotViewMode('table')}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium ${
+                    shotViewMode === 'table'
+                      ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                      : 'text-[var(--ef-ink-secondary)]'
+                  }`}
+                >
+                  <Table2 className="h-3 w-3" />
+                  10列表
+                </button>
+              </div>
+            )}
+
+            {shotMediaPool.length > 0 && (
+              <button
+                type="button"
+                data-testid="storyboard-open-grid-slice-btn"
+                onClick={() => setGridSliceOpen(true)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 text-[10px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <Grid3X3 className="h-3 w-3" />
+                2×2~5×5 切分
+              </button>
+            )}
+          </div>
+        </div>
+
+        {scriptV2Step === 1 &&
+          (shotViewMode === 'table'
+            ? renderScript10ColTable()
+            : renderShotCardsGrid())}
+
+        {scriptV2Step === 2 && (
+          <SurfaceCard
+            data-testid="script-v2-step2-assets"
+            padding="md"
+            className="space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                步骤 2 · 准备分镜资产槽位（角色 / 场景 / 道具）
+              </span>
+              <Badge mono variant="neutral">
+                {storyboard.asset_locks?.length || 0} 项
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(storyboard.asset_locks || []).map((lock, i) => (
+                <div
+                  key={`${lock.role}_${i}`}
+                  className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-[var(--ef-ink)]">
+                      {lock.label}
+                    </span>
+                    <Badge mono variant="outline">
+                      {lock.role}
+                    </Badge>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[var(--ef-ink-secondary)]">
+                    {lock.rule}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-2 border-t border-[var(--ef-border)] pt-3 sm:grid-cols-12">
+              <div className="sm:col-span-2">
+                <select
+                  aria-label="资产类别"
+                  value={newAssetRole}
+                  onChange={(e) =>
+                    setNewAssetRole(
+                      e.target.value as 'character' | 'scene' | 'prop'
+                    )
+                  }
+                  className="h-8 w-full rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 text-xs"
+                >
+                  <option value="character">角色</option>
+                  <option value="scene">场景</option>
+                  <option value="prop">道具</option>
+                </select>
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  inputSize="sm"
+                  value={newAssetLabel}
+                  onChange={(e) => setNewAssetLabel(e.target.value)}
+                  placeholder="资产名称（如：手模 / 吧台）"
+                />
+              </div>
+              <div className="sm:col-span-5">
+                <Input
+                  inputSize="sm"
+                  value={newAssetRule}
+                  onChange={(e) => setNewAssetRule(e.target.value)}
+                  placeholder="一致性约束（如：锁定袖口与 5200K 光位）"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => void handleAddAssetLockSlot()}
+                  className="w-full"
+                >
+                  新增
+                </Button>
+              </div>
+            </div>
+          </SurfaceCard>
+        )}
+
+        {scriptV2Step === 3 && (
+          <SurfaceCard
+            data-testid="script-v2-step3-compile"
+            padding="md"
+            className="space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-[var(--ef-ink)]">
+                  步骤 3 · 一键合成全部提示词
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--ef-ink-muted)]">
+                  融合 {storyboard.shots.length} 镜光学参数 +{' '}
+                  {storyboard.asset_locks?.length || 0} 项资产锁
+                  {tailHeadLinked ? ' + 一镜到底尾帧→首帧桥接' : ''}
+                </p>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="compile-all-prompts-btn"
+                loading={compilingAllPrompts}
+                leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => void handleCompileAllPrompts()}
+              >
+                一键合成全部提示词
+              </Button>
+            </div>
+            <div className="space-y-1.5">
+              {storyboard.shots.map((shot) => (
+                <div
+                  key={shot.id}
+                  className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)]"
+                >
+                  <span className="font-semibold text-[var(--ef-ink)]">
+                    #{String(shot.shot_no).padStart(2, '0')} ·{' '}
+                  </span>
+                  {shot.visual_prompt}
+                </div>
+              ))}
+            </div>
+          </SurfaceCard>
+        )}
+      </div>
+    );
+  };
+
+  // Render reusable 4-Axis Breakdown panel + real ffmpeg Frame Deconstruct
   const renderBreakdownPanel = () => (
-    <SurfaceCard
-      data-testid="video-breakdown-panel"
-      padding="md"
-      className="space-y-3"
-    >
+    <div className="space-y-4">
+      <SurfaceCard
+        data-testid="video-breakdown-panel"
+        padding="md"
+        className="space-y-3"
+      >
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
         <div className="md:col-span-5">
           <Input
@@ -1365,6 +1811,26 @@ export function VideoStoryboardPanel({
         </div>
       )}
     </SurfaceCard>
+
+      <FrameDeconstructPanel
+        sku={sku}
+        initialSourceRef={skuVideoTasks[0]?.output_url || ''}
+        initialResult={deconstructSeedResult}
+        existingBreakdown={breakdown}
+        candidateVideoUrls={skuVideoTasks
+          .map((t) => t.output_url || '')
+          .filter(Boolean)}
+        onExtracted={(res) => {
+          setDeconstructSeedResult(res);
+          if (res.breakdown && storyboard) {
+            const nextSb = { ...storyboard, breakdown: res.breakdown };
+            setStoryboard(nextSb);
+            onStoryboardChange?.(nextSb);
+          }
+        }}
+        onNotice={onNotice}
+      />
+    </div>
   );
 
   // Render reusable Ripple Consistency Auditor Card
@@ -1817,7 +2283,7 @@ export function VideoStoryboardPanel({
               className="flex flex-wrap items-center gap-4"
             >
               {renderMonitorStage('compact')}
-              <div className="min-w-[220px] flex-1 space-y-2">
+              <div className="w-full min-w-0 flex-1 space-y-2 sm:w-auto sm:min-w-[220px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-display text-sm font-semibold text-[var(--ef-ink)]">
                     {sku.sku_code} · {sku.product_name}
@@ -2154,7 +2620,7 @@ export function VideoStoryboardPanel({
       <div
         className={
           fullPage
-            ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4'
+            ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4'
             : 'space-y-4'
         }
       >
@@ -2218,13 +2684,25 @@ export function VideoStoryboardPanel({
           </SurfaceCard>
         )}
 
-        {/* Dedicated 4-Workspace Dispatch when directorSection is active */}
+        {/* Dedicated 5-Workspace Dispatch when directorSection is active */}
         {directorSection === 'continuity' ? (
           renderContinuityWorkspace()
         ) : directorSection === 'optics-reshoot' ? (
           renderOpticsReshootWorkspace()
         ) : directorSection === 'timeline-proposal' ? (
           renderTimelineProposalWorkspace()
+        ) : directorSection === 'whitebox-previs' ? (
+          <WhiteBoxPrevisStage
+            sku={sku}
+            brand={brand}
+            storyboard={storyboard}
+            onStoryboardSynced={(nextSb) => {
+              setStoryboard(nextSb);
+              setProposalFrameKey((v) => v + 1);
+              onStoryboardChange?.(nextSb);
+            }}
+            onNotice={onNotice}
+          />
         ) : (
           /* Workspace 1 (`script`) OR standalone/embedded fallback */
           <div
@@ -2244,7 +2722,7 @@ export function VideoStoryboardPanel({
 
                 <div
                   data-testid="hook-ab-grid"
-                  className="flex min-w-0 flex-1 flex-col justify-center gap-2"
+                  className="flex w-full min-w-0 flex-1 flex-col justify-center gap-2"
                 >
                   {storyboard.hooks_ab.map((hook, idx) => {
                     const isActive =
@@ -2306,6 +2784,11 @@ export function VideoStoryboardPanel({
                         id: 'breakdown' as const,
                         label: '4 维拉片',
                         testId: 'director-tab-breakdown',
+                      },
+                      {
+                        id: 'deconstruct' as const,
+                        label: '逐帧拉片',
+                        testId: 'director-tab-deconstruct',
                       },
                     ]}
                     value={scriptSubTab}
@@ -2419,12 +2902,31 @@ export function VideoStoryboardPanel({
 
               {directorSection === 'script' ? (
                 scriptSubTab === 'shots' ? (
-                  renderShotCardsGrid()
+                  renderScriptV2WorkspaceBody()
+                ) : scriptSubTab === 'deconstruct' ? (
+                  <FrameDeconstructPanel
+                    sku={sku}
+                    initialSourceRef={skuVideoTasks[0]?.output_url || ''}
+                    initialResult={deconstructSeedResult}
+                    existingBreakdown={breakdown}
+                    candidateVideoUrls={skuVideoTasks
+                      .map((t) => t.output_url || '')
+                      .filter(Boolean)}
+                    onExtracted={(res) => {
+                      setDeconstructSeedResult(res);
+                      if (res.breakdown && storyboard) {
+                        const nextSb = { ...storyboard, breakdown: res.breakdown };
+                        setStoryboard(nextSb);
+                        onStoryboardChange?.(nextSb);
+                      }
+                    }}
+                    onNotice={onNotice}
+                  />
                 ) : (
                   renderBreakdownPanel()
                 )
               ) : activeTab === 'script' ? (
-                renderShotCardsGrid()
+                renderScriptV2WorkspaceBody()
               ) : activeTab === 'breakdown' ? (
                 renderBreakdownPanel()
               ) : (
@@ -2477,6 +2979,43 @@ export function VideoStoryboardPanel({
             }}
           />
         </div>
+      )}
+      {/* 2×2 ~ 5×5 Contact Sheet Slicer Modal */}
+      {shotMediaPool[0] && (
+        <GridSliceModal
+          open={gridSliceOpen}
+          imageUrl={shotMediaPool[0]}
+          busy={slicingGrid}
+          onClose={() => {
+            if (!slicingGrid) setGridSliceOpen(false);
+          }}
+          onConfirmSlice={async (rows, cols, rowSplits, colSplits, autoTrim) => {
+            setSlicingGrid(true);
+            try {
+              const result = await sliceGridImage({
+                image_url: shotMediaPool[0],
+                rows,
+                cols,
+                sku_id: sku.id,
+                save_to_folder: 'output',
+                row_splits: rowSplits,
+                col_splits: colSplits,
+                auto_trim_borders: autoTrim,
+              });
+              onNotice?.({
+                type: 'info',
+                text: `已切分 ${result.rows}×${result.cols}（共 ${result.total} 张）并写入 SKU 产物`,
+              });
+            } catch (error) {
+              onNotice?.({
+                type: 'error',
+                text: error instanceof Error ? error.message : '宫格切分失败',
+              });
+            } finally {
+              setSlicingGrid(false);
+            }
+          }}
+        />
       )}
     </div>
   );

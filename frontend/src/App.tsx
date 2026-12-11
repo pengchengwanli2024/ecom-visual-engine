@@ -139,6 +139,27 @@ export default function App() {
   };
 
   useEffect(() => {
+    const onExternalThemeToggle = (event: Event) => {
+      const detailTheme = (event as CustomEvent<{ theme?: StudioTheme }>).detail
+        ?.theme;
+      if (detailTheme === 'light' || detailTheme === 'dark') {
+        setTheme(detailTheme);
+        return;
+      }
+      const domTheme = document.documentElement.dataset.theme;
+      setTheme((prev) => {
+        if ((domTheme === 'light' || domTheme === 'dark') && domTheme !== prev) {
+          return domTheme;
+        }
+        return prev === 'light' ? 'dark' : 'light';
+      });
+    };
+    window.addEventListener('ef:toggle-theme', onExternalThemeToggle);
+    return () =>
+      window.removeEventListener('ef:toggle-theme', onExternalThemeToggle);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       await fetchAuthMe();
@@ -183,7 +204,7 @@ export default function App() {
   }, [setCopilotOpen]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] transition-colors duration-200">
+    <div className="flex h-screen w-full max-w-full flex-col overflow-hidden overflow-x-hidden bg-[var(--ef-bg)] text-[var(--ef-ink)] transition-colors duration-200">
       <TopBar
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -194,13 +215,13 @@ export default function App() {
       {notice && (
         <div
           role="status"
-          className={`flex items-center justify-between border-b px-5 py-2 text-xs ${
+          className={`flex min-w-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs sm:px-5 ${
             notice.type === 'error'
               ? 'border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
               : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
           }`}
         >
-          <span className="flex items-center gap-2 font-medium">
+          <span className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             <span
               aria-hidden="true"
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -209,7 +230,7 @@ export default function App() {
                   : 'bg-[var(--ef-verified)]'
               }`}
             />
-            {notice.text}
+            <span className="min-w-0 break-words">{notice.text}</span>
           </span>
           <div className="flex items-center gap-1.5">
             {notice.type === 'error' && (
@@ -234,7 +255,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="relative flex-1 overflow-hidden">
+      <main className="relative min-w-0 w-full flex-1 overflow-hidden">
         {loading ? (
           <div className="flex h-full items-center justify-center text-xs text-[var(--ef-ink-muted)]">
             正在加载工作台...

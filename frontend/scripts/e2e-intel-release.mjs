@@ -36,7 +36,8 @@ try {
     const unscoped = await page.request.get(base + target.api);
     assert.equal(unscoped.status(), 200);
     assert.ok(!(await unscoped.json()).items.some(item => item.id === id));
-    await nav.getByRole("button", { name: "运营智能", exact: true }).press("Enter");
+    await nav.getByRole("button", { name: "智能运营", exact: true }).press("Enter");
+    await page.getByRole("tab", { name: "运营风控", exact: true }).click();
     const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: target.title, exact: true }) });
     const button = card.getByRole("button", { name: new RegExp(`^查看申请 .*${id.slice(0, 8)}$`) });
     await button.waitFor();

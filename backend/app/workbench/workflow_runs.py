@@ -38,10 +38,16 @@ from app.workbench.workflow_inputs import blocked_by_branch, capture_workflow, i
 from app.workbench.workspaces import current_workspace_id
 
 _ACTIVE_WORKFLOW_STATUSES = {"RUNNING", "CANCELLING"}
+_PAUSED_WORKFLOW_STATUSES = {"PAUSED_FOR_SELECTION"}
+_NON_TERMINAL_WORKFLOW_STATUSES = _ACTIVE_WORKFLOW_STATUSES | _PAUSED_WORKFLOW_STATUSES
 _TERMINAL_WORKFLOW_STATUSES = {"COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"}
-_WORKFLOW_STATUSES = _ACTIVE_WORKFLOW_STATUSES | _TERMINAL_WORKFLOW_STATUSES
+_WORKFLOW_STATUSES = _NON_TERMINAL_WORKFLOW_STATUSES | _TERMINAL_WORKFLOW_STATUSES
 logger = logging.getLogger(__name__)
 WORKFLOW_RECOVERY_DELAY = timedelta(seconds=20)
+
+
+def _is_group_node(node: dict[str, Any]) -> bool:
+    return str(node.get("type") or "") == "groupNode"
 
 
 def _runs_in_worker(run: WorkflowRun) -> bool:
@@ -222,7 +228,10 @@ async def start_workflow_run(
         else:
             inputs = capture_workflow(current)
             version = 0
-        if not inputs["canvas"]["nodes"]:
+        executable_nodes = [
+            node for node in inputs["canvas"]["nodes"] if not _is_group_node(node)
+        ]
+        if not executable_nodes:
             raise WorkbenchError(409, "当前工作流没有可执行节点")
         included = {task["id"] for task in inputs["tasks"]}
         observations = {
@@ -240,6 +249,9 @@ async def start_workflow_run(
         execution["root_run_id"] = resume_source.id if resume_source else run_id
     trace = _initial_background_trace(execution["inputs"]["canvas"], checkpoint) if background else []
     now = utc_now()
+    executable_count = len([
+        node for node in execution["inputs"]["canvas"]["nodes"] if not _is_group_node(node)
+    ])
     run = WorkflowRun(
         id=run_id,
         workspace_id=sku.workspace_id,
@@ -248,7 +260,7 @@ async def start_workflow_run(
         execution_json=execution,
         resumed_from_run_id=resume_source.id if resume_source else None,
         status="RUNNING",
-        node_count=len(execution["inputs"]["canvas"]["nodes"]),
+        node_count=executable_count,
         success_count=len(checkpoint.get("outputs") or {}),
         trace_json=trace,
         checkpoint_json=checkpoint,
@@ -315,6 +327,21 @@ async def execute_workflow_node(
             "durationMs": 0, "summary": "已复用成功结果", "output": outputs[node_id],
             "branch": branches.get(node_id), "ranAt": utc_now().isoformat(),
         }
+    if node_type == "groupNode":
+        if dispatch_token:
+            checkpoint.pop("dispatch_token", None)
+        run.checkpoint_json = checkpoint
+        run.heartbeat_at = utc_now()
+        await session.commit()
+        return {
+            "nodeId": node_id,
+            "nodeType": "groupNode",
+            "status": "ok",
+            "durationMs": 0,
+            "summary": "节点组容器已跳过",
+            "output": {"group": True, "skipped": True},
+            "ranAt": utc_now().isoformat(),
+        }
     if checkpoint.get("uncertain_http_node_id"):
         raise WorkbenchError(409, "HTTP 写入结果待核对，当前记录无法继续执行")
     blocked = blocked_by_branch(canvas, branches)
@@ -324,6 +351,74 @@ async def execute_workflow_node(
     if any(parent not in outputs for parent in parents):
         raise WorkbenchError(409, "请先运行本次路径上的上游节点")
     upstream_by_id = {parent: outputs[parent] for parent in parents}
+    if node_type == "selectionGateNode":
+        prior_selection = (checkpoint.get("gate_selections") or {}).get(node_id)
+        if not prior_selection:
+            db_tasks = list(
+                await session.scalars(
+                    select(RenderTask).where(RenderTask.sku_id == run.sku_id)
+                )
+            )
+            tasks_by_id = {task.id: task for task in db_tasks}
+            tasks_by_node = {task.node_id: task for task in db_tasks}
+            candidates: list[dict[str, Any]] = []
+            seen_candidates: set[str] = set()
+            for parent_id, val in upstream_by_id.items():
+                if not isinstance(val, dict):
+                    continue
+                task_id = str(val.get("enqueued_task_id") or val.get("task_id") or "")
+                db_task = tasks_by_id.get(task_id) or tasks_by_node.get(parent_id)
+                if db_task and not task_id:
+                    task_id = db_task.id
+                image_url = (
+                    (db_task.output_url if db_task else None)
+                    or val.get("output_url")
+                    or val.get("image_url")
+                )
+                if not image_url and isinstance(val.get("source_images"), list) and val["source_images"]:
+                    image_url = val["source_images"][0]
+                cand_key = f"{parent_id}:{task_id}"
+                if cand_key in seen_candidates:
+                    continue
+                seen_candidates.add(cand_key)
+                candidates.append(
+                    {
+                        "node_id": parent_id,
+                        "task_id": task_id or None,
+                        "label": ((db_task.prompt_payload or {}).get("title") if db_task else None)
+                        or (nodes[parent_id].get("data") or {}).get("label")
+                        or parent_id,
+                        "image_url": image_url,
+                        "output_url": image_url,
+                        "score": db_task.qa_score if db_task else None,
+                    }
+                )
+            gate_candidates = dict(checkpoint.get("gate_candidates") or {})
+            gate_candidates[node_id] = candidates
+            checkpoint["gate_candidates"] = gate_candidates
+            checkpoint["paused_gate_node_id"] = node_id
+            checkpoint.pop("dispatch_token", None)
+            pause_summary = f"已暂停等待选优（{len(candidates)} 个候选，0 下游积分消耗）"
+            if dispatch_token:
+                _set_background_result(
+                    run,
+                    node_id,
+                    {"status": "running", "summary": pause_summary},
+                )
+            run.status = "PAUSED_FOR_SELECTION"
+            run.checkpoint_json = checkpoint
+            run.last_node_id = node_id
+            run.heartbeat_at = utc_now()
+            await session.commit()
+            return {
+                "nodeId": node_id,
+                "nodeType": "selectionGateNode",
+                "status": "paused",
+                "pausedForSelection": True,
+                "summary": pause_summary,
+                "output": {"candidates": candidates, "paused": True},
+                "ranAt": utc_now().isoformat(),
+            }
     upstream = {(nodes[parent].get("data") or {}).get("label") or parent: value for parent, value in upstream_by_id.items()}
     queued_task = None
     remaining_seconds = None
@@ -352,7 +447,8 @@ async def execute_workflow_node(
         if result.get("branch"):
             branches[node_id] = result["branch"]
         checkpoint.update(outputs=outputs, branches=branches, completed_node_ids=list(outputs))
-        run.success_count = len(outputs)
+        skipped_set = set((checkpoint.get("skipped_nodes") or {}).keys())
+        run.success_count = sum(1 for nid in outputs if nid not in skipped_set)
     if result.get("outcome_uncertain"):
         checkpoint["uncertain_http_node_id"] = node_id
         if result.get("http_request_id"):
@@ -388,7 +484,11 @@ def _selected_parents(canvas: dict, nodes: dict, node_id: str, blocked: set, bra
 
 
 def _initial_background_trace(canvas: dict, checkpoint: dict) -> list[dict]:
-    nodes = {node["id"]: node for node in canvas["nodes"]}
+    nodes = {
+        node["id"]: node
+        for node in canvas["nodes"]
+        if not _is_group_node(node)
+    }
     graph = TopologicalSorter({
         node_id: _selected_parents(canvas, nodes, node_id, set(), {}) for node_id in nodes
     })
@@ -397,13 +497,20 @@ def _initial_background_trace(canvas: dict, checkpoint: dict) -> list[dict]:
     except CycleError:
         raise WorkbenchError(409, "执行版本包含循环连线，请修正后重新运行") from None
     restored = checkpoint.get("outputs") or {}
+    skipped_nodes = checkpoint.get("skipped_nodes") or {}
     return [
         {
             "nodeId": node_id, "nodeType": nodes[node_id].get("type") or "customNode",
             "label": (nodes[node_id].get("data") or {}).get("label") or node_id,
-            "status": "ok" if node_id in restored else "pending",
+            "status": "skipped" if node_id in skipped_nodes else "ok" if node_id in restored else "pending",
             "startedAt": 0,
-            **({"summary": "断点续跑，已复用成功结果"} if node_id in restored else {}),
+            **(
+                {"summary": str(skipped_nodes[node_id])}
+                if node_id in skipped_nodes
+                else {"summary": "断点续跑，已复用成功结果"}
+                if node_id in restored
+                else {}
+            ),
         }
         for node_id in order
     ]
@@ -511,7 +618,7 @@ async def claim_background_workflow_node(
     branches = checkpoint.get("branches") or {}
     outputs = checkpoint.get("outputs") or {}
     canvas = run.execution_json["inputs"]["canvas"]
-    nodes = {node["id"]: node for node in canvas["nodes"]}
+    nodes = {node["id"]: node for node in canvas["nodes"] if not _is_group_node(node)}
     blocked = blocked_by_branch(canvas, branches)
     trace = [dict(entry) for entry in run.trace_json]
     remaining = []
@@ -519,6 +626,9 @@ async def claim_background_workflow_node(
         if entry["status"] not in {"pending", "running"}:
             continue
         node_id = entry["nodeId"]
+        if node_id not in nodes:
+            entry.update(status="skipped", summary="节点组容器已跳过")
+            continue
         if node_id in blocked:
             entry.update(status="skipped", summary="条件分支未选中")
             continue
@@ -562,10 +672,18 @@ async def record_background_node_error(
     await session.commit()
 
 
-async def enqueue_background_workflow(arq: Any, run_id: str, *, recovery_slot: int | None = None) -> None:
+async def enqueue_background_workflow(
+    arq: Any,
+    run_id: str,
+    *,
+    recovery_slot: int | None = None,
+    gate_slot: str | None = None,
+) -> None:
     job_id = f"workflow-run-{run_id}"
     if recovery_slot is not None:
         job_id = f"{job_id}-recovery-{recovery_slot}"
+    elif gate_slot:
+        job_id = f"{job_id}-gate-{gate_slot}"
     if arq is not None:
         try:
             await arq.enqueue_job("execute_background_workflow", run_id, _job_id=job_id)
@@ -725,11 +843,15 @@ async def update_workflow_run(
             409,
             f"运行已结束为 {run.status}，不能再改为 {requested_status}",
         )
-    if run.status in _ACTIVE_WORKFLOW_STATUSES:
+    if run.status in _NON_TERMINAL_WORKFLOW_STATUSES:
         if requested_status == "COMPLETED" and run.execution_json:
             canvas = run.execution_json["inputs"]["canvas"]
             checkpoint = run.checkpoint_json or {}
-            expected = {node["id"] for node in canvas["nodes"]} - blocked_by_branch(
+            expected = {
+                node["id"]
+                for node in canvas["nodes"]
+                if not _is_group_node(node)
+            } - blocked_by_branch(
                 canvas, checkpoint.get("branches") or {},
             )
             if not expected <= set(checkpoint.get("outputs") or {}):
@@ -785,3 +907,396 @@ async def list_workflow_runs(
     if timed_out:
         await session.commit()
     return [workflow_run_to_dict(run) for run in runs]
+
+
+def _cached_external_output(node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:
+    node_type = str(node.get("type") or "customNode")
+    sku = inputs.get("sku") or {}
+    brand = inputs.get("brand") or {}
+    tasks = inputs.get("tasks") or []
+    data = node.get("data") or {}
+    if node_type == "sourceNode":
+        return {
+            "contract_version": 1,
+            "port_kind": "image",
+            "cached": True,
+            "sku_code": sku.get("sku_code"),
+            "product_name": sku.get("product_name"),
+            "selling_points": sku.get("selling_points") or [],
+            "source_images": sku.get("source_images") or [],
+            "competitor_images": sku.get("competitor_images") or [],
+            "target_lang": sku.get("target_lang") or "zh",
+        }
+    if node_type == "brandNode":
+        return {
+            "contract_version": 1,
+            "port_kind": "brand",
+            "cached": True,
+            "brand_id": brand.get("id"),
+            "name": brand.get("name") or "",
+            "palette": brand.get("color_palette") or {},
+            "lighting_style": brand.get("lighting_style") or "",
+            "camera_lens": brand.get("camera_lens") or "",
+            "negative_prompts": brand.get("negative_prompts") or "",
+        }
+    if node_type == "plannerNode":
+        return {
+            "contract_version": 1,
+            "port_kind": "plan",
+            "cached": True,
+            "sku": sku,
+            "brand": brand,
+            "tasks": [
+                {
+                    "task_id": task.get("id"),
+                    "node_id": task.get("node_id"),
+                    "task_type": task.get("task_type"),
+                    "title": task.get("title"),
+                    "prompt_payload": task.get("prompt_payload") or {},
+                }
+                for task in tasks
+            ],
+        }
+    if node_type == "renderNode":
+        task_ref = data.get("taskId") or node.get("id")
+        matched = next(
+            (t for t in tasks if task_ref in (t.get("id"), t.get("node_id"))),
+            None,
+        )
+        return {
+            "cached": True,
+            "task_id": matched.get("id") if matched else task_ref,
+            "node_id": node.get("id"),
+        }
+    return {"cached": True, "node_id": node.get("id"), "nodeType": node_type}
+
+
+async def start_group_workflow_run(
+    session: AsyncSession,
+    sku_id: str,
+    group_id: str,
+    actor: dict | None,
+    *,
+    node_ids: list[str] | None = None,
+    mode: str | None = None,
+    idempotency_key: str | None = None,
+    background: bool = True,
+) -> dict:
+    sku = await _require_sku(session, sku_id)
+    current = await load_node_context(session, sku.id)
+    inputs = capture_workflow(current)
+    canvas = inputs["canvas"]
+    all_nodes = canvas.get("nodes") or []
+    group_node = next(
+        (n for n in all_nodes if n.get("id") == group_id and _is_group_node(n)),
+        None,
+    )
+    raw_member_ids: list[str] = []
+    if group_node:
+        raw_member_ids = [
+            str(nid)
+            for nid in ((group_node.get("data") or {}).get("nodeIds") or [])
+            if isinstance(nid, str) and nid
+        ]
+    elif isinstance(node_ids, list):
+        raw_member_ids = [str(nid) for nid in node_ids if isinstance(nid, str) and nid]
+
+    if raw_member_ids:
+        member_set = set(raw_member_ids)
+    elif isinstance(node_ids, list) and node_ids:
+        member_set = {str(nid) for nid in node_ids if isinstance(nid, str) and nid}
+    else:
+        member_set = set()
+
+    executable_nodes = [n for n in all_nodes if not _is_group_node(n)]
+    executable_by_id = {n["id"]: n for n in executable_nodes}
+    group_nodes = [n for n in executable_nodes if n["id"] in member_set]
+    if not group_nodes:
+        raise WorkbenchError(404, "节点组不存在或组内没有可执行节点")
+
+    key = (idempotency_key or f"group-{group_id}-{uuid.uuid4().hex[:12]}").strip()
+    if not key or len(key) > 128:
+        raise WorkbenchError(400, "幂等键长度必须为 1-128 个字符")
+
+    existing = (
+        await session.execute(
+            select(WorkflowRun).where(
+                WorkflowRun.sku_id == sku.id,
+                WorkflowRun.workspace_id == current_workspace_id(),
+                WorkflowRun.idempotency_key == key,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        return {**workflow_run_to_dict(existing, include_canvas=True), "idempotency_reused": True}
+
+    included_tasks = {task["id"] for task in inputs["tasks"]}
+    observations = {
+        task["id"]: {key_name: task.get(key_name) for key_name in ("status", "qa_score", "output_url")}
+        for task in current["tasks"]
+        if task["id"] in included_tasks
+    }
+    outputs: dict[str, Any] = {}
+    skipped_nodes: dict[str, str] = {}
+    for ext_node in executable_nodes:
+        ext_id = ext_node["id"]
+        if ext_id not in member_set:
+            cached = _cached_external_output(ext_node, inputs)
+            if ext_node.get("type") == "renderNode":
+                task_ref = (ext_node.get("data") or {}).get("taskId") or ext_id
+                obs = observations.get(task_ref) or {}
+                if obs.get("output_url"):
+                    cached["output_url"] = obs["output_url"]
+            outputs[ext_id] = cached
+            skipped_nodes[ext_id] = "组外节点已缓存跳过"
+
+    checkpoint: dict[str, Any] = {
+        "outputs": outputs,
+        "completed_node_ids": list(outputs),
+        "skipped_nodes": skipped_nodes,
+        "group_id": group_id,
+        "group_node_ids": sorted(n["id"] for n in group_nodes),
+    }
+    execution: dict[str, Any] = {
+        "source": "draft",
+        "inputs": inputs,
+        "sha256": input_digest(inputs),
+        "observations": observations,
+        "runner": "worker" if background else "client",
+        "actor_id": (actor or {}).get("id") if background else None,
+        "group_id": group_id,
+        "group_mode": mode or "group_only",
+        "group_node_ids": sorted(n["id"] for n in group_nodes),
+    }
+    run_id = str(uuid.uuid4())
+    execution["root_run_id"] = run_id
+    trace = _initial_background_trace(canvas, checkpoint) if background else []
+    now = utc_now()
+    run = WorkflowRun(
+        id=run_id,
+        workspace_id=sku.workspace_id,
+        sku_id=sku.id,
+        workflow_version=0,
+        execution_json=execution,
+        status="RUNNING",
+        node_count=len(group_nodes),
+        success_count=0,
+        skipped_count=len(skipped_nodes),
+        trace_json=trace,
+        checkpoint_json=checkpoint,
+        idempotency_key=key,
+        timeout_seconds=300,
+        heartbeat_at=now,
+        started_at=now,
+    )
+    session.add(run)
+    document = load()
+    _log(document, "执行工作流节点组", "sku", sku.sku_code, actor)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (
+            await session.execute(
+                select(WorkflowRun).where(
+                    WorkflowRun.sku_id == sku.id,
+                    WorkflowRun.workspace_id == current_workspace_id(),
+                    WorkflowRun.idempotency_key == key,
+                )
+            )
+        ).scalar_one_or_none()
+        if not existing:
+            raise
+        return {**workflow_run_to_dict(existing, include_canvas=True), "idempotency_reused": True}
+    save(document)
+    return {**workflow_run_to_dict(run, include_canvas=True), "idempotency_reused": False}
+
+
+async def select_workflow_gate(
+    session: AsyncSession,
+    run_id: str,
+    node_id: str,
+    actor: dict | None,
+    *,
+    selected_node_ids: list[str],
+    selected_task_ids: list[str] | None = None,
+    arq: Any = None,
+) -> dict:
+    run = await _workflow_run_for_workspace(session, run_id, for_update=True)
+    if not run.execution_json:
+        raise WorkbenchError(409, "该运行缺少执行上下文")
+    inputs = run.execution_json["inputs"]
+    canvas = inputs["canvas"]
+    gate_node = next(
+        (n for n in canvas["nodes"] if n.get("id") == node_id and n.get("type") == "selectionGateNode"),
+        None,
+    )
+    if not gate_node:
+        raise WorkbenchError(404, "Selection Gate 节点不存在于本次运行中")
+
+    checkpoint = dict(run.checkpoint_json or {})
+    existing_selections = dict(checkpoint.get("gate_selections") or {})
+    clean_node_ids = [str(nid).strip() for nid in (selected_node_ids or []) if isinstance(nid, str) and nid.strip()]
+    clean_task_ids = [str(tid).strip() for tid in (selected_task_ids or []) if isinstance(tid, str) and tid.strip()]
+
+    candidates = list((checkpoint.get("gate_candidates") or {}).get(node_id) or [])
+    candidate_by_node = {str(c.get("node_id") or ""): c for c in candidates if c.get("node_id")}
+    candidate_by_task = {str(c.get("task_id") or ""): c for c in candidates if c.get("task_id")}
+    tasks_by_id = {str(t.get("id") or ""): t for t in (inputs.get("tasks") or []) if t.get("id")}
+    all_canvas_node_ids = {n["id"] for n in canvas["nodes"] if not _is_group_node(n)}
+
+    def _resolve_selection_ids() -> tuple[list[str], list[str]]:
+        if clean_node_ids:
+            r_nodes = list(clean_node_ids)
+        elif candidates:
+            r_nodes = [
+                str(candidate_by_task[tid]["node_id"])
+                for tid in clean_task_ids
+                if tid in candidate_by_task and candidate_by_task[tid].get("node_id")
+            ]
+        else:
+            r_nodes = []
+            for tid in clean_task_ids:
+                t_meta = tasks_by_id.get(tid) or {}
+                mapped_nid = str(t_meta.get("node_id") or "").strip()
+                if mapped_nid and mapped_nid in all_canvas_node_ids:
+                    r_nodes.append(mapped_nid)
+                elif tid in all_canvas_node_ids:
+                    r_nodes.append(tid)
+                elif t_meta:
+                    r_nodes.append(mapped_nid or tid)
+        if clean_task_ids:
+            r_tasks = list(clean_task_ids)
+        elif candidates:
+            r_tasks = [
+                str(candidate_by_node[nid]["task_id"])
+                for nid in r_nodes
+                if nid in candidate_by_node and candidate_by_node[nid].get("task_id")
+            ]
+        else:
+            r_tasks = [
+                str(t.get("id"))
+                for t in (inputs.get("tasks") or [])
+                if t.get("id") and (t.get("node_id") in r_nodes or t.get("id") in r_nodes)
+            ]
+        return r_nodes, r_tasks
+
+    resolved_node_ids, resolved_task_ids = _resolve_selection_ids()
+
+    # Idempotent replay check (resolved so task-only replays match stored node IDs)
+    prior = existing_selections.get(node_id)
+    if prior:
+        if list(prior.get("selected_node_ids") or []) == resolved_node_ids and (
+            not clean_task_ids or list(prior.get("selected_task_ids") or []) == resolved_task_ids
+        ):
+            return {**workflow_run_to_dict(run, include_canvas=True), "idempotency_reused": True}
+        raise WorkbenchError(409, "该 Selection Gate 节点已放行，不能重复更改")
+
+    if run.status in _TERMINAL_WORKFLOW_STATUSES:
+        raise WorkbenchError(409, f"运行已结束（{run.status}），无法放行")
+    if run.status != "PAUSED_FOR_SELECTION" or checkpoint.get("paused_gate_node_id") != node_id:
+        raise WorkbenchError(409, "当前工作流未暂停在该 Selection Gate 节点")
+
+    if not clean_node_ids and not clean_task_ids:
+        raise WorkbenchError(400, "请至少选择 1 个优胜候选节点或任务后再放行下游")
+
+    if candidates:
+        for nid in clean_node_ids:
+            if nid not in candidate_by_node:
+                raise WorkbenchError(400, f"候选节点无效：{nid}")
+        for tid in clean_task_ids:
+            if tid not in candidate_by_task:
+                raise WorkbenchError(400, f"候选任务无效：{tid}")
+    else:
+        for nid in clean_node_ids:
+            if nid not in all_canvas_node_ids:
+                raise WorkbenchError(400, f"节点不存在：{nid}")
+        for tid in clean_task_ids:
+            if tid not in tasks_by_id:
+                raise WorkbenchError(400, f"任务不存在：{tid}")
+
+    if not resolved_node_ids:
+        raise WorkbenchError(400, "未能匹配到有效的优胜候选节点")
+
+    raw_top_k = (gate_node.get("data") or {}).get("topK")
+    try:
+        top_k = max(1, int(raw_top_k)) if raw_top_k is not None else 1
+    except (TypeError, ValueError):
+        top_k = 1
+    if len(resolved_node_ids) > top_k:
+        raise WorkbenchError(400, f"Selection Gate 最多只能选择 {top_k} 个优胜节点")
+
+    selected_candidates = [
+        candidate_by_node[nid] for nid in resolved_node_ids if nid in candidate_by_node
+    ]
+
+    observations = run.execution_json.get("observations") or {}
+    gate_output = {
+        "contract_version": 1,
+        "port_kind": "plan",
+        "gate_node_id": node_id,
+        "selected_node_ids": resolved_node_ids,
+        "selected_task_ids": resolved_task_ids,
+        "selected_candidates": selected_candidates,
+        "sku": inputs.get("sku"),
+        "brand": inputs.get("brand"),
+        "tasks": [
+            {
+                "task_id": task.get("id"),
+                "node_id": task.get("node_id"),
+                "task_type": task.get("task_type"),
+                "title": task.get("title"),
+                "status": (observations.get(task["id"]) or {}).get("status") or task.get("status"),
+                "prompt_payload": task.get("prompt_payload") or {},
+            }
+            for task in (inputs.get("tasks") or [])
+        ],
+    }
+
+    outputs = dict(checkpoint.get("outputs") or {})
+    outputs[node_id] = gate_output
+    existing_selections[node_id] = {
+        "selected_node_ids": resolved_node_ids,
+        "selected_task_ids": resolved_task_ids,
+        "selected_by": (actor or {}).get("id"),
+        "selected_at": utc_now().isoformat(),
+    }
+    checkpoint["outputs"] = outputs
+    checkpoint["completed_node_ids"] = list(outputs)
+    checkpoint["gate_selections"] = existing_selections
+    checkpoint.pop("paused_gate_node_id", None)
+    checkpoint.pop("dispatch_token", None)
+
+    summary = f"已选定 {len(resolved_node_ids)} 项优胜结果并放行下游"
+    if _runs_in_worker(run):
+        _set_background_result(
+            run,
+            node_id,
+            {"status": "ok", "summary": summary, "durationMs": 0},
+        )
+    has_pending = any(
+        entry.get("status") in {"pending", "running"}
+        for entry in (run.trace_json or [])
+    )
+    run.status = "RUNNING" if (has_pending or not _runs_in_worker(run)) else "COMPLETED"
+    if run.status == "COMPLETED":
+        run.finished_at = utc_now()
+    run.checkpoint_json = checkpoint
+    skipped_set = set((checkpoint.get("skipped_nodes") or {}).keys())
+    run.success_count = sum(1 for nid in outputs if nid not in skipped_set)
+    run.last_node_id = node_id
+    run.heartbeat_at = utc_now()
+
+    document = load()
+    sku = await session.get(SkuProject, run.sku_id)
+    _log(document, "Selection Gate 放行下游", "sku", sku.sku_code if sku else run.sku_id, actor)
+    await session.commit()
+    save(document)
+
+    if run.status == "RUNNING" and _runs_in_worker(run):
+        await enqueue_background_workflow(
+            arq,
+            run.id,
+            gate_slot=f"{node_id}-{uuid.uuid4().hex[:6]}",
+        )
+    return {**workflow_run_to_dict(run, include_canvas=True), "idempotency_reused": False}

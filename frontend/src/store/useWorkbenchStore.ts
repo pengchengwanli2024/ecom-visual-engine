@@ -98,12 +98,18 @@ export type {
   WorkspaceSubTab,
 };
 
-export type SmartOpsTab = 'ops' | 'economics' | 'release' | 'growth-skills';
+export type SmartOpsTab =
+  | 'ops'
+  | 'economics'
+  | 'release'
+  | 'growth-skills'
+  | 'autonomous';
 export type VideoDirectorTab =
   | 'script'
   | 'continuity'
   | 'optics-reshoot'
-  | 'timeline-proposal';
+  | 'timeline-proposal'
+  | 'whitebox-previs';
 
 export interface NormalizedViewTarget {
   view: CanonicalWorkbenchView;
@@ -283,6 +289,11 @@ interface WorkbenchStore {
   copilotSeedPrompt: string | null;
   copilotContextNodeId: string | null;
   pendingStudioAction: CopilotStudioAction | null;
+  pendingVideoAction: { type: 'open_frame_deconstruct'; skuId?: string; result?: unknown } | null;
+  pendingAutonomousSweep: { trigger?: boolean; platform?: string } | null;
+  studioCanvasBg: string;
+  workflowPickReferenceActive: boolean;
+  workflowPickReferenceTargetNodeId: string | null;
 
   loading: boolean;
   sseConnected: boolean;
@@ -322,6 +333,14 @@ interface WorkbenchStore {
   clearCopilotSeedPrompt: () => void;
   dispatchStudioAction: (action: CopilotStudioAction) => void;
   clearPendingStudioAction: () => void;
+  setPendingVideoAction: (
+    action: { type: 'open_frame_deconstruct'; skuId?: string; result?: unknown } | null
+  ) => void;
+  setPendingAutonomousSweep: (
+    sweep: { trigger?: boolean; platform?: string } | null
+  ) => void;
+  setStudioCanvasBg: (bg: string) => void;
+  setWorkflowPickReference: (active: boolean, targetNodeId?: string | null) => void;
   setCurrentWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (name: string) => Promise<boolean>;
   setNotice: (notice: { type: 'info' | 'error'; text: string } | null) => void;
@@ -1015,6 +1034,11 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   copilotSeedPrompt: null,
   copilotContextNodeId: null,
   pendingStudioAction: null,
+  pendingVideoAction: null,
+  pendingAutonomousSweep: null,
+  studioCanvasBg: '#F5F5F5',
+  workflowPickReferenceActive: false,
+  workflowPickReferenceTargetNodeId: null,
 
   loading: true,
   sseConnected: false,
@@ -1150,6 +1174,14 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
   clearCopilotSeedPrompt: () => set({ copilotSeedPrompt: null }),
   dispatchStudioAction: (action) => set({ pendingStudioAction: action }),
   clearPendingStudioAction: () => set({ pendingStudioAction: null }),
+  setPendingVideoAction: (action) => set({ pendingVideoAction: action }),
+  setPendingAutonomousSweep: (sweep) => set({ pendingAutonomousSweep: sweep }),
+  setStudioCanvasBg: (bg) => set({ studioCanvasBg: bg }),
+  setWorkflowPickReference: (active, targetNodeId) =>
+    set({
+      workflowPickReferenceActive: active,
+      workflowPickReferenceTargetNodeId: active ? targetNodeId ?? null : null,
+    }),
   setCurrentWorkspace: async (workspaceId) => {
     if (!workspaceId || workspaceId === get().currentWorkspaceId) return;
     writeWorkspaceCookie(workspaceId);
@@ -4261,13 +4293,15 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
           normalized.smartOpsTab ??
           (raw.smartOpsTab === 'economics' ||
           raw.smartOpsTab === 'release' ||
-          raw.smartOpsTab === 'growth-skills'
+          raw.smartOpsTab === 'growth-skills' ||
+          raw.smartOpsTab === 'autonomous'
             ? raw.smartOpsTab
             : 'ops');
         const videoDirectorTab =
           raw.videoDirectorTab === 'continuity' ||
           raw.videoDirectorTab === 'optics-reshoot' ||
-          raw.videoDirectorTab === 'timeline-proposal'
+          raw.videoDirectorTab === 'timeline-proposal' ||
+          raw.videoDirectorTab === 'whitebox-previs'
             ? raw.videoDirectorTab
             : 'script';
 

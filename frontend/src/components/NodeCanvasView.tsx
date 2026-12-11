@@ -44,15 +44,18 @@ import {
   FileJson,
   FileText,
   Film,
+  Filter,
   FolderKanban,
   Grid3X3,
   GripVertical,
+  Group,
   History,
   Languages,
   Layers,
   LayoutGrid,
   Loader2,
   MessageSquarePlus,
+  MoreHorizontal,
   Paintbrush,
   Pencil,
   Play,
@@ -86,19 +89,28 @@ import {
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type {
   CanvasJson,
+  CanvasPinColor,
   CopyStyleKey,
   NodeModuleCategory,
   NodeModuleDefinition,
   OAuthProviderId,
   RenderTask,
+  SelectionGateCandidate,
   SupportedLanguageCode,
   WorkflowRun,
   WorkflowValidationResult,
 } from '../types/workbench';
 import { AutoLinkPromptInput } from './Canvas/AutoLinkPromptInput';
 import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
+import { GroupNode } from './Canvas/GroupNode';
+import { SelectionGateNode } from './Canvas/SelectionGateNode';
 import { CanvasAgentPanel } from './CanvasAgentPanel';
-import { sliceGridImage } from '../api/creative';
+import {
+  runWorkflowGroup,
+  selectWorkflowGate,
+  sliceGridImage,
+} from '../api/creative';
+import { isValidTypedConnection } from '../utils/connectionGuard';
 import { GridSliceModal } from './DetailEditor/GridSliceModal';
 import {
   FloatingActionPill,
@@ -135,7 +147,6 @@ import {
   type CanvasHistorySnapshot as HistorySnapshot,
 } from '../utils/workflowGraph';
 import {
-  handlesAreCompatible,
   insertableModulesForEdge,
   insertionHandles,
 } from '../utils/edgeInsertion';
@@ -173,6 +184,8 @@ const nodeTypes = {
   mergeNode: MergeNode,
   httpNode: HttpNode,
   customNode: CustomModuleNode,
+  groupNode: GroupNode,
+  selectionGateNode: SelectionGateNode,
 };
 
 const MAX_HISTORY = 40;
@@ -217,6 +230,8 @@ const NODE_TYPE_LABELS: Record<string, string> = {
   mergeNode: '数据汇合',
   httpNode: 'HTTP 接口',
   customNode: '自定义模块',
+  groupNode: '节点组',
+  selectionGateNode: '选优暂停',
 };
 
 function estimateNodeResource(
@@ -315,10 +330,14 @@ function NodeCanvasInner() {
     brands,
     tasks,
     comments,
+    skills,
     nodeModules,
     engineConfig,
     selectedSkuId,
     currentWorkspaceId,
+    workflowPickReferenceActive,
+    workflowPickReferenceTargetNodeId,
+    setWorkflowPickReference,
     setSelectedSkuId,
     setEngineDrawerOpen,
     setCollabDrawerOpen,
@@ -344,6 +363,7 @@ function NodeCanvasInner() {
     openStudioForTask,
     openCopilot,
     createSkill,
+    updateSkill,
     refreshSkus,
     invalidateMediaReviews,
     setNotice,
@@ -402,6 +422,12 @@ function NodeCanvasInner() {
     title: string;
   } | null>(null);
   const [slicingGrid, setSlicingGrid] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [groupTemplateModalGroupId, setGroupTemplateModalGroupId] = useState<string | null>(null);
+  const [groupTemplateTab, setGroupTemplateTab] = useState<'create' | 'update'>('create');
+  const [groupTemplateName, setGroupTemplateName] = useState('');
+  const [groupTemplateTargetSkillId, setGroupTemplateTargetSkillId] = useState('');
+  const [pausedGateRunId, setPausedGateRunId] = useState<string | null>(null);
 
   // Unified Lovart / TapNow selection state: inline node quick-edit by default, right inspector strictly on demand
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -1209,10 +1235,60 @@ function NodeCanvasInner() {
     const active = run.status === 'RUNNING' || run.status === 'CANCELLING';
     activeWorkflowRunIdRef.current = active ? run.id : null;
     setObservedRunId(activeWorkflowRunIdRef.current);
+    setPausedGateRunId(run.status === 'PAUSED_FOR_SELECTION' ? run.id : null);
 
     const entries = new Map(trace.map((entry) => [entry.nodeId, entry]));
     const outputs = run.checkpoint?.outputs as Record<string, unknown> | undefined;
+    const gateCandidates = (run.checkpoint?.gate_candidates || {}) as Record<
+      string,
+      SelectionGateCandidate[]
+    >;
+    const gateSelections = (run.checkpoint?.gate_selections || {}) as Record<
+      string,
+      { selected_node_ids?: string[]; selected_task_ids?: string[] }
+    >;
+    const pausedGateNodeId =
+      typeof run.checkpoint?.paused_gate_node_id === 'string'
+        ? run.checkpoint.paused_gate_node_id
+        : null;
+
     setNodes((current) => current.map((node) => {
+      if (node.type === 'selectionGateNode') {
+        const candidates = gateCandidates[node.id] ?? node.data.candidates;
+        const sel = gateSelections[node.id];
+        const isPausedHere =
+          run.status === 'PAUSED_FOR_SELECTION' &&
+          (pausedGateNodeId === node.id || Boolean(gateCandidates[node.id]));
+        const nextSelectedNodes = sel?.selected_node_ids?.length
+          ? sel.selected_node_ids
+          : node.data.selectedNodeIds?.length
+          ? node.data.selectedNodeIds
+          : candidates?.[0]?.node_id
+          ? [candidates[0].node_id]
+          : [];
+        const nextSelectedTasks = sel?.selected_task_ids?.length
+          ? sel.selected_task_ids
+          : node.data.selectedTaskIds?.length
+          ? node.data.selectedTaskIds
+          : candidates?.[0]?.task_id
+          ? [candidates[0].task_id]
+          : [];
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            runId: run.id,
+            candidates,
+            selectedNodeIds: nextSelectedNodes,
+            selectedTaskIds: nextSelectedTasks,
+            gateStatus: sel
+              ? 'passed'
+              : isPausedHere
+              ? 'paused'
+              : node.data.gateStatus || 'idle',
+          },
+        };
+      }
       const entry = entries.get(node.id);
       if (!entry || entry.nodeType !== node.type) return node;
       if (entry.status === 'pending' || entry.status === 'skipped') {
@@ -1236,6 +1312,7 @@ function NodeCanvasInner() {
     setWorkflowHistoryLoading(false);
     setWorkflowTraceOpen(false);
     setObservedRunId(null);
+    setPausedGateRunId(null);
     setStartingFlow(false);
     setCancellingFlow(false);
     activeWorkflowRunIdRef.current = null;
@@ -1270,9 +1347,12 @@ function NodeCanvasInner() {
         if (activeWorkflowRunIdRef.current === null) {
           setNotice({
             type: run.status === 'FAILED' || run.status === 'TIMED_OUT' ? 'error' : 'info',
-            text: run.checkpoint?.uncertain_http_node_id
-              ? 'HTTP 写入结果待核对，请打开运行记录中的「HTTP 回执」'
-              : `工作流${workflowRunStatusLabel(run.status)}，${run.success_count}/${run.node_count} 个节点成功`,
+            text:
+              run.status === 'PAUSED_FOR_SELECTION'
+                ? '工作流已暂停在 Selection Gate，请选优后放行下游（0 下游积分消耗）'
+                : run.checkpoint?.uncertain_http_node_id
+                ? 'HTTP 写入结果待核对，请打开运行记录中的「HTTP 回执」'
+                : `工作流${workflowRunStatusLabel(run.status)}，${run.success_count}/${run.node_count} 个节点成功`,
           });
           return;
         }
@@ -1868,6 +1948,610 @@ function NodeCanvasInner() {
     [tasks, setNotice]
   );
 
+  const handleSetPinColor = useCallback(
+    (nodeId: string, color: CanvasPinColor | undefined) => {
+      if (!activeSku) return;
+      takeSnapshot();
+      const nextNodes = getNodes().map((n) =>
+        n.id === nodeId ? { ...n, data: { ...n.data, pinColor: color } } : n
+      );
+      rfSetNodes(nextNodes);
+      void saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, getEdges())
+      );
+    },
+    [activeSku, takeSnapshot, getNodes, getEdges, rfSetNodes, saveCanvasJson, serializeCanvasSnapshot]
+  );
+
+  const handleTogglePickReference = useCallback(
+    (nodeId: string) => {
+      if (workflowPickReferenceActive && workflowPickReferenceTargetNodeId === nodeId) {
+        setWorkflowPickReference(false, null);
+        return;
+      }
+      setWorkflowPickReference(true, nodeId);
+      setNotice({
+        type: 'info',
+        text: '请点击画布上的图片/渲染节点作为参考（最多 20 张），按 ESC 退出',
+      });
+    },
+    [workflowPickReferenceActive, workflowPickReferenceTargetNodeId, setWorkflowPickReference, setNotice]
+  );
+
+  const handlePickReferenceCandidate = useCallback(
+    (candidateNodeId: string) => {
+      if (!activeSku || !workflowPickReferenceActive || !workflowPickReferenceTargetNodeId) return;
+      if (candidateNodeId === workflowPickReferenceTargetNodeId) {
+        setNotice({ type: 'error', text: '不能将节点自身选为参考图' });
+        return;
+      }
+      const currentNodes = getNodes();
+      const targetNode = currentNodes.find((n) => n.id === workflowPickReferenceTargetNodeId);
+      if (!targetNode) return;
+      const existingRefs = Array.isArray(targetNode.data.referenceNodeIds)
+        ? targetNode.data.referenceNodeIds
+        : [];
+      const already = existingRefs.includes(candidateNodeId);
+      if (!already && existingRefs.length >= 20) {
+        setNotice({ type: 'error', text: '最多只能从画布选择 20 张参考图' });
+        return;
+      }
+      const nextRefs = already
+        ? existingRefs.filter((rid) => rid !== candidateNodeId)
+        : [...existingRefs, candidateNodeId];
+      takeSnapshot();
+      const nextNodes = currentNodes.map((n) =>
+        n.id === targetNode.id
+          ? { ...n, data: { ...n.data, referenceNodeIds: nextRefs } }
+          : n
+      );
+      rfSetNodes(nextNodes);
+      void saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, getEdges())
+      );
+    },
+    [
+      activeSku,
+      workflowPickReferenceActive,
+      workflowPickReferenceTargetNodeId,
+      getNodes,
+      getEdges,
+      takeSnapshot,
+      rfSetNodes,
+      saveCanvasJson,
+      serializeCanvasSnapshot,
+      setNotice,
+    ]
+  );
+
+  const handleRemoveReferenceNode = useCallback(
+    (nodeId: string, refNodeId: string) => {
+      if (!activeSku) return;
+      const currentNodes = getNodes();
+      takeSnapshot();
+      const nextNodes = currentNodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const nextRefs = (n.data.referenceNodeIds || []).filter((id) => id !== refNodeId);
+        return { ...n, data: { ...n.data, referenceNodeIds: nextRefs } };
+      });
+      rfSetNodes(nextNodes);
+      void saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, getEdges())
+      );
+    },
+    [activeSku, getNodes, getEdges, takeSnapshot, rfSetNodes, saveCanvasJson, serializeCanvasSnapshot]
+  );
+
+  const handleCreateGroupFromSelection = useCallback(async () => {
+    if (!activeSku) return;
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    const selectedMembers = currentNodes.filter(
+      (n) => (n.selected || n.id === selectedNodeId) && n.type !== 'groupNode'
+    );
+    const members =
+      selectedMembers.length >= 2
+        ? selectedMembers
+        : currentNodes.filter((n) => n.type === 'renderNode');
+    if (members.length < 2) {
+      setNotice({
+        type: 'info',
+        text: '请先按住 Shift 多选或框选至少 2 个节点后再打组',
+      });
+      return;
+    }
+    takeSnapshot();
+    const minX = Math.min(...members.map((n) => n.position.x));
+    const minY = Math.min(...members.map((n) => n.position.y));
+    const maxX = Math.max(...members.map((n) => n.position.x + 260));
+    const maxY = Math.max(...members.map((n) => n.position.y + 240));
+    const groupId = `group_${activeSku.id}_${Date.now().toString(36)}`;
+    const groupCount = currentNodes.filter((n) => n.type === 'groupNode').length;
+    const groupNode: Node<CustomNodeData> = {
+      id: groupId,
+      type: 'groupNode',
+      zIndex: -1,
+      selected: true,
+      position: { x: Math.round(minX - 32), y: Math.round(minY - 56) },
+      data: {
+        skuId: activeSku.id,
+        label: `Stage ${groupCount + 1} 节点组`,
+        nodeIds: members.map((m) => m.id),
+        color: 'blue',
+        width: Math.max(360, Math.round(maxX - minX + 64)),
+        height: Math.max(260, Math.round(maxY - minY + 96)),
+      },
+    };
+    const nextNodes = [
+      groupNode,
+      ...currentNodes.map((n) => ({ ...n, selected: false })),
+    ];
+    rfSetNodes(nextNodes);
+    setSelectedNodeId(groupId);
+    await saveCanvasJson(
+      activeSku.id,
+      serializeCanvasSnapshot(activeSku.id, nextNodes, currentEdges)
+    );
+    setNotice({
+      type: 'info',
+      text: `已将 ${members.length} 个节点打组为「${groupNode.data.label}」`,
+    });
+  }, [
+    activeSku,
+    getNodes,
+    getEdges,
+    selectedNodeId,
+    takeSnapshot,
+    rfSetNodes,
+    saveCanvasJson,
+    serializeCanvasSnapshot,
+    setNotice,
+  ]);
+
+  const handleUngroup = useCallback(
+    async (groupId: string) => {
+      if (!activeSku) return;
+      takeSnapshot();
+      const nextNodes = getNodes().filter((n) => n.id !== groupId);
+      rfSetNodes(nextNodes);
+      if (selectedNodeId === groupId) setSelectedNodeId(null);
+      await saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, getEdges())
+      );
+      setNotice({ type: 'info', text: '已解散节点组' });
+    },
+    [activeSku, takeSnapshot, getNodes, getEdges, rfSetNodes, selectedNodeId, saveCanvasJson, serializeCanvasSnapshot, setNotice]
+  );
+
+  const handleArrangeGroup = useCallback(
+    async (groupId: string) => {
+      if (!activeSku) return;
+      const currentNodes = getNodes();
+      const groupNode = currentNodes.find((n) => n.id === groupId);
+      const memberIds = new Set(groupNode?.data.nodeIds || []);
+      if (!groupNode || memberIds.size === 0) return;
+      takeSnapshot();
+      const members = currentNodes.filter((n) => memberIds.has(n.id));
+      const cols = members.length > 2 ? 2 : members.length;
+      const startX = groupNode.position.x + 28;
+      const startY = groupNode.position.y + 56;
+      const posById = new Map<string, { x: number; y: number }>();
+      members.forEach((m, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        posById.set(m.id, { x: startX + col * 284, y: startY + row * 268 });
+      });
+      const rows = Math.ceil(members.length / cols);
+      const nextWidth = Math.max(340, cols * 284 + 40);
+      const nextHeight = Math.max(260, rows * 268 + 80);
+      const nextNodes = currentNodes.map((n) => {
+        if (n.id === groupId) {
+          return {
+            ...n,
+            data: { ...n.data, width: nextWidth, height: nextHeight },
+          };
+        }
+        const pos = posById.get(n.id);
+        return pos ? { ...n, position: pos } : n;
+      });
+      rfSetNodes(nextNodes);
+      await saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, getEdges())
+      );
+      setNotice({ type: 'info', text: '已自动整理组内节点' });
+    },
+    [activeSku, getNodes, getEdges, takeSnapshot, rfSetNodes, saveCanvasJson, serializeCanvasSnapshot, setNotice]
+  );
+
+  const handleRunGroup = useCallback(
+    async (groupId: string) => {
+      if (!activeSku) return;
+      const groupNode = getNodes().find((n) => n.id === groupId);
+      if (!groupNode) return;
+      const saved = await persistCurrentCanvas(true);
+      if (!saved) return;
+      try {
+        const run = await runWorkflowGroup(activeSku.id, groupId, {
+          node_ids: groupNode.data.nodeIds || [],
+          mode: 'group_only',
+        });
+        applyWorkflowRun(run);
+        setSelectedWorkflowRunId(run.id);
+        setWorkflowTraceMode('current');
+        setWorkflowTraceOpen(true);
+        setNotice({
+          type: 'info',
+          text: `已启动整组执行「${groupNode.data.label || groupId}」`,
+        });
+      } catch (error) {
+        setNotice({
+          type: 'error',
+          text: error instanceof Error ? error.message : '整组执行失败',
+        });
+      }
+    },
+    [activeSku, getNodes, persistCurrentCanvas, applyWorkflowRun, setNotice]
+  );
+
+  const handleDownloadGroup = useCallback(
+    (groupId: string) => {
+      if (!activeSku) return;
+      const currentNodes = getNodes();
+      const groupNode = currentNodes.find((n) => n.id === groupId);
+      if (!groupNode) return;
+      const memberSet = new Set(groupNode.data.nodeIds || []);
+      const members = currentNodes.filter((n) => memberSet.has(n.id));
+      const payload = {
+        group_id: groupId,
+        label: groupNode.data.label || '节点组',
+        sku_code: activeSku.sku_code,
+        nodes: members.map((m) => {
+          const t = m.data.taskId ? skuTaskMap.get(m.data.taskId) : undefined;
+          return {
+            id: m.id,
+            type: m.type,
+            label: t?.title || m.data.label || m.id,
+            output_url: t?.output_url || null,
+          };
+        }),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${activeSku.sku_code}_${groupId}_bundle.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice({ type: 'info', text: '已打包下载节点组清单' });
+    },
+    [activeSku, getNodes, skuTaskMap, setNotice]
+  );
+
+  const handleOpenGroupTemplateModal = useCallback(
+    (groupId: string) => {
+      const groupNode = getNodes().find((n) => n.id === groupId);
+      if (!groupNode) return;
+      setGroupTemplateModalGroupId(groupId);
+      setGroupTemplateTab(groupNode.data.templateId ? 'update' : 'create');
+      setGroupTemplateName(groupNode.data.templateName || groupNode.data.label || '阶段模板');
+      setGroupTemplateTargetSkillId(
+        groupNode.data.templateId ||
+          skills.find((s) => s.category === 'workflow')?.id ||
+          skills[0]?.id ||
+          ''
+      );
+    },
+    [getNodes, skills]
+  );
+
+  const handleSaveGroupTemplate = useCallback(async () => {
+    if (!activeSku || !groupTemplateModalGroupId) return;
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    const groupNode = currentNodes.find((n) => n.id === groupTemplateModalGroupId);
+    if (!groupNode) return;
+    const memberSet = new Set(groupNode.data.nodeIds || []);
+    const groupMembers = currentNodes.filter((n) => memberSet.has(n.id));
+    const groupEdges = currentEdges.filter(
+      (e) => memberSet.has(e.source) && memberSet.has(e.target)
+    );
+    const snapshot = serializeCanvasSnapshot(activeSku.id, groupMembers, groupEdges);
+    const tplName = groupTemplateName.trim() || groupNode.data.label || '阶段模板';
+    const instructions = [
+      `节点组模板：${tplName}`,
+      `包含 ${snapshot.nodes.length} 个节点 / ${snapshot.edges.length} 条连线`,
+      '',
+      '```json',
+      JSON.stringify(snapshot, null, 2),
+      '```',
+    ].join('\n');
+
+    setSavingTemplate(true);
+    try {
+      let templateId = groupNode.data.templateId || `tpl_${Date.now().toString(36)}`;
+      if (groupTemplateTab === 'update' && groupTemplateTargetSkillId) {
+        const updated = await updateSkill(groupTemplateTargetSkillId, {
+          name: tplName,
+          instructions,
+          description: `${activeSku.sku_code} 节点组（${snapshot.nodes.length} 节点）`,
+        });
+        if (updated) templateId = updated.id;
+      } else {
+        const created = await createSkill({
+          name: tplName,
+          category: 'workflow',
+          version: '1.0.0',
+          description: `${activeSku.sku_code} 节点组（${snapshot.nodes.length} 节点）`,
+          instructions,
+          trigger_keywords: [activeSku.sku_code, 'group-template', '节点组模板'],
+        });
+        if (created) templateId = created.id;
+      }
+
+      const nextNodes = currentNodes.map((n) =>
+        n.id === groupNode.id
+          ? { ...n, data: { ...n.data, templateId, templateName: tplName } }
+          : n
+      );
+      rfSetNodes(nextNodes);
+      await saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, currentEdges)
+      );
+      setGroupTemplateModalGroupId(null);
+      setNotice({
+        type: 'info',
+        text:
+          groupTemplateTab === 'update'
+            ? `已更新历史模板「${tplName}」`
+            : `已创建节点组新模板「${tplName}」`,
+      });
+    } finally {
+      setSavingTemplate(false);
+    }
+  }, [
+    activeSku,
+    groupTemplateModalGroupId,
+    groupTemplateTab,
+    groupTemplateName,
+    groupTemplateTargetSkillId,
+    getNodes,
+    getEdges,
+    serializeCanvasSnapshot,
+    createSkill,
+    updateSkill,
+    rfSetNodes,
+    saveCanvasJson,
+    setNotice,
+  ]);
+
+  const handleAddSelectionGate = useCallback(async () => {
+    if (!activeSku) return;
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    const renderNodes = currentNodes.filter((n) => n.type === 'renderNode');
+    const imageNodes = renderNodes.filter((n) => {
+      const t = n.data.taskId ? skuTaskMap.get(n.data.taskId) : undefined;
+      return t?.task_type !== 'video';
+    });
+    const videoNodes = renderNodes.filter((n) => {
+      const t = n.data.taskId ? skuTaskMap.get(n.data.taskId) : undefined;
+      return t?.task_type === 'video';
+    });
+
+    const avgX =
+      imageNodes.length > 0
+        ? Math.max(...imageNodes.map((n) => n.position.x)) + 320
+        : 620;
+    const avgY =
+      imageNodes.length > 0
+        ? Math.round(
+            imageNodes.reduce((sum, n) => sum + n.position.y, 0) / imageNodes.length
+          )
+        : 220;
+
+    takeSnapshot();
+    const gateId = `gate_${activeSku.id}_${Date.now().toString(36)}`;
+    const initialCandidates: SelectionGateCandidate[] = imageNodes.map((n) => {
+      const t = n.data.taskId ? skuTaskMap.get(n.data.taskId) : undefined;
+      return {
+        node_id: n.id,
+        task_id: t?.id ?? null,
+        label: t?.title || n.data.label || n.id,
+        image_url: t?.output_url ?? null,
+        output_url: t?.output_url ?? null,
+        score: t?.qa_score ?? null,
+      };
+    });
+    const gateNode: Node<CustomNodeData> = {
+      id: gateId,
+      type: 'selectionGateNode',
+      selected: true,
+      position: { x: avgX, y: avgY },
+      data: {
+        skuId: activeSku.id,
+        label: 'Selection Gate 选优暂停',
+        topK: 1,
+        gateStatus: 'idle',
+        candidates: initialCandidates,
+        selectedNodeIds: initialCandidates[0] ? [initialCandidates[0].node_id] : [],
+        selectedTaskIds: initialCandidates[0]?.task_id
+          ? [initialCandidates[0].task_id]
+          : [],
+      },
+    };
+    const autoEdges: Edge[] = [
+      ...imageNodes.slice(0, 4).map((imgNode) => ({
+        id: `e_${imgNode.id}_${gateId}`,
+        source: imgNode.id,
+        sourceHandle: 'render-out',
+        target: gateId,
+        targetHandle: 'render-in',
+        type: 'smoothstep',
+        style: { stroke: '#2563EB' },
+      })),
+      ...videoNodes.slice(0, 4).map((vidNode) => ({
+        id: `e_${gateId}_${vidNode.id}`,
+        source: gateId,
+        sourceHandle: 'plan-out',
+        target: vidNode.id,
+        targetHandle: 'plan-in',
+        type: 'smoothstep',
+        style: { stroke: '#64748B' },
+      })),
+    ];
+    const nextNodes = [...currentNodes, gateNode];
+    const nextEdges = [...currentEdges, ...autoEdges];
+    rfSetNodes(nextNodes);
+    rfSetEdges(nextEdges);
+    setSelectedNodeId(gateId);
+    await saveCanvasJson(
+      activeSku.id,
+      serializeCanvasSnapshot(activeSku.id, nextNodes, nextEdges)
+    );
+    setNotice({
+      type: 'info',
+      text: '已插入 Selection Gate 选优暂停节点（下游默认 0 积分消耗）',
+    });
+  }, [
+    activeSku,
+    getNodes,
+    getEdges,
+    skuTaskMap,
+    takeSnapshot,
+    rfSetNodes,
+    rfSetEdges,
+    saveCanvasJson,
+    serializeCanvasSnapshot,
+    setNotice,
+  ]);
+
+  const handleToggleGateCandidate = useCallback(
+    (
+      gateNodeId: string,
+      candidateNodeId: string,
+      candidateTaskId?: string | null
+    ) => {
+      setNodes((nds) =>
+        nds.map((n) => {
+          if (n.id !== gateNodeId) return n;
+          const topK = Math.max(1, Number(n.data.topK || 1));
+          const currentSelected = Array.isArray(n.data.selectedNodeIds)
+            ? n.data.selectedNodeIds
+            : [];
+          const currentTasks = Array.isArray(n.data.selectedTaskIds)
+            ? n.data.selectedTaskIds
+            : [];
+          const exists = currentSelected.includes(candidateNodeId);
+          let nextNodesSel: string[];
+          let nextTasksSel: string[];
+          if (exists) {
+            nextNodesSel = currentSelected.filter((id) => id !== candidateNodeId);
+            nextTasksSel = candidateTaskId
+              ? currentTasks.filter((id) => id !== candidateTaskId)
+              : currentTasks;
+          } else if (topK === 1) {
+            nextNodesSel = [candidateNodeId];
+            nextTasksSel = candidateTaskId ? [candidateTaskId] : [];
+          } else {
+            nextNodesSel = [...currentSelected.slice(-(topK - 1)), candidateNodeId];
+            nextTasksSel = candidateTaskId
+              ? [...currentTasks.slice(-(topK - 1)), candidateTaskId]
+              : currentTasks;
+          }
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              selectedNodeIds: nextNodesSel,
+              selectedTaskIds: nextTasksSel,
+            },
+          };
+        })
+      );
+    },
+    [setNodes]
+  );
+
+  const handleReleaseGate = useCallback(
+    async (
+      gateNodeId: string,
+      selectedNodeIds: string[],
+      selectedTaskIds: string[]
+    ) => {
+      if (!activeSku) return;
+      const gateNode = getNodes().find((n) => n.id === gateNodeId);
+      const activePausedRunId = pausedGateRunId || gateNode?.data.runId || null;
+      if (activePausedRunId) {
+        try {
+          const updatedRun = await selectWorkflowGate(
+            activePausedRunId,
+            gateNodeId,
+            {
+              selected_node_ids: selectedNodeIds,
+              selected_task_ids: selectedTaskIds,
+            }
+          );
+          applyWorkflowRun(updatedRun);
+          setNotice({
+            type: 'info',
+            text: `Selection Gate 已放行 ${selectedNodeIds.length} 项优胜结果至下游`,
+          });
+          return;
+        } catch (error) {
+          setNotice({
+            type: 'error',
+            text: error instanceof Error ? error.message : 'Selection Gate 放行失败',
+          });
+          return;
+        }
+      }
+
+      // Local interactive pass when not inside a paused backend run
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === gateNodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  gateStatus: 'passed',
+                  selectedNodeIds,
+                  selectedTaskIds,
+                },
+              }
+            : n
+        )
+      );
+      await persistCurrentCanvas(true);
+      setNotice({
+        type: 'info',
+        text: `已选定 ${selectedNodeIds.length} 项优胜结果并放行下游`,
+      });
+    },
+    [activeSku, getNodes, pausedGateRunId, applyWorkflowRun, setNodes, persistCurrentCanvas, setNotice]
+  );
+
+  const pickedReferenceIds = useMemo(() => {
+    if (!workflowPickReferenceActive || !workflowPickReferenceTargetNodeId) {
+      return [] as string[];
+    }
+    const target = nodes.find((x) => x.id === workflowPickReferenceTargetNodeId);
+    return Array.isArray(target?.data.referenceNodeIds)
+      ? target.data.referenceNodeIds
+      : [];
+  }, [workflowPickReferenceActive, workflowPickReferenceTargetNodeId, nodes]);
+  const pickedReferenceKey = pickedReferenceIds.join(',');
+
   const attachNodeCallbacks = useCallback(
     (node: Node<CustomNodeData>): Node<CustomNodeData> => {
       const linkedRenderTask =
@@ -1881,8 +2565,12 @@ function NodeCanvasInner() {
             /\.(mp4|webm|mov|m4v)(\?|$)/i.test(linkedRenderTask.output_url)
           )
       );
+      const pickedSet = new Set(
+        pickedReferenceKey ? pickedReferenceKey.split(',').filter(Boolean) : []
+      );
       return {
         ...node,
+        ...(node.type === 'groupNode' ? { zIndex: -1 } : {}),
         data: {
           ...node.data,
           nodeType: node.type,
@@ -1890,6 +2578,12 @@ function NodeCanvasInner() {
           isSelected: !opticsPanelOpen && !autoLinkComposerOpen && node.id === selectedNodeId,
           commentCount: commentCountByNode[node.id] || 0,
           canSliceGrid,
+          isPickReferenceMode: workflowPickReferenceActive,
+          isPickReferenceTarget:
+            workflowPickReferenceActive &&
+            workflowPickReferenceTargetNodeId === node.id,
+          isReferencePicked:
+            workflowPickReferenceActive && pickedSet.has(node.id),
           onSelectNode: selectNodeHandler,
           onOpenInspector: openInspectorHandler,
           onAskCopilot: askCopilotFromNode,
@@ -1903,6 +2597,18 @@ function NodeCanvasInner() {
           onExecuteNode: (nid) => void handleExecuteSingleNode(nid),
           onOpenStudio: openStudioForTask,
           onSliceGrid: handleOpenGridSliceForTask,
+          onSetPinColor: handleSetPinColor,
+          onTogglePickReference: handleTogglePickReference,
+          onRemoveReferenceNode: handleRemoveReferenceNode,
+          onPickReferenceCandidate: handlePickReferenceCandidate,
+          onRunGroup: (gid) => void handleRunGroup(gid),
+          onArrangeGroup: (gid) => void handleArrangeGroup(gid),
+          onOpenGroupTemplateModal: handleOpenGroupTemplateModal,
+          onUngroup: (gid) => void handleUngroup(gid),
+          onDownloadGroup: handleDownloadGroup,
+          onReleaseGate: (nid, selNodes, selTasks) =>
+            void handleReleaseGate(nid, selNodes, selTasks),
+          onToggleGateCandidate: handleToggleGateCandidate,
         },
       };
     },
@@ -1913,6 +2619,9 @@ function NodeCanvasInner() {
       autoLinkComposerOpen,
       selectedNodeId,
       commentCountByNode,
+      workflowPickReferenceActive,
+      workflowPickReferenceTargetNodeId,
+      pickedReferenceKey,
       selectNodeHandler,
       openInspectorHandler,
       askCopilotFromNode,
@@ -1926,6 +2635,17 @@ function NodeCanvasInner() {
       handleExecuteSingleNode,
       openStudioForTask,
       handleOpenGridSliceForTask,
+      handleSetPinColor,
+      handleTogglePickReference,
+      handleRemoveReferenceNode,
+      handlePickReferenceCandidate,
+      handleRunGroup,
+      handleArrangeGroup,
+      handleOpenGroupTemplateModal,
+      handleUngroup,
+      handleDownloadGroup,
+      handleReleaseGate,
+      handleToggleGateCandidate,
     ]
   );
 
@@ -2004,6 +2724,37 @@ function NodeCanvasInner() {
             n.data.customFields && typeof n.data.customFields === 'object'
               ? (n.data.customFields as Record<string, string>)
               : undefined,
+          pinColor:
+            typeof n.data.pinColor === 'string'
+              ? (n.data.pinColor as CanvasPinColor)
+              : undefined,
+          referenceNodeIds: Array.isArray(n.data.referenceNodeIds)
+            ? (n.data.referenceNodeIds as string[]).filter((x) => typeof x === 'string')
+            : undefined,
+          nodeIds: Array.isArray(n.data.nodeIds)
+            ? (n.data.nodeIds as string[]).filter((x) => typeof x === 'string')
+            : undefined,
+          color:
+            typeof n.data.color === 'string'
+              ? (n.data.color as CanvasPinColor)
+              : undefined,
+          width: typeof n.data.width === 'number' ? n.data.width : undefined,
+          height: typeof n.data.height === 'number' ? n.data.height : undefined,
+          templateId:
+            typeof n.data.templateId === 'string' ? n.data.templateId : undefined,
+          templateName:
+            typeof n.data.templateName === 'string' ? n.data.templateName : undefined,
+          collapsed:
+            typeof n.data.collapsed === 'boolean' ? n.data.collapsed : undefined,
+          summary: typeof n.data.summary === 'string' ? n.data.summary : undefined,
+          topK: typeof n.data.topK === 'number' ? n.data.topK : undefined,
+          selectedNodeIds: Array.isArray(n.data.selectedNodeIds)
+            ? (n.data.selectedNodeIds as string[]).filter((x) => typeof x === 'string')
+            : undefined,
+          selectedTaskIds: Array.isArray(n.data.selectedTaskIds)
+            ? (n.data.selectedTaskIds as string[]).filter((x) => typeof x === 'string')
+            : undefined,
+          note: typeof n.data.note === 'string' ? n.data.note : undefined,
           variableBindings: Array.isArray(n.data.variableBindings)
             ? (n.data.variableBindings as NodeVariableBinding[]).filter(
                 (binding) =>
@@ -2119,9 +2870,14 @@ function NodeCanvasInner() {
       }
 
       if (e.key === 'Escape') {
+        if (workflowPickReferenceActive) {
+          setWorkflowPickReference(false, null);
+          return;
+        }
         setSelectedNodeId(null);
         setSelectedEdgeId(null);
         setLeftDockTab(null);
+        setMoreMenuOpen(false);
         return;
       }
 
@@ -2180,6 +2936,8 @@ function NodeCanvasInner() {
     selectedEdgeId,
     handleDuplicateNode,
     handleDeleteEdge,
+    workflowPickReferenceActive,
+    setWorkflowPickReference,
   ]);
 
   const handleBeforeDelete = useCallback(async () => {
@@ -2212,10 +2970,7 @@ function NodeCanvasInner() {
   const isValidConnection = useCallback((connection: Connection | Edge) => {
     if (!connection.source || !connection.target) return false;
     if (connection.source === connection.target) return false;
-    return handlesAreCompatible(
-      connection.sourceHandle,
-      connection.targetHandle,
-    );
+    return isValidTypedConnection(connection);
   }, []);
 
   const onConnect = useCallback(
@@ -2788,6 +3543,37 @@ function NodeCanvasInner() {
           onDragOver={handleCanvasDragOver}
           onDrop={handleCanvasDrop}
         >
+          {/* Sky-blue Pick-Reference Banner when picking canvas refs (N/20) */}
+          {workflowPickReferenceActive && (
+            <div
+              data-testid="pick-reference-banner"
+              className="pointer-events-none absolute inset-x-0 top-14 z-30 flex justify-center px-3"
+            >
+              <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-[#38BDF8]/60 bg-[#0EA5E9] px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
+                <span>
+                  从画布选择参考{' '}
+                  <span className="font-mono-tabular">
+                    {pickedReferenceIds.length}/20
+                  </span>
+                </span>
+                <span className="text-[11px] font-normal text-white/85">
+                  点击画布任意出图/素材节点添加或取消
+                </span>
+                <button
+                  type="button"
+                  data-testid="pick-reference-done-btn"
+                  onClick={() => setWorkflowPickReference(false, null)}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#0284C7] hover:bg-white/90"
+                >
+                  完成
+                </button>
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium">
+                  ESC 退出
+                </span>
+              </div>
+            </div>
+          )}
+
           <ReactFlow
             nodes={nodes}
             edges={renderedEdges}
@@ -2796,7 +3582,15 @@ function NodeCanvasInner() {
             onBeforeDelete={handleBeforeDelete}
             onNodeDragStart={handleNodeDragStart}
             onNodeDragStop={handleNodeDragStop}
+            multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+            selectionKeyCode="Shift"
             onNodeClick={(_, node) => {
+              if (workflowPickReferenceActive) {
+                if (node.type === 'sourceNode' || node.type === 'renderNode') {
+                  handlePickReferenceCandidate(node.id);
+                }
+                return;
+              }
               setSelectedEdgeId(null);
               setSelectedNodeId(node.id);
               setInspectorOpen(false);
@@ -3247,9 +4041,35 @@ function NodeCanvasInner() {
               分镜表
             </button>
           </div>
+
+          {canvasViewMode === 'canvas' && (
+            <>
+              <FloatingPillDivider />
+              <button
+                type="button"
+                data-testid="canvas-group-selection-btn"
+                onClick={() => void handleCreateGroupFromSelection()}
+                title="将框选的节点打组"
+                className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <Group className="h-3 w-3" />
+                打组
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-add-gate-btn"
+                onClick={() => void handleAddSelectionGate()}
+                title="在出图节点与视频节点之间插入 Selection Gate（暂停选优后再耗积分生成视频）"
+                className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <Filter className="h-3 w-3" />
+                选优Gate
+              </button>
+            </>
+          )}
         </FloatingActionPill>
 
-        {/* Right Floating Pill: Compute + Safety Valve + Tools + Publish */}
+        {/* Right Floating Pill: Compute + Safety Valve + Optics + Publish */}
         <FloatingActionPill
           nowrap
           className="pointer-events-auto shrink-0 p-1"
@@ -3363,38 +4183,6 @@ function NodeCanvasInner() {
           >
             <Aperture className="h-3.5 w-3.5" />
             光学
-          </button>
-
-          <button
-            type="button"
-            data-testid="toggle-autolink-composer"
-            aria-pressed={autoLinkComposerOpen}
-            onClick={handleOpenAutoLinkComposer}
-            title="AutoLink @ 提示词编排"
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              autoLinkComposerOpen
-                ? 'bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <AtSign className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">AutoLink</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="save-as-template-btn"
-            disabled={savingTemplate || nodes.length === 0}
-            onClick={() => void handleSaveAsTemplate()}
-            title="存为流程模板"
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
-          >
-            {savingTemplate ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <BookmarkPlus className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden xl:inline">存模板</span>
           </button>
 
           <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
@@ -3610,6 +4398,25 @@ function NodeCanvasInner() {
 
                   {nodeLibSubTab === 'modules' ? (
                     <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCreateGroupFromSelection()}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)]"
+                        >
+                          <Group className="h-3 w-3 text-[#2563EB]" />
+                          节点组
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAddSelectionGate()}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)]"
+                        >
+                          <Filter className="h-3 w-3 text-[#2563EB]" />
+                          选优 Gate
+                        </button>
+                      </div>
+
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
                         <input
@@ -4109,8 +4916,8 @@ function NodeCanvasInner() {
                 </div>
               )
             ) : (
-              <div className="grid min-h-48 grid-cols-[220px_minmax(0,1fr)]">
-                <div className="max-h-64 overflow-y-auto border-r border-[var(--ef-border)] p-1.5">
+              <div className="grid min-h-48 grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)]">
+                <div className="max-h-52 overflow-y-auto border-b border-[var(--ef-border)] p-1.5 sm:max-h-64 sm:border-b-0 sm:border-r">
                   {workflowHistoryLoading && workflowHistory.length === 0 ? (
                     <div className="flex items-center justify-center gap-2 px-3 py-8 text-[10px] text-[var(--ef-ink-muted)]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4330,246 +5137,302 @@ function NodeCanvasInner() {
           }}
         />
 
-        {/* Sleek Monochrome Floating Command Dock (DAG Canvas Only) */}
+        {/* Sleek Monochrome Floating Command Dock (DAG Canvas Only — 6 Primary Actions + More) */}
         {canvasViewMode === 'canvas' && (
-        <FloatingActionPill
-          ariaLabel="画布快捷操作栏"
-          nowrap
-          className="pointer-events-auto px-2 py-1.5 sm:flex-wrap sm:overflow-visible"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setLeftDockTab('nodes');
-              setNodeLibSubTab('modules');
-            }}
-            title="节点模块库"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              leftDockTab === 'nodes'
-                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            节点库
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsNlBuilderOpen((v) => !v)}
-            title="AI 对话建流"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              isNlBuilderOpen
-                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] font-semibold'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
-            AI 建流
-          </button>
-
-          <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
-
-          <button
-            type="button"
-            disabled={past.length === 0}
-            onClick={handleUndo}
-            title="撤销 (Ctrl/Cmd + Z)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={future.length === 0}
-            onClick={handleRedo}
-            title="重做 (Ctrl/Cmd + Shift + Z)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={nodes.length === 0}
-            onClick={handleAutoArrange}
-            title="自动整理对齐画布节点"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => importJsonInputRef.current?.click()}
-            title="导入画布 JSON"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCanvasJson}
-            title="导出画布 JSON"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <FileJson className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={nodes.length === 0 && edges.length === 0}
-            onClick={handleClearCanvas}
-            title="清空画布"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-muted)] transition-colors hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-
-          <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
-
-          <button
-            type="button"
-            disabled={runningFlow || dryRunRunning}
-            onClick={() => void handleRunWorkflowGraph()}
-            title={
-              dryRunMode === 'manual_preview'
-                ? '手动预演'
-                : '运行工作流'
-            }
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
-              dryRunMode === 'manual_preview'
-                ? 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
-                : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]'
-            }`}
-          >
-            {runningFlow || dryRunRunning ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : dryRunMode === 'manual_preview' ? (
-              <ShieldCheck className="h-3.5 w-3.5" />
-            ) : (
-              <Zap className="h-3.5 w-3.5" />
-            )}
-            {dryRunMode === 'manual_preview' ? '手动预演' : '运行'}
-          </button>
-
-          {activeSku.workflow_has_published_inputs && (
-            <button
-              type="button"
-              disabled={runningFlow}
-              onClick={() => void handleRunWorkflowGraph(undefined, 'published')}
-              className="rounded-full border border-[var(--ef-border)] px-3 py-1 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+        <div className="pointer-events-auto relative max-w-full">
+          {moreMenuOpen && (
+            <div
+              data-testid="canvas-more-actions-menu"
+              className="absolute bottom-full right-0 mb-2 w-52 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
             >
-              运行发布版
-            </button>
+              <button
+                type="button"
+                data-testid="toggle-autolink-composer"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  handleOpenAutoLinkComposer();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <AtSign className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                AutoLink @ 提示词编排
+              </button>
+              <button
+                type="button"
+                data-testid="save-as-template-btn"
+                disabled={savingTemplate || nodes.length === 0}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void handleSaveAsTemplate();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                存为流程模板
+              </button>
+              <button
+                type="button"
+                disabled={planning}
+                onClick={async () => {
+                  setMoreMenuOpen(false);
+                  setPlanning(true);
+                  try {
+                    await runVlmPlan(
+                      activeSku.id,
+                      true,
+                      activeSku.production_mode || 'image_and_video'
+                    );
+                  } finally {
+                    setPlanning(false);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                {activeSku.production_mode === 'video_only'
+                  ? 'VLM 策划生视频'
+                  : 'AI 策划出图'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void triggerVideos(activeSku.id);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <Play className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                批量生成视频
+              </button>
+              {selectedNode?.type === 'renderNode' &&
+                inspectorTask?.output_url &&
+                !(
+                  inspectorTask.task_type === 'video' &&
+                  /\.(mp4|webm|mov|m4v)(\?|$)/i.test(inspectorTask.output_url)
+                ) && (
+                  <button
+                    type="button"
+                    data-testid="dock-render-grid-slice-btn"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleOpenGridSliceForTask(inspectorTask.id);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-accent)] hover:bg-[var(--ef-accent-tint)]"
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5" />
+                    九宫格切分
+                  </button>
+                )}
+              <div className="my-1 h-[1px] bg-[var(--ef-border)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  importJsonInputRef.current?.click();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <Upload className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                导入画布 JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  handleExportCanvasJson();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <FileJson className="h-3.5 w-3.5 text-[var(--ef-ink-muted)]" />
+                导出画布 JSON
+              </button>
+              <button
+                type="button"
+                disabled={nodes.length === 0 && edges.length === 0}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  handleClearCanvas();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-[#DC2626] hover:bg-[#DC2626]/10 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                清空画布
+              </button>
+            </div>
           )}
 
-          {runningFlow && (
+          <FloatingActionPill
+            ariaLabel="画布快捷操作栏"
+            nowrap
+            className="px-2 py-1.5 sm:flex-wrap sm:overflow-visible"
+          >
             <button
               type="button"
-              disabled={cancellingFlow}
-              onClick={() => void handleCancelWorkflowGraph()}
-              title="停止运行"
-              className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/30 bg-[#DC2626]/10 px-2.5 py-1 text-xs font-medium text-[#DC2626] whitespace-nowrap shrink-0 transition-colors hover:bg-[#DC2626]/15 disabled:opacity-50"
+              onClick={() => {
+                setLeftDockTab('nodes');
+                setNodeLibSubTab('modules');
+              }}
+              title="节点模块库"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                leftDockTab === 'nodes'
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
             >
-              {cancellingFlow ? (
+              <Plus className="h-3.5 w-3.5" />
+              节点库
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsNlBuilderOpen((v) => !v)}
+              title="AI 对话建流"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                isNlBuilderOpen
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] font-semibold'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              AI 建流
+            </button>
+
+            <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+
+            <button
+              type="button"
+              disabled={past.length === 0}
+              onClick={handleUndo}
+              title="撤销 (Ctrl/Cmd + Z)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={future.length === 0}
+              onClick={handleRedo}
+              title="重做 (Ctrl/Cmd + Shift + Z)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={nodes.length === 0}
+              onClick={handleAutoArrange}
+              title="自动整理对齐画布节点"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+
+            <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+
+            <button
+              type="button"
+              disabled={runningFlow || dryRunRunning}
+              onClick={() => void handleRunWorkflowGraph()}
+              title={
+                dryRunMode === 'manual_preview'
+                  ? '手动预演'
+                  : '运行工作流'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                dryRunMode === 'manual_preview'
+                  ? 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                  : 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)]'
+              }`}
+            >
+              {runningFlow || dryRunRunning ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : dryRunMode === 'manual_preview' ? (
+                <ShieldCheck className="h-3.5 w-3.5" />
               ) : (
-                <Square className="h-3 w-3 fill-current" />
+                <Zap className="h-3.5 w-3.5" />
               )}
-              {cancellingFlow ? '取消中' : '取消运行'}
+              {dryRunMode === 'manual_preview' ? '手动预演' : '运行'}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!workflowTraceOpen && workflowTrace.length === 0) {
-                setWorkflowTraceMode('history');
-              }
-              setWorkflowTraceOpen((value) => !value);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              workflowTraceOpen
-                ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
-                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-            }`}
-            title="运行记录"
-          >
-            <Activity className="h-3.5 w-3.5" />
-            运行记录
-            {workflowTrace.length > 0 && (
-              <span className="font-mono-tabular text-[10px] text-[#16A34A]">
-                {workflowTrace.filter((entry) => entry.status === 'ok').length}/
-                {workflowTrace.length}
-              </span>
+            {activeSku.workflow_has_published_inputs && (
+              <button
+                type="button"
+                disabled={runningFlow}
+                onClick={() => void handleRunWorkflowGraph(undefined, 'published')}
+                className="rounded-full border border-[var(--ef-border)] px-3 py-1 text-xs text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+              >
+                运行发布版
+              </button>
             )}
-          </button>
 
-          <button
-            type="button"
-            disabled={planning}
-            onClick={async () => {
-              setPlanning(true);
-              try {
-                await runVlmPlan(
-                  activeSku.id,
-                  true,
-                  activeSku.production_mode || 'image_and_video'
-                );
-              } finally {
-                setPlanning(false);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-3.5 py-1 text-xs font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
-          >
-            {planning ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
+            {runningFlow && (
+              <button
+                type="button"
+                disabled={cancellingFlow}
+                onClick={() => void handleCancelWorkflowGraph()}
+                title="停止运行"
+                className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/30 bg-[#DC2626]/10 px-2.5 py-1 text-xs font-medium text-[#DC2626] whitespace-nowrap shrink-0 transition-colors hover:bg-[#DC2626]/15 disabled:opacity-50"
+              >
+                {cancellingFlow ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Square className="h-3 w-3 fill-current" />
+                )}
+                {cancellingFlow ? '取消中' : '取消运行'}
+              </button>
             )}
-            {activeSku.production_mode === 'video_only'
-              ? 'VLM 策划生视频'
-              : 'AI 策划出图'}
-          </button>
 
-          <button
-            type="button"
-            onClick={() => void triggerVideos(activeSku.id)}
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <Play className="h-3.5 w-3.5" />
-            视频
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!workflowTraceOpen && workflowTrace.length === 0) {
+                  setWorkflowTraceMode('history');
+                }
+                setWorkflowTraceOpen((value) => !value);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                workflowTraceOpen
+                  ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+              title="运行记录"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              运行记录
+              {workflowTrace.length > 0 && (
+                <span className="font-mono-tabular text-[10px] text-[#16A34A]">
+                  {workflowTrace.filter((entry) => entry.status === 'ok').length}/
+                  {workflowTrace.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void handlePersistCanvas()}
-            title="保存画布"
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-          >
-            <Save className="h-3.5 w-3.5" />
-            保存
-          </button>
+            <button
+              type="button"
+              onClick={() => void handlePersistCanvas()}
+              title="保存画布"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              保存
+            </button>
 
-          {selectedNode?.type === 'renderNode' &&
-            inspectorTask?.output_url &&
-            !(
-              inspectorTask.task_type === 'video' &&
-              /\.(mp4|webm|mov|m4v)(\?|$)/i.test(inspectorTask.output_url)
-            ) && (
-              <>
-                <span className="mx-0.5 h-4 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
-                <button
-                  type="button"
-                  data-testid="dock-render-grid-slice-btn"
-                  onClick={() => handleOpenGridSliceForTask(inspectorTask.id)}
-                  title="对当前选中渲染节点图像执行九宫格切分"
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-2.5 py-1 text-xs font-medium text-[var(--ef-accent)] whitespace-nowrap shrink-0 transition-colors hover:opacity-90"
-                >
-                  <Grid3X3 className="h-3.5 w-3.5" />
-                  九宫格切分
-                </button>
-              </>
-            )}
-        </FloatingActionPill>
+            <button
+              type="button"
+              data-testid="canvas-more-actions-btn"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              title="更多画布操作"
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                moreMenuOpen
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </FloatingActionPill>
+        </div>
         )}
       </div>
 
@@ -4751,6 +5614,119 @@ function NodeCanvasInner() {
           }}
           onClose={() => setEditingNodeModule(null)}
         />
+      )}
+
+      {/* Group Template Modal (Create New Template / Update Historical Template) */}
+      {groupTemplateModalGroupId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+          <div
+            data-testid="group-template-modal"
+            className="w-full max-w-md rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ef-ink)]">
+                <BookmarkPlus className="h-4 w-4 text-[#2563EB]" />
+                节点组存为复用模板
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupTemplateModalGroupId(null)}
+                className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-1">
+              <button
+                type="button"
+                data-testid="group-template-tab-create"
+                onClick={() => setGroupTemplateTab('create')}
+                className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                  groupTemplateTab === 'create'
+                    ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-sm'
+                    : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                }`}
+              >
+                创建新模板
+              </button>
+              <button
+                type="button"
+                data-testid="group-template-tab-update"
+                onClick={() => setGroupTemplateTab('update')}
+                className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                  groupTemplateTab === 'update'
+                    ? 'bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-sm'
+                    : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
+                }`}
+              >
+                更新历史模板
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                  模板名称
+                </label>
+                <input
+                  type="text"
+                  value={groupTemplateName}
+                  onChange={(e) => setGroupTemplateName(e.target.value)}
+                  placeholder="例如：主图精修流水线 Stage 1"
+                  className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
+                />
+              </div>
+
+              {groupTemplateTab === 'update' && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                    选择要覆盖更新的历史模板
+                  </label>
+                  <select
+                    value={groupTemplateTargetSkillId}
+                    onChange={(e) => setGroupTemplateTargetSkillId(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
+                  >
+                    {skills.length === 0 ? (
+                      <option value="">暂无历史模板（将自动新建）</option>
+                    ) : (
+                      skills.map((sk) => (
+                        <option key={sk.id} value={sk.id}>
+                          {sk.name} · v{sk.version}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setGroupTemplateModalGroupId(null)}
+                className="rounded-full border border-[var(--ef-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="group-template-save-btn"
+                disabled={savingTemplate}
+                onClick={() => void handleSaveGroupTemplate()}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+              >
+                {savingTemplate ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                {groupTemplateTab === 'update' ? '确认更新' : '创建模板'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

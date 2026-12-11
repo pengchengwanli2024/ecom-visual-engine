@@ -218,12 +218,12 @@ const STATUS_LABELS: Record<ListingReleaseStatus, string> = {
 };
 
 const STATUS_DOTS: Record<ListingReleaseStatus, string> = {
-  FROZEN: 'bg-[#2563EB]',
-  APPROVED: 'bg-[#16A34A]',
-  SUBMITTING: 'bg-[#2563EB]',
-  CONFIRMED: 'bg-[#16A34A]',
-  SIMULATED: 'bg-[#2563EB]',
-  UNKNOWN: 'bg-[#DC2626]',
+  FROZEN: 'bg-[var(--ef-accent)]',
+  APPROVED: 'bg-[var(--ef-verified)]',
+  SUBMITTING: 'bg-[var(--ef-accent)]',
+  CONFIRMED: 'bg-[var(--ef-verified)]',
+  SIMULATED: 'bg-[var(--ef-accent)]',
+  UNKNOWN: 'bg-[var(--ef-blocked)]',
   REJECTED: 'bg-[var(--ef-ink-muted)]',
 };
 
@@ -1073,7 +1073,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
 
   return (
     <div className="grid min-h-0 flex-1 items-start gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(420px,1.05fr)]">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <form
           onSubmit={freeze}
           className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5"
@@ -1200,6 +1200,8 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                 <option value="ozon">Ozon</option>
                 <option value="amazon">Amazon</option>
                 <option value="tiktok">TikTok Shop</option>
+                <option value="mercadolibre">美客多 (MercadoLibre)</option>
+                <option value="independent">独立站 (Independent Store)</option>
               </select>
             </label>
             <label className="block">
@@ -1458,7 +1460,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                               )}
                               {row.isRequired && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--ef-ink-secondary)]">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--ef-blocked)]" aria-hidden="true" />
                                   必填
                                 </span>
                               )}
@@ -1754,7 +1756,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
         </div>
       </div>
 
-      <section className="rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
+      <section className="min-w-0 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4 shadow-[var(--ef-shadow-card)] sm:p-5">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-[var(--ef-ink)]" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-[var(--ef-ink)]">审批与提交</h2>
@@ -1787,7 +1789,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                   {listingStatusLabel(selected)}
                 </span>
               </div>
-              <ol aria-label="上架审批进度" className="mt-3.5 grid grid-cols-4 gap-1.5 text-[10px]">
+              <ol aria-label="上架审批进度" className="mt-3.5 grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
                 {(
                   [
                     { label: '1. 冻结', done: true },
@@ -2186,7 +2188,7 @@ export function ListingReleasePanel({ initialReleaseId, onPriceRequest }: {
                     value={rejectReason}
                     onChange={(event) => setRejectReason(event.target.value)}
                     placeholder="填写驳回原因"
-                    className="h-9 min-w-[200px] flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-blocked)]"
+                    className="h-9 min-w-0 w-full flex-1 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3 text-xs text-[var(--ef-ink)] outline-none placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-blocked)] sm:w-auto sm:min-w-[200px]"
                   />
                   <button
                     type="button"

@@ -9,8 +9,15 @@ _VARIABLE_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _handle_kind(handle: Any) -> str:
-    text = str(handle or "")
-    return text.split("-", 1)[0] if text else ""
+    text = str(handle or "").strip()
+    if not text:
+        return ""
+    if ":" in text:
+        direction_or_kind, rest = text.split(":", 1)
+        if direction_or_kind in {"in", "out"}:
+            return rest.strip()
+        return direction_or_kind.strip()
+    return text.split("-", 1)[0]
 
 
 def _cycle_nodes(node_ids: list[str], edges: list[dict]) -> list[str]:
@@ -90,10 +97,18 @@ def validate_workflow(
         return issues
 
     nodes_by_id = {str(node["id"]): node for node in nodes}
+    executable_nodes = [
+        node for node in nodes if str(node.get("type") or "customNode") != "groupNode"
+    ]
+    executable_ids = {str(node["id"]) for node in executable_nodes}
     type_counts: dict[str, int] = {}
-    for node in nodes:
+    for node in executable_nodes:
         node_type = str(node.get("type") or "customNode")
         type_counts[node_type] = type_counts.get(node_type, 0) + 1
+
+    if not executable_nodes:
+        issue("error", "empty_canvas", "工作流没有可执行节点，无法发布。")
+        return issues
 
     if type_counts.get("sourceNode", 0) == 0:
         issue("error", "missing_source", "工作流缺少货源输入节点。")
@@ -119,6 +134,15 @@ def validate_workflow(
                 "error",
                 "dangling_edge",
                 "连线引用了不存在的节点。",
+                edge_id=edge_id,
+            )
+            continue
+        if source not in executable_ids or target not in executable_ids:
+            # groupNode is a visual container and cannot participate in execution edges
+            issue(
+                "warning",
+                "group_edge_ignored",
+                "节点组容器不参与执行连线，运行时将自动跳过。",
                 edge_id=edge_id,
             )
             continue
@@ -149,7 +173,10 @@ def validate_workflow(
         incoming[target].append(edge)
         outgoing[source].append(edge)
 
-    cycle_ids = _cycle_nodes(node_ids, edges)
+    cycle_ids = _cycle_nodes(list(executable_ids), [
+        edge for edge in edges
+        if str(edge.get("source") or "") in executable_ids and str(edge.get("target") or "") in executable_ids
+    ])
     for node_id in cycle_ids:
         issue(
             "error",
@@ -177,10 +204,38 @@ def validate_workflow(
         ancestors[node_id] = found
         return found
 
-    for node in nodes:
+    for node in executable_nodes:
         node_id = str(node["id"])
         node_type = str(node.get("type") or "customNode")
         data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        if node_type == "selectionGateNode":
+            raw_top_k = data.get("topK")
+            if raw_top_k is not None:
+                try:
+                    top_k_val = int(raw_top_k)
+                    if top_k_val < 1:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    issue(
+                        "error",
+                        "invalid_selection_gate_topk",
+                        "Selection Gate 节点的 topK 必须为正整数。",
+                        node_id=node_id,
+                    )
+            if not incoming.get(node_id):
+                issue(
+                    "warning",
+                    "selection_gate_no_input",
+                    "Selection Gate 选优节点尚未连接上游输出。",
+                    node_id=node_id,
+                )
+            if not outgoing.get(node_id):
+                issue(
+                    "warning",
+                    "selection_gate_no_output",
+                    "Selection Gate 选优节点尚未连接下游节点。",
+                    node_id=node_id,
+                )
         if node_type == "sourceNode" and not outgoing.get(node_id):
             issue(
                 "warning",

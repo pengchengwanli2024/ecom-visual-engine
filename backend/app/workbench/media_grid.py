@@ -1,4 +1,4 @@
-"""TapNow + LibTV 确定性多宫格分镜切片引擎（2×2 ~ 4×4）。
+"""TapNow + LibTV 确定性多宫格分镜切片引擎（2×2 ~ 4×4 及 5×5 漫剧模式）。
 
 安全读取受控媒体目录、受控对象存储或 Data URL 中的多宫格合图，
 使用 Pillow 按精确像素网格切分为独立 PNG 切片，计算每格 SHA-256，
@@ -33,6 +33,8 @@ from app.services.storage import (
 )
 from app.workbench.service import WorkbenchError
 from app.workbench.workspaces import current_workspace_id
+
+MAX_SAFE_IMAGE_PIXELS = 89_478_485
 
 MAX_GRID_IMAGE_BYTES = 25 * 1024 * 1024
 ALLOWED_GRID_MIN = 2
@@ -395,11 +397,25 @@ def _slice_image_bytes(
 ) -> list[dict[str, Any]]:
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
+            if (
+                opened.width <= 0
+                or opened.height <= 0
+                or (opened.width * opened.height) > MAX_SAFE_IMAGE_PIXELS
+            ):
+                raise WorkbenchError(422, "源图像素尺寸超出安全上限，已拦截")
             transposed = ImageOps.exif_transpose(opened)
+            if (
+                transposed.width <= 0
+                or transposed.height <= 0
+                or (transposed.width * transposed.height) > MAX_SAFE_IMAGE_PIXELS
+            ):
+                raise WorkbenchError(422, "源图像素尺寸超出安全上限，已拦截")
             has_alpha = "A" in transposed.getbands() or (
                 transposed.mode == "P" and "transparency" in transposed.info
             )
             image = transposed.convert("RGBA" if has_alpha else "RGB")
+    except WorkbenchError:
+        raise
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise WorkbenchError(422, "无法解码源图，请确认源图为有效的 PNG/JPEG/WebP 图片") from exc
 
@@ -472,15 +488,22 @@ async def slice_grid_image(
         "rows",
         default=3,
         minimum=ALLOWED_GRID_MIN,
-        maximum=ALLOWED_GRID_MAX,
+        maximum=5,
     )
     cols = _parse_int_field(
         payload,
         "cols",
         default=3,
         minimum=ALLOWED_GRID_MIN,
-        maximum=ALLOWED_GRID_MAX,
+        maximum=5,
     )
+    if (rows > ALLOWED_GRID_MAX or cols > ALLOWED_GRID_MAX) and not (
+        rows == 5 and cols == 5
+    ):
+        raise WorkbenchError(
+            400,
+            "仅支持 2×2 ~ 4×4 宫格或 5×5（25 格漫剧模式），禁止混合 5 维尺寸",
+        )
     padding_px = _parse_int_field(
         payload,
         "padding_px",

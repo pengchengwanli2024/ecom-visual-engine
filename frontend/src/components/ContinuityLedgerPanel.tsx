@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Grid2X2,
   Image as ImageIcon,
   Loader2,
   Lock,
   Plus,
   Save,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import { fetchContinuityLedger, saveContinuityLedger } from '../api/creative';
+import {
+  checkCharacterTurnaroundCompliance,
+  fetchContinuityLedger,
+  generateSceneTwinView2,
+  saveContinuityLedger,
+  sliceGridImage,
+} from '../api/creative';
 import type {
   BrandPreset,
   ContinuityCharacterAsset,
@@ -100,6 +109,14 @@ export function ContinuityLedgerPanel({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [generatingView2, setGeneratingView2] = useState(false);
+  const [checkingPortrait, setCheckingPortrait] = useState(false);
+  const [slicingTurnaround, setSlicingTurnaround] = useState(false);
+  const [portraitCheckResult, setPortraitCheckResult] = useState<{
+    compliant: boolean;
+    issues: string[];
+    suggestion?: string;
+  } | null>(null);
 
   useEffect(() => {
     setLedger(sku.continuity_ledger ?? buildFallbackLedger(sku, brand));
@@ -208,6 +225,113 @@ export function ContinuityLedgerPanel({
     }));
   };
 
+  const handleGenerateSceneView2 = async () => {
+    if (generatingView2) return;
+    const v1 = (primaryScene.view1_url || candidateMediaUrls[0] || '').trim();
+    if (!v1) {
+      onNotice?.({
+        type: 'error',
+        text: '请先绑定空景视角 1（View1）后再生成互补视角 2',
+      });
+      return;
+    }
+    setGeneratingView2(true);
+    try {
+      const res = await generateSceneTwinView2(sku.id, {
+        view1_url: v1,
+        camera_angle: 'reverse_45',
+      });
+      if (res.ledger) {
+        setLedger(res.ledger);
+        setPersisted(true);
+        setDirty(false);
+        onLedgerChange?.(res.ledger);
+      } else {
+        patchPrimaryScene({ view1_url: v1, view2_url: res.view2_url });
+      }
+      onNotice?.({
+        type: 'info',
+        text: '已基于 View1 串行生成互补空景视角 2',
+      });
+    } catch (error) {
+      onNotice?.({
+        type: 'error',
+        text: error instanceof Error ? error.message : '生成互补视角 2 失败',
+      });
+    } finally {
+      setGeneratingView2(false);
+    }
+  };
+
+  const handleCheckPortraitCompliance = async () => {
+    if (checkingPortrait) return;
+    setCheckingPortrait(true);
+    try {
+      const res = await checkCharacterTurnaroundCompliance(sku.id, {
+        character_name: primaryCharacter.name || '原创虚拟模特',
+        traits: [
+          ...(primaryCharacter.micro_features || []),
+          primaryCharacter.wardrobe_lock,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        reference_urls: primaryCharacter.three_view_urls,
+      });
+      setPortraitCheckResult({
+        compliant: res.compliant,
+        issues: res.issues || [],
+        suggestion: res.suggestion,
+      });
+      onNotice?.({
+        type: res.compliant ? 'info' : 'error',
+        text: res.compliant
+          ? 'Seedance 2.0 肖像合规校验通过'
+          : `肖像合规拦截：${(res.issues || []).join('；')}`,
+      });
+    } catch (error) {
+      onNotice?.({
+        type: 'error',
+        text: error instanceof Error ? error.message : '肖像合规校验失败',
+      });
+    } finally {
+      setCheckingPortrait(false);
+    }
+  };
+
+  const handleSliceTurnaround2x2 = async () => {
+    if (slicingTurnaround) return;
+    const sheetUrl =
+      primaryCharacter.three_view_urls[0] || candidateMediaUrls[0] || '';
+    if (!sheetUrl) {
+      onNotice?.({ type: 'error', text: '请先选择三视图合图或货源图' });
+      return;
+    }
+    setSlicingTurnaround(true);
+    try {
+      const res = await sliceGridImage({
+        image_url: sheetUrl,
+        rows: 2,
+        cols: 2,
+        auto_trim_borders: true,
+        sku_id: sku.id,
+        save_to_folder: 'output',
+      });
+      const urls = res.cells.map((c) => c.url);
+      patchPrimaryCharacter({ three_view_urls: urls });
+      onNotice?.({
+        type: 'info',
+        text: `已将 2×2 角色三视图切分为 ${urls.length} 张并填入槽位`,
+      });
+    } catch (error) {
+      onNotice?.({
+        type: 'error',
+        text: error instanceof Error ? error.message : '2×2 三视图切分失败',
+      });
+    } finally {
+      setSlicingTurnaround(false);
+    }
+  };
+
   const handleSave = async () => {
     if (saving) return;
     setSaving(true);
@@ -255,7 +379,7 @@ export function ContinuityLedgerPanel({
               className="h-1.5 w-1.5 rounded-full"
               style={{
                 backgroundColor:
-                  lockedAxesCount === 4 ? '#16A34A' : 'var(--ef-accent)',
+                  lockedAxesCount === 4 ? 'var(--ef-verified)' : 'var(--ef-accent)',
               }}
             />
             {lockedAxesCount}/4
@@ -361,7 +485,7 @@ export function ContinuityLedgerPanel({
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{
                   backgroundColor: primaryScene.empty_plate_locked
-                    ? '#16A34A'
+                    ? 'var(--ef-verified)'
                     : 'var(--ef-ink-muted)',
                 }}
               />
@@ -409,8 +533,8 @@ export function ContinuityLedgerPanel({
                   className="h-1.5 w-1.5 rounded-full"
                   style={{
                     backgroundColor: ledger.product_lock.anti_text_leak_enforced
-                      ? '#16A34A'
-                      : '#DC2626',
+                      ? 'var(--ef-verified)'
+                      : 'var(--ef-blocked)',
                   }}
                 />
                 {ledger.product_lock.anti_text_leak_enforced ? '已锁定' : '未锁定'}
@@ -493,54 +617,122 @@ export function ContinuityLedgerPanel({
           </div>
 
           {activeAxis === 'character' && (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                  音色 ID
-                </label>
-                <input
-                  type="text"
-                  aria-label="角色音色 ID"
-                  value={primaryCharacter.voice_id}
-                  onChange={(e) =>
-                    patchPrimaryCharacter({ voice_id: e.target.value })
-                  }
-                  placeholder="音色 ID"
-                  className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                    角色名
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="角色名称"
+                    value={primaryCharacter.name}
+                    onChange={(e) =>
+                      patchPrimaryCharacter({ name: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                    音色 ID
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="角色音色 ID"
+                    value={primaryCharacter.voice_id}
+                    onChange={(e) =>
+                      patchPrimaryCharacter({ voice_id: e.target.value })
+                    }
+                    placeholder="音色 ID"
+                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                    微特征锁
+                  </label>
+                  <input
+                    type="text"
+                    value={(primaryCharacter.micro_features || []).join('，')}
+                    onChange={(e) =>
+                      patchPrimaryCharacter({
+                        micro_features: e.target.value
+                          .split(/[,，、]/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="逗号分隔特征"
+                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
+                    服装 / 调性
+                  </label>
+                  <input
+                    type="text"
+                    value={primaryCharacter.wardrobe_lock}
+                    onChange={(e) =>
+                      patchPrimaryCharacter({ wardrobe_lock: e.target.value })
+                    }
+                    placeholder="服装 / 调性"
+                    className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                  微特征锁
-                </label>
-                <input
-                  type="text"
-                  value={(primaryCharacter.micro_features || []).join('，')}
-                  onChange={(e) =>
-                    patchPrimaryCharacter({
-                      micro_features: e.target.value
-                        .split(/[,，、]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  placeholder="逗号分隔特征"
-                  className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] text-[var(--ef-ink-muted)]">
-                  服装 / 调性
-                </label>
-                <input
-                  type="text"
-                  value={primaryCharacter.wardrobe_lock}
-                  onChange={(e) =>
-                    patchPrimaryCharacter({ wardrobe_lock: e.target.value })
-                  }
-                  placeholder="服装 / 调性"
-                  className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
-                />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="character-turnaround-check-btn"
+                    disabled={checkingPortrait}
+                    onClick={() => void handleCheckPortraitCompliance()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
+                  >
+                    {checkingPortrait ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3 w-3" />
+                    )}
+                    Seedance 2.0 肖像合规预检
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="character-turnaround-slice-btn"
+                    disabled={slicingTurnaround}
+                    onClick={() => void handleSliceTurnaround2x2()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)] disabled:opacity-50"
+                  >
+                    {slicingTurnaround ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Grid2X2 className="h-3 w-3" />
+                    )}
+                    2×2 三视图切分 ({primaryCharacter.three_view_urls.length})
+                  </button>
+                </div>
+
+                {portraitCheckResult && (
+                  <span
+                    data-testid="character-portrait-check-status"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink)]"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{
+                        backgroundColor: portraitCheckResult.compliant
+                          ? 'var(--ef-verified)'
+                          : 'var(--ef-blocked)',
+                      }}
+                    />
+                    {portraitCheckResult.compliant
+                      ? '原创合规 PASS'
+                      : portraitCheckResult.issues.join('；')}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -572,7 +764,7 @@ export function ContinuityLedgerPanel({
                     className="w-full rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:outline-none"
                   />
                 </div>
-                <div className="flex items-end justify-between gap-2">
+                <div className="flex flex-wrap items-end justify-between gap-2">
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ef-ink)]">
                     <input
                       type="checkbox"
@@ -584,16 +776,69 @@ export function ContinuityLedgerPanel({
                     />
                     锁定空景锚点
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleAddSceneTwin}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
-                  >
-                    <Plus className="h-3 w-3" />
-                    机位
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="scene-twin-view2-btn"
+                      disabled={generatingView2 || !(primaryScene.view1_url || candidateMediaUrls[0])}
+                      onClick={() => void handleGenerateSceneView2()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--ef-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                    >
+                      {generatingView2 ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      基于视角 1 生成互补视角 2
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddSceneTwin}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      机位
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {(primaryScene.view1_url || primaryScene.view2_url) && (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2">
+                    <div className="mb-1 text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                      视角 1 (View1)
+                    </div>
+                    {primaryScene.view1_url ? (
+                      <SafeImage
+                        src={primaryScene.view1_url}
+                        alt="空景视角 1"
+                        className="aspect-video w-full rounded object-cover"
+                      />
+                    ) : (
+                      <div className="flex aspect-video items-center justify-center text-[10px] text-[var(--ef-ink-muted)]">
+                        未绑定
+                      </div>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2">
+                    <div className="mb-1 text-[10px] font-medium text-[var(--ef-ink-muted)]">
+                      互补视角 2 (View2)
+                    </div>
+                    {primaryScene.view2_url ? (
+                      <SafeImage
+                        src={primaryScene.view2_url}
+                        alt="空景互补视角 2"
+                        className="aspect-video w-full rounded object-cover"
+                      />
+                    ) : (
+                      <div className="flex aspect-video items-center justify-center text-[10px] text-[var(--ef-ink-muted)]">
+                        点击上方按钮串行生成
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {ledger.scene_twins.length > 1 && (
                 <div className="flex flex-wrap gap-1.5">
