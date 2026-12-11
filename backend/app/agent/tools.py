@@ -598,6 +598,72 @@ async def _intel_autonomous_state(payload: dict[str, Any]) -> dict[str, Any]:
     return {"status": "ok", **state, "marketplace_writes": False}
 
 
+def _commerce_market_profiles(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import market_profiles
+    return market_profiles.list_markets(
+        include_deferred=bool(payload.get("include_deferred", False)),
+        platform=payload.get("platform"),
+        region=payload.get("region"),
+    )
+
+
+async def _commerce_compliance_gate(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import enterprise_ledgers
+    from app.workbench.workspaces import current_workspace_id
+    return await enterprise_ledgers.evaluate_compliance_gate(
+        current_workspace_id(),
+        sku_code=str(payload.get("sku_code") or ""),
+        market_id=str(payload.get("market_id") or ""),
+        category=str(payload.get("category") or "general"),
+        fulfillment_mode=str(payload.get("fulfillment_mode") or ""),
+        as_of_date=payload.get("as_of_date"),
+    )
+
+
+async def _commerce_canonical_catalog(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import enterprise_ledgers
+    from app.workbench.workspaces import current_workspace_id
+    return await enterprise_ledgers.get_canonical_catalog(
+        current_workspace_id(),
+        canonical_sku=payload.get("canonical_sku"),
+        market_id=payload.get("market_id"),
+    )
+
+
+async def _commerce_warehouse_lots(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import enterprise_ledgers
+    from app.workbench.workspaces import current_workspace_id
+    return await enterprise_ledgers.get_warehouse_report(
+        current_workspace_id(),
+        canonical_sku=payload.get("canonical_sku"),
+        market_id=payload.get("market_id"),
+        daily_sales_velocity=payload.get("daily_sales_velocity"),
+        fifo_preview_sku=payload.get("fifo_preview_sku"),
+        fifo_preview_qty=payload.get("fifo_preview_qty"),
+    )
+
+
+def _commerce_packing_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import shipping_models, shipping_packing
+    cartons = payload.get("cartons") or [
+        shipping_models.model_payload(m) for m in (payload.get("model_ids") or ["carton-s", "carton-m", "carton-l"])
+    ]
+    plans = shipping_packing.candidates(payload.get("items"), cartons, max_boxes=int(payload.get("max_boxes") or 20))
+    return {"candidate_count": len(plans), "best_plan": plans[0] if plans else None, "candidates": plans[:5], "marketplace_writes": False}
+
+
+async def _commerce_north_star_scorecard(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.commerce import enterprise_ledgers
+    from app.database import AsyncSessionLocal
+    from app.workbench.workspaces import current_workspace_id
+    async with AsyncSessionLocal() as session:
+        return await enterprise_ledgers.compute_north_star_scorecard(
+            session,
+            current_workspace_id(),
+            window_days=int(payload.get("window_days") or 30),
+        )
+
+
 async def _intel_autonomous_sweep(payload: dict[str, Any]) -> dict[str, Any]:
     """Controlled read-only dry-run autonomous sweep evaluation across 5 platforms."""
     try:
@@ -925,6 +991,109 @@ _V1_TOOLS: tuple[AgentTool, ...] = (
         required_role="editor",
         readonly=True,
         handler=_intel_autonomous_sweep,
+    ),
+    AgentTool(
+        name="commerce.market_profiles",
+        title="多区域市场档案与税制合规库",
+        description="只读列出 Ozon/Amazon/TikTok/美客多/独立站等 13 个区域市场档案、履约模式、税制与合规红线。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "include_deferred": {"type": "boolean"},
+                "platform": {"type": "string", "maxLength": 40},
+                "region": {"type": "string", "maxLength": 16},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_market_profiles,
+    ),
+    AgentTool(
+        name="commerce.compliance_gate",
+        title="SKU × 市场合规证照硬门禁",
+        description="只读结合工作区合规证照金库与目标市场规则，检查 SKU 上架所需的必填证照与到期状态（缺失/过期直接拦截）。",
+        input_schema={
+            "type": "object",
+            "required": ["sku_code", "market_id", "category", "fulfillment_mode"],
+            "properties": {
+                "sku_code": {"type": "string", "maxLength": 128},
+                "market_id": {"type": "string", "maxLength": 64},
+                "category": {"type": "string", "maxLength": 64},
+                "fulfillment_mode": {"type": "string", "maxLength": 64},
+                "as_of_date": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_compliance_gate,
+    ),
+    AgentTool(
+        name="commerce.canonical_catalog",
+        title="多站点统一主商品目录",
+        description="只读查看 1 个主 SKU 映射到多平台多站点的 Canonical 目录及实时合规就绪度。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "canonical_sku": {"type": "string", "maxLength": 128},
+                "market_id": {"type": "string", "maxLength": 64},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_canonical_catalog,
+    ),
+    AgentTool(
+        name="commerce.warehouse_lots",
+        title="多仓 FIFO 到岸成本与库存健康",
+        description="只读查询多仓批次精确到岸成本、在途头程、FIFO 摊销试算及 Amazon FBA 28 天低库存费风险。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "canonical_sku": {"type": "string", "maxLength": 128},
+                "market_id": {"type": "string", "maxLength": 64},
+                "daily_sales_velocity": {"type": "string", "maxLength": 32},
+                "fifo_preview_sku": {"type": "string", "maxLength": 128},
+                "fifo_preview_qty": {"type": "integer", "minimum": 1, "maximum": 10000000},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_warehouse_lots,
+    ),
+    AgentTool(
+        name="commerce.packing_plan",
+        title="3D 智能装箱方案计算",
+        description="只读基于精确分数几何算法计算多 SKU 装入纸箱或集装箱的 3D 装箱候选与体积利用率。",
+        input_schema={
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+                "items": {"type": "array"},
+                "model_ids": {"type": "array"},
+                "max_boxes": {"type": "integer", "minimum": 1, "maximum": 100},
+            },
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_packing_plan,
+    ),
+    AgentTool(
+        name="commerce.north_star_scorecard",
+        title="8 项北极星 KPI 与 M1/M2/M3 放行记分卡",
+        description="只读汇总结算后净贡献、资金占用、端到端自动化率、重复外部动作硬红线等 8 项北极星指标与 M1/M2/M3 放行状态。",
+        input_schema={
+            "type": "object",
+            "properties": {"window_days": {"type": "integer", "minimum": 1, "maximum": 365}},
+            "additionalProperties": False,
+        },
+        required_role="viewer",
+        readonly=True,
+        handler=_commerce_north_star_scorecard,
     ),
     AgentTool(
         name="system.health",

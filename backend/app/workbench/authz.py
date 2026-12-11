@@ -37,6 +37,12 @@ VIEWER_WRITE_PATHS = {
     "/api/commerce/listing/ozon/attribute-values",
     "/api/commerce/ozon-prices/quote",
     "/api/commerce/ozon-fbs/quote",
+    # phone-lab 吸收的企业级只读测算/合规预检/装箱/比价/底价检查接口（无写库、无外部提交）
+    "/api/commerce/enterprise/markets/evaluate",
+    "/api/commerce/enterprise/compliance/gate",
+    "/api/commerce/enterprise/packing/plan",
+    "/api/commerce/enterprise/quotes/compare",
+    "/api/commerce/enterprise/ozon/price-guard",
 }
 
 VIEWER_WRITE_PREFIXES = (

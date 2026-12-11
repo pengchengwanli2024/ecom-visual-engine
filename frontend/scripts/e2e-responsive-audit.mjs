@@ -391,6 +391,7 @@ try {
         if (view.id === "smart-ops") {
           for (const subTabTestId of [
             "smartops-tab-autonomous",
+            "smartops-tab-global-suite",
             "smartops-tab-ops",
             "smartops-tab-economics",
             "smartops-tab-release",

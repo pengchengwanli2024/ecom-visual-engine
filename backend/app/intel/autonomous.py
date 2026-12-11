@@ -824,7 +824,25 @@ async def run_autonomous_sweep(
                     }
                 )
 
-        # 4. Proactive Routines (Lovart Arti / 设计委托 inspired)
+        # 4. Proactive Routines (Lovart Arti / 设计委托 inspired + phone-lab Compliance Vault Expiry Patrol)
+        try:
+            from app.commerce import enterprise_ledgers as _ent_ledgers
+            cert_snapshot = await _ent_ledgers.list_certificates(workspace_id, within_days=30)
+            for alert in cert_snapshot.get("expiring_alerts") or []:
+                days_left = alert.get("days_until_expiry")
+                expiry_desc = "已过期" if alert["status"] == "EXPIRED" else f"将在 {days_left} 天内到期"
+                held_items.append(
+                    {
+                        "sku_id": f"cert:{alert['cert_key']}",
+                        "sku_code": alert["sku_code"],
+                        "platform": str(alert["market_id"]).split("_")[0],
+                        "reason": f"合规证照 {alert['cert_type']} ({alert['market_id']}) {expiry_desc} -> HOLD",
+                        "status": "HOLD",
+                    }
+                )
+        except Exception:
+            logger.debug("compliance vault expiry patrol skipped", exc_info=True)
+
         if mode != "manual":
             if routines.get("competitor_visual_watch"):
                 reports_count = len(doc.get("researchReports") or [])

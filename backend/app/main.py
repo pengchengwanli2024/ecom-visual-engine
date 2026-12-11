@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.commerce.collection_routes import router as commerce_collection_router
+from app.commerce.enterprise_routes import router as commerce_enterprise_router
 from app.commerce.listing_routes import router as commerce_listing_router
 from app.commerce.ozon_price_routes import router as commerce_ozon_price_router
 from app.commerce.ozon_fbs_routes import router as commerce_ozon_fbs_router
@@ -219,6 +220,7 @@ app.include_router(commerce_listing_router)
 app.include_router(commerce_ozon_price_router)
 app.include_router(commerce_ozon_fbs_router)
 app.include_router(commerce_collection_router)
+app.include_router(commerce_enterprise_router)
 app.include_router(intel_router)
 app.include_router(intel_autonomous_router)
 app.include_router(agent_router)

@@ -22,6 +22,7 @@ import type { AuditMarketplace, ComplianceAuditResult, SkuProject } from '../typ
 import { CommerceOperationsView, type CommerceTab } from './CommerceOperationsView';
 import { OpsIntelPanel } from './OpsIntelPanel';
 import { AutonomousOpsPanel } from './SmartOps/AutonomousOpsPanel';
+import { GlobalCommerceSuitePanel } from './SmartOps/GlobalCommerceSuitePanel';
 import {
   Badge,
   Button,
@@ -472,6 +473,12 @@ export function SmartOpsView() {
       icon: Radar,
       testId: 'smartops-tab-autonomous',
     },
+    {
+      id: 'global-suite',
+      label: '全球履约',
+      icon: Globe,
+      testId: 'smartops-tab-global-suite',
+    },
     { id: 'ops', label: '运营风控', icon: Activity, testId: 'smartops-tab-ops' },
     { id: 'economics', label: '经营测算', icon: Calculator, testId: 'smartops-tab-economics' },
     {
@@ -594,6 +601,8 @@ export function SmartOpsView() {
       }
     >
       {smartOpsTab === 'autonomous' && <AutonomousOpsPanel />}
+
+      {smartOpsTab === 'global-suite' && <GlobalCommerceSuitePanel />}
 
       {smartOpsTab === 'ops' && (
         <div className="space-y-6" data-testid="smartops-panel-ops">

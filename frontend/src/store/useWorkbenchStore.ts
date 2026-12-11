@@ -103,7 +103,8 @@ export type SmartOpsTab =
   | 'economics'
   | 'release'
   | 'growth-skills'
-  | 'autonomous';
+  | 'autonomous'
+  | 'global-suite';
 export type VideoDirectorTab =
   | 'script'
   | 'continuity'
