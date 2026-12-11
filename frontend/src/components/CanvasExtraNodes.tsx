@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { NodeInlineQuickEditor } from './NodeInlineQuickEditor';
+import { FloatingActionPill, FloatingPillDivider } from './ui';
 import type {
   CopyStyleKey,
   OAuthProviderId,
@@ -173,7 +174,10 @@ export function LovartNodeToolbar({
         offset={10}
         style={{ zIndex: 40 }}
       >
-        <div className="nodrag flex items-center gap-0.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-1.5 py-1 text-[11px] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+        <FloatingActionPill
+          nowrap
+          className="nodrag gap-0.5 px-1.5 py-1 text-[11px]"
+        >
           <button
             type="button"
             onClick={(e) => {
@@ -276,7 +280,7 @@ export function LovartNodeToolbar({
                 九宫格切分
               </button>
             )}
-          <span className="mx-0.5 h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+          <FloatingPillDivider />
           <button
             type="button"
             onClick={(e) => {
@@ -327,7 +331,7 @@ export function LovartNodeToolbar({
           >
             <Trash2 className="h-3 w-3" />
           </button>
-        </div>
+        </FloatingActionPill>
       </NodeToolbar>
 
       <NodeToolbar

@@ -70,9 +70,12 @@
     --ef-canvas-dot: rgba(17, 19, 21, 0.14);
     --ef-minimap-mask: rgba(17, 19, 21, 0.08);
     --ef-minimap-node: #CBD5E1;
+    --ef-glass-pill: rgba(255, 255, 255, 0.86);
+    --ef-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
     --ef-shadow-sm: 0 1px 2px rgba(17, 19, 21, 0.04);
     --ef-shadow-card: 0 1px 3px rgba(17, 19, 21, 0.04), 0 1px 2px rgba(17, 19, 21, 0.02);
     --ef-shadow-float: 0 12px 32px rgba(17, 19, 21, 0.09), 0 2px 6px rgba(17, 19, 21, 0.04);
+    --ef-shadow-composer: 0 16px 40px rgba(17, 19, 21, 0.06), 0 2px 8px rgba(17, 19, 21, 0.03);
     --ef-shadow-sticky: 8px 0 16px rgba(17, 19, 21, 0.04);
     --ef-scroll-thumb: rgba(134, 140, 152, 0.28);
     --ef-scroll-thumb-hover: rgba(82, 88, 102, 0.45);
@@ -127,12 +130,15 @@
 
     /* Canvas & Elevation */
     --ef-canvas-bg: #0B0C0E;
-    --ef-canvas-dot: rgba(255, 255, 255, 0.12);
+    --ef-canvas-dot: rgba(255, 255, 255, 0.11);
     --ef-minimap-mask: rgba(0, 0, 0, 0.58);
     --ef-minimap-node: #3F444F;
+    --ef-glass-pill: rgba(20, 21, 24, 0.86);
+    --ef-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --ef-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
-    --ef-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.32);
-    --ef-shadow-float: 0 18px 48px rgba(0, 0, 0, 0.56);
+    --ef-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    --ef-shadow-float: 0 18px 48px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --ef-shadow-composer: 0 20px 54px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
     --ef-shadow-sticky: 8px 0 16px rgba(0, 0, 0, 0.36);
     --ef-scroll-thumb: #2A2D34;
     --ef-scroll-thumb-hover: #3D424C;
@@ -208,14 +214,82 @@
 
 .ef-float {
   background-color: var(--ef-glass-strong);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--ef-border-strong);
   box-shadow: var(--ef-shadow-float);
 }
 
+.ef-glass-pill {
+  background-color: var(--ef-glass-pill);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--ef-border-strong);
+  box-shadow: var(--ef-shadow-float);
+}
+
+.ef-composer-shell {
+  background-color: var(--ef-surface);
+  border: 1px solid var(--ef-border-strong);
+  box-shadow: var(--ef-shadow-composer);
+  transition:
+    border-color var(--ef-duration-fast) ease,
+    box-shadow var(--ef-duration-base) var(--ef-ease-spring);
+}
+
+.ef-composer-shell:focus-within {
+  border-color: var(--ef-accent);
+  box-shadow:
+    var(--ef-shadow-composer),
+    0 0 0 3px var(--ef-accent-tint);
+}
+
+.ef-media-zoom {
+  transition: transform 360ms var(--ef-ease-spring);
+}
+
+.group:hover .ef-media-zoom {
+  transform: scale(1.028);
+}
+
+@keyframes ef-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ef-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ef-modal-enter {
+  animation: ef-modal-in 180ms var(--ef-ease-spring) both;
+}
+
+.ef-drawer-enter {
+  animation: ef-drawer-in 200ms var(--ef-ease-spring) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ef-spring {
+  .ef-spring,
+  .ef-media-zoom {
     transition-duration: 1ms !important;
+  }
+  .ef-modal-enter,
+  .ef-drawer-enter {
+    animation-duration: 1ms !important;
   }
 }
 

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   AtSign,
   BookmarkPlus,
   Bot,
   ChevronDown,
   ChevronRight,
+  Clapperboard,
   Compass,
   FileWarning,
   Image as ImageIcon,
   Layers,
+  Lightbulb,
   Loader2,
   Palette,
-  Send,
   ShieldCheck,
   Slash,
   Sparkles,
@@ -19,6 +21,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { StarterCard } from './ui';
 import {
   sendCopilotChat,
   type CopilotActionItem,
@@ -1202,11 +1205,19 @@ export function GlobalCopilotDrawer() {
     );
   };
 
+  const activeRefThumb =
+    activeTask?.output_url ||
+    activeSku?.cutout_image_url ||
+    activeSku?.source_images?.[0] ||
+    null;
+  const isFreshConversation =
+    messages.length <= 1 && messages[0]?.id === 'copilot_welcome' && !sending;
+
   return (
     <aside
       role="complementary"
       aria-label="EcomFlow AI 副驾驶"
-      className="fixed bottom-0 right-0 top-[52px] z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.22)] sm:w-[420px]"
+      className="ef-drawer-enter fixed bottom-0 right-0 top-[52px] z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:w-[420px]"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
@@ -1366,7 +1377,76 @@ export function GlobalCopilotDrawer() {
 
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
-        {messages.map((msg) => {
+        {isFreshConversation && (
+          <div className="space-y-3 pb-2" data-testid="copilot-proactive-starters">
+            <div className="space-y-1 px-0.5 pt-2">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-ink-muted)]">
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>EcomFlow Agent · 24 项融合技能</span>
+              </div>
+              <h3 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)]">
+                今天一起创作点什么？
+              </h3>
+            </div>
+
+            <div className="space-y-2">
+              <StarterCard
+                compact
+                icon={Lightbulb}
+                title="看看下一步做什么"
+                cue={
+                  activeSku
+                    ? `基于 ${activeSku.sku_code} 现状给出最清晰下一步`
+                    : '检查当前工作区进度与待办动作'
+                }
+                onClick={() =>
+                  void handleSend(
+                    activeSku
+                      ? `/ecommerce-strategy 结合 ${activeSku.sku_code} 当前已产出素材，判断最清晰的下一步视觉与上架动作`
+                      : '/ecommerce-strategy 梳理当前工作区最优先的跨境视觉生产步骤'
+                  )
+                }
+              />
+              <StarterCard
+                compact
+                icon={Sparkles}
+                title="找点视觉灵感"
+                cue="发散 3 组高转化商拍场景与卖点证明方向"
+                onClick={() =>
+                  void handleSend(
+                    '/lovart-campaign-and-social 基于当前商品与品牌套件，发散 3 个有潜力的主图与场景视觉方向'
+                  )
+                }
+              />
+              <StarterCard
+                compact
+                icon={ShieldCheck}
+                title="跨平台合规体检"
+                cue="扫描 Ozon 3:4 / Amazon 规范与卖点证据锁"
+                onClick={() =>
+                  void handleSend(
+                    '/ecom-ozon-34-compliance 执行当前 SKU 跨平台上新合规体检并标出待核实项'
+                  )
+                }
+              />
+              <StarterCard
+                compact
+                icon={Clapperboard}
+                title="生成 3s 钩子短视频分镜"
+                cue="锁定中段卖点演示，输出 3 组 0-3s 测投钩子"
+                onClick={() =>
+                  void handleSend(
+                    '/hook-ab-lab 为当前商品设计 3 组 0-3s 痛点/微距/结果钩子与 15s 分镜表'
+                  )
+                }
+              />
+            </div>
+          </div>
+        )}
+
+        {messages
+          .filter((msg) => !(isFreshConversation && msg.id === 'copilot_welcome'))
+          .map((msg) => {
           const traceOpen = Boolean(expandedTraces[msg.id]);
           return (
             <div
@@ -1749,12 +1829,24 @@ export function GlobalCopilotDrawer() {
             )}
             {effectiveRefs.map((ref) => {
               const key = `${ref.kind}:${ref.id || ref.label}`;
+              const showThumb =
+                (ref.kind === 'sku' || ref.kind === 'studio_task') &&
+                Boolean(activeRefThumb);
               return (
                 <span
                   key={key}
-                  className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]"
+                  className="inline-flex max-w-[210px] items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] py-0.5 pl-1 pr-2 text-[10px] font-medium text-[var(--ef-ink)]"
                 >
-                  <ImageIcon className="h-2.5 w-2.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                  {showThumb ? (
+                    <img
+                      src={activeRefThumb!}
+                      alt=""
+                      aria-hidden="true"
+                      className="ef-checkerboard h-5 w-5 shrink-0 rounded-md object-contain ring-1 ring-[var(--ef-border)]"
+                    />
+                  ) : (
+                    <ImageIcon className="ml-1 h-2.5 w-2.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                  )}
                   <span className="truncate">{ref.label}</span>
                   <button
                     type="button"
@@ -1771,7 +1863,7 @@ export function GlobalCopilotDrawer() {
         )}
 
         {/* Input Box */}
-        <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-2 focus-within:border-[var(--ef-accent)]">
+        <div className="ef-composer-shell rounded-2xl p-2.5">
           <textarea
             rows={2}
             aria-label="向 AI 副驾驶提问或下达操作指令"
@@ -1792,20 +1884,20 @@ export function GlobalCopilotDrawer() {
               }
             }}
             placeholder="输入 / 调技能，@ 引用资产，或直接提问..."
-            className="w-full resize-none bg-transparent px-1 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
+            className="w-full resize-none bg-transparent px-1 text-xs leading-relaxed text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
           />
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 title="调用 24 项融合技能 (/)"
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'slash' ? null : 'slash'))
                 }
-                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
+                className={`ef-spring inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-medium ${
                   pickerMode === 'slash'
                     ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <Slash className="h-3 w-3" />
@@ -1817,10 +1909,10 @@ export function GlobalCopilotDrawer() {
                 onClick={() =>
                   setPickerMode((prev) => (prev === 'at' ? null : 'at'))
                 }
-                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
+                className={`ef-spring inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-medium ${
                   pickerMode === 'at'
                     ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
                 }`}
               >
                 <AtSign className="h-3 w-3" />
@@ -1832,12 +1924,12 @@ export function GlobalCopilotDrawer() {
               disabled={sending || !input.trim()}
               onClick={() => void handleSend()}
               aria-label="发送消息给 AI 副驾驶"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-40"
+              className="ef-spring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ef-primary)] text-[var(--ef-primary-ink)] shadow-[var(--ef-shadow-sm)] hover:bg-[var(--ef-primary-hover)] active:scale-[0.95] disabled:opacity-40"
             >
               {sending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Send className="h-3.5 w-3.5" />
+                <ArrowUp className="h-3.5 w-3.5" />
               )}
             </button>
           </div>

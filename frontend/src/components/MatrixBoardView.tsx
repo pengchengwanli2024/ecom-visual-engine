@@ -1055,10 +1055,11 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
           const { sku } = info.row.original;
           return (
             <div className="py-0.5">
-              <div className="relative h-[104px] w-[94px] overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
+              <div className="ef-checkerboard relative h-[104px] w-[94px] overflow-hidden rounded-xl border border-[var(--ef-border)]">
                 <SafeImage
                   src={sku.cutout_image_url || sku.source_images[0]}
                   alt={`${sku.product_name} 货源原图`}
+                  className="ef-media-zoom h-full w-full object-contain"
                   fallbackLabel="原图"
                 />
               </div>
@@ -1164,7 +1165,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
                   title={task.qa_feedback || task.title}
                   className={`group relative h-[104px] w-[94px] overflow-hidden rounded-xl border transition-all ${
                     hasOutputPreview
-                      ? 'bg-[var(--ef-surface-subtle)]'
+                      ? 'ef-checkerboard'
                       : 'bg-[var(--ef-surface-subtle)]'
                   } ${
                     task.status === 'FAILED'
@@ -1181,6 +1182,7 @@ export function MatrixBoardView({ embedded = false }: MatrixBoardViewProps = {})
                     <SafeImage
                       src={task.output_url}
                       alt={task.title}
+                      className="ef-media-zoom h-full w-full object-contain"
                       fallbackLabel={label}
                     />
                   ) : (

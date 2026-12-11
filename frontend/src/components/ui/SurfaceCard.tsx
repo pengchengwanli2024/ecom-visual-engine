@@ -2,7 +2,7 @@ import { forwardRef } from 'react';
 import type React from 'react';
 
 export interface SurfaceCardProps extends React.HTMLAttributes<HTMLDivElement> {
-  variant?: 'default' | 'subtle' | 'dashed' | 'interactive';
+  variant?: 'default' | 'subtle' | 'dashed' | 'interactive' | 'glass' | 'canvas';
   padding?: 'none' | 'sm' | 'md' | 'lg';
   as?: 'div' | 'section' | 'article';
 }
@@ -15,7 +15,11 @@ const VARIANT_CLASSES: Record<NonNullable<SurfaceCardProps['variant']>, string> 
   dashed:
     'rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)]',
   interactive:
-    'ef-spring rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] hover:border-[var(--ef-border-strong)] hover:shadow-[var(--ef-shadow-float)]',
+    'ef-spring rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] hover:-translate-y-0.5 hover:border-[var(--ef-border-strong)] hover:shadow-[var(--ef-shadow-float)]',
+  glass:
+    'ef-glass-pill rounded-2xl',
+  canvas:
+    'studio-artboard-bg rounded-3xl border border-[var(--ef-border)] shadow-[var(--ef-shadow-card)]',
 };
 
 const PADDING_CLASSES: Record<NonNullable<SurfaceCardProps['padding']>, string> = {

@@ -479,4 +479,161 @@ def test_update_profile_persists_reference_rules(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
+def test_infer_asset_display_localizes_polish_grid_and_preserves_meta() -> None:
+    from app.models import Asset
+    from app.workbench.service import _infer_asset_display
+
+    polish_bg = Asset(
+        id="a-bg",
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        asset_type="generated",
+        url="/media/bg.png",
+        tags=["direct_polish", "remove_bg", "SKU-NEW-986"],
+    )
+    assert _infer_asset_display(polish_bg, {}) == ("发丝去背 RGBA", "SKU-NEW-986")
+
+    polish_4k = Asset(
+        id="a-4k",
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        asset_type="generated",
+        url="/media/4k.png",
+        tags=["direct_polish", "upscale_4k", "SKU-NEW-986"],
+    )
+    assert _infer_asset_display(polish_4k, {}) == ("4K 超清放大", "SKU-NEW-986")
+
+    grid_slice = Asset(
+        id="a-grid",
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        asset_type="generated",
+        url="/media/slice.png",
+        tags=["grid_slice", "3x3", "SKU-NEW-986"],
+    )
+    assert _infer_asset_display(grid_slice, {}) == ("3x3 分镜切片", "SKU-NEW-986")
+
+    with_meta = Asset(
+        id="a-meta",
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        asset_type="source",
+        url="/media/src.png",
+        tags=["SKU-NEW-986"],
+    )
+    assert _infer_asset_display(
+        with_meta, {"label": "主图原片", "sku_code": "SKU-NEW-986"}
+    ) == ("主图原片", "SKU-NEW-986")
+
+
+def test_delete_sku_cleans_up_exclusive_assets_and_preserves_shared_or_other_skus(
+    monkeypatch,
+) -> None:
+    from app.models import Asset, SkuArtifact
+
+    async def scenario() -> None:
+        doc = default_document()
+        doc["sku_meta"]["sku-del"] = {"logo_urls": ["/media/del-logo.png"]}
+        doc["asset_meta"]["asset-meta-del"] = {"label": "上传原图", "sku_code": "SKU-E2E-1"}
+        doc["asset_meta"]["asset-keep-other"] = {"label": "保留原图", "sku_code": "SKU-KEEP-1"}
+        monkeypatch.setattr("app.workbench.service.load", lambda: doc)
+        monkeypatch.setattr("app.workbench.service.save", lambda updated: None)
+
+        sku_del = _make_sku("sku-del", "SKU-E2E-1", "待删测试品")
+        sku_del.source_images = ["/media/shared.png", "/media/del-only.png"]
+        sku_keep = _make_sku("sku-keep", "SKU-KEEP-1", "保留商品")
+        sku_keep.source_images = ["/media/shared.png"]
+
+        done_task = _make_task("sku-del", "t-del", status="COMPLETED")
+        done_task.output_url = "/media/del-task.png"
+        del_art = SkuArtifact(
+            id="art-del",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            sku_id="sku-del",
+            artifact_type="polish_remove_bg",
+            url="/media/del-polish.png",
+            label="直接精修 · 发丝去背 RGBA",
+        )
+
+        asset_polish = Asset(
+            id="asset-polish-del",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            asset_type="generated",
+            url="/media/del-polish.png",
+            tags=["direct_polish", "remove_bg", "SKU-E2E-1"],
+        )
+        asset_grid = Asset(
+            id="asset-grid-del",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            asset_type="generated",
+            url="/media/del-grid.png",
+            tags=["grid_slice", "3x3", "SKU-E2E-1"],
+        )
+        asset_meta_del = Asset(
+            id="asset-meta-del",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            asset_type="logo",
+            url="/media/del-logo.png",
+            tags=["SKU-E2E-1"],
+        )
+        asset_shared = Asset(
+            id="asset-shared",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            asset_type="source",
+            url="/media/shared.png",
+            tags=["SKU-E2E-1"],
+        )
+        asset_keep = Asset(
+            id="asset-keep-other",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+            asset_type="generated",
+            url="/media/keep-polish.png",
+            tags=["direct_polish", "remove_bg", "SKU-KEEP-1"],
+        )
+
+        session = _FakeAsyncSession(
+            [
+                [sku_del],          # _require_sku
+                [done_task],        # select(RenderTask)
+                [del_art],          # select(SkuArtifact)
+                [],                 # delete(ComfyRenderDispatch)
+                [],                 # delete(RenderTask)
+                [],                 # delete(SkuArtifact)
+                [],                 # delete(AIPatchEvent)
+                [],                 # delete(WorkflowHttpDispatch)
+                [],                 # delete(WorkflowRun)
+                [sku_keep],         # remaining_skus
+                [],                 # remaining_artifact_urls
+                [],                 # remaining_task_urls
+                [
+                    asset_polish,
+                    asset_grid,
+                    asset_meta_del,
+                    asset_shared,
+                    asset_keep,
+                ],                  # workspace_assets
+                [],                 # delete(Asset)
+            ]
+        )
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "admin")
+        try:
+            res = await delete_sku(session, "sku-del")
+            assert res == {"ok": True, "deleted_id": "sku-del", "sku_code": "SKU-E2E-1"}
+            delete_asset_stmts = [
+                stmt
+                for stmt in session.executed_statements
+                if "DELETE FROM assets" in str(stmt)
+            ]
+            assert len(delete_asset_stmts) == 1
+            compiled = delete_asset_stmts[0].compile()
+            deleted_ids = set(next(iter(compiled.params.values())))
+            assert deleted_ids == {"asset-polish-del", "asset-grid-del", "asset-meta-del"}
+            assert "asset-shared" not in deleted_ids
+            assert "asset-keep-other" not in deleted_ids
+            assert "asset-meta-del" not in doc["asset_meta"]
+            assert "asset-keep-other" in doc["asset_meta"]
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+
 

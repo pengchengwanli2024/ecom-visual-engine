@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Check,
+  Clapperboard,
   GitBranch,
+  Globe,
   Info,
   Play,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   Store,
   Tag,
   Terminal,
+  Wand2,
 } from 'lucide-react';
 import {
   launchMarketplaceItem,
@@ -54,6 +57,13 @@ const KIND_FILTER_OPTIONS: ReadonlyArray<{ id: KindFilter; label: string }> = [
   { id: 'plugin', label: '插件' },
   { id: 'template', label: '模板' },
 ];
+
+const SOURCE_VISUAL_ICON: Record<MarketplaceSource, typeof Sparkles> = {
+  lovart: Wand2,
+  tapnow: GitBranch,
+  libtv: Clapperboard,
+  ecommerce: Globe,
+};
 
 export function MarketplaceView() {
   const skus = useWorkbenchStore((s) => s.skus);
@@ -337,6 +347,7 @@ export function MarketplaceView() {
     <PageShell ariaLabel="应用市场">
       {/* 1. Unified Compact Filter Toolbar */}
       <SurfaceCard
+        variant="glass"
         padding="sm"
         data-testid="marketplace-toolbar"
         className="flex flex-wrap items-center justify-between gap-2.5"
@@ -348,6 +359,7 @@ export function MarketplaceView() {
             value={sourceFilter}
             onChange={setSourceFilter}
             size="sm"
+            variant="pill"
           />
 
           <div
@@ -422,6 +434,7 @@ export function MarketplaceView() {
           {filteredItems.map((item) => {
             const sourceMeta = MARKETPLACE_SOURCE_META[item.source];
             const kindLabel = MARKETPLACE_KIND_LABELS[item.kind];
+            const SourceIcon = SOURCE_VISUAL_ICON[item.source] ?? Sparkles;
             const isToggling = Boolean(togglingIds[item.id]);
             const isLaunching = launchingId === item.id;
 
@@ -429,101 +442,110 @@ export function MarketplaceView() {
               <SurfaceCard
                 key={item.id}
                 variant="interactive"
-                padding="md"
+                padding="none"
                 data-testid={`marketplace-card-${item.id}`}
-                className="flex flex-col justify-between gap-3"
+                className="flex flex-col justify-between overflow-hidden"
               >
-                <div className="space-y-2.5">
-                  {/* Card Meta Header + Persisted Toggle */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline">
+                {/* Studio Visual Spec Header Strip (Lovart × TapNow App Card) */}
+                <div className="studio-artboard-bg flex items-center justify-between gap-2 border-b border-[var(--ef-border)] px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]">
+                      <SourceIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="bg-[var(--ef-surface)]">
                         {sourceMeta?.label ?? item.source}
                       </Badge>
                       <Badge variant="neutral">{kindLabel}</Badge>
                     </div>
+                  </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={item.enabled}
-                      disabled={isToggling}
-                      data-testid={`marketplace-toggle-${item.id}`}
-                      onClick={() => void handleToggleItem(item)}
-                      className={`ef-spring inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50 ${
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={item.enabled}
+                    disabled={isToggling}
+                    data-testid={`marketplace-toggle-${item.id}`}
+                    onClick={() => void handleToggleItem(item)}
+                    className={`ef-spring inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50 ${
+                      item.enabled
+                        ? 'border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
                         item.enabled
-                          ? 'border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] text-[var(--ef-verified)]'
-                          : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
+                          ? 'bg-[var(--ef-verified)]'
+                          : 'bg-[var(--ef-ink-muted)]'
                       }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          item.enabled
-                            ? 'bg-[var(--ef-verified)]'
-                            : 'bg-[var(--ef-ink-muted)]'
-                        }`}
-                      />
-                      <span>{item.enabled ? '已启用' : '启用'}</span>
-                    </button>
-                  </div>
-
-                  {/* Title + Single-Line Concise Spec */}
-                  <div className="min-w-0 space-y-1">
-                    <h2 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
-                      {item.title_zh}
-                    </h2>
-                    <p className="line-clamp-1 text-xs text-[var(--ef-ink-secondary)]">
-                      {item.summary}
-                    </p>
-                  </div>
-
-                  {/* Compact Spec Chips */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {item.capabilities.slice(0, 3).map((cap) => (
-                      <span
-                        key={cap}
-                        className="max-w-full truncate rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-muted)]"
-                      >
-                        {cap}
-                      </span>
-                    ))}
-                  </div>
+                    />
+                    <span>{item.enabled ? '已启用' : '启用'}</span>
+                  </button>
                 </div>
 
-                {/* Action Footer */}
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    leftIcon={<Info className="h-3 w-3" />}
-                    data-testid={`marketplace-detail-btn-${item.id}`}
-                    onClick={() => setDetailItemId(item.id)}
-                  >
-                    详情
-                  </Button>
+                {/* Card Body */}
+                <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+                  <div className="space-y-2.5">
+                    <div className="min-w-0 space-y-1">
+                      <h2 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
+                        {item.title_zh}
+                      </h2>
+                      <p className="line-clamp-1 text-xs text-[var(--ef-ink-secondary)]">
+                        {item.summary}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.capabilities.slice(0, 3).map((cap) => (
+                        <span
+                          key={cap}
+                          className="max-w-full truncate rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ef-ink-muted)]"
+                        >
+                          {cap}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Action Footer */}
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-3">
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="xs"
-                      leftIcon={<Bot className="h-3 w-3" />}
-                      disabled={isLaunching}
-                      data-testid={`marketplace-copilot-btn-${item.id}`}
-                      onClick={() => void handleLaunchCopilot(item)}
+                      pill
+                      leftIcon={<Info className="h-3 w-3" />}
+                      data-testid={`marketplace-detail-btn-${item.id}`}
+                      onClick={() => setDetailItemId(item.id)}
                     >
-                      唤起助手
+                      详情
                     </Button>
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      leftIcon={<Play className="h-3 w-3" />}
-                      loading={isLaunching}
-                      data-testid={`marketplace-launch-btn-${item.id}`}
-                      onClick={() => void handleLaunchUse(item)}
-                    >
-                      立即使用
-                    </Button>
+
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        pill
+                        leftIcon={<Bot className="h-3 w-3" />}
+                        disabled={isLaunching}
+                        data-testid={`marketplace-copilot-btn-${item.id}`}
+                        onClick={() => void handleLaunchCopilot(item)}
+                      >
+                        唤起助手
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        pill
+                        leftIcon={<Play className="h-3 w-3" />}
+                        loading={isLaunching}
+                        data-testid={`marketplace-launch-btn-${item.id}`}
+                        onClick={() => void handleLaunchUse(item)}
+                      >
+                        立即使用
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </SurfaceCard>

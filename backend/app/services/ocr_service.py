@@ -232,6 +232,8 @@ async def _recognize_text_windows(
 
     image, decoded_width, decoded_height = _prepare_ocr_image(image_bytes)
     temp_path = ""
+    stream: Any = None
+    bitmap: Any = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temp:
             temp_path = temp.name
@@ -245,8 +247,17 @@ async def _recognize_text_windows(
         )
         result = await engine.recognize_async(bitmap)
     finally:
+        for handle in (bitmap, stream):
+            if handle is not None and hasattr(handle, "close"):
+                try:
+                    handle.close()
+                except Exception:
+                    pass
         if temp_path:
-            Path(temp_path).unlink(missing_ok=True)
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except OSError:
+                logger.debug("Windows temp OCR file cleanup deferred: %s", temp_path)
 
     lines: list[dict[str, Any]] = []
     for line in result.lines:

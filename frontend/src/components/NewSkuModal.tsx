@@ -128,6 +128,18 @@ export function NewSkuModal() {
     brands,
   ]);
 
+  useEffect(() => {
+    if (!isNewSkuModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setNewSkuModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isNewSkuModalOpen, setNewSkuModalOpen]);
+
   if (!isNewSkuModalOpen) return null;
 
   const activeLocale = getLanguageConfig(targetLang, localePresets);

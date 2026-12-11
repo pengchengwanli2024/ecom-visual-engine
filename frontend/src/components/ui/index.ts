@@ -5,6 +5,7 @@ export { MetricTile, type MetricTileProps } from './MetricTile';
 export {
   Button,
   type ButtonProps,
+  type ButtonShape,
   type ButtonSize,
   type ButtonVariant,
 } from './Button';
@@ -30,4 +31,17 @@ export {
   FloatingToolDock,
   type FloatingToolDockProps,
   type FloatingToolItem,
+  type FloatingToolPrimaryAction,
 } from './FloatingToolDock';
+export {
+  CommandComposer,
+  type CommandComposerProps,
+  type ComposerContextChip,
+} from './CommandComposer';
+export { StarterCard, type StarterCardProps } from './StarterCard';
+export { MediaCard, type MediaCardProps } from './MediaCard';
+export {
+  FloatingActionPill,
+  FloatingPillDivider,
+  type FloatingActionPillProps,
+} from './FloatingActionPill';

@@ -10,8 +10,13 @@ RUN apt-get update \
     && addgroup --system app \
     && adduser --system --ingroup app app
 
+ARG PIP_INDEX_URL=""
 COPY pyproject.toml requirements.lock ./
-RUN pip install --no-cache-dir -r requirements.lock
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+        pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.lock; \
+    else \
+        pip install --no-cache-dir -r requirements.lock; \
+    fi
 
 COPY alembic.ini ./
 COPY alembic ./alembic

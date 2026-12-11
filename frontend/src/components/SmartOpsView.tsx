@@ -553,6 +553,7 @@ export function SmartOpsView() {
   return (
     <PageShell
       compact
+      headerVariant="glass"
       ariaLabel="智能运营"
       tabs={
         <SegmentedTabs
@@ -561,12 +562,14 @@ export function SmartOpsView() {
           onChange={setSmartOpsTab}
           ariaLabel="智能运营子模块"
           size="sm"
+          variant="pill"
         />
       }
       actions={
         <Button
           variant="primary"
           size="sm"
+          pill
           leftIcon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
           onClick={() =>
             openCopilot({

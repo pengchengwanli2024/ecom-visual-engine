@@ -15,6 +15,8 @@ export interface PageShellProps {
   embedded?: boolean;
   /** Slimmer 44px single-row header bar for sub-navigation toolbars */
   compact?: boolean;
+  /** Header surface appearance ('solid' default or Lovart/TapNow frosted 'glass') */
+  headerVariant?: 'solid' | 'glass';
   /** Accessible label when omitting a visible heading */
   ariaLabel?: string;
   className?: string;
@@ -39,6 +41,7 @@ export function PageShell({
   fullHeight = false,
   embedded = false,
   compact = false,
+  headerVariant = 'solid',
   ariaLabel,
   className = '',
   bodyClassName = '',
@@ -56,9 +59,13 @@ export function PageShell({
     >
       {showHeader && (
         <header
-          className={`shrink-0 border-b border-[var(--ef-border)] bg-[var(--ef-surface)] ${
+          className={`shrink-0 border-b border-[var(--ef-border)] ${
+            headerVariant === 'glass'
+              ? 'bg-[var(--ef-glass)] backdrop-blur-xl'
+              : 'bg-[var(--ef-surface)]'
+          } ${
             compact
-              ? 'flex min-h-[44px] items-center px-4 py-0.5 sm:px-5'
+              ? 'flex min-h-[42px] items-center px-4 py-1 sm:px-5'
               : 'px-4 py-2 sm:px-6'
           }`}
         >

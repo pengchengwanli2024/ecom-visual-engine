@@ -841,7 +841,7 @@ export function VideoStoryboardPanel({
     return (
       <div
         data-testid="video-preview-monitor"
-        className={`relative shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] shadow-[var(--ef-shadow-card)] ${containerSizeClass}`}
+        className={`ef-checkerboard relative shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ef-border)] shadow-[var(--ef-shadow-card)] ${containerSizeClass}`}
       >
         {showVideoPlayer ? (
           <video
@@ -857,7 +857,7 @@ export function VideoStoryboardPanel({
           <SafeImage
             src={activeMonitorThumbUrl}
             alt={sku.product_name}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-contain"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-[var(--ef-ink-muted)]">
@@ -994,12 +994,12 @@ export function VideoStoryboardPanel({
               }`}
             >
               {/* Crisp Image-First Header */}
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+              <div className="ef-checkerboard relative aspect-[4/3] w-full overflow-hidden">
                 {thumbUrl ? (
                   <SafeImage
                     src={thumbUrl}
                     alt={`Shot ${shot.shot_no}`}
-                    className="h-full w-full object-cover"
+                    className="ef-media-zoom h-full w-full object-contain"
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--ef-ink-muted)]">
@@ -1580,12 +1580,12 @@ export function VideoStoryboardPanel({
                           : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                       }`}
                     >
-                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                      <div className="ef-checkerboard relative aspect-[16/10] w-full overflow-hidden">
                         {thumb ? (
                           <SafeImage
                             src={thumb}
                             alt={`Shot ${shot.shot_no}`}
-                            className="h-full w-full object-cover"
+                            className="ef-media-zoom h-full w-full object-contain"
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
@@ -1642,7 +1642,7 @@ export function VideoStoryboardPanel({
 
               {/* Visual Reference + Current Shot Prompt */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] sm:col-span-4">
+                <div className="ef-checkerboard relative aspect-[4/3] overflow-hidden rounded-xl border border-[var(--ef-border)] sm:col-span-4">
                   {shotMediaPool[
                     activeOpticsShotIndex % Math.max(1, shotMediaPool.length)
                   ] ? (
@@ -1654,7 +1654,7 @@ export function VideoStoryboardPanel({
                         ]
                       }
                       alt={`Shot ${activeOpticsShot.shot_no}`}
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-contain"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-xs text-[var(--ef-ink-muted)]">
@@ -2027,12 +2027,12 @@ export function VideoStoryboardPanel({
                         key={shot.id}
                         className="overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
                       >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                        <div className="ef-checkerboard aspect-[4/3] w-full overflow-hidden">
                           {thumb ? (
                             <SafeImage
                               src={thumb}
                               alt={`Shot ${shot.shot_no}`}
-                              className="h-full w-full object-cover"
+                              className="h-full w-full object-contain"
                             />
                           ) : null}
                         </div>
@@ -2074,7 +2074,7 @@ export function VideoStoryboardPanel({
       {/* Single Razor-Slim Monochrome Studio Controls Bar */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] ${
-          fullPage ? 'min-h-11 shrink-0 bg-[var(--ef-surface)] px-4 py-1.5 sm:px-5' : 'pb-3'
+          fullPage ? 'min-h-11 shrink-0 bg-[var(--ef-glass)] px-4 py-1.5 backdrop-blur-md sm:px-5' : 'pb-3'
         }`}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">

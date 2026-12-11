@@ -270,7 +270,7 @@ urllib3==2.8.0
     #   requests
 uvicorn==0.55.0
     # via ecom-visual-backend (backend/pyproject.toml)
-uvloop==0.23.0
+uvloop==0.23.0 ; sys_platform != "win32"
     # via uvicorn
 watchfiles==1.3.0
     # via uvicorn

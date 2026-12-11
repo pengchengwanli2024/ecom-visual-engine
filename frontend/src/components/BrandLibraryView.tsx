@@ -1237,10 +1237,14 @@ export function BrandLibraryView({
                       return (
                         <div
                           key={`${url}_${idx}`}
-                          className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)]"
+                          className="ef-spring group relative aspect-[4/3] overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] hover:border-[var(--ef-border-strong)] hover:shadow-[var(--ef-shadow-float)]"
                         >
-                          <SafeImage src={url} alt={`参考图 ${idx + 1}`} />
-                          <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-[var(--ef-glass-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)] backdrop-blur-sm">
+                          <SafeImage
+                            src={url}
+                            alt={`参考图 ${idx + 1}`}
+                            className="ef-media-zoom h-full w-full object-cover"
+                          />
+                          <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-full bg-[var(--ef-glass-strong)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)] backdrop-blur-md">
                             {axis.tag}
                           </span>
                           <button
@@ -1267,7 +1271,7 @@ export function BrandLibraryView({
                         type="button"
                         disabled={uploadingSlot === 'moodboard'}
                         onClick={() => moodboardInputRef.current?.click()}
-                        className="group relative flex aspect-[3/4] flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-center transition-colors hover:border-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                        className="ef-spring group relative flex aspect-[4/3] flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-center hover:-translate-y-0.5 hover:border-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
                         {uploadingSlot === 'moodboard' ? (
                           <Loader2 className="h-5 w-5 animate-spin text-[var(--ef-ink-muted)]" />

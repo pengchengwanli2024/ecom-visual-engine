@@ -757,6 +757,17 @@ TERM_LEXICON: dict[str, dict[str, str]] = {
     "产品": _row("Product", "товар", "製品", "Produkt", "produit", "منتج"),
     "商品": _row("Product", "товар", "商品", "Produkt", "produit", "منتج"),
     "品牌": _row("Brand", "бренд", "ブランド", "Marke", "marque", "علامة تجارية"),
+    "精准": _row("Precision", "точный", "精密", "präzise", "précis", "دقيق"),
+    "精确": _row("Accurate", "точный", "精確", "exakt", "exact", "دقيق"),
+    "磨芯": _row("Burr Core", "жернова", "挽き刃", "Mahlwerk", "meule", "قلب الطحن"),
+    "手冲": _row("Pour-Over", "пуровер", "ハンドドリップ", "Pour-Over", "pour-over", "تقطير يدوي"),
+    "刻度": _row("Dial Scale", "шкала", "目盛り", "Skala", "graduation", "تدريج"),
+    "防滑": _row("Non-Slip", "противоскользящий", "滑り止め", "rutschfest", "antidérapant", "مضاد للانزلاق"),
+    "静音": _row("Quiet", "тихий", "静音", "leise", "silencieux", "هادئ"),
+    "礼盒": _row("Gift Box", "подарочная коробка", "ギフトボックス", "Geschenkbox", "coffret cadeau", "صندوق هدايا"),
+    "套装": _row("Set", "набор", "セット", "Set", "coffret", "طقم"),
+    "实拍": _row("Real Shot", "реальное фото", "実写", "Originalfoto", "photo réelle", "تصوير حقيقي"),
+    "耐用": _row("Durable", "прочный", "高耐久", "langlebig", "durable", "متين"),
 }
 
 # 构建统一精准索引（支持任意语言反向查回中文或互译）

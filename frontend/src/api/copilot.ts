@@ -70,6 +70,15 @@ export interface CopilotChatResponse {
   context_label: string;
 }
 
+function readWorkspaceCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split(';')
+    .map((item) => item.trim())
+    .find((item) => item.startsWith('ecom_workspace_id='));
+  return match ? decodeURIComponent(match.slice('ecom_workspace_id='.length)) : null;
+}
+
 export async function sendCopilotChat(payload: {
   message: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -86,10 +95,13 @@ export async function sendCopilotChat(payload: {
     wizard_answers?: CopilotWizardAnswers | null;
   };
 }): Promise<CopilotChatResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const workspaceId = readWorkspaceCookie();
+  if (workspaceId) headers['X-Workspace-Id'] = workspaceId;
   const res = await fetch('/api/copilot/chat', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload),
   });
   const data = await res.json();

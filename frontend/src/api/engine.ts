@@ -136,8 +136,9 @@ export async function fetchEngineRuntimeStatus(
   signal?: AbortSignal
 ): Promise<EngineRuntimeStatus | null> {
   try {
-    const response = await fetch('/api/engine/runtime-status', {
-      credentials: 'same-origin',
+    const response = await fetch(`${API_BASE}/api/engine/runtime-status`, {
+      credentials: 'include',
+      headers: getEngineHeaders(false),
       signal,
     });
     if (!response.ok) return null;
@@ -153,10 +154,10 @@ export async function testVlmConnection(): Promise<{
   message: string;
 }> {
   try {
-    const response = await fetch('/api/engine/vlm/test', {
+    const response = await fetch(`${API_BASE}/api/engine/vlm/test`, {
       method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: getEngineHeaders(true),
       body: '{}',
     });
     const data = await response.json().catch(() => ({}));

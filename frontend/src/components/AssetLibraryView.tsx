@@ -66,6 +66,67 @@ const ROLE_LABELS: Record<AssetRole, string> = {
   unknown: '待确认',
 };
 
+const ASSET_TAG_LABELS: Record<string, string> = {
+  source: '货源图',
+  competitor: '竞品参考',
+  generated: 'AI 生成图',
+  video: '视频成片',
+  logo: 'Logo 贴图',
+  cutout: '透明底抠图',
+  direct_polish: '直接精修',
+  remove_bg: '发丝去背',
+  clean_texture: '质感清洗',
+  upscale_4k: '4K 超清',
+  grid_slice: '分镜切片',
+  imported: '外链导入',
+  unclassified: '待分类',
+  PREVIEW: '本地预览',
+  PASSED: '质检通过',
+  COMPLETED: '已完成',
+  DONE: '已完成',
+};
+
+const POLISH_TITLE_LABELS: Record<string, string> = {
+  clean_texture: 'AI 质感清洗',
+  remove_bg: '发丝去背 RGBA',
+  upscale_4k: '4K 超清放大',
+};
+
+const RAW_ASSET_TYPE_ENUMS = new Set([
+  'source',
+  'competitor',
+  'generated',
+  'video',
+  'logo',
+  'cutout',
+]);
+
+function resolveAssetSkuCode(skuCode: string | null | undefined, tags: string[]): string | undefined {
+  if (skuCode && skuCode.trim()) return skuCode.trim();
+  if (tags.length >= 3 && (tags[0] === 'direct_polish' || tags[0] === 'grid_slice')) {
+    const candidate = tags[2]?.trim();
+    if (candidate && candidate !== 'polish') return candidate;
+  }
+  return undefined;
+}
+
+function resolveAssetLabel(label: string, assetType: string, tags: string[]): string {
+  const trimmed = (label || '').trim();
+  if (trimmed && !RAW_ASSET_TYPE_ENUMS.has(trimmed)) {
+    return trimmed;
+  }
+  if (tags.length >= 2 && tags[0] === 'direct_polish') {
+    return POLISH_TITLE_LABELS[tags[1]] || '直接精修';
+  }
+  if (tags.length >= 2 && tags[0] === 'grid_slice') {
+    return `${tags[1]} 分镜切片`;
+  }
+  if (tags[0] === 'imported') {
+    return '外链导入素材';
+  }
+  return ASSET_TAG_LABELS[trimmed || assetType] || trimmed || assetType;
+}
+
 function inferTargetLangFromMarket(market: string): SupportedLanguageCode {
   if (market.includes('俄') || market.includes('Ozon')) return 'ru';
   if (market.includes('中东') || market.includes('阿语')) return 'ar';
@@ -175,10 +236,13 @@ export function AssetLibraryView() {
     return assets.filter((a) => {
       if (typeFilter !== 'all' && a.asset_type !== typeFilter) return false;
       if (q) {
+        const displayLabel = resolveAssetLabel(a.label, a.asset_type, a.tags);
+        const skuCode = resolveAssetSkuCode(a.sku_code, a.tags) || '';
         return (
           a.label.toLowerCase().includes(q) ||
-          (a.sku_code || '').toLowerCase().includes(q) ||
-          a.tags.some((t) => t.toLowerCase().includes(q))
+          displayLabel.toLowerCase().includes(q) ||
+          skuCode.toLowerCase().includes(q) ||
+          a.tags.some((t) => t.toLowerCase().includes(q) || (ASSET_TAG_LABELS[t] || '').toLowerCase().includes(q))
         );
       }
       return true;
@@ -411,6 +475,7 @@ export function AssetLibraryView() {
   return (
     <PageShell
       compact
+      headerVariant="glass"
       ariaLabel="调研与数据"
       tabs={
         <SegmentedTabs
@@ -419,6 +484,7 @@ export function AssetLibraryView() {
           onChange={setAssetHubTab}
           ariaLabel="产品目录与调研素材功能切换"
           size="sm"
+          variant="pill"
         />
       }
       actions={
@@ -426,6 +492,8 @@ export function AssetLibraryView() {
           <Button
             variant="outline"
             size="sm"
+            pill
+            data-testid="library-handoff-workflow"
             leftIcon={<GitBranch className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => void handleLibraryToWorkflow()}
           >
@@ -434,6 +502,8 @@ export function AssetLibraryView() {
           <Button
             variant="primary"
             size="sm"
+            pill
+            data-testid="library-handoff-batch"
             leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => setNewSkuModalOpen(true)}
           >
@@ -460,40 +530,20 @@ export function AssetLibraryView() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <SegmentedTabs<'all' | AssetType>
-                ariaLabel="素材类型筛选"
-                value={typeFilter}
-                onChange={setTypeFilter}
-                size="sm"
-                items={[
-                  { id: 'all', label: '全部' },
-                  { id: 'source', label: '货源图' },
-                  { id: 'competitor', label: '竞品参考' },
-                  { id: 'generated', label: 'AI 生成图' },
-                  { id: 'video', label: '视频成片' },
-                  { id: 'logo', label: 'Logo 贴图' },
-                ]}
-              />
-              <Button
-                variant="outline"
-                size="xs"
-                data-testid="library-handoff-batch"
-                leftIcon={<Plus className="h-3 w-3" />}
-                onClick={() => setNewSkuModalOpen(true)}
-              >
-                转批量任务
-              </Button>
-              <Button
-                variant="outline"
-                size="xs"
-                data-testid="library-handoff-workflow"
-                leftIcon={<GitBranch className="h-3 w-3" />}
-                onClick={() => void handleLibraryToWorkflow()}
-              >
-                进工作流
-              </Button>
-            </div>
+            <SegmentedTabs<'all' | AssetType>
+              ariaLabel="素材类型筛选"
+              value={typeFilter}
+              onChange={setTypeFilter}
+              size="sm"
+              items={[
+                { id: 'all', label: '全部' },
+                { id: 'source', label: '货源图' },
+                { id: 'competitor', label: '竞品参考' },
+                { id: 'generated', label: 'AI 生成图' },
+                { id: 'video', label: '视频成片' },
+                { id: 'logo', label: 'Logo 贴图' },
+              ]}
+            />
           </SurfaceCard>
 
           {filteredAssets.length === 0 ? (
@@ -509,8 +559,13 @@ export function AssetLibraryView() {
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {filteredAssets.map((asset) => {
-                const matchedSku = asset.sku_code
-                  ? skus.find((s) => s.sku_code === asset.sku_code)
+                const effectiveSkuCode = resolveAssetSkuCode(asset.sku_code, asset.tags);
+                const displayLabel = resolveAssetLabel(asset.label, asset.asset_type, asset.tags);
+                const displayTags = asset.tags
+                  .filter((tag) => !effectiveSkuCode || tag !== effectiveSkuCode)
+                  .map((tag) => ASSET_TAG_LABELS[tag] || tag);
+                const matchedSku = effectiveSkuCode
+                  ? skus.find((s) => s.sku_code === effectiveSkuCode)
                   : undefined;
                 return (
                   <SurfaceCard
@@ -519,15 +574,16 @@ export function AssetLibraryView() {
                     padding="none"
                     className="group overflow-hidden"
                   >
-                    <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
+                    <div className="ef-checkerboard relative aspect-square overflow-hidden">
                       <SafeImage
                         src={asset.url}
-                        alt={asset.label}
+                        alt={displayLabel}
+                        className="ef-media-zoom h-full w-full object-contain"
                         videoControls={asset.asset_type === 'video'}
                       />
                       <a
                         href={asset.url}
-                        download={`${asset.sku_code || 'asset'}_${asset.id}`}
+                        download={`${effectiveSkuCode || 'asset'}_${asset.id}`}
                         data-photo-scrim="true"
                         className="absolute right-2 top-2 rounded-lg bg-black/75 p-1.5 text-white opacity-0 transition-opacity hover:bg-black group-hover:opacity-100"
                         title="下载原文件"
@@ -538,7 +594,7 @@ export function AssetLibraryView() {
                     <div className="p-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="truncate text-xs font-medium text-[var(--ef-ink)]">
-                          {asset.label}
+                          {displayLabel}
                         </div>
                         {matchedSku && (
                           <Button
@@ -552,33 +608,17 @@ export function AssetLibraryView() {
                         )}
                       </div>
                       <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
-                        {asset.sku_code && (
+                        {effectiveSkuCode && (
                           <>
                             <span className="font-mono-tabular text-[var(--ef-ink-secondary)]">
-                              {asset.sku_code}
+                              {effectiveSkuCode}
                             </span>
-                            <span aria-hidden="true">·</span>
+                            {displayTags.length > 0 && <span aria-hidden="true">·</span>}
                           </>
                         )}
-                        <span className="truncate">
-                          {asset.tags
-                            .map(
-                              (tag) =>
-                                ({
-                                  source: '货源图',
-                                  competitor: '竞品参考',
-                                  generated: 'AI 生成图',
-                                  video: '视频成片',
-                                  logo: 'Logo 贴图',
-                                  cutout: '透明底抠图',
-                                  PREVIEW: '本地预览',
-                                  PASSED: '质检通过',
-                                  COMPLETED: '已完成',
-                                  DONE: '已完成',
-                                })[tag] || tag
-                            )
-                            .join(' · ')}
-                        </span>
+                        {displayTags.length > 0 && (
+                          <span className="truncate">{displayTags.join(' · ')}</span>
+                        )}
                       </div>
                     </div>
                   </SurfaceCard>

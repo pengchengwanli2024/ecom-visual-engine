@@ -147,6 +147,7 @@ export function VideoDirectorView() {
               onChange={setVideoDirectorTab}
               ariaLabel="视频导演工作区切换"
               size="sm"
+              variant="pill"
             />
           }
           onNotice={setNotice}

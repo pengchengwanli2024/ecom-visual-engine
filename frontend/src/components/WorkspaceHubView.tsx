@@ -98,6 +98,7 @@ export function WorkspaceHubView() {
     >
       <PageShell
         compact
+        headerVariant="glass"
         maxWidth="full"
         fullHeight
         ariaLabel="工作空间"
@@ -108,6 +109,7 @@ export function WorkspaceHubView() {
             onChange={(next) => openWorkspaceTab(next)}
             ariaLabel="工作空间工具切换"
             size="sm"
+            variant="pill"
           />
         }
       >

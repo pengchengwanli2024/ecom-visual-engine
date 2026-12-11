@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act as reactAct } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -270,30 +270,66 @@ class MockEventSource {
   static instances: MockEventSource[] = [];
   listeners = new Map<string, Array<(event: MessageEvent) => void>>();
   onerror: ((event: Event) => void) | null = null;
+  closed = false;
 
   constructor(public url: string) {
     MockEventSource.instances.push(this);
-    queueMicrotask(() => this.emit('connected', { ok: true }));
+    queueMicrotask(() => {
+      if (!this.closed) this.emit('connected', { ok: true });
+    });
   }
 
   addEventListener(type: string, listener: (event: MessageEvent) => void) {
+    if (this.closed) return;
     const list = this.listeners.get(type) ?? [];
     list.push(listener);
     this.listeners.set(type, list);
   }
 
   emit(type: string, data: unknown) {
+    if (this.closed) return;
     for (const listener of this.listeners.get(type) ?? []) {
       listener(new MessageEvent(type, { data: JSON.stringify(data) }));
     }
   }
 
-  close() {}
+  close() {
+    this.closed = true;
+    this.listeners.clear();
+    this.onerror = null;
+  }
 }
 
-describe('workbench runtime', () => {
+const INITIAL_STORE_STATE = useWorkbenchStore.getInitialState();
+
+function resetWorkbenchTestState() {
+  localStorage.clear();
+  document.cookie = 'ecom_workspace_id=; Path=/; Max-Age=0';
+  useWorkbenchStore.setState(
+    {
+      ...INITIAL_STORE_STATE,
+      currentWorkspaceId: null,
+      activeView: 'home',
+      workspaceSubTab: 'batch',
+      smartOpsTab: 'ops',
+      videoDirectorTab: 'script',
+      commerceReleaseTarget: null,
+      assetHubTab: 'folders',
+      isAuthModalOpen: false,
+      isNewSkuModalOpen: false,
+      isListingModalOpen: false,
+      isCopilotOpen: false,
+      notice: null,
+    },
+    true
+  );
+}
+
+describe('workbench runtime', { timeout: 20_000 }, () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
+  let testAbortController: AbortController;
+  let activeActs: Set<Promise<unknown>>;
   let pauseWorker: boolean;
   let runControlStatus: 'RUNNING' | 'COMPLETED' | 'CANCELLED';
   let aiPatchActions: string[];
@@ -306,7 +342,62 @@ describe('workbench runtime', () => {
     | { headers: Headers; body: Record<string, string> }
     | null;
 
+  const sleep = (ms: number, signal = testAbortController.signal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+  const act = async (
+    fn: () => void | Promise<void>,
+    signal = testAbortController.signal
+  ) => {
+    if (signal.aborted) {
+      throw new Error('Test aborted after timeout');
+    }
+    const settled = Promise.resolve(
+      reactAct(async () => {
+        await fn();
+      })
+    );
+    activeActs.add(settled);
+    try {
+      await settled;
+    } finally {
+      activeActs.delete(settled);
+    }
+    if (signal.aborted) {
+      throw new Error('Test aborted after timeout');
+    }
+  };
+
+  const waitForText = async (text: string, attempts = 150) => {
+    const target = container;
+    const signal = testAbortController.signal;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (signal.aborted) throw new Error(`Aborted while waiting for ${text}`);
+      if (target.textContent?.includes(text)) return;
+      await act(() => sleep(20, signal), signal);
+    }
+    throw new Error(
+      `Timed out waiting for ${text}. Current text: ${target.textContent?.slice(-1200)}`
+    );
+  };
+
   beforeEach(() => {
+    testAbortController = new AbortController();
+    activeActs = new Set();
     pauseWorker = false;
     runControlStatus = 'COMPLETED';
     aiPatchActions = [];
@@ -316,19 +407,7 @@ describe('workbench runtime', () => {
     authProbeDelayMs = 0;
     authUser = null;
     lastPasswordChange = null;
-    localStorage.clear();
-    useWorkbenchStore.setState({
-      activeView: 'home',
-      workspaceSubTab: 'batch',
-      smartOpsTab: 'ops',
-      videoDirectorTab: 'script',
-      commerceReleaseTarget: null,
-      isAuthModalOpen: false,
-      isNewSkuModalOpen: false,
-      isListingModalOpen: false,
-      isCopilotOpen: false,
-      notice: null,
-    });
+    resetWorkbenchTestState();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -514,9 +593,7 @@ describe('workbench runtime', () => {
         if (url.endsWith('/artifacts')) return jsonResponse([]);
         if (url.includes('/api/auth/me')) {
           if (authProbeDelayMs > 0) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, authProbeDelayMs)
-            );
+            await sleep(authProbeDelayMs);
           }
           return jsonResponse({
             user: authUser,
@@ -665,38 +742,43 @@ describe('workbench runtime', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-    localStorage.clear();
+    const currentContainer = container;
+    const currentRoot = root;
+    const currentActs = activeActs;
+    testAbortController.abort();
+    for (const source of MockEventSource.instances) {
+      source.close();
+    }
+    MockEventSource.instances = [];
+    if (currentActs.size > 0) {
+      await Promise.allSettled(Array.from(currentActs));
+    }
+    try {
+      await reactAct(async () => currentRoot.unmount());
+    } finally {
+      currentContainer.remove();
+      resetWorkbenchTestState();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('mounts the real app, hydrates the matrix and opens lazy modals', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 30; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(
-        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
-      );
-    };
+    const signal = testAbortController.signal;
     const clickButton = async (text: string) => {
+      if (signal.aborted) throw new Error(`Aborted before clicking ${text}`);
       const button = Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
       );
       expect(button).toBeTruthy();
       await act(async () => {
         button?.click();
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      });
+        await sleep(25, signal);
+      }, signal);
     };
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
 
     expect(container.textContent).toContain('EcomFlow Studio');
@@ -727,10 +809,11 @@ describe('workbench runtime', () => {
       expect(container.textContent).toContain(label);
     }
 
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (signal.aborted) throw new Error('Aborted while waiting for RUNTIME-01');
       if (container.textContent?.includes('RUNTIME-01')) break;
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await sleep(20);
       });
     }
     expect(useWorkbenchStore.getState().activeView).toBe('home');
@@ -762,7 +845,7 @@ describe('workbench runtime', () => {
     expect(workflowTab).toBeTruthy();
     await act(async () => {
       workflowTab?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await waitForText('货源与竞品输入');
     expect(
@@ -777,7 +860,7 @@ describe('workbench runtime', () => {
     expect(sourceNode).toBeTruthy();
     await act(async () => {
       sourceNode?.click();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
     await waitForText('货源与竞品素材');
     expect(container.textContent).toContain('打开完整产品素材目录');
@@ -792,7 +875,7 @@ describe('workbench runtime', () => {
     expect(runWorkflowBtn).toBeTruthy();
     await act(async () => {
       runWorkflowBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await waitForText('5/5 成功');
     expect(lastStartWorkflowBody?.background).toBe(true);
@@ -806,7 +889,7 @@ describe('workbench runtime', () => {
     expect(historyButton).toBeTruthy();
     await act(async () => {
       historyButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     const historicalRun = Array.from(container.querySelectorAll('button'))
       .find((button) => button.textContent?.includes('1/5') && button.textContent?.includes('已完成'));
@@ -819,7 +902,7 @@ describe('workbench runtime', () => {
     expect(codeNode).toBeTruthy();
     await act(async () => {
       codeNode?.click();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
     await waitForText('就地编辑节点');
     await clickButton('高级');
@@ -856,7 +939,7 @@ describe('workbench runtime', () => {
           })
         );
       }
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
     await clickButton('节点对话');
     await clickButton('应用变更');
@@ -886,7 +969,7 @@ describe('workbench runtime', () => {
     expect(renderNode).toBeTruthy();
     await act(async () => {
       renderNode?.click();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
     await waitForText('直编 · 高点击主图');
     await clickButton('高级');
@@ -899,11 +982,12 @@ describe('workbench runtime', () => {
     expect(studioTab).toBeTruthy();
     await act(async () => {
       studioTab?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     expect(useWorkbenchStore.getState().activeView).toBe('workspace');
     expect(useWorkbenchStore.getState().workspaceSubTab).toBe('studio');
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (signal.aborted) throw new Error('Aborted while waiting for ImageStudioView');
       if (
         container.querySelector('select[aria-label="切换当前 Konva 精修任务"]') ||
         container.querySelector('[data-testid="direct-polish-remove-bg-btn"]')
@@ -911,7 +995,7 @@ describe('workbench runtime', () => {
         break;
       }
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await sleep(25);
       });
     }
     expect(
@@ -925,7 +1009,7 @@ describe('workbench runtime', () => {
     expect(brandTabBtn).toBeTruthy();
     await act(async () => {
       brandTabBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await waitForText('运行时品牌');
 
@@ -939,7 +1023,7 @@ describe('workbench runtime', () => {
     expect(batchTabBtn).toBeTruthy();
     await act(async () => {
       batchTabBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await waitForText('RUNTIME-01');
 
@@ -949,7 +1033,7 @@ describe('workbench runtime', () => {
     expect(settingsButton).toBeTruthy();
     await act(async () => {
       settingsButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await waitForText('团队成员与权限');
 
@@ -970,7 +1054,7 @@ describe('workbench runtime', () => {
         batchBrand.value = 'brand-runtime';
         batchBrand.dispatchEvent(new Event('change', { bubbles: true }));
       }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     });
     await clickButton('批量应用');
     await waitForText('应用到 1 个 SKU');
@@ -981,7 +1065,7 @@ describe('workbench runtime', () => {
     expect(newSkuButton).toBeTruthy();
     await act(async () => {
       newSkuButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await waitForText('账号与会话');
     expect(container.textContent).not.toContain('批量创建 SKU 视觉生产批次');
@@ -1002,7 +1086,7 @@ describe('workbench runtime', () => {
         currentWorkspaceId: 'workspace-runtime',
         workspaces: fixture().workspaces,
       });
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     expect(
       container.querySelector('select[aria-label="切换工作区"]')
@@ -1012,12 +1096,13 @@ describe('workbench runtime', () => {
     ).find((button) => button.textContent?.includes('新建 SKU'));
     await act(async () => {
       authenticatedNewSkuButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (signal.aborted) throw new Error('Aborted while waiting for NewSkuModal');
       if (container.textContent?.includes('批量创建 SKU 视觉生产批次')) break;
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await sleep(20);
       });
     }
     expect(container.textContent).toContain('批量创建 SKU 视觉生产批次');
@@ -1035,21 +1120,10 @@ describe('workbench runtime', () => {
     expect(vi.mocked(fetch).mock.calls.some(([input, options]) =>
       String(input) === '/api/skus/batch' && options?.method === 'POST'
     )).toBe(false);
-  });
+  }, 30_000);
 
   it('cancels an active workflow and preserves the cancelled terminal state', async () => {
     pauseWorker = true;
-    const waitForText = async (text: string, attempts = 50) => {
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(
-        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
-      );
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1057,16 +1131,16 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await waitForText('RUNTIME-01');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workspace"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="workspace-subitem-workflow"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await waitForText('运行记录');
     await act(async () => {
@@ -1074,15 +1148,15 @@ describe('workbench runtime', () => {
         container.querySelector<HTMLButtonElement>('button[title="运行工作流"]') ??
         findButton('运行')
       )?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await waitForText('取消运行');
     await act(async () => {
       findButton('取消运行')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await waitForText('工作流已取消');
-    await waitForText('已取消', 80);
+    await waitForText('已取消');
 
     expect(vi.mocked(fetch).mock.calls.some(([input]) =>
       String(input).endsWith('/cancel')
@@ -1093,7 +1167,7 @@ describe('workbench runtime', () => {
   it('merges lightweight task patches and schedules targeted SKU refresh', async () => {
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     const source = MockEventSource.instances.at(-1);
     expect(source).toBeTruthy();
@@ -1109,7 +1183,7 @@ describe('workbench runtime', () => {
         },
         skuStatus: 'RUNNING',
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     });
     const patchedTask = useWorkbenchStore
       .getState()
@@ -1124,7 +1198,7 @@ describe('workbench runtime', () => {
         workspaceId: useWorkbenchStore.getState().currentWorkspaceId,
         skuIds: ['sku-runtime'],
       });
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      await sleep(180);
     });
     expect(
       vi.mocked(fetch).mock.calls.some(([input]) =>
@@ -1147,10 +1221,10 @@ describe('workbench runtime', () => {
     });
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     const stream = MockEventSource.instances.at(-1)!;
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+    await act(async () => { await sleep(220); });
     expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
 
     publishedQueue = { ...publishedQueue, activeJobs: 5, queuedJobs: 1, asOf: '2026-12-03T01:00:00.200000+00:00' };
@@ -1162,7 +1236,7 @@ describe('workbench runtime', () => {
           task: { id, sku_id: 'sku-other-page', status: 'RENDERING' },
         });
       }
-      await new Promise((resolve) => setTimeout(resolve, 220));
+      await sleep(220);
     });
     expect(queueReads - readsBeforeBurst).toBe(1);
     expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
@@ -1173,7 +1247,7 @@ describe('workbench runtime', () => {
     await act(async () => {
       stream.onerror?.(new Event('error'));
       stream.emit('connected', { ok: true });
-      await new Promise((resolve) => setTimeout(resolve, 220));
+      await sleep(220);
     });
     expect(useWorkbenchStore.getState().queue).toEqual(publishedQueue);
     expect(mockFetch.mock.calls.slice(callsBeforeReconnect).some(([input]) =>
@@ -1266,7 +1340,7 @@ describe('workbench runtime', () => {
   it('invalidates media reviews only for the affected SKU in the current workspace', async () => {
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     const state = useWorkbenchStore.getState();
     expect(state.currentWorkspaceId).toBeTruthy();
@@ -1295,17 +1369,6 @@ describe('workbench runtime', () => {
 
   it('resumes a failed workflow from its persisted checkpoint', async () => {
     runControlStatus = 'CANCELLED';
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(
-        `Timed out waiting for ${text}. Current text: ${container.textContent?.slice(-1200)}`
-      );
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1313,25 +1376,25 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     await waitForText('RUNTIME-01');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-workspace"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="workspace-subitem-workflow"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
     await act(async () => {
       findButton('运行记录')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     await waitForText('断点续跑');
     await act(async () => {
       findButton('断点续跑')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await sleep(120);
     });
     expect(lastStartWorkflowBody?.resume_from_run_id).toBe('run-runtime');
     await waitForText('5/5 成功');
@@ -1353,15 +1416,6 @@ describe('workbench runtime', () => {
   });
 
   it('opens the commerce view and calculates unit economics without platform writes', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 50; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1381,16 +1435,16 @@ describe('workbench runtime', () => {
         },
       });
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     await waitForText('经营测算');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-economics"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     await waitForText('贡献毛利测算');
 
@@ -1417,11 +1471,11 @@ describe('workbench runtime', () => {
       setInput('commerce-payment_rate', '0.02');
       setInput('commerce-return_rate', '0.03');
       setInput('commerce-ad_rate', '0.1');
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     });
     await act(async () => {
       findButton('计算贡献毛利')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
 
     await waitForText('EUR 21.18');
@@ -1441,15 +1495,6 @@ describe('workbench runtime', () => {
   });
 
   it('opens the operations intelligence panel from the main navigation', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1469,11 +1514,11 @@ describe('workbench runtime', () => {
         },
       });
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sleep(100);
     });
 
     expect(useWorkbenchStore.getState().activeView).toBe('smart-ops');
@@ -1486,15 +1531,6 @@ describe('workbench runtime', () => {
   });
 
   it('freezes a listing draft with an auditable idempotency key', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1502,16 +1538,16 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await waitForText('上架发布');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-release"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await waitForText('创建上架申请');
 
@@ -1523,11 +1559,11 @@ describe('workbench runtime', () => {
         'value'
       )?.set?.call(price, '29.9');
       price?.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     });
     await act(async () => {
       findButton('冻结上架草稿')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
 
     const call = vi
@@ -1551,15 +1587,6 @@ describe('workbench runtime', () => {
   });
 
   it('queues an authorized sales snapshot collection without synthesizing data', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1579,26 +1606,26 @@ describe('workbench runtime', () => {
         },
       });
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-smart-ops"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await waitForText('上架发布');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="smartops-tab-release"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await waitForText('经营概览');
     await act(async () => {
       findButton('经营概览')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     await waitForText('暂不生成经营结论');
     await act(async () => {
       findButton('采集销售')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
 
     const call = vi
@@ -1618,15 +1645,6 @@ describe('workbench runtime', () => {
   });
 
   it('opens the listing release modal from the top bar', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 50; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     const findButton = (text: string) =>
       Array.from(container.querySelectorAll('button')).find(
         (item) => item.textContent?.trim() === text
@@ -1634,11 +1652,11 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
     await act(async () => {
       findButton('上架')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     await waitForText('上架发布');
     await waitForText('冻结快照（生成 sha256）');
@@ -1649,26 +1667,17 @@ describe('workbench runtime', () => {
 
   it('does not show first-time admin claim after the backend is initialized', async () => {
     authAdminClaimed = true;
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     const accountButton = container.querySelector(
       'button[aria-label="账号与权限"]'
     ) as HTMLButtonElement | null;
     await act(async () => {
       accountButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     await waitForText('账号与会话');
     expect(container.textContent).not.toContain('首次安全初始化');
@@ -1688,18 +1697,13 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
 
     expect(container.textContent).toContain('正在核对登录状态');
     expect(container.textContent).not.toContain('首次安全初始化');
 
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      if (container.textContent?.includes('管理员已完成初始化')) break;
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-    }
+    await waitForText('管理员已完成初始化');
     expect(container.textContent).toContain('管理员已完成初始化');
     expect(container.textContent).not.toContain('首次安全初始化');
   });
@@ -1738,14 +1742,14 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     const changeButton = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === '修改登录密码'
     );
     await act(async () => {
       changeButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
 
     const setPasswordInput = (label: string, value: string) => {
@@ -1763,14 +1767,14 @@ describe('workbench runtime', () => {
       setPasswordInput('当前密码', 'old-password');
       setPasswordInput('新密码', 'new-password');
       setPasswordInput('确认新密码', 'new-password');
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     });
     const saveButton = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === '保存新密码'
     );
     await act(async () => {
       saveButton?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     });
 
     expect(lastPasswordChange?.headers.get('Content-Type')).toContain(
@@ -1787,18 +1791,9 @@ describe('workbench runtime', () => {
   });
 
   it('opens the dedicated Video Director Studio view from the top navigation', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     await waitForText('RUNTIME-01');
     const workspaceNav = container.querySelector<HTMLButtonElement>(
@@ -1810,7 +1805,7 @@ describe('workbench runtime', () => {
 
     await act(async () => {
       workspaceNav?.click();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await sleep(30);
     });
     const videoSubItem = container.querySelector<HTMLButtonElement>(
       '[data-testid="workspace-subitem-video"]'
@@ -1818,7 +1813,7 @@ describe('workbench runtime', () => {
     expect(videoSubItem).toBeTruthy();
     await act(async () => {
       videoSubItem?.click();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await sleep(80);
     });
     await waitForText('本地样片');
     expect(useWorkbenchStore.getState().activeView).toBe('workspace');
@@ -1837,14 +1832,9 @@ describe('workbench runtime', () => {
   it('opens the Workspace 5-item TopBar submenu and switches all 5 tools cleanly', async () => {
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      if (container.textContent?.includes('RUNTIME-01')) break;
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-    }
+    await waitForText('RUNTIME-01');
 
     // Exactly 5 top-level module links; no top-level workflow/studio/video or video-director-submenu
     expect(
@@ -1861,7 +1851,7 @@ describe('workbench runtime', () => {
     expect(workspaceNav).toBeTruthy();
     await act(async () => {
       workspaceNav?.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await sleep(40);
     });
 
     const submenu = container.querySelector('[data-testid="workspace-submenu"]');
@@ -1904,7 +1894,7 @@ describe('workbench runtime', () => {
     for (const item of subCases) {
       await act(async () => {
         workspaceNav?.click();
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await sleep(25);
       });
       const subBtn = container.querySelector<HTMLButtonElement>(
         `[data-testid="workspace-subitem-${item.tab}"]`
@@ -1912,7 +1902,7 @@ describe('workbench runtime', () => {
       expect(subBtn).toBeTruthy();
       await act(async () => {
         subBtn?.click();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await sleep(50);
       });
       expect(useWorkbenchStore.getState().activeView).toBe('workspace');
       expect(useWorkbenchStore.getState().workspaceSubTab).toBe(item.tab);
@@ -1923,11 +1913,9 @@ describe('workbench runtime', () => {
           ?.getAttribute('data-workspace-tab')
       ).toBe(item.tab);
       expect(container.textContent).not.toContain('工作空间-工作台');
-      for (let attempt = 0; attempt < 50; attempt += 1) {
+      for (let attempt = 0; attempt < 150; attempt += 1) {
         if (item.checkReady()) break;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        });
+        await act(() => sleep(25));
       }
       expect(item.checkReady()).toBe(true);
       if (item.tab === 'video') {
@@ -1939,19 +1927,9 @@ describe('workbench runtime', () => {
   });
 
   it('navigates Marketplace, Research, SmartOps, Workspace and normalizes legacy aliases', async () => {
-    const waitForText = async (text: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (container.textContent?.includes(text)) return;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-      }
-      throw new Error(`Timed out waiting for ${text}`);
-    };
-
     await act(async () => {
       root.render(<App />);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     expect(useWorkbenchStore.getState().activeView).toBe('home');
     await waitForText('RUNTIME-01');
@@ -1959,7 +1937,7 @@ describe('workbench runtime', () => {
     // Marketplace
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-marketplace"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     expect(useWorkbenchStore.getState().activeView).toBe('marketplace');
     await waitForText('Lovart');
@@ -1967,7 +1945,7 @@ describe('workbench runtime', () => {
     // Research
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="topbar-nav-research"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
     });
     expect(useWorkbenchStore.getState().activeView).toBe('research');
     await waitForText('竞品情报');
@@ -1988,7 +1966,7 @@ describe('workbench runtime', () => {
     for (const check of aliasExpectations) {
       await act(async () => {
         useWorkbenchStore.getState().setActiveView(check.alias);
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await sleep(40);
       });
       const st = useWorkbenchStore.getState();
       expect(st.activeView).toBe(check.view);

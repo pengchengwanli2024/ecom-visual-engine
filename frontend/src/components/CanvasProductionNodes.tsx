@@ -583,11 +583,19 @@ export function RenderNode({ id, data, selected }: NodeProps<Node<CustomNodeData
         </div>
       </div>
 
-      {/* Full-Bleed Edge-to-Edge Gallery Media Preview */}
+      {/* Full-Bleed Edge-to-Edge Gallery Media Preview (RGBA checkerboard keeps alpha cutouts legible in Obsidian Dark) */}
       <div className="px-2.5 pb-2">
-        <div className="relative h-[168px] w-full overflow-hidden rounded-xl bg-[var(--ef-surface-subtle)]">
+        <div
+          className={`relative h-[168px] w-full overflow-hidden rounded-xl border border-[var(--ef-border)] ${
+            task.output_url ? 'ef-checkerboard' : 'bg-[var(--ef-surface-subtle)]'
+          }`}
+        >
           {task.output_url ? (
-            <SafeImage src={task.output_url} alt={task.title} />
+            <SafeImage
+              src={task.output_url}
+              alt={task.title}
+              className="ef-media-zoom h-full w-full object-contain"
+            />
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[var(--ef-ink-muted)]">
               {isBusy ? (

@@ -495,7 +495,12 @@ async def slice_grid_image(
     image_url = str(payload.get("image_url") or "").strip()
     sku_id = str(payload.get("sku_id") or "").strip() or None
     raw_folder = payload.get("save_to_folder")
-    save_to_folder = str(raw_folder).strip().lower() if raw_folder not in (None, "") else None
+    if raw_folder is True:
+        save_to_folder: str | None = "output"
+    elif raw_folder is False or raw_folder in (None, ""):
+        save_to_folder = None
+    else:
+        save_to_folder = str(raw_folder).strip().lower()
     if save_to_folder is not None and save_to_folder not in {"output", "source"}:
         raise WorkbenchError(400, "save_to_folder 仅支持 'output' 或 'source'")
 

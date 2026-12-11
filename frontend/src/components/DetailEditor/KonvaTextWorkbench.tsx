@@ -80,7 +80,12 @@ import type {
 } from '../../types/workbench';
 import { fitArtboardSize, requestedArtboardSize } from '../../utils/artboard';
 import { applyQuickTextCommand } from '../../utils/textEditRules';
-import { FloatingToolDock, type FloatingToolItem } from '../ui';
+import {
+  FloatingActionPill,
+  FloatingPillDivider,
+  FloatingToolDock,
+  type FloatingToolItem,
+} from '../ui';
 import { DesignElementNode } from './DesignElementNode';
 import { GridSliceModal } from './GridSliceModal';
 
@@ -1316,6 +1321,31 @@ export function KonvaTextWorkbench({
       ) {
         return;
       }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        const dockShortcuts: Record<string, LeftPanelTab> = {
+          '1': 'elements',
+          '2': 'text',
+          '3': 'layers',
+          '4': 'image',
+          '5': 'inpaint',
+        };
+        const targetTab = dockShortcuts[event.key];
+        if (targetTab) {
+          event.preventDefault();
+          if (leftTab === targetTab) {
+            setLibraryOpen((open) => !open);
+          } else {
+            setLeftTab(targetTab);
+            setLibraryOpen(true);
+          }
+          return;
+        }
+        if (event.key === 'Escape') {
+          setLibraryOpen(false);
+          setSelection(null);
+          return;
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         if (event.shiftKey) handleRedo();
@@ -1374,6 +1404,7 @@ export function KonvaTextWorkbench({
     handleRedo,
     handleUndo,
     layers,
+    leftTab,
     selectedElement,
     selectedText,
     selection,
@@ -1816,30 +1847,35 @@ export function KonvaTextWorkbench({
     {
       id: 'elements',
       label: '元素装饰',
+      shortcut: '1',
       icon: Shapes,
       testId: 'studio-dock-elements',
     },
     {
       id: 'text',
       label: '文字样式',
+      shortcut: '2',
       icon: Type,
       testId: 'studio-dock-text',
     },
     {
       id: 'layers',
       label: '图层',
+      shortcut: '3',
       icon: Layers,
       testId: 'studio-dock-layers',
     },
     {
       id: 'image',
       label: '底图调色',
+      shortcut: '4',
       icon: Move,
       testId: 'studio-dock-image',
     },
     {
       id: 'inpaint',
       label: '擦除重绘',
+      shortcut: '5',
       icon: Eraser,
       badge: strokes.length > 0 ? strokes.length : undefined,
       testId: 'studio-dock-inpaint',
@@ -1866,7 +1902,7 @@ export function KonvaTextWorkbench({
   ];
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-4 lg:flex-row lg:items-stretch lg:overflow-hidden lg:pb-0">
       {/* Zone 1: TapNow Vertically Centered Left Floating Tool Dock (Zero Scrollbar) */}
       <FloatingToolDock
         floating
@@ -2499,12 +2535,13 @@ export function KonvaTextWorkbench({
       )}
 
       {/* Zone 2: Center Gallery Canvas + Lovart Floating Polish Pill + Bottom Mode Pill */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      <div className="flex shrink-0 min-w-0 flex-col gap-2 lg:min-h-0 lg:flex-1 lg:shrink">
         {/* Lovart Monochrome Floating 4-Key Direct Polish Pill (Pinned Outside Scroll Well) */}
         <div className="relative z-30 flex shrink-0 flex-col items-center gap-1.5">
-          <div
-            data-testid="lovart-floating-object-bar"
-            className="relative flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)] sm:overflow-visible"
+          <FloatingActionPill
+            testId="lovart-floating-object-bar"
+            nowrap
+            className="relative gap-0.5 px-2 py-1 sm:overflow-visible"
           >
             <button
               type="button"
@@ -2941,7 +2978,7 @@ export function KonvaTextWorkbench({
                 </div>
               )}
             </div>
-          </div>
+          </FloatingActionPill>
 
           {/* Quiet Monochrome Post-Polish Verification Pill */}
           {polishVerification && (
@@ -2972,7 +3009,7 @@ export function KonvaTextWorkbench({
         {/* Center Gallery Scrollable Stage Well (Auto-Fit, Zero Bottom Clipping) */}
         <div
           ref={stageWellRef}
-          className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4"
+          className="relative flex min-h-[340px] flex-1 items-center justify-center overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4 lg:min-h-0"
         >
           {compareOriginal && (
             <div
@@ -3401,7 +3438,11 @@ export function KonvaTextWorkbench({
 
         {/* Bottom Lovart Floating Mode & Zoom Dock (Match 03_studio_monochrome.png) */}
         <div className="flex shrink-0 justify-center">
-          <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 shadow-[var(--ef-shadow-float)]">
+          <FloatingActionPill
+            ariaLabel="画布模式与缩放控制"
+            nowrap
+            className="px-2.5 py-1"
+          >
             <button
               type="button"
               disabled={historyPast.length === 0}
@@ -3422,7 +3463,7 @@ export function KonvaTextWorkbench({
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
-            <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+            <FloatingPillDivider />
             <button
               type="button"
               onClick={() => addTextLayer()}
@@ -3522,7 +3563,7 @@ export function KonvaTextWorkbench({
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </FloatingActionPill>
         </div>
       </div>
 

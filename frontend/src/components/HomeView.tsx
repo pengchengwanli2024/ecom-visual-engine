@@ -36,12 +36,15 @@ import type {
 import {
   Badge,
   Button,
+  CommandComposer,
   EmptyState,
+  MediaCard,
   MetricTile,
   PageShell,
   SectionHeader,
   SegmentedTabs,
   Select,
+  StarterCard,
   SurfaceCard,
   type BadgeDot,
   type SegmentedTabItem,
@@ -420,6 +423,11 @@ export function HomeView() {
     setActiveView('smart-ops');
   };
 
+  const targetSkuThumb = useMemo(() => {
+    if (!targetSku) return null;
+    return resolveSkuThumbnail(targetSku, tasksBySku.get(targetSku.id) ?? []);
+  }, [targetSku, tasksBySku]);
+
   const threeHouseSources: ReadonlyArray<MarketplaceSource> = [
     'lovart',
     'tapnow',
@@ -431,72 +439,91 @@ export function HomeView() {
 
   return (
     <PageShell ariaLabel="首页">
-      {/* 1. Editorial Creation Command Canvas */}
+      {/* 1. Lovart × TapNow Studio Command Canvas */}
       <SurfaceCard
+        variant="canvas"
         padding="lg"
         className="relative overflow-hidden"
         data-testid="home-hero-command"
       >
         <div className="mx-auto max-w-4xl space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)] sm:text-xl">
-              输入指令，启动跨境视觉生产
-            </h1>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h1 className="font-display text-lg font-semibold tracking-tight text-[var(--ef-ink)] sm:text-[21px]">
+                输入指令，启动跨境视觉生产
+              </h1>
+            </div>
 
-            <Select
-              aria-label="选择目标 SKU"
-              data-testid="home-sku-select"
-              inputSize="sm"
-              className="w-48 sm:w-56"
-              value={targetSku?.id ?? ''}
-              onChange={(e) => setSelectedSkuId(e.target.value || null)}
-            >
-              {skus.length === 0 ? (
-                <option value="">暂无 SKU</option>
-              ) : (
-                skus.map((sku) => (
-                  <option key={sku.id} value={sku.id}>
-                    @{sku.sku_code} · {sku.product_name}
-                  </option>
-                ))
-              )}
-            </Select>
+            <div className="flex items-center gap-2">
+              <SegmentedTabs
+                ariaLabel="创作指令模式"
+                items={CREATION_MODE_TABS}
+                value={mode}
+                onChange={setMode}
+                size="sm"
+                variant="pill"
+              />
+            </div>
           </div>
 
-          <SegmentedTabs
-            ariaLabel="创作指令模式"
-            items={CREATION_MODE_TABS}
-            value={mode}
-            onChange={setMode}
-            size="md"
-          />
-
-          <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-3 transition-colors focus-within:border-[var(--ef-accent)] focus-within:ring-2 focus-within:ring-[var(--ef-accent-border)]">
-            <textarea
-              data-testid="home-command-input"
-              aria-label="创作指令输入框"
-              rows={2}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleExecuteCommand();
-                }
-              }}
-              placeholder={MODE_META[mode].placeholder}
-              className="w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
-            />
-
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
+          <CommandComposer
+            value={prompt}
+            onChange={setPrompt}
+            onSubmit={() => void handleExecuteCommand()}
+            placeholder={MODE_META[mode].placeholder}
+            ariaLabel="创作指令输入框"
+            inputTestId="home-command-input"
+            submitTestId="home-command-submit"
+            submitLabel={MODE_META[mode].ctaLabel}
+            submitting={submitting}
+            rows={2}
+            contextChips={
+              targetSku
+                ? (() => {
+                    const targetTasks = tasksBySku.get(targetSku.id) ?? [];
+                    const doneTasks = targetTasks.filter(
+                      (t) => t.status === 'COMPLETED'
+                    ).length;
+                    return [
+                      {
+                        id: targetSku.id,
+                        label: `@${targetSku.sku_code} · ${doneTasks}/${targetTasks.length} 已出图`,
+                        thumbnailUrl: targetSkuThumb,
+                        icon: Boxes,
+                      },
+                    ];
+                  })()
+                : []
+            }
+            headerRight={
+              <Select
+                aria-label="选择目标 SKU"
+                data-testid="home-sku-select"
+                inputSize="sm"
+                className="h-7 w-44 rounded-full text-[11px] sm:w-52"
+                value={targetSku?.id ?? ''}
+                onChange={(e) => setSelectedSkuId(e.target.value || null)}
+              >
+                {skus.length === 0 ? (
+                  <option value="">暂无 SKU</option>
+                ) : (
+                  skus.map((sku) => (
+                    <option key={sku.id} value={sku.id}>
+                      @{sku.sku_code} · {sku.product_name}
+                    </option>
+                  ))
+                )}
+              </Select>
+            }
+            footerLeft={
+              <>
                 {SKILL_CAPSULES.map((capsule) => (
                   <button
                     key={capsule.id}
                     type="button"
                     data-testid={`home-skill-capsule-${capsule.id}`}
                     onClick={() => handleInsertCapsule(capsule)}
-                    className="ef-spring inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
+                    className="ef-spring inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)]"
                   >
                     <span className="font-mono-tabular text-[var(--ef-ink-muted)]">
                       /
@@ -504,327 +531,144 @@ export function HomeView() {
                     <span>{capsule.label}</span>
                   </button>
                 ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {prompt.trim() && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => setPrompt('')}
-                  >
-                    清空
-                  </Button>
-                )}
+              </>
+            }
+            footerRight={
+              prompt.trim() ? (
                 <Button
-                  variant="primary"
-                  size="sm"
+                  variant="ghost"
+                  size="xs"
                   pill
-                  loading={submitting}
-                  data-testid="home-command-submit"
-                  rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-                  onClick={() => void handleExecuteCommand()}
+                  onClick={() => setPrompt('')}
                 >
-                  {MODE_META[mode].ctaLabel}
+                  清空
                 </Button>
-              </div>
-            </div>
-          </div>
+              ) : null
+            }
+          />
         </div>
       </SurfaceCard>
 
-      {/* 2. Quick-Launch Production Strip */}
+      {/* 2. Quick-Launch Production Strip (TapNow StarterCard Grid) */}
       <section aria-label="快速开始" className="space-y-3">
         <SectionHeader title="快速开始" icon={Sparkles} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {/* Card 1: 批量任务 */}
-          <SurfaceCard
-            variant="interactive"
-            padding="sm"
-            className="flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]">
-                <FolderPlus className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
-                  批量任务
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  多 SKU 建单与批量出图
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="xs"
-              data-testid="home-quick-launch-batch"
-              rightIcon={<ArrowUpRight className="h-3 w-3" />}
-              onClick={() => setNewSkuModalOpen(true)}
-            >
-              新建 SKU
-            </Button>
-          </SurfaceCard>
-
-          {/* Card 2: 工作流 */}
-          <SurfaceCard
-            variant="interactive"
-            padding="sm"
-            className="flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]">
-                <GitBranch className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
-                  工作流
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  DAG 编排与 0 扣费预演
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="xs"
-              data-testid="home-quick-launch-canvas"
-              rightIcon={<ArrowUpRight className="h-3 w-3" />}
-              onClick={() =>
-                targetSku
-                  ? openCanvasForSku(targetSku.id)
-                  : openWorkspaceTab('workflow')
-              }
-            >
-              打开画布
-            </Button>
-          </SurfaceCard>
-
-          {/* Card 3: 电商模板 */}
-          <SurfaceCard
-            variant="interactive"
-            padding="sm"
-            className="flex flex-col justify-between gap-3 sm:col-span-2 lg:col-span-1"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]">
-                  <Layers className="h-4 w-4" />
-                </span>
-                <Badge variant="neutral" mono>
-                  {BUILTIN_WORKFLOW_BLUEPRINTS.length}
-                </Badge>
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
-                  电商模板
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  预置蓝图一键建流
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {BUILTIN_WORKFLOW_BLUEPRINTS.map((bp) => (
-                <button
-                  key={bp.id}
-                  type="button"
-                  disabled={applyingBlueprintId === bp.id}
-                  data-testid={`home-blueprint-${bp.id}`}
-                  onClick={() => void handleApplyBlueprint(bp.id)}
-                  className="ef-spring inline-flex h-6 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50"
-                  title={bp.name}
-                >
-                  <span>{bp.badge}</span>
-                </button>
-              ))}
-            </div>
-          </SurfaceCard>
-
-          {/* Card 4: 图像精修 */}
-          <SurfaceCard
-            variant="interactive"
-            padding="sm"
-            className="flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]">
-                <Sliders className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
-                  图像精修
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  去背景、翻译与 4K 超分
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="xs"
-              data-testid="home-quick-launch-studio"
-              rightIcon={<ArrowUpRight className="h-3 w-3" />}
-              onClick={() =>
-                bestStudioTask
-                  ? openStudioForTask(bestStudioTask.id)
-                  : openWorkspaceTab('studio', targetSku?.id ?? null)
-              }
-            >
-              进入精修
-            </Button>
-          </SurfaceCard>
-
-          {/* Card 5: 视频导演 */}
-          <SurfaceCard
-            variant="interactive"
-            padding="sm"
-            className="flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]">
-                <Clapperboard className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ef-ink)]">
-                  视频导演
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
-                  分镜、连续性与四轨剪辑
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="xs"
-              data-testid="home-quick-launch-video"
-              rightIcon={<ArrowUpRight className="h-3 w-3" />}
-              onClick={() => openVideoDirector('script', targetSku?.id ?? null)}
-            >
-              打开导演台
-            </Button>
-          </SurfaceCard>
-        </div>
-      </section>
-
-      {/* 3. Capability Pillars + Cross-Border Engine */}
-      <section aria-label="能力体系" className="space-y-3">
-        <SectionHeader
-          title="能力体系"
-          icon={Compass}
-          actions={
-            <Button
-              variant="ghost"
-              size="xs"
-              rightIcon={<ArrowRight className="h-3 w-3" />}
-              onClick={() => handleJumpMarketplace('all')}
-            >
-              全部 {kpiStats.totalItems} 项
-            </Button>
-          }
-        />
-
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          {threeHouseSources.map((sourceId) => {
-            const meta = MARKETPLACE_SOURCE_META[sourceId];
-            const counts = kpiStats.bySource[sourceId];
-            return (
-              <SurfaceCard
-                key={sourceId}
-                variant="default"
-                padding="md"
-                data-testid={`home-capability-${sourceId}`}
-                className="flex flex-col justify-between gap-3"
+          <StarterCard
+            icon={FolderPlus}
+            title="批量任务"
+            cue="多 SKU 建单与批量出图"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-batch"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() => setNewSkuModalOpen(true)}
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
-                      {meta.title}
-                    </h3>
-                    <Badge variant="neutral" dot="verified" mono>
-                      {counts.enabled}/{counts.total}
-                    </Badge>
-                  </div>
-                  <p className="truncate text-xs text-[var(--ef-ink-muted)]">
-                    {meta.tagline}
-                  </p>
-                </div>
+                新建 SKU
+              </Button>
+            }
+          />
 
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    data-testid={`home-capability-browse-${sourceId}`}
-                    onClick={() => handleJumpMarketplace(sourceId)}
-                  >
-                    查看 ({counts.total})
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    leftIcon={<Play className="h-3 w-3" />}
-                    data-testid={`home-capability-launch-${sourceId}`}
-                    onClick={() => handleLaunchPillar(sourceId)}
-                  >
-                    立即使用
-                  </Button>
-                </div>
-              </SurfaceCard>
-            );
-          })}
-        </div>
+          <StarterCard
+            icon={GitBranch}
+            title="工作流"
+            cue="DAG 编排与 0 扣费预演"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-canvas"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() =>
+                  targetSku
+                    ? openCanvasForSku(targetSku.id)
+                    : openWorkspaceTab('workflow')
+                }
+              >
+                打开画布
+              </Button>
+            }
+          />
 
-        {/* Dedicated Cross-Border E-Commerce Engine Bar */}
-        <SurfaceCard
-          variant="subtle"
-          padding="sm"
-          data-testid="home-capability-ecommerce"
-          className="flex flex-col justify-between gap-3 md:flex-row md:items-center"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]">
-              <Globe className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
-                  {ecommerceMeta.title}
-                </h3>
-                <Badge variant="neutral" dot="verified" mono>
-                  {kpiStats.bySource.ecommerce.enabled}/
-                  {kpiStats.bySource.ecommerce.total}
-                </Badge>
+          <StarterCard
+            icon={Layers}
+            title="电商模板"
+            cue="预置蓝图一键建流"
+            badge={
+              <Badge variant="neutral" mono>
+                {BUILTIN_WORKFLOW_BLUEPRINTS.length}
+              </Badge>
+            }
+            className="sm:col-span-2 lg:col-span-1"
+            footer={
+              <div className="flex flex-wrap gap-1.5">
+                {BUILTIN_WORKFLOW_BLUEPRINTS.map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    disabled={applyingBlueprintId === bp.id}
+                    data-testid={`home-blueprint-${bp.id}`}
+                    onClick={() => void handleApplyBlueprint(bp.id)}
+                    className="ef-spring inline-flex h-6 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ef-accent)] disabled:opacity-50"
+                    title={bp.name}
+                  >
+                    <span>{bp.badge}</span>
+                  </button>
+                ))}
               </div>
-              <p className="truncate text-xs text-[var(--ef-ink-muted)]">
-                {ecommerceMeta.tagline}
-              </p>
-            </div>
-          </div>
+            }
+          />
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="xs"
-              data-testid="home-capability-browse-ecommerce"
-              onClick={() => handleJumpMarketplace('ecommerce')}
-            >
-              查看 ({kpiStats.bySource.ecommerce.total})
-            </Button>
-            <Button
-              variant="primary"
-              size="xs"
-              leftIcon={<Play className="h-3 w-3" />}
-              data-testid="home-capability-launch-ecommerce"
-              onClick={() => handleLaunchPillar('ecommerce')}
-            >
-              智能运营
-            </Button>
-          </div>
-        </SurfaceCard>
+          <StarterCard
+            icon={Sliders}
+            title="图像精修"
+            cue="去背景、翻译与 4K 超分"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-studio"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() =>
+                  bestStudioTask
+                    ? openStudioForTask(bestStudioTask.id)
+                    : openWorkspaceTab('studio', targetSku?.id ?? null)
+                }
+              >
+                进入精修
+              </Button>
+            }
+          />
+
+          <StarterCard
+            icon={Clapperboard}
+            title="视频导演"
+            cue="分镜、连续性与四轨剪辑"
+            footer={
+              <Button
+                variant="secondary"
+                size="xs"
+                pill
+                className="w-full justify-between"
+                data-testid="home-quick-launch-video"
+                rightIcon={<ArrowUpRight className="h-3 w-3" />}
+                onClick={() => openVideoDirector('script', targetSku?.id ?? null)}
+              >
+                打开导演台
+              </Button>
+            }
+          />
+        </div>
       </section>
 
-      {/* 4. Live Workspace KPI Strip + Recent Projects */}
+      {/* 3. Live Workspace KPI Strip + Recent Projects (Product Photography First) */}
       <section aria-label="工作空间指标与最近项目" className="space-y-4">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <MetricTile
@@ -940,68 +784,41 @@ export function HomeView() {
                 sku.selling_points.slice(0, 2).join(' · ') || sku.category;
 
               return (
-                <SurfaceCard
+                <MediaCard
                   key={sku.id}
-                  variant="interactive"
-                  padding="none"
-                  data-testid={`home-recent-sku-${sku.id}`}
-                  className="flex flex-col overflow-hidden"
-                >
-                  <div className="relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
-                    {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={sku.product_name}
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <ImageIcon
-                        className="h-5 w-5 text-[var(--ef-ink-muted)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <div className="absolute left-3 top-3 flex items-center gap-1.5">
-                      <Badge
-                        variant="neutral"
-                        mono
-                        className="bg-[var(--ef-glass-strong)] backdrop-blur-sm"
-                      >
-                        {sku.sku_code}
-                      </Badge>
-                    </div>
-                    <div className="absolute right-3 top-3">
-                      <Badge
-                        variant="neutral"
-                        dot={statusMeta.dot}
-                        className="bg-[var(--ef-glass-strong)] backdrop-blur-sm"
-                      >
-                        {statusMeta.label}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
-                          {sku.product_name}
-                        </h3>
-                        <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--ef-ink-muted)]">
-                          {completedCount}/{skuTasks.length}
-                        </span>
-                      </div>
-                      {skuSubtitle && (
-                        <p className="mt-1 truncate text-xs text-[var(--ef-ink-muted)]">
-                          {skuSubtitle}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5 border-t border-[var(--ef-divider)] pt-3">
+                  testId={`home-recent-sku-${sku.id}`}
+                  src={thumb}
+                  alt={sku.product_name}
+                  title={sku.product_name}
+                  subtitle={skuSubtitle || undefined}
+                  metaRight={`${completedCount}/${skuTasks.length}`}
+                  aspectClass="aspect-[16/10]"
+                  checkerboard
+                  onMediaClick={() => openCanvasForSku(sku.id)}
+                  topLeftOverlay={
+                    <Badge
+                      variant="neutral"
+                      mono
+                      className="bg-[var(--ef-glass-strong)] backdrop-blur-md"
+                    >
+                      {sku.sku_code}
+                    </Badge>
+                  }
+                  topRightOverlay={
+                    <Badge
+                      variant="neutral"
+                      dot={statusMeta.dot}
+                      className="bg-[var(--ef-glass-strong)] backdrop-blur-md"
+                    >
+                      {statusMeta.label}
+                    </Badge>
+                  }
+                  footer={
+                    <div className="grid grid-cols-4 gap-1.5">
                       <Button
                         variant="secondary"
                         size="xs"
+                        pill
                         onClick={() => openWorkspaceTab('batch', sku.id)}
                       >
                         批量任务
@@ -1009,6 +826,7 @@ export function HomeView() {
                       <Button
                         variant="secondary"
                         size="xs"
+                        pill
                         onClick={() => openCanvasForSku(sku.id)}
                       >
                         工作流
@@ -1016,6 +834,7 @@ export function HomeView() {
                       <Button
                         variant="secondary"
                         size="xs"
+                        pill
                         onClick={() =>
                           skuStudioTask
                             ? openStudioForTask(skuStudioTask.id)
@@ -1027,17 +846,134 @@ export function HomeView() {
                       <Button
                         variant="secondary"
                         size="xs"
+                        pill
                         onClick={() => openVideoDirector('script', sku.id)}
                       >
                         导演台
                       </Button>
                     </div>
-                  </div>
-                </SurfaceCard>
+                  }
+                />
               );
             })}
           </div>
         )}
+      </section>
+
+      {/* 4. Capability Pillars + Cross-Border Engine */}
+      <section aria-label="能力体系" className="space-y-3">
+        <SectionHeader
+          title="能力体系"
+          icon={Compass}
+          actions={
+            <Button
+              variant="ghost"
+              size="xs"
+              rightIcon={<ArrowRight className="h-3 w-3" />}
+              onClick={() => handleJumpMarketplace('all')}
+            >
+              全部 {kpiStats.totalItems} 项
+            </Button>
+          }
+        />
+
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          {threeHouseSources.map((sourceId) => {
+            const meta = MARKETPLACE_SOURCE_META[sourceId];
+            const counts = kpiStats.bySource[sourceId];
+            return (
+              <SurfaceCard
+                key={sourceId}
+                variant="default"
+                padding="md"
+                data-testid={`home-capability-${sourceId}`}
+                className="flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
+                      {meta.title}
+                    </h3>
+                    <Badge variant="neutral" dot="verified" mono>
+                      {counts.enabled}/{counts.total}
+                    </Badge>
+                  </div>
+                  <p className="truncate text-xs text-[var(--ef-ink-muted)]">
+                    {meta.tagline}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-divider)] pt-2.5">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid={`home-capability-browse-${sourceId}`}
+                    onClick={() => handleJumpMarketplace(sourceId)}
+                  >
+                    查看 ({counts.total})
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    leftIcon={<Play className="h-3 w-3" />}
+                    data-testid={`home-capability-launch-${sourceId}`}
+                    onClick={() => handleLaunchPillar(sourceId)}
+                  >
+                    立即使用
+                  </Button>
+                </div>
+              </SurfaceCard>
+            );
+          })}
+        </div>
+
+        {/* Dedicated Cross-Border E-Commerce Engine Bar */}
+        <SurfaceCard
+          variant="subtle"
+          padding="sm"
+          data-testid="home-capability-ecommerce"
+          className="flex flex-col justify-between gap-3 md:flex-row md:items-center"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]">
+              <Globe className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="truncate text-sm font-semibold text-[var(--ef-ink)]">
+                  {ecommerceMeta.title}
+                </h3>
+                <Badge variant="neutral" dot="verified" mono>
+                  {kpiStats.bySource.ecommerce.enabled}/
+                  {kpiStats.bySource.ecommerce.total}
+                </Badge>
+              </div>
+              <p className="truncate text-xs text-[var(--ef-ink-muted)]">
+                {ecommerceMeta.tagline}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="xs"
+              data-testid="home-capability-browse-ecommerce"
+              onClick={() => handleJumpMarketplace('ecommerce')}
+            >
+              查看 ({kpiStats.bySource.ecommerce.total})
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              leftIcon={<Play className="h-3 w-3" />}
+              data-testid="home-capability-launch-ecommerce"
+              onClick={() => handleLaunchPillar('ecommerce')}
+            >
+              智能运营
+            </Button>
+          </div>
+        </SurfaceCard>
       </section>
     </PageShell>
   );

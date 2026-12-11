@@ -1290,10 +1290,11 @@ export function ProductFoldersPanel() {
                       key={item.id}
                       className="group overflow-hidden rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] transition-colors hover:border-[var(--ef-border-strong)]"
                     >
-                      <div className="relative aspect-square overflow-hidden bg-[var(--ef-surface-subtle)]">
+                      <div className="ef-checkerboard relative aspect-square overflow-hidden">
                         <SafeImage
                           src={item.url}
                           alt={item.label}
+                          className="ef-media-zoom h-full w-full object-contain"
                           videoControls={item.isVideo}
                         />
                         <div

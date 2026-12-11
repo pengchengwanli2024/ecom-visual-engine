@@ -5,6 +5,8 @@ x-local-runtime: &local-runtime
   S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
   S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://minio:9000/ecom-assets}
   VLM_PROVIDER: ${VLM_PROVIDER:-offline}
+  VLM_PLANNER_MODEL: ${VLM_PLANNER_MODEL:-gemini-2.5-pro}
+  VLM_QA_MODEL: ${VLM_QA_MODEL:-gemini-2.5-flash}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
@@ -25,6 +27,15 @@ x-local-runtime: &local-runtime
   COMFYUI_API_KEY: ${COMFYUI_API_KEY:-}
   COMFYUI_VIDEO_SERVERLESS_URL: ${COMFYUI_VIDEO_SERVERLESS_URL:-}
   COMFYUI_VIDEO_API_KEY: ${COMFYUI_VIDEO_API_KEY:-}
+  COMPUTE_ROUTING_POLICY: ${COMPUTE_ROUTING_POLICY:-local_batch}
+  NANO_BANANA_MODEL: ${NANO_BANANA_MODEL:-gemini-nano-banana-3}
+  GEMINI_VIDEO_MODEL: ${GEMINI_VIDEO_MODEL:-gemini-omni-1.2-flash}
+  KLING_API_BASE_URL: ${KLING_API_BASE_URL:-https://api.klingai.com}
+  KLING_API_KEY: ${KLING_API_KEY:-}
+  KLING_VIDEO_MODEL: ${KLING_VIDEO_MODEL:-kling-v2-master}
+  SEEDANCE_API_BASE_URL: ${SEEDANCE_API_BASE_URL:-}
+  SEEDANCE_API_KEY: ${SEEDANCE_API_KEY:-}
+  SEEDANCE_VIDEO_MODEL: ${SEEDANCE_VIDEO_MODEL:-seedance-2.0}
 
 services:
   postgres:
@@ -37,11 +48,19 @@ services:
     ports: !reset []
 
   migrate:
+    build:
+      context: ./backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     command: ["sh", "-c", "alembic upgrade head && python -m scripts.seed_defaults --if-empty"]
     env_file: !reset []
     environment: *local-runtime
 
   api:
+    build:
+      context: ./backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     env_file: !reset []
     environment: *local-runtime
     extra_hosts:
@@ -49,6 +68,10 @@ services:
     ports: !reset []
 
   arq_worker:
+    build:
+      context: ./backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     env_file: !reset []
     environment: *local-runtime
     extra_hosts:

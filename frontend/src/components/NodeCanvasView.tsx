@@ -100,7 +100,12 @@ import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { CanvasAgentPanel } from './CanvasAgentPanel';
 import { sliceGridImage } from '../api/creative';
 import { GridSliceModal } from './DetailEditor/GridSliceModal';
-import { FloatingToolDock, type FloatingToolItem } from './ui';
+import {
+  FloatingActionPill,
+  FloatingPillDivider,
+  FloatingToolDock,
+  type FloatingToolItem,
+} from './ui';
 import {
   CodeNode,
   ConditionNode,
@@ -2116,6 +2121,7 @@ function NodeCanvasInner() {
       if (e.key === 'Escape') {
         setSelectedNodeId(null);
         setSelectedEdgeId(null);
+        setLeftDockTab(null);
         return;
       }
 
@@ -2128,6 +2134,30 @@ function NodeCanvasInner() {
       }
 
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'n' || lower === '1') {
+          e.preventDefault();
+          setLeftDockTab((current) => (current === 'nodes' ? null : 'nodes'));
+          return;
+        }
+        if (lower === '2') {
+          e.preventDefault();
+          setLeftDockTab((current) => (current === 'assets' ? null : 'assets'));
+          return;
+        }
+        if (lower === '3') {
+          e.preventDefault();
+          setLeftDockTab((current) => (current === 'workflows' ? null : 'workflows'));
+          return;
+        }
+        if (lower === '4') {
+          e.preventDefault();
+          setLeftDockTab((current) => (current === 'skus' ? null : 'skus'));
+          return;
+        }
+        return;
+      }
       if (!mod) return;
 
       if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -3149,12 +3179,15 @@ function NodeCanvasInner() {
       {/* Monochrome Floating Canvas Header (2 crisp pills — no redundant back arrow inside WorkspaceHubView) */}
       <div className="no-scrollbar pointer-events-none absolute inset-x-3 top-2.5 z-10 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
         {/* Left Floating Pill: SKU Selector + Mode Segmented Control */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+        <FloatingActionPill
+          nowrap
+          className="pointer-events-auto shrink-0 p-1"
+        >
           <select
             aria-label="切换画布 SKU 工程"
             value={activeSku.id}
             onChange={(e) => setSelectedSkuId(e.target.value)}
-            className="max-w-[116px] truncate bg-transparent pl-2 pr-1 text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none xl:max-w-[144px]"
+            className="max-w-[144px] truncate bg-transparent pl-2 pr-1 text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none xl:max-w-[180px]"
           >
             {skus.map((s) => (
               <option key={s.id} value={s.id}>
@@ -3163,7 +3196,7 @@ function NodeCanvasInner() {
             ))}
           </select>
 
-          <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
+          <FloatingPillDivider />
 
           <div
             role="group"
@@ -3214,10 +3247,13 @@ function NodeCanvasInner() {
               分镜表
             </button>
           </div>
-        </div>
+        </FloatingActionPill>
 
         {/* Right Floating Pill: Compute + Safety Valve + Tools + Publish */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+        <FloatingActionPill
+          nowrap
+          className="pointer-events-auto shrink-0 p-1"
+        >
           <button
             type="button"
             data-testid="canvas-compute-transparency-badge"
@@ -3422,7 +3458,7 @@ function NodeCanvasInner() {
                 放弃修改
               </button>
             )}
-        </div>
+        </FloatingActionPill>
       </div>
 
       {/* Bottom-Right Floating Design Agent Trigger */}
@@ -3458,30 +3494,43 @@ function NodeCanvasInner() {
           <FloatingToolDock
             floating
             ariaLabel="工作流左侧工具栏"
+            primaryAction={{
+              icon: Plus,
+              label: '添加节点',
+              shortcut: 'N',
+              active: leftDockTab === 'nodes',
+              testId: 'workflow-dock-add-node',
+              onClick: () =>
+                setLeftDockTab((current) => (current === 'nodes' ? null : 'nodes')),
+            }}
             items={
               [
                 {
                   id: 'nodes',
                   icon: Blocks,
                   label: '节点模块库',
+                  shortcut: '1',
                   testId: 'workflow-dock-nodes',
                 },
                 {
                   id: 'assets',
                   icon: Layers,
                   label: '资产与情绪板',
+                  shortcut: '2',
                   testId: 'workflow-dock-assets',
                 },
                 {
                   id: 'workflows',
                   icon: Workflow,
                   label: 'ComfyUI 模版',
+                  shortcut: '3',
                   testId: 'workflow-dock-workflows',
                 },
                 {
                   id: 'skus',
                   icon: FolderKanban,
                   label: 'SKU 工程',
+                  shortcut: '4',
                   testId: 'workflow-dock-skus',
                 },
               ] as ReadonlyArray<
@@ -4283,10 +4332,10 @@ function NodeCanvasInner() {
 
         {/* Sleek Monochrome Floating Command Dock (DAG Canvas Only) */}
         {canvasViewMode === 'canvas' && (
-        <div
-          role="toolbar"
-          aria-label="画布快捷操作栏"
-          className="no-scrollbar pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:flex-wrap sm:overflow-visible"
+        <FloatingActionPill
+          ariaLabel="画布快捷操作栏"
+          nowrap
+          className="pointer-events-auto px-2 py-1.5 sm:flex-wrap sm:overflow-visible"
         >
           <button
             type="button"
@@ -4520,7 +4569,7 @@ function NodeCanvasInner() {
                 </button>
               </>
             )}
-        </div>
+        </FloatingActionPill>
         )}
       </div>
 

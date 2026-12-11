@@ -58,8 +58,8 @@ export function ModalShell({
         onClick={(event) => event.stopPropagation()}
         className={`flex w-full flex-col border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] ${widthClass} ${
           isDrawer
-            ? 'h-full border-l'
-            : 'max-h-[88vh] overflow-hidden rounded-2xl border'
+            ? 'ef-drawer-enter h-full border-l'
+            : 'ef-modal-enter max-h-[88vh] overflow-hidden rounded-2xl border'
         }`}
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--ef-border)] px-5 py-4">

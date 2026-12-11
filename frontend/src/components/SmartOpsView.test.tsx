@@ -527,5 +527,39 @@ describe('SmartOpsView', () => {
     expect(requests.some((r) => r.url.includes('/workflow/blueprint'))).toBe(true);
     expect(useWorkbenchStore.getState().activeView).toBe('workspace');
     expect(useWorkbenchStore.getState().workspaceSubTab).toBe('workflow');
+
+    // Switch to 素材库 tab and verify top actions are not duplicated in the filter toolbar
+    // and that direct_polish assets localize cleanly with SKU workflow handoff
+    await act(async () => {
+      useWorkbenchStore.setState({
+        assets: [
+          {
+            id: 'asset-polish-1',
+            asset_type: 'generated',
+            url: '/media/grinder_remove_bg.png',
+            label: 'generated',
+            tags: ['direct_polish', 'remove_bg', 'SKU-GRINDER-01'],
+            created_at: '2026-12-11T10:00:00Z',
+          },
+        ],
+      });
+    });
+    await clickSelector('[data-testid="research-tab-library"]');
+    await waitForText('货源图');
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const batchButtons = buttons.filter((btn) => btn.textContent?.includes('转批量任务'));
+    const workflowButtons = buttons.filter(
+      (btn) => btn.textContent?.includes('建工作流') || btn.textContent?.includes('进工作流')
+    );
+    expect(batchButtons).toHaveLength(1);
+    expect(workflowButtons).toHaveLength(1);
+    expect(container.querySelectorAll('[data-testid="library-handoff-batch"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-testid="library-handoff-workflow"]')).toHaveLength(1);
+    expect(container.textContent).toContain('发丝去背 RGBA');
+    expect(container.textContent).toContain('直接精修 · 发丝去背');
+    expect(container.textContent).toContain('SKU-GRINDER-01');
+    expect(container.textContent).not.toContain('direct_polish');
+    expect(container.textContent).not.toContain('remove_bg');
+    expect(buttons.some((btn) => btn.textContent?.trim() === '工作流')).toBe(true);
   });
 });

@@ -178,6 +178,42 @@ async def read_workspace_queue(session: AsyncSession, workspace_id: str) -> dict
     }
 
 
+_DIRECT_POLISH_ASSET_LABELS: dict[str, str] = {
+    "clean_texture": "AI 质感清洗",
+    "remove_bg": "发丝去背 RGBA",
+    "upscale_4k": "4K 超清放大",
+}
+
+_ASSET_TYPE_DISPLAY_LABELS: dict[str, str] = {
+    "source": "货源图",
+    "competitor": "竞品参考",
+    "generated": "AI 生成图",
+    "video": "视频成片",
+    "logo": "Logo 贴图",
+    "cutout": "透明底抠图",
+}
+
+
+def _infer_asset_display(asset: Asset, meta: dict[str, Any]) -> tuple[str, str | None]:
+    tags = [str(tag) for tag in (asset.tags or []) if str(tag).strip()]
+    sku_code = meta.get("sku_code")
+    if not sku_code and len(tags) >= 3 and tags[0] in {"direct_polish", "grid_slice"}:
+        candidate = tags[2].strip()
+        if candidate and candidate != "polish":
+            sku_code = candidate
+    label = meta.get("label")
+    if not label:
+        if len(tags) >= 2 and tags[0] == "direct_polish":
+            label = _DIRECT_POLISH_ASSET_LABELS.get(tags[1], "直接精修")
+        elif len(tags) >= 2 and tags[0] == "grid_slice":
+            label = f"{tags[1]} 分镜切片"
+        elif tags and tags[0] == "imported":
+            label = "外链导入素材"
+        else:
+            label = _ASSET_TYPE_DISPLAY_LABELS.get(asset.asset_type, asset.asset_type)
+    return str(label), str(sku_code) if sku_code else None
+
+
 async def build_state(
     session: AsyncSession,
     *,
@@ -298,14 +334,15 @@ async def build_state(
     seen: set[str] = set()
     for asset in assets:
         meta = asset_meta.get(asset.id) or {}
+        label, inferred_sku_code = _infer_asset_display(asset, meta)
         seen.add(asset.url)
         studio_assets.append(
             {
                 "id": asset.id,
                 "asset_type": asset.asset_type,
                 "url": asset.url,
-                "label": meta.get("label") or asset.asset_type,
-                "sku_code": meta.get("sku_code"),
+                "label": label,
+                "sku_code": inferred_sku_code,
                 "tags": list(asset.tags or []),
                 "created_at": _stamp(asset.created_at),
             }
@@ -862,6 +899,27 @@ async def _delete_single_sku_locked(
             409,
             f"批次 {sku.sku_code} 仍有任务正在渲染或排队中，请先取消后再删除",
         )
+    artifacts = list(
+        (
+            await session.execute(
+                select(SkuArtifact).where(SkuArtifact.sku_id == sku.id)
+            )
+        ).scalars()
+    )
+    sku_meta_entry = (document.get("sku_meta") or {}).get(sku.id) or {}
+    owned_urls: set[str] = {
+        url
+        for url in [
+            *(sku.source_images or []),
+            *(sku.competitor_images or []),
+            sku.cutout_image_url,
+            *(task.output_url for task in tasks),
+            *(art.url for art in artifacts),
+            *(sku_meta_entry.get("logo_urls") or []),
+            *(sku_meta_entry.get("extra_videos") or []),
+        ]
+        if url
+    }
     task_ids = [task.id for task in tasks]
     if task_ids:
         await session.execute(
@@ -879,7 +937,88 @@ async def _delete_single_sku_locked(
     await session.execute(delete(WorkflowRun).where(WorkflowRun.sku_id == sku.id))
     document.get("sku_meta", {}).pop(sku.id, None)
     code = sku.sku_code
+    workspace_id = sku.workspace_id
+    sku_id = sku.id
     await session.delete(sku)
+    await session.flush()
+
+    remaining_skus = list(
+        (
+            await session.execute(
+                select(SkuProject).where(
+                    SkuProject.workspace_id == workspace_id,
+                    SkuProject.id != sku_id,
+                )
+            )
+        ).scalars()
+    )
+    remaining_codes = {other.sku_code for other in remaining_skus}
+    protected_urls: set[str] = set()
+    all_sku_meta = document.get("sku_meta") or {}
+    for other in remaining_skus:
+        other_meta = all_sku_meta.get(other.id) or {}
+        for url in [
+            *(other.source_images or []),
+            *(other.competitor_images or []),
+            other.cutout_image_url,
+            *(other_meta.get("logo_urls") or []),
+            *(other_meta.get("extra_videos") or []),
+        ]:
+            if url:
+                protected_urls.add(url)
+    remaining_artifact_urls = list(
+        (
+            await session.execute(
+                select(SkuArtifact.url).where(
+                    SkuArtifact.workspace_id == workspace_id,
+                    SkuArtifact.sku_id != sku_id,
+                )
+            )
+        ).scalars()
+    )
+    protected_urls.update(url for url in remaining_artifact_urls if url)
+    if remaining_skus:
+        remaining_task_urls = list(
+            (
+                await session.execute(
+                    select(RenderTask.output_url).where(
+                        RenderTask.sku_id.in_([other.id for other in remaining_skus]),
+                        RenderTask.output_url.is_not(None),
+                    )
+                )
+            ).scalars()
+        )
+        protected_urls.update(url for url in remaining_task_urls if url)
+
+    workspace_assets = list(
+        (
+            await session.execute(
+                select(Asset).where(Asset.workspace_id == workspace_id)
+            )
+        ).scalars()
+    )
+    asset_meta = document.get("asset_meta") or {}
+    orphan_asset_ids: list[str] = []
+    for asset in workspace_assets:
+        if asset.url in protected_urls:
+            continue
+        meta = asset_meta.get(asset.id) or {}
+        tags = [str(tag) for tag in (asset.tags or [])]
+        code_exclusive = code not in remaining_codes
+        matches_meta = code_exclusive and meta.get("sku_code") == code
+        matches_tag = (
+            code_exclusive
+            and len(tags) >= 3
+            and tags[0] in {"direct_polish", "grid_slice"}
+            and tags[2] == code
+        )
+        matches_url = bool(asset.url and asset.url in owned_urls)
+        if matches_meta or matches_tag or matches_url:
+            orphan_asset_ids.append(asset.id)
+    if orphan_asset_ids:
+        await session.execute(delete(Asset).where(Asset.id.in_(orphan_asset_ids)))
+        for asset_id in orphan_asset_ids:
+            asset_meta.pop(asset_id, None)
     return code
 
 
@@ -1402,7 +1541,16 @@ async def plan_sku(session: AsyncSession, sku_id: str, body: dict, arq: Any) -> 
         raise WorkbenchError(409, "策划期间画布或商品资料已更新，请刷新后重试")
     document = load()
     meta = document["sku_meta"].setdefault(sku.id, {})
-    mode = body.get("enqueueMode") or ("image_and_video" if body.get("autoEnqueueImages") else "none")
+    mode = body.get("enqueueMode") or body.get("enqueue_mode") or (
+        "image_and_video"
+        if (
+            body.get("autoEnqueueImages")
+            or body.get("autoEnqueue")
+            or body.get("auto_enqueue")
+            or body.get("enqueue")
+        )
+        else "none"
+    )
     specs = [item.model_dump() for item in plan.tasks]
     if mode == "video_only":
         specs = [item for item in specs if item["task_type"] == "video"] or specs
@@ -2178,7 +2326,12 @@ async def detect_task_text(
 
 
 async def translate_copy(body: dict) -> dict:
-    lang = str(body.get("targetLang") or body.get("lang") or "en").strip().lower()
+    lang = str(
+        body.get("targetLang")
+        or body.get("target_lang")
+        or body.get("lang")
+        or "en"
+    ).strip().lower()
     title = str(body.get("title") or "")
     sub = str(body.get("sub") or "")
     style = str(body.get("copyStyle") or body.get("copy_style") or "luxury_minimal")

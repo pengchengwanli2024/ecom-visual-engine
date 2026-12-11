@@ -1368,12 +1368,14 @@ async def post_plan(sku_id: str, body: dict, request: Request, session: AsyncSes
 
 @router.post("/api/skus/{sku_id}/workflow/blueprint")
 async def post_blueprint(sku_id: str, body: dict, request: Request, session: AsyncSession = Depends(get_db_session)) -> JSONResponse:
-    spec = blueprint_spec(str(body.get("blueprintId") or ""))
+    blueprint_id = str(body.get("blueprintId") or body.get("blueprint_id") or "")
+    spec = blueprint_spec(blueprint_id)
     if not spec:
         return _fail(404, "没有这个工作流模板")
+    auto_enqueue = bool(body.get("autoEnqueue") or body.get("auto_enqueue"))
     return await _mutate_and_publish(
         session,
-        commit_workflow(session, sku_id, spec, str(body.get("mode") or "replace"), bool(body.get("autoEnqueue")), _arq(request)),
+        commit_workflow(session, sku_id, spec, str(body.get("mode") or "replace"), auto_enqueue, _arq(request)),
     )
 
 
