@@ -28,12 +28,17 @@ import {
 } from '@xyflow/react';
 import {
   Activity,
+  Aperture,
   ArrowLeft,
   Blocks,
+  BookmarkPlus,
   Bot,
   Check,
+  Clapperboard,
   Clock,
   CloudUpload,
+  Eye,
+  EyeOff,
   FileJson,
   FileText,
   Film,
@@ -54,6 +59,7 @@ import {
   Save,
   Search,
   Server,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -81,10 +87,12 @@ import type {
   NodeModuleCategory,
   NodeModuleDefinition,
   OAuthProviderId,
+  RenderTask,
   SupportedLanguageCode,
   WorkflowRun,
   WorkflowValidationResult,
 } from '../types/workbench';
+import { CinemaOpticsPanel } from './Canvas/CinemaOpticsPanel';
 import { CanvasAgentPanel } from './CanvasAgentPanel';
 import {
   CodeNode,
@@ -112,6 +120,7 @@ import {
   cloneCanvasSnapshot as cloneSnapshot,
   defaultEdgeColor,
   serializeCanvasJson,
+  topologicalWorkflowOrder,
   type CanvasHistorySnapshot as HistorySnapshot,
 } from '../utils/workflowGraph';
 import {
@@ -157,6 +166,74 @@ const nodeTypes = {
 
 const MAX_HISTORY = 40;
 
+type DryRunMode = 'manual_preview' | 'auto_execute';
+
+interface DryRunPreviewPlan {
+  order: string[];
+  valid: boolean;
+  errorCount: number;
+  warningCount: number;
+  totalCredits: number;
+  totalSeconds: number;
+  perNode: Record<
+    string,
+    { step: number; credits: number; seconds: number; label: string }
+  >;
+  ranAt: string;
+}
+
+const NODE_TYPE_LABELS: Record<string, string> = {
+  sourceNode: '货源底图',
+  brandNode: '品牌基因',
+  plannerNode: 'VLM 策划',
+  renderNode: 'AI 渲染',
+  promptNode: '创意指令',
+  translateNode: '多语本地化',
+  exportNode: '导出同步',
+  triggerNode: '触发器',
+  llmNode: 'LLM 推理',
+  conditionNode: '条件分支',
+  codeNode: '代码转换',
+  mergeNode: '数据汇合',
+  httpNode: 'HTTP 接口',
+  customNode: '自定义模块',
+};
+
+function estimateNodeResource(
+  node: Node<CustomNodeData>,
+  taskMap: Map<string, RenderTask>
+): { credits: number; seconds: number } {
+  if (node.type === 'renderNode') {
+    const task = node.data.taskId ? taskMap.get(node.data.taskId) : undefined;
+    if (task?.task_type === 'video') {
+      return { credits: 6, seconds: 22 };
+    }
+    return { credits: 2, seconds: 8 };
+  }
+  if (
+    node.type === 'plannerNode' ||
+    node.type === 'llmNode' ||
+    node.type === 'translateNode'
+  ) {
+    return { credits: 1, seconds: 4 };
+  }
+  if (node.type === 'exportNode' || node.type === 'httpNode') {
+    return { credits: 0, seconds: 2 };
+  }
+  return { credits: 0, seconds: 1 };
+}
+
+function mergeOpticsIntoPrompt(
+  existing: string | undefined,
+  compiledPrompt: string
+): string {
+  const cleaned = (existing || '')
+    .replace(/\n?\[Cinema Optics:[\s\S]*?\]/g, '')
+    .trim();
+  const block = `[Cinema Optics: ${compiledPrompt}]`;
+  return cleaned ? `${cleaned}\n${block}` : block;
+}
+
 function NodeCanvasInner() {
   const {
     skus,
@@ -192,6 +269,7 @@ function NodeCanvasInner() {
     triggerVideos,
     openStudioForTask,
     openCopilot,
+    createSkill,
     setNotice,
   } = useWorkbenchStore();
 
@@ -230,7 +308,15 @@ function NodeCanvasInner() {
   // Socratic multi-turn conversational workflow architect panel toggle
   const [isNlBuilderOpen, setIsNlBuilderOpen] = useState(false);
 
-  const [canvasViewMode, setCanvasViewMode] = useState<'canvas' | 'storyboard'>('canvas');
+  const [canvasViewMode, setCanvasViewMode] = useState<
+    'canvas' | 'agent_storyboard' | 'storyboard'
+  >('canvas');
+  const [hideEdges, setHideEdges] = useState(false);
+  const [dryRunMode, setDryRunMode] = useState<DryRunMode>('auto_execute');
+  const [dryRunPlan, setDryRunPlan] = useState<DryRunPreviewPlan | null>(null);
+  const [dryRunRunning, setDryRunRunning] = useState(false);
+  const [opticsPanelOpen, setOpticsPanelOpen] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
 
   // Unified Lovart / TapNow selection state: inline node quick-edit by default, right inspector strictly on demand
@@ -349,6 +435,7 @@ function NodeCanvasInner() {
   const openInspectorHandler = useCallback(
     (nodeId: string, tab: 'params' | 'chat' | 'comfy' = 'params') => {
       setIsAgentPanelOpen(false);
+      setOpticsPanelOpen(false);
       setSelectedEdgeId(null);
       setSelectedNodeId(nodeId);
       setInspectorInitialTab(tab);
@@ -442,6 +529,7 @@ function NodeCanvasInner() {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setInspectorOpen(false);
+    setDryRunPlan(null);
     setPast([]);
     setFuture([]);
     dragStartRef.current = null;
@@ -1133,14 +1221,367 @@ function NodeCanvasInner() {
     }
   }, [scope, cancelWorkflowRun, applyWorkflowRun, setNotice]);
 
+  const activeSkuTasks = useMemo(
+    () => (activeSku ? tasks.filter((t) => t.sku_id === activeSku.id) : []),
+    [tasks, activeSku]
+  );
+
+  const skuTaskMap = useMemo(() => {
+    const map = new Map<string, RenderTask>();
+    for (const task of activeSkuTasks) {
+      map.set(task.id, task);
+      if (task.node_id) map.set(task.node_id, task);
+    }
+    return map;
+  }, [activeSkuTasks]);
+
+  const workflowEstimate = useMemo(() => {
+    let credits = 0;
+    let seconds = 0;
+    for (const node of nodes) {
+      const est = estimateNodeResource(node, skuTaskMap);
+      credits += est.credits;
+      seconds += est.seconds;
+    }
+    return { credits, seconds, nodeCount: nodes.length };
+  }, [nodes, skuTaskMap]);
+
+  const renderedEdges = useMemo(
+    () => (hideEdges ? edges.map((e) => ({ ...e, hidden: true })) : edges),
+    [edges, hideEdges]
+  );
+
+  const storyboardOrderedNodes = useMemo(() => {
+    if (nodes.length === 0) return [];
+    const { order, cycleNodeIds } = topologicalWorkflowOrder(nodes, edges);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const orderedIds = [...order, ...cycleNodeIds];
+    const seen = new Set(orderedIds);
+    for (const n of nodes) {
+      if (!seen.has(n.id)) orderedIds.push(n.id);
+    }
+    return orderedIds
+      .map((id) => byId.get(id))
+      .filter((n): n is Node<CustomNodeData> => Boolean(n));
+  }, [nodes, edges]);
+
+  const opticsTargetNode = useMemo(
+    () =>
+      selectedNode ??
+      nodes.find((n) => n.type === 'renderNode') ??
+      nodes.find((n) => n.type === 'promptNode') ??
+      nodes[0] ??
+      null,
+    [selectedNode, nodes]
+  );
+
+  const opticsTargetLabel = useMemo(() => {
+    if (!opticsTargetNode) return null;
+    if (opticsTargetNode.type === 'renderNode' && opticsTargetNode.data.taskId) {
+      const linked = skuTaskMap.get(opticsTargetNode.data.taskId);
+      if (linked?.title) return linked.title;
+    }
+    return (
+      opticsTargetNode.data.label ||
+      NODE_TYPE_LABELS[opticsTargetNode.type || ''] ||
+      opticsTargetNode.id
+    );
+  }, [opticsTargetNode, skuTaskMap]);
+
+  const handleDryRunPreview = useCallback(async () => {
+    if (!activeSku || dryRunRunning) return;
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    if (currentNodes.length === 0) {
+      setNotice({ type: 'info', text: '当前画布为空，请先添加节点' });
+      return;
+    }
+    setDryRunRunning(true);
+    try {
+      await persistCurrentCanvas(true);
+      const validation = await validateWorkflow(activeSku.id);
+      const { order, cycleNodeIds } = topologicalWorkflowOrder(
+        currentNodes,
+        currentEdges
+      );
+      const fullOrder = [...order, ...cycleNodeIds];
+      const byId = new Map(currentNodes.map((n) => [n.id, n]));
+      const perNode: DryRunPreviewPlan['perNode'] = {};
+      let totalCredits = 0;
+      let totalSeconds = 0;
+
+      fullOrder.forEach((id, idx) => {
+        const node = byId.get(id);
+        if (!node) return;
+        const est = estimateNodeResource(node, skuTaskMap);
+        const linkedTask =
+          node.type === 'renderNode' && node.data.taskId
+            ? skuTaskMap.get(node.data.taskId)
+            : undefined;
+        totalCredits += est.credits;
+        totalSeconds += est.seconds;
+        perNode[id] = {
+          step: idx + 1,
+          credits: est.credits,
+          seconds: est.seconds,
+          label:
+            linkedTask?.title ||
+            node.data.label ||
+            NODE_TYPE_LABELS[node.type || ''] ||
+            node.id,
+        };
+      });
+
+      const issues = validation?.issues || [];
+      const errorCount = issues.filter((i) => i.severity === 'error').length;
+      const warningCount = issues.filter((i) => i.severity === 'warning').length;
+      const valid = validation ? validation.valid && errorCount === 0 : cycleNodeIds.length === 0;
+
+      if (validation) {
+        setWorkflowValidation(validation);
+      }
+      setDryRunPlan({
+        order: fullOrder,
+        valid,
+        errorCount,
+        warningCount,
+        totalCredits,
+        totalSeconds,
+        perNode,
+        ranAt: new Date().toISOString(),
+      });
+
+      if (!valid && errorCount > 0) {
+        setWorkflowValidationOpen(true);
+        setNotice({
+          type: 'error',
+          text: `手动预演发现 ${errorCount} 项拓扑错误，未触发扣费，请修复后再执行`,
+        });
+      } else {
+        setWorkflowValidationOpen(false);
+        setNotice({
+          type: 'info',
+          text: `手动预演模式已就绪：全图 ${currentNodes.length} 节点校验通过，未触发扣费，确认后切换自动执行或点击单节点运行`,
+        });
+      }
+    } finally {
+      setDryRunRunning(false);
+    }
+  }, [
+    activeSku,
+    dryRunRunning,
+    getNodes,
+    getEdges,
+    persistCurrentCanvas,
+    validateWorkflow,
+    skuTaskMap,
+    setNotice,
+  ]);
+
+  const handleInjectCinemaOptics = useCallback(
+    async (compiledPrompt: string, opticsSummary: string) => {
+      if (!activeSku) return;
+      const currentNodes = getNodes();
+      const currentEdges = getEdges();
+      const target =
+        currentNodes.find((n) => n.id === selectedNodeId) ??
+        currentNodes.find((n) => n.type === 'renderNode') ??
+        currentNodes.find((n) => n.type === 'promptNode') ??
+        currentNodes[0] ??
+        null;
+
+      if (!target) {
+        setNotice({
+          type: 'error',
+          text: '当前画布为空，请先添加节点后再注入电影光学参数',
+        });
+        return;
+      }
+
+      takeSnapshot();
+      let targetLabel =
+        target.data.label || NODE_TYPE_LABELS[target.type || ''] || target.id;
+      let nextPrompt = mergeOpticsIntoPrompt(target.data.promptText, compiledPrompt);
+
+      if (target.type === 'renderNode' && target.data.taskId) {
+        const linkedTask = skuTaskMap.get(target.data.taskId);
+        if (linkedTask) {
+          targetLabel = linkedTask.title || targetLabel;
+          nextPrompt = mergeOpticsIntoPrompt(
+            linkedTask.prompt_payload.positive_prompt,
+            compiledPrompt
+          );
+          await updateTask(linkedTask.id, { positive_prompt: nextPrompt });
+        }
+      }
+
+      const nextNodes = currentNodes.map((n) => {
+        if (n.id !== target.id) return n;
+        const nextCustomFields = {
+          ...(n.data.customFields || {}),
+          opticsSummary,
+        };
+        if (n.type === 'llmNode') {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              promptText: nextPrompt,
+              systemPrompt: mergeOpticsIntoPrompt(
+                n.data.systemPrompt,
+                compiledPrompt
+              ),
+              customFields: nextCustomFields,
+            },
+          };
+        }
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            promptText: nextPrompt,
+            customFields: nextCustomFields,
+          },
+        };
+      });
+
+      rfSetNodes(
+        nextNodes.map((n) => (n.selected ? { ...n, selected: false } : n))
+      );
+      await saveCanvasJson(
+        activeSku.id,
+        serializeCanvasSnapshot(activeSku.id, nextNodes, currentEdges)
+      );
+      setNotice({
+        type: 'info',
+        text: `已将电影光学参数（${opticsSummary}）注入节点「${targetLabel}」提示词`,
+      });
+    },
+    [
+      activeSku,
+      getNodes,
+      getEdges,
+      selectedNodeId,
+      takeSnapshot,
+      skuTaskMap,
+      updateTask,
+      rfSetNodes,
+      saveCanvasJson,
+      serializeCanvasSnapshot,
+      setNotice,
+    ]
+  );
+
+  const handleSaveAsTemplate = useCallback(async () => {
+    if (!activeSku || savingTemplate) return;
+    const currentNodes = getNodes();
+    const currentEdges = getEdges();
+    if (currentNodes.length === 0) {
+      setNotice({
+        type: 'error',
+        text: '当前画布为空，请先编排节点再存为流程模板',
+      });
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      const snapshot = serializeCanvasSnapshot(
+        activeSku.id,
+        currentNodes,
+        currentEdges
+      );
+      const templateName = `${
+        activeSku.product_name || activeSku.sku_code
+      } · 流程模板`;
+      const nodeListSummary = currentNodes
+        .map(
+          (n, idx) =>
+            `${idx + 1}. ${
+              n.data.label || NODE_TYPE_LABELS[n.type || ''] || n.type || '节点'
+            } (${n.type})`
+        )
+        .join('\n');
+      const instructions = [
+        `来源工程：${activeSku.sku_code} · ${activeSku.product_name}`,
+        `节点拓扑：${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线`,
+        nodeListSummary,
+        '',
+        '```json',
+        JSON.stringify(
+          { nodes: snapshot.nodes, edges: snapshot.edges },
+          null,
+          2
+        ),
+        '```',
+      ].join('\n');
+
+      try {
+        const storageKey = 'ef_canvas_workflow_templates_v1';
+        const raw = window.localStorage.getItem(storageKey);
+        const existing = raw ? (JSON.parse(raw) as unknown[]) : [];
+        const entry = {
+          id: `tpl_${Date.now().toString(36)}`,
+          name: templateName,
+          sku_code: activeSku.sku_code,
+          node_count: snapshot.nodes.length,
+          edge_count: snapshot.edges.length,
+          canvas_json: snapshot,
+          saved_at: new Date().toISOString(),
+        };
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify([entry, ...(Array.isArray(existing) ? existing.slice(0, 19) : [])])
+        );
+      } catch {
+        // Ignore storage quota / SSR restrictions
+      }
+
+      const created = await createSkill({
+        name: templateName,
+        category: 'workflow',
+        version: '1.0.0',
+        description: `封装自画布 ${activeSku.sku_code}（${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线），可在团队流程模板与技能库复用。`,
+        instructions,
+        trigger_keywords: [activeSku.sku_code, 'workflow-template', '流程模板'],
+      });
+
+      if (created) {
+        setNotice({
+          type: 'info',
+          text: `已将当前画布（${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线）存为团队流程模板「${created.name}」`,
+        });
+      } else {
+        setNotice({
+          type: 'info',
+          text: `已将当前画布（${snapshot.nodes.length} 节点 / ${snapshot.edges.length} 连线）保存为本地流程模板「${templateName}」`,
+        });
+      }
+    } finally {
+      setSavingTemplate(false);
+    }
+  }, [
+    activeSku,
+    savingTemplate,
+    getNodes,
+    getEdges,
+    serializeCanvasSnapshot,
+    createSkill,
+    setNotice,
+  ]);
+
   const handleRunWorkflowGraph = useCallback(async (
     resumeRun?: WorkflowRun,
     source: 'draft' | 'published' = 'draft',
+    bypassDryRun = false,
   ) => {
     if (!skuId || startRequestRef.current || activeWorkflowRunIdRef.current) return;
     const draft = !resumeRun && source === 'draft';
     if (draft && getNodes().length === 0) {
       setNotice({ type: 'info', text: '当前画布为空，请先添加节点' });
+      return;
+    }
+    if (draft && dryRunMode === 'manual_preview' && !bypassDryRun) {
+      await handleDryRunPreview();
       return;
     }
     const request = { cancelled: false };
@@ -1171,8 +1612,8 @@ function NodeCanvasInner() {
         setCancellingFlow(false);
       }
     }
-  }, [skuId, getNodes, getEdges, setNotice, saveCanvasJson, serializeCanvasSnapshot,
-    startWorkflowRun, cancelWorkflowRun, applyWorkflowRun]);
+  }, [skuId, getNodes, getEdges, setNotice, dryRunMode, handleDryRunPreview, saveCanvasJson,
+    serializeCanvasSnapshot, startWorkflowRun, cancelWorkflowRun, applyWorkflowRun]);
 
   const attachNodeCallbacks = useCallback(
     (node: Node<CustomNodeData>): Node<CustomNodeData> => ({
@@ -1180,8 +1621,8 @@ function NodeCanvasInner() {
       data: {
         ...node.data,
         nodeType: node.type,
-        inspectorOpen,
-        isSelected: node.id === selectedNodeId,
+        inspectorOpen: inspectorOpen || opticsPanelOpen,
+        isSelected: !opticsPanelOpen && node.id === selectedNodeId,
         commentCount: commentCountByNode[node.id] || 0,
         onSelectNode: selectNodeHandler,
         onOpenInspector: openInspectorHandler,
@@ -1199,6 +1640,7 @@ function NodeCanvasInner() {
     }),
     [
       inspectorOpen,
+      opticsPanelOpen,
       selectedNodeId,
       commentCountByNode,
       selectNodeHandler,
@@ -2037,11 +2479,6 @@ function NodeCanvasInner() {
   const handlePersistCanvas = () => persistCurrentCanvas(false);
 
 
-  const activeSkuTasks = useMemo(
-    () => (activeSku ? tasks.filter((t) => t.sku_id === activeSku.id) : []),
-    [tasks, activeSku]
-  );
-
   if (!activeSku) {
     return (
       <div className="flex h-full items-center justify-center bg-[#090A0D] text-sm text-[#8B92A1]">
@@ -2052,7 +2489,7 @@ function NodeCanvasInner() {
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-[#090A0D]">
-      {/* Infinite TapNow React Flow Canvas OR YingCe Structured Storyboard Table */}
+      {/* Infinite TapNow React Flow Canvas OR Wire-Free Agent Storyboard OR Structured Storyboard Table */}
       {canvasViewMode === 'canvas' ? (
         <div
           className="h-full w-full"
@@ -2061,7 +2498,7 @@ function NodeCanvasInner() {
         >
           <ReactFlow
             nodes={nodes}
-            edges={edges}
+            edges={renderedEdges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onBeforeDelete={handleBeforeDelete}
@@ -2079,6 +2516,7 @@ function NodeCanvasInner() {
               setSelectedEdgeId(edge.id);
               setInspectorOpen(true);
               setIsAgentPanelOpen(false);
+              setOpticsPanelOpen(false);
             }}
             onPaneClick={() => {
               setSelectedNodeId(null);
@@ -2166,6 +2604,265 @@ function NodeCanvasInner() {
             </div>
           )}
         </div>
+      ) : canvasViewMode === 'agent_storyboard' ? (
+        <div
+          data-testid="agent-storyboard-view"
+          className="h-full w-full overflow-y-auto bg-[var(--ef-bg)] px-4 pb-28 pt-20 sm:px-6"
+        >
+          <div className="mx-auto max-w-[1360px] space-y-4">
+            {/* Wire-Free Agent Storyboard Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3.5 shadow-[var(--ef-shadow-card)]">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ef-ink)]">
+                    <Clapperboard className="h-4 w-4 text-[#E5A93C]" />
+                    Agent 故事板 · 无连线视觉分镜流
+                  </span>
+                  <span className="rounded-md bg-[var(--ef-accent-tint)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--ef-accent)]">
+                    {activeSku.sku_code}
+                  </span>
+                  <span className="rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                    预估 ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--ef-ink-muted)]">
+                  按执行拓扑自动排布 {storyboardOrderedNodes.length} 个创作节点，屏蔽复杂连线，选中任意卡片即可一键注入光学布光或跳转精修台。
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAgentPanelOpen(false);
+                    setInspectorOpen(false);
+                    setOpticsPanelOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-3 py-1.5 text-xs font-medium text-[var(--ef-accent)] transition-colors hover:bg-[#E5A93C]/20"
+                >
+                  <Aperture className="h-3.5 w-3.5" />
+                  调镜头与布光
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCanvasViewMode('canvas')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                >
+                  <Workflow className="h-3.5 w-3.5 text-[#E5A93C]" />
+                  返回 DAG 节点图
+                </button>
+              </div>
+            </div>
+
+            {storyboardOrderedNodes.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] py-16 text-center">
+                <p className="text-sm font-medium text-[var(--ef-ink)]">当前工程尚无工作流节点</p>
+                <button
+                  type="button"
+                  onClick={() => setIsNlBuilderOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111827]"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  AI 对话生成分镜流
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {storyboardOrderedNodes.map((node, idx) => {
+                  const linkedTask =
+                    node.type === 'renderNode' && node.data.taskId
+                      ? skuTaskMap.get(node.data.taskId)
+                      : undefined;
+                  const est = estimateNodeResource(node, skuTaskMap);
+                  const dryStep = dryRunPlan?.perNode[node.id];
+                  const isSelected = node.id === selectedNodeId;
+                  const nodeTitle =
+                    linkedTask?.title ||
+                    node.data.label ||
+                    NODE_TYPE_LABELS[node.type || ''] ||
+                    node.id;
+                  const typeBadge =
+                    NODE_TYPE_LABELS[node.type || ''] || node.data.badge || '节点';
+                  const modelBadge =
+                    linkedTask?.prompt_payload.model_id ||
+                    node.data.modelId ||
+                    (node.type === 'renderNode'
+                      ? linkedTask?.task_type === 'video'
+                        ? engineConfig.default_video_model
+                        : engineConfig.default_image_model
+                      : node.type === 'plannerNode'
+                      ? 'VLM Director'
+                      : '');
+                  const opticsBadge = node.data.customFields?.opticsSummary;
+                  const promptSnippet =
+                    linkedTask?.prompt_payload.positive_prompt ||
+                    node.data.promptText ||
+                    node.data.systemPrompt ||
+                    node.data.codeBody ||
+                    (node.type === 'sourceNode'
+                      ? `主商品：${activeSku.product_name}（${activeSku.source_images.length} 张货源图）`
+                      : node.type === 'brandNode'
+                      ? `${activeBrand?.name || 'BrandDNA'} · ${activeBrand?.lighting_style || '棚拍柔光'} · ${activeBrand?.camera_lens || '50mm'}`
+                      : '点击「切换节点精修」微调参数与上游绑定');
+                  const previewUrl =
+                    linkedTask?.output_url ||
+                    (node.type === 'sourceNode'
+                      ? activeSku.source_images[0] || activeSku.cutout_image_url
+                      : null);
+
+                  return (
+                    <article
+                      key={node.id}
+                      data-testid={`storyboard-card-${node.id}`}
+                      onClick={() => setSelectedNodeId(node.id)}
+                      className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)] transition-all ${
+                        isSelected
+                          ? 'border-[#E5A93C] ring-2 ring-[#E5A93C]/30'
+                          : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
+                      }`}
+                    >
+                      {/* Card Header */}
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="inline-flex h-5 min-w-[26px] shrink-0 items-center justify-center rounded-md bg-[#E5A93C] px-1.5 font-mono-tabular text-[10px] font-bold text-[#111827]">
+                            #{dryStep?.step ?? idx + 1}
+                          </span>
+                          <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                            {nodeTitle}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                          {typeBadge}
+                        </span>
+                      </div>
+
+                      {/* Visual Preview Thumbnail */}
+                      <div className="relative h-36 w-full overflow-hidden bg-[var(--ef-surface-subtle)]">
+                        {previewUrl ? (
+                          <SafeImage src={previewUrl} alt={nodeTitle} />
+                        ) : node.type === 'brandNode' && activeBrand ? (
+                          <div className="flex h-full flex-col items-center justify-center gap-2 p-3">
+                            <div className="flex items-center gap-2">
+                              {[
+                                activeBrand.color_palette.primary,
+                                activeBrand.color_palette.accent,
+                                activeBrand.color_palette.bg,
+                              ].map((hex, cIdx) => (
+                                <span
+                                  key={`${hex}-${cIdx}`}
+                                  className="h-8 w-8 rounded-xl border border-black/10 shadow-xs"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                              {activeBrand.name} · {activeBrand.camera_lens}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[var(--ef-ink-muted)]">
+                            {linkedTask?.task_type === 'video' ? (
+                              <Film className="h-6 w-6 text-[#6366F1]" />
+                            ) : node.type === 'plannerNode' || node.type === 'llmNode' ? (
+                              <Sparkles className="h-6 w-6 text-[#E5A93C]" />
+                            ) : (
+                              <Workflow className="h-6 w-6 opacity-55" />
+                            )}
+                            <span className="text-[11px]">
+                              {linkedTask ? '待渲染或生成中' : typeBadge}
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Estimated Cost & QA Overlay */}
+                        <div className="absolute right-2 top-2 flex items-center gap-1">
+                          <span className="rounded-md border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-ink)] shadow-xs">
+                            ~{est.credits} 积分 · ~{est.seconds}s
+                          </span>
+                        </div>
+                        {linkedTask?.qa_score != null && (
+                          <span
+                            data-photo-scrim="true"
+                            className="absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-white"
+                          >
+                            QA {linkedTask.qa_score.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Badges + Inline Prompt Snippet */}
+                      <div className="flex flex-1 flex-col gap-2 p-3">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {modelBadge && (
+                            <span className="max-w-full truncate rounded-md border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                              {modelBadge}
+                            </span>
+                          )}
+                          {opticsBadge && (
+                            <span className="max-w-full truncate rounded-md border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ef-accent)]">
+                              {opticsBadge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="line-clamp-3 flex-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
+                          {promptSnippet}
+                        </p>
+
+                        {/* Card Footer Actions */}
+                        <div
+                          className="flex items-center gap-1.5 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedNodeId(node.id);
+                              setCanvasViewMode('canvas');
+                              setInspectorOpen(true);
+                              setInspectorInitialTab('params');
+                              setOpticsPanelOpen(false);
+                            }}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                          >
+                            <SlidersHorizontal className="h-3 w-3 text-[#E5A93C]" />
+                            切换节点精修
+                          </button>
+                          {linkedTask?.output_url ? (
+                            <button
+                              type="button"
+                              onClick={() => openStudioForTask(linkedTask.id)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] transition-colors hover:bg-[#EEB854]"
+                            >
+                              <Paintbrush className="h-3 w-3" />
+                              去精修台
+                            </button>
+                          ) : linkedTask ? (
+                            <button
+                              type="button"
+                              onClick={() => void enqueueTask(linkedTask.id)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/12 px-2.5 py-1.5 text-[11px] font-medium text-[#22C55E] transition-colors hover:bg-[#22C55E]/20"
+                            >
+                              <Play className="h-3 w-3" />
+                              单节点运行
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleExecuteSingleNode(node.id)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
+                            >
+                              <Zap className="h-3 w-3 text-[#E5A93C]" />
+                              试跑
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       ) : (
         <StoryboardTableView
           sku={activeSku}
@@ -2176,42 +2873,198 @@ function NodeCanvasInner() {
         />
       )}
 
-      {/* Top-Left Floating Context Strip + Canvas/Storyboard Switch */}
-      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center gap-2 overflow-x-auto pb-1 sm:inset-x-auto sm:left-4 sm:right-40 sm:top-4 sm:flex-wrap sm:overflow-visible sm:pb-0">
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] px-2.5 py-1.5 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+      {/* TapNow Airy Top Canvas Control Bar */}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:left-4 sm:right-36 sm:top-3 sm:pb-0">
+        {/* Group 1: Back to Matrix + SKU Switcher */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)]">
           <button
             type="button"
             onClick={() => setActiveView('matrix')}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-medium text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             矩阵
           </button>
 
-          <span className="h-3.5 w-[1px] bg-white/[0.1]" aria-hidden="true" />
+          <span className="h-3.5 w-[1px] bg-[var(--ef-border-strong)]" aria-hidden="true" />
 
           <select
             aria-label="切换画布 SKU 工程"
             value={activeSku.id}
             onChange={(e) => setSelectedSkuId(e.target.value)}
-            className="max-w-[148px] truncate bg-transparent text-xs font-medium text-[#F3F4F6] focus:outline-none sm:max-w-[260px]"
+            className="max-w-[132px] truncate bg-transparent text-xs font-medium text-[var(--ef-ink)] focus:outline-none sm:max-w-[164px]"
           >
             {skus.map((s) => (
-              <option key={s.id} value={s.id} className="bg-[#13151C]">
+              <option key={s.id} value={s.id}>
                 {s.sku_code} · {s.product_name}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md">
+        {/* Group 2: TapNow Dual-Mode Switch (经典 DAG 节点图 ↔ Agent 故事板 + 分镜表) */}
+        <div
+          role="group"
+          aria-label="画布与分镜表视图切换"
+          className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
+        >
+          <button
+            type="button"
+            data-testid="mode-dag-btn"
+            aria-pressed={canvasViewMode === 'canvas'}
+            onClick={() => setCanvasViewMode('canvas')}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              canvasViewMode === 'canvas'
+                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <Workflow className="h-3.5 w-3.5" />
+            经典 DAG 节点图
+          </button>
+          <button
+            type="button"
+            data-testid="mode-agent-storyboard-btn"
+            aria-pressed={canvasViewMode === 'agent_storyboard'}
+            onClick={() => setCanvasViewMode('agent_storyboard')}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              canvasViewMode === 'agent_storyboard'
+                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <Clapperboard className="h-3.5 w-3.5" />
+            Agent 故事板
+          </button>
+          <button
+            type="button"
+            aria-pressed={canvasViewMode === 'storyboard'}
+            title="分镜剧本表"
+            onClick={() => setCanvasViewMode('storyboard')}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              canvasViewMode === 'storyboard'
+                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <Table2 className="h-3.5 w-3.5" />
+            分镜表
+          </button>
+        </div>
+
+        {/* Group 3: TapNow Dry-Run Safety Valve + Live Estimated Cost Badge */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+          <button
+            type="button"
+            data-testid="dry-run-toggle"
+            aria-pressed={dryRunMode === 'manual_preview'}
+            title={
+              dryRunMode === 'manual_preview'
+                ? '已开启手动预演安全阀：运行工作流仅校验拓扑与预估消耗，0 扣费'
+                : '当前为自动执行模式，点击可切换为手动预演（Dry-Run 0 扣费）'
+            }
+            onClick={() => {
+              const next: DryRunMode =
+                dryRunMode === 'manual_preview' ? 'auto_execute' : 'manual_preview';
+              setDryRunMode(next);
+              if (next === 'auto_execute') {
+                setDryRunPlan(null);
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              dryRunMode === 'manual_preview'
+                ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
+                : 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#22C55E]'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {dryRunMode === 'manual_preview' ? '手动预演 · 0 扣费' : '自动执行'}
+          </button>
           <span
-            className={`inline-flex items-center gap-1 px-2 py-1 font-mono-tabular text-[10px] ${
+            data-testid="workflow-cost-estimate"
+            className="whitespace-nowrap px-1.5 font-mono-tabular text-[10px] font-medium text-[var(--ef-ink-secondary)]"
+            title={`共 ${workflowEstimate.nodeCount} 个节点实时预估`}
+          >
+            预估 ~{workflowEstimate.credits} 积分 / ~{workflowEstimate.seconds}s
+          </span>
+        </div>
+
+        {/* Group 4: TapNow Canvas Tools (Edge Visibility + Cinema Optics + Save as Template) */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+          {canvasViewMode === 'canvas' && (
+            <button
+              type="button"
+              data-testid="toggle-hide-edges"
+              aria-pressed={hideEdges}
+              onClick={() => setHideEdges((v) => !v)}
+              title={hideEdges ? '恢复显示节点连线' : '暂时隐藏连线以获得清爽画布视野'}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                hideEdges
+                  ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] font-semibold'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              {hideEdges ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              {hideEdges ? '显示连线' : '隐藏连线'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="toggle-cinema-optics"
+            aria-pressed={opticsPanelOpen}
+            onClick={() => {
+              const next = !opticsPanelOpen;
+              setOpticsPanelOpen(next);
+              if (next) {
+                setIsAgentPanelOpen(false);
+                setInspectorOpen(false);
+                setSelectedEdgeId(null);
+                rfSetNodes((nds) =>
+                  nds.map((n) => (n.selected ? { ...n, selected: false } : n))
+                );
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              opticsPanelOpen
+                ? 'bg-[#E5A93C] font-semibold text-[#111827]'
+                : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <Aperture className="h-3.5 w-3.5" />
+            镜头与 3D 布光
+          </button>
+
+          <button
+            type="button"
+            data-testid="save-as-template-btn"
+            disabled={savingTemplate || nodes.length === 0}
+            onClick={() => void handleSaveAsTemplate()}
+            title="将当前画布节点与连线打包保存为可复用流程模板"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
+          >
+            {savingTemplate ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <BookmarkPlus className="h-3.5 w-3.5 text-[#E5A93C]" />
+            )}
+            存为流程模板
+          </button>
+        </div>
+
+        {/* Group 5: Workflow Publish & Validation Strip */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-1 font-mono-tabular text-[10px] ${
               !activeSku.workflow_version
-                ? 'text-[#FDE68A]'
+                ? 'text-[#F59E0B]'
                 : activeSku.workflow_has_unpublished_changes
                 ? 'text-[#F59E0B]'
-                : 'text-[#86EFAC]'
+                : 'text-[#22C55E]'
             }`}
             title={
               activeSku.workflow_published_at
@@ -2233,14 +3086,14 @@ function NodeCanvasInner() {
             {!activeSku.workflow_version
               ? '未发布'
               : activeSku.workflow_has_unpublished_changes
-              ? `草稿 · 基于 v${activeSku.workflow_version}`
+              ? `草稿 · v${activeSku.workflow_version}`
               : `已发布 v${activeSku.workflow_version}`}
           </span>
           <button
             type="button"
             disabled={workflowPublishing}
             onClick={() => void handleWorkflowValidation(false)}
-            className="rounded-lg px-2.5 py-1 text-[11px] text-[#D1D5DB] hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
+            className="rounded-lg px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
           >
             校验
           </button>
@@ -2248,7 +3101,7 @@ function NodeCanvasInner() {
             type="button"
             disabled={workflowPublishing}
             onClick={() => void handleWorkflowValidation(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854] disabled:opacity-45"
           >
             {workflowPublishing ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -2262,53 +3115,23 @@ function NodeCanvasInner() {
               <button
                 type="button"
                 onClick={() => void handleDiscardWorkflowDraft()}
-                className="rounded-lg px-2 py-1 text-[10px] text-[#9CA3AF] hover:bg-[#EF4444]/10 hover:text-[#FCA5A5]"
+                className="rounded-lg px-2 py-1 text-[10px] text-[var(--ef-ink-muted)] hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
               >
                 放弃修改
               </button>
             )}
         </div>
 
-        <div
-          role="group"
-          aria-label="画布与分镜表视图切换"
-          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-glass-strong)] p-1 shadow-[var(--ef-shadow-float)] backdrop-blur-md"
-        >
-          <button
-            type="button"
-            onClick={() => setCanvasViewMode('canvas')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              canvasViewMode === 'canvas'
-                ? 'bg-[#E5A93C] text-[#090A0D]'
-                : 'text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            <Workflow className="h-3.5 w-3.5" />
-            节点画布
-          </button>
-          <button
-            type="button"
-            onClick={() => setCanvasViewMode('storyboard')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              canvasViewMode === 'storyboard'
-                ? 'bg-[#E5A93C] text-[#090A0D]'
-                : 'text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            <Table2 className="h-3.5 w-3.5" />
-            分镜剧本表
-          </button>
-        </div>
-
-        {!selectedNode && !selectedEdge && !isAgentPanelOpen && (
+        {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && (
           <button
             type="button"
             onClick={() => {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
+              setOpticsPanelOpen(false);
               setIsAgentPanelOpen(true);
             }}
-            className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5A93C]/45 bg-[#13151C]/94 px-3 py-1.5 text-xs font-semibold text-[#FDE68A] shadow-[var(--ef-shadow-float)] backdrop-blur-md transition-colors hover:bg-[#E5A93C]/20 sm:hidden"
+            className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-accent-tint)] sm:hidden"
           >
             <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
             Design Agent
@@ -2317,16 +3140,17 @@ function NodeCanvasInner() {
       </div>
 
       {/* Top-Right Design Agent Trigger (Desktop) */}
-      {!selectedNode && !selectedEdge && !isAgentPanelOpen && (
-        <div className="pointer-events-none absolute right-4 top-4 z-20 hidden items-center gap-2 sm:flex">
+      {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && (
+        <div className="pointer-events-none absolute right-4 top-3 z-20 hidden items-center gap-2 sm:flex">
           <button
             type="button"
             onClick={() => {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
+              setOpticsPanelOpen(false);
               setIsAgentPanelOpen(true);
             }}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-[#E5A93C]/45 bg-[#13151C]/94 px-3.5 py-2 text-xs font-semibold text-[#FDE68A] backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.45)] transition-colors hover:bg-[#E5A93C]/20"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ef-accent)] shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-accent-tint)]"
           >
             <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
             Design Agent
@@ -3087,6 +3911,78 @@ function NodeCanvasInner() {
           </section>
         )}
 
+        {/* TapNow Dry-Run Pre-Flight Execution Plan Ribbon */}
+        {dryRunPlan && (
+          <section
+            data-testid="dry-run-preview-banner"
+            aria-label="手动预演执行顺序与消耗预估"
+            className="pointer-events-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-float)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3.5 py-2">
+              <div className="flex items-center gap-2 text-xs">
+                <ShieldCheck className="h-4 w-4 text-[#F59E0B]" />
+                <span className="font-semibold text-[var(--ef-ink)]">
+                  手动预演就绪（0 扣费）
+                </span>
+                <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                  全图 {dryRunPlan.order.length} 节点 · 预估 ~{dryRunPlan.totalCredits} 积分 / ~{dryRunPlan.totalSeconds}s
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDryRunMode('auto_execute');
+                    setDryRunPlan(null);
+                    void handleRunWorkflowGraph(undefined, 'draft', true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                >
+                  <Zap className="h-3 w-3" />
+                  切换自动执行并开跑
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭手动预演预览"
+                  onClick={() => setDryRunPlan(null)}
+                  className="rounded-md p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto px-3.5 py-2.5">
+              {dryRunPlan.order.map((nid, idx) => {
+                const info = dryRunPlan.perNode[nid];
+                if (!info) return null;
+                return (
+                  <button
+                    key={nid}
+                    type="button"
+                    onClick={() => selectNodeHandler(nid)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--ef-ink)] transition-colors hover:border-[#E5A93C]"
+                  >
+                    <span className="rounded bg-[#E5A93C] px-1 font-mono-tabular text-[10px] font-bold text-[#111827]">
+                      #{info.step}
+                    </span>
+                    <span className="max-w-[120px] truncate font-medium">
+                      {info.label}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                      {info.credits}分/{info.seconds}s
+                    </span>
+                    {idx < dryRunPlan.order.length - 1 && (
+                      <span className="text-[var(--ef-ink-muted)]" aria-hidden="true">
+                        →
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Hidden JSON import file picker */}
         <input
           ref={importJsonInputRef}
@@ -3196,13 +4092,23 @@ function NodeCanvasInner() {
 
           <button
             type="button"
-            disabled={runningFlow}
+            disabled={runningFlow || dryRunRunning}
             onClick={() => void handleRunWorkflowGraph()}
-            title="在后台运行当前草稿，可在运行记录中查看进度"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#22C55E]/40 bg-[#22C55E]/12 px-3 py-1.5 text-xs font-medium text-[#86EFAC] whitespace-nowrap shrink-0 transition-colors hover:bg-[#22C55E]/22 disabled:opacity-50"
+            title={
+              dryRunMode === 'manual_preview'
+                ? '手动预演模式：仅校验拓扑与展示顺序消耗，0 扣费'
+                : '在后台运行当前草稿，可在运行记录中查看进度'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+              dryRunMode === 'manual_preview'
+                ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B] hover:bg-[#F59E0B]/25'
+                : 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#86EFAC] hover:bg-[#22C55E]/22'
+            }`}
           >
-            {runningFlow ? (
+            {runningFlow || dryRunRunning ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : dryRunMode === 'manual_preview' ? (
+              <ShieldCheck className="h-3.5 w-3.5" />
             ) : (
               <Zap className="h-3.5 w-3.5" />
             )}
@@ -3335,8 +4241,28 @@ function NodeCanvasInner() {
         />
       )}
 
+      {/* Right Floating TapNow Cinema Optics & 3D Lighting Panel */}
+      {opticsPanelOpen && (
+        <div
+          className={`pointer-events-none absolute right-4 top-[4.25rem] z-30 flex w-[324px] max-w-[calc(100vw-24px)] flex-col ${
+            dryRunPlan || workflowValidationOpen || workflowTraceOpen
+              ? 'bottom-[11.25rem]'
+              : 'bottom-[5.25rem]'
+          }`}
+        >
+          <CinemaOpticsPanel
+            targetNodeLabel={opticsTargetLabel}
+            onInjectPrompt={(compiledPrompt, opticsSummary) =>
+              void handleInjectCinemaOptics(compiledPrompt, opticsSummary)
+            }
+            onClose={() => setOpticsPanelOpen(false)}
+            className="pointer-events-auto max-h-full w-full"
+          />
+        </div>
+      )}
+
       {/* Right Floating Lovart / Jaaz ChatCanvas Design Agent & Checkup Panel */}
-      {isAgentPanelOpen && !selectedEdge && !inspectorOpen && (
+      {isAgentPanelOpen && !selectedEdge && !inspectorOpen && !opticsPanelOpen && (
         <CanvasAgentPanel
           sku={activeSku}
           onSelectTask={selectTaskHandler}

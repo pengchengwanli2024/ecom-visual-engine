@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  Grid3X3,
   Image as ImageIcon,
   Loader2,
   PackageCheck,
@@ -24,6 +25,7 @@ import {
   downloadSkuZip, EXTERNAL_MEDIA_PROVIDER_LABEL, fetchListingArtifacts, importExternalMedia,
   type DeliveryProfileId, type ExternalMediaProvider, type MediaReviewTarget,
 } from '../api/client';
+import { sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type {
   MediaReview,
@@ -37,6 +39,7 @@ import { ArtifactVideoDialog } from './ArtifactVideoDialog';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { ProductCompositeDialog } from './ProductCompositeDialog';
 import { SafeImage } from './SafeImage';
+import { VideoStoryboardPanel } from './VideoStoryboardPanel';
 
 type FolderFilter = 'all' | 'sources' | 'competitors' | 'outputs' | 'videos' | 'logos' | 'history';
 type UploadSubfolder = 'source' | 'competitor' | 'logo' | 'video' | 'external';
@@ -175,6 +178,7 @@ export function ProductFoldersPanel() {
   const [refRules, setRefRules] = useState<ReferenceBoardRule[]>([]);
   const [refRulesDirty, setRefRulesDirty] = useState(false);
   const [savingRefRules, setSavingRefRules] = useState(false);
+  const [slicingItemId, setSlicingItemId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -628,6 +632,34 @@ export function ProductFoldersPanel() {
       setNotice({ type: 'error', text: error instanceof Error ? error.message : '正式交付包导出失败' });
     } finally {
       setExportingDelivery(false);
+    }
+  };
+
+  const handleSliceMediaCard = async (item: FolderMediaEntry) => {
+    if (!activeSku || item.isVideo || slicingItemId) return;
+    setSlicingItemId(item.id);
+    try {
+      const result = await sliceGridImage({
+        image_url: item.url,
+        rows: 3,
+        cols: 3,
+        sku_id: activeSku.id,
+        save_to_folder: 'output',
+      });
+      await fetchState();
+      invalidateMediaReviews([activeSku.id]);
+      setMediaFilter('outputs');
+      setNotice({
+        type: 'info',
+        text: `九宫格切分完成：已切出 ${result.total} 张独立单图并归档至「AI 产出」目录`,
+      });
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : '九宫格切分失败',
+      });
+    } finally {
+      setSlicingItemId(null);
     }
   };
 
@@ -1276,7 +1308,7 @@ export function ProductFoldersPanel() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 p-2.5">
+                      <div className="flex flex-col gap-2 p-2.5">
                         <div className="min-w-0">
                           <div className="truncate text-[11px] font-medium text-[#F3F4F6]">
                             {item.label}
@@ -1300,22 +1332,40 @@ export function ProductFoldersPanel() {
                             </div>
                           )}
                         </div>
-                        {item.reviewTarget && (
-                          <button type="button" onClick={() => setReviewTarget(item.reviewTarget!)}
-                            className="shrink-0 rounded border border-white/10 px-2 py-1 text-[10px] text-[#D1D5DB] hover:text-white">
-                            素材审校
-                          </button>
-                        )}
-                        {item.taskId && !item.isVideo && (
-                          <button
-                            type="button"
-                            onClick={() => openStudioForTask(item.taskId!)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded bg-[#E5A93C]/15 px-2 py-1 text-[10px] font-medium text-[#E5A93C] hover:bg-[#E5A93C]/25"
-                          >
-                            <Sparkles className="h-2.5 w-2.5" />
-                            精修
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {!item.isVideo && (
+                            <button
+                              type="button"
+                              disabled={Boolean(slicingItemId)}
+                              onClick={() => void handleSliceMediaCard(item)}
+                              title="将该图按 3×3 九宫格切分为 9 张独立单图并归档"
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-[#181B24] px-2 py-1 text-[10px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white disabled:opacity-50"
+                            >
+                              {slicingItemId === item.id ? (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin text-[#E5A93C]" />
+                              ) : (
+                                <Grid3X3 className="h-2.5 w-2.5 text-[#E5A93C]" />
+                              )}
+                              {slicingItemId === item.id ? '切分中…' : '切分 3×3'}
+                            </button>
+                          )}
+                          {item.reviewTarget && (
+                            <button type="button" onClick={() => setReviewTarget(item.reviewTarget!)}
+                              className="shrink-0 rounded border border-white/10 px-2 py-1 text-[10px] text-[#D1D5DB] hover:text-white">
+                              素材审校
+                            </button>
+                          )}
+                          {item.taskId && !item.isVideo && (
+                            <button
+                              type="button"
+                              onClick={() => openStudioForTask(item.taskId!)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded bg-[#E5A93C]/15 px-2 py-1 text-[10px] font-medium text-[#E5A93C] hover:bg-[#E5A93C]/25"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              精修
+                            </button>
+                          )}
+                        </div>
                       </div>
                       {item.supportsVideoFrame && !item.sourceChanged && item.mediaReview?.status === 'APPROVED' && item.reviewTarget
                         && pausedVideos.length > 0 && (currentUser?.role === 'admin' || currentUser?.role === 'editor') && (
@@ -1482,6 +1532,16 @@ export function ProductFoldersPanel() {
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* Panel D: LibTV + TapNow Video Storyboard & 3s Hook A/B Lab */}
+            <section data-testid="product-video-storyboard-section">
+              <VideoStoryboardPanel
+                sku={activeSku}
+                brand={activeBrand}
+                onNotice={setNotice}
+                onStoryboardChange={() => void fetchState()}
+              />
             </section>
           </>
         )}

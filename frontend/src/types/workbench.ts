@@ -56,6 +56,86 @@ export interface ReferenceBoardRule {
   never_use_for: string;
 }
 
+export type VideoStoryboardPlatform =
+  | 'tiktok'
+  | 'reels'
+  | 'ozon_video'
+  | 'douyin'
+  | 'amazon_video';
+
+export interface VideoHookVariant {
+  id: string;
+  variant?: 'A' | 'B' | 'C' | string;
+  label: string;
+  angle: string;
+  duration_sec: number;
+  opening_visual: string;
+  voiceover: string;
+  on_screen_text: string;
+  expected_ctr_lift: string;
+  reuse_middle_shots: boolean;
+}
+
+export type VideoStoryboardShotPhase =
+  | 'hook'
+  | 'proof'
+  | 'demo'
+  | 'bridge'
+  | 'cta'
+  | string;
+
+export interface VideoStoryboardShot {
+  id: string;
+  shot_no: number;
+  phase: VideoStoryboardShotPhase;
+  duration_sec: number;
+  shot_size: string;
+  camera_movement: string;
+  camera_body: string;
+  lens: string;
+  aperture?: string;
+  lighting_kelvin: number;
+  visual_prompt: string;
+  voiceover: string;
+  subtitle_safe_zone: string;
+  status: 'ready' | 'deduced' | 'reshoot_done' | string;
+  reshoot_count: number;
+  director_note?: string;
+}
+
+export interface VideoStoryboardAssetLock {
+  role: string;
+  label: string;
+  rule: string;
+  never_use_for?: string;
+}
+
+export interface VideoStoryboard {
+  id: string;
+  platform: VideoStoryboardPlatform;
+  aspect_ratio: string;
+  duration_sec: number;
+  camera_body: string;
+  lens: string;
+  lighting_kelvin: number;
+  custom_brief?: string;
+  active_hook_id: string;
+  hooks_ab: VideoHookVariant[];
+  shots: VideoStoryboardShot[];
+  asset_locks: VideoStoryboardAssetLock[];
+  updated_at?: string;
+}
+
+export interface GridSliceCell {
+  index: number;
+  row: number;
+  col: number;
+  url: string;
+  width: number;
+  height: number;
+  sha256: string;
+}
+
 export interface ProductClaimEvidence {
   claim: string;
   evidence: string;
@@ -472,6 +552,7 @@ export interface SkuProject {
   cutout_image_url: string;
   competitor_images: string[];
   reference_rules?: ReferenceBoardRule[];
+  video_storyboard?: VideoStoryboard | null;
   competitor_layout_analysis?: string;
   product_material_features?: string;
   canvas_json: CanvasJson;

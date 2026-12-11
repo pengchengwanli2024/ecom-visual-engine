@@ -36,6 +36,8 @@ _ALLOWED_ACTION_KINDS = {
     "open_edit_sku",
     "open_engine_settings",
     "open_listing_modal",
+    "open_video_storyboard",
+    "slice_grid",
     "distill_brand_skill",
     "studio_add_element",
     "studio_add_text",
@@ -48,32 +50,66 @@ LOVART_SKILL_CATALOG: dict[str, dict[str, str]] = {
     "ecommerce-strategy": {
         "label": "电商视觉策略师",
         "summary": "卖点→分镜视觉证明映射 + 平台合规隔离",
+        "source": "Lovart",
     },
     "promo-badges": {
         "label": "电商促销组件",
         "summary": "可替换角标、价签卡与卖点指引线（不烤死在底图）",
+        "source": "Lovart",
     },
     "visual-polish": {
         "label": "AI 质感清洗与直操精修",
         "summary": "直操优先：采色遮盖/抹字→调色清洗→2x 导出，拒绝盲重绘",
+        "source": "Lovart",
     },
     "multi-size-safe-area": {
         "label": "多平台安全区延展",
         "summary": "先锁主视觉再扩 Ozon / Amazon / 小红书 / 直播透明区",
+        "source": "Lovart",
     },
     "video-commercial": {
         "label": "商业短视频与同源抽帧",
         "summary": "15s 统一主题分镜 + 产品 DNA 锁定 + 同源静帧降级",
+        "source": "Lovart",
     },
     "brand-vi-distill": {
         "label": "品牌风格技能蒸馏",
         "summary": "把品牌基因、字体留白与参考规则板封装为可复用 AI 技能",
+        "source": "Lovart",
     },
     "pricing-cfo": {
         "label": "定价与毛利诊断",
         "summary": "贡献毛利、盈亏广告上限与平台扣点优化",
+        "source": "Lovart",
+    },
+    "cinema-lens": {
+        "label": "TapNow · 电影机光学与 3D 布光",
+        "summary": "四轮机身/镜头/光圈/色温参数与 3D 球面主辅布光导演建议",
+        "source": "TapNow",
+    },
+    "grid-storyboard": {
+        "label": "TapNow · 九宫格多景别与切分",
+        "summary": "1 图变 9 格一致性多景别分镜 + 确定性网格切片归档",
+        "source": "TapNow",
+    },
+    "hook-ab-lab": {
+        "label": "TapNow · 3秒钩子 A/B 实验室",
+        "summary": "0–3 秒三组开头钩子 A/B 测控 + 锁定中段卖点复用与跨区本地化",
+        "source": "TapNow",
+    },
+    "script-to-shot": {
+        "label": "LibTV · 剧本转结构化分镜表",
+        "summary": "卖点剧本拆解为可执行结构化分镜表 + 商品/品牌资产一致性锁定",
+        "source": "LibTV",
+    },
+    "plot-deduction": {
+        "label": "LibTV · 剧情推演与单镜重拍",
+        "summary": "前后桥接镜剧情推演 + 非破坏性单镜重拍（严格不改动其他已锁定镜头）",
+        "source": "LibTV",
     },
 }
+
+UNIFIED_SKILL_CATALOG = LOVART_SKILL_CATALOG
 
 
 def _runtime_summary() -> dict[str, Any]:
@@ -191,6 +227,34 @@ async def _gather_context(
         )
     )
 
+    raw_sb = sku_meta.get("video_storyboard")
+    sb_summary = (
+        {
+            "id": raw_sb.get("id"),
+            "platform": raw_sb.get("platform"),
+            "aspect_ratio": raw_sb.get("aspect_ratio"),
+            "duration_sec": raw_sb.get("duration_sec"),
+            "camera_body": raw_sb.get("camera_body"),
+            "lens": raw_sb.get("lens"),
+            "lighting_kelvin": raw_sb.get("lighting_kelvin"),
+            "active_hook_id": raw_sb.get("active_hook_id"),
+            "hook_count": len(raw_sb.get("hooks_ab") or []),
+            "shot_count": len(raw_sb.get("shots") or []),
+            "deduced_count": sum(
+                1
+                for s in (raw_sb.get("shots") or [])
+                if isinstance(s, dict) and s.get("status") == "deduced"
+            ),
+            "reshoot_total": sum(
+                int(s.get("reshoot_count") or 0)
+                for s in (raw_sb.get("shots") or [])
+                if isinstance(s, dict)
+            ),
+        }
+        if isinstance(raw_sb, dict)
+        else None
+    )
+
     return {
         "active_view": active_view,
         "view_label": VIEW_LABELS.get(active_view, active_view),
@@ -208,6 +272,7 @@ async def _gather_context(
                 "source_count": len(active_sku.source_images or []),
                 "competitor_count": len(active_sku.competitor_images or []),
                 "reference_rules": list(sku_meta.get("reference_rules") or []),
+                "video_storyboard": sb_summary,
                 "total_tasks": len(tasks),
                 "completed_images": len(completed_images),
                 "preview_images": len(preview_images),
@@ -314,6 +379,22 @@ def _build_trace_and_placeholders(
                 "status": "done",
             }
         )
+    sb_summary = (sku or {}).get("video_storyboard")
+    if isinstance(sb_summary, dict):
+        trace_steps.append(
+            {
+                "label": (
+                    f"已同步短视频分镜台（{sb_summary.get('platform', 'tiktok')} · "
+                    f"{sb_summary.get('shot_count', 0)} 镜 / {sb_summary.get('hook_count', 0)} 组钩子）"
+                ),
+                "detail": (
+                    f"锁定光学 {sb_summary.get('camera_body') or 'Arricam LT'} + "
+                    f"{sb_summary.get('lens') or 'Cooke S4 50mm'} ({sb_summary.get('lighting_kelvin') or 5200}K)，"
+                    f"已推演 {sb_summary.get('deduced_count', 0)} 镜、单镜重拍 {sb_summary.get('reshoot_total', 0)} 次"
+                ),
+                "status": "done",
+            }
+        )
     trace_steps.append(
         {
             "label": "引擎与交付合规核查",
@@ -335,6 +416,10 @@ def _build_trace_and_placeholders(
         placeholders.append(f"{sku['sku_code']} 尚未填写核心卖点列表，当前文案建议为通用推断，建议先补全真实材质与参数。")
     if sku and not ref_rules and ((sku.get("source_count") or 0) > 0 or (sku.get("competitor_count") or 0) > 0):
         placeholders.append("该 SKU 尚未在「调研素材 → 参考规则板」标注单图约束规则，建议补充“仅学布光/严禁抄竞品文案”契约。")
+    if isinstance(sb_summary, dict):
+        placeholders.append("分镜表中的预估点击率提升区间与口播脚本为投前规划估算值，正式投放前请结合真实素材测试校准。")
+    elif skill_id in {"hook-ab-lab", "script-to-shot", "plot-deduction"}:
+        placeholders.append("当前 SKU 尚未持久化短视频分镜表，建议先在短视频分镜台一键生成分镜与 3 组钩子后再做推演与重拍。")
     return trace_steps, placeholders, skill_used
 
 
@@ -352,7 +437,17 @@ def _build_local_advisor_response(
     wizard = ctx.get("wizard_answers")
 
     if not skill_id:
-        if lowered.startswith("/ecommerce-strategy") or "视觉策略" in text or wizard:
+        if lowered.startswith("/cinema-lens") or any(k in lowered for k in ("电影机", "3d 布光", "3d布光", "色温", "光圈", "arricam", "cooke", "光学导演")):
+            skill_id = "cinema-lens"
+        elif lowered.startswith("/grid-storyboard") or any(k in lowered for k in ("九宫格", "四宫格", "宫格切分", "切分分镜", "contact sheet", "slice")):
+            skill_id = "grid-storyboard"
+        elif lowered.startswith("/hook-ab-lab") or any(k in lowered for k in ("3秒钩子", "三秒钩子", "钩子 a/b", "钩子a/b", "hook a/b", "完播钩子")):
+            skill_id = "hook-ab-lab"
+        elif lowered.startswith("/script-to-shot") or any(k in lowered for k in ("剧本转", "结构化分镜", "分镜表", "资产锁", "script-to-shot")):
+            skill_id = "script-to-shot"
+        elif lowered.startswith("/plot-deduction") or any(k in lowered for k in ("剧情推演", "单镜重拍", "桥接镜", "推演过渡", "reshoot")):
+            skill_id = "plot-deduction"
+        elif lowered.startswith("/ecommerce-strategy") or "视觉策略" in text or wizard:
             skill_id = "ecommerce-strategy"
         elif lowered.startswith("/visual-polish") or any(k in lowered for k in ("质感清洗", "发丝去背", "去背景", "塑料感", "变清晰", "4k")):
             skill_id = "visual-polish"
@@ -425,6 +520,246 @@ def _build_local_advisor_response(
                 "metric": f"{sku['completed_images']}/8 图",
                 "tone": "warn" if sku["failed_tasks"] > 0 else "info",
             }
+        )
+
+    # TapNow Skill Intent F: Cinema Lens & 3D Spherical Lighting Director
+    if skill_id == "cinema-lens":
+        product_name = (sku or {}).get("product_name") or "当前商品"
+        sb = (sku or {}).get("video_storyboard") or {}
+        brand_info = ctx.get("brand") or {}
+        camera_body = sb.get("camera_body") or "Arricam LT"
+        lens = sb.get("lens") or "Cooke S4 50mm"
+        kelvin = sb.get("lighting_kelvin") or 5200
+        reply = (
+            f"已启用 TapNow「电影机光学与 3D 布光」四轮导演参数，为「{product_name}」推荐棚拍/广告级光学方案：\n"
+            f"1. **四轮光学组合**：机身 `{camera_body}` + 镜头 `{lens}` + 光圈 `f/2.0`（主体锐利、背景柔和虚化）+ 色温 `{kelvin}K`；\n"
+            "2. **3D 球面主辅布光**：主光设在 45° 前侧顶光（柔光箱塑形高光边），背侧 135° 加 1 档轮廓光分离商品与背景，避免直闪塑料感；\n"
+            f"3. **品牌风格衔接**：{brand_info.get('lighting_style') or '保持全套 10 格与短视频分镜同一色温与景深，避免跨镜跳色'}；\n"
+            "4. 你可在节点画布顶部打开「镜头与 3D 布光」将四轮参数直接注入当前选中节点的提示词。"
+        )
+        rationale.append(
+            {
+                "title": "四轮光学参数与布光一致性",
+                "detail": f"锁定 {camera_body} + {lens} + {kelvin}K 色温，降低同批次多角度出图的光影漂移。",
+                "metric": f"{kelvin}K · f/2.0",
+                "tone": "good",
+            }
+        )
+        actions.append(
+            {
+                "id": "cinema_goto_canvas",
+                "label": "前往节点画布打开镜头与 3D 布光",
+                "kind": "navigate",
+                "payload": {"view": "canvas"},
+            }
+        )
+        if sku:
+            actions.append(
+                {
+                    "id": "cinema_open_storyboard",
+                    "label": "同步光学参数到短视频分镜台",
+                    "kind": "open_video_storyboard",
+                    "payload": {"sku_id": sku["id"]},
+                }
+            )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "把当前光学配置应用到 15s 商业短视频分镜表",
+                "如何把一张九宫格多景别合图确定性切分为 9 张单图？",
+            ],
+            extra_placeholders=[
+                "光学四轮参数为提示词级导演约束，最终成片质感仍取决于真实生图/视频后端模型能力。"
+            ],
+        )
+
+    # TapNow Skill Intent G: Multi-Grid Storyboard & Deterministic Grid Slicing
+    if skill_id == "grid-storyboard":
+        product_name = (sku or {}).get("product_name") or "当前商品"
+        reply = (
+            f"已启用 TapNow「九宫格多景别与切分」工作流，用 1 张一致合图高效产出「{product_name}」多角度素材：\n"
+            "1. **一图出九格锁定一致性**：先以统一种子、统一色温生成 `3×3` 或 `2×2` 多景别合图（远/中/近/微距/仰拍/45° 英雄角），确保材质与配色 100% 同步；\n"
+            "2. **确定性像素切分（0 重绘损耗）**：点击下方「九宫格切分 3×3」，系统会调用后端 Pillow 切图引擎（`POST /api/media/slice-grid`）逐格裁剪并计算 SHA-256 哈希；\n"
+            "3. **自动归档回写**：切片自动写入当前 SKU 的成品目录（`SkuArtifact`），可直接进入精修排版台加角标或作为视频首帧。"
+        )
+        rationale.append(
+            {
+                "title": "确定性切图，杜绝二次扩散漂移",
+                "detail": "多宫格切片采用像素级无损 PNG 裁剪与 SHA-256 校验，不消耗额外生图算力。",
+                "metric": "3×3 = 9 PNG",
+                "tone": "good",
+            }
+        )
+        actions.append(
+            {
+                "id": "action_slice_grid_3x3",
+                "label": "一键执行九宫格切分 3×3",
+                "kind": "slice_grid",
+                "payload": {
+                    "rows": 3,
+                    "cols": 3,
+                    "sku_id": sku["id"] if sku else None,
+                    "save_to_folder": "output",
+                },
+            }
+        )
+        actions.append(
+            {
+                "id": "grid_goto_studio",
+                "label": "前往精修排版台挑选源图切分",
+                "kind": "navigate",
+                "payload": {"view": "studio"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "九宫格切分后的单图如何直接送入 3 秒钩子 A/B 实验？",
+                "切分边缘有白边时如何设置 padding_px 裁剪边距？",
+            ],
+            extra_placeholders=[
+                "若当前精修图并非九宫格合图，切分后每格仅截取原图局部区域，请先选中 2×2 或 3×3 合图再执行。"
+            ],
+        )
+
+    # TapNow Skill Intent H: 3-Second Hook A/B Lab
+    if skill_id == "hook-ab-lab":
+        product_name = (sku or {}).get("product_name") or "当前商品"
+        sp_list = (sku or {}).get("selling_points") or ["核心材质升级", "高频痛点解决", "细节体验优势"]
+        sb = (sku or {}).get("video_storyboard")
+        reply = (
+            f"已启用 TapNow「3秒钩子 A/B 实验室」，为「{product_name}」设计 3 组高对比 0–3s 开头变体，并锁定中段卖点复用以压低 60% 重拍成本：\n"
+            f"• **钩子 A · 痛点反差**：前 3 秒强反差直击「{sp_list[0]}」，主攻冷启动高完播；\n"
+            f"• **钩子 B · 微距质感**：极近扫光放大工艺与材质细节（{sp_list[1] if len(sp_list) > 1 else sp_list[0]}），主攻高客单停留；\n"
+            f"• **钩子 C · 结果利益**：首帧直接兑现使用结果（{sp_list[2] if len(sp_list) > 2 else sp_list[0]}），主攻强转化点击；\n"
+            "• **跨区本地化与安全区**：字幕与卖点条统一放精修/时间线安全区，底图零烤死文字，一套中段卖点可无缝复用至 TikTok / Reels / Ozon / 抖音。"
+        )
+        rationale.append(
+            {
+                "title": "3 组黄金开头 + 锁定中段卖点复用",
+                "detail": (
+                    f"当前 SKU 已有分镜表（{sb['hook_count']} 组钩子，激活 {sb['active_hook_id']}），可直接在分镜台切换 A/B/C 验证。"
+                    if isinstance(sb, dict)
+                    else "点击下方直接打开短视频分镜台，一键生成 3 组可切换钩子并持久化到当前 SKU。"
+                ),
+                "metric": "3 Hooks A/B",
+                "tone": "good",
+            }
+        )
+        actions.append(
+            {
+                "id": "open_sb_hook_ab",
+                "label": "打开短视频分镜台 · 3秒钩子 A/B 实验室",
+                "kind": "open_video_storyboard",
+                "payload": {"sku_id": sku["id"] if sku else None, "tab": "hooks_ab"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "帮我把当前 SKU 的卖点拆成 15s 结构化分镜表",
+                "如何针对第 1 镜单独重拍而不改动后面已锁定的卖点镜？",
+            ],
+            extra_placeholders=[
+                "A/B 钩子卡片中的首 3 秒完播/点击率提升区间为行业估算基准，需结合真实投放数据验证。"
+            ],
+        )
+
+    # LibTV Skill Intent I: Script-to-Shot Structured Storyboard & Asset Locks
+    if skill_id == "script-to-shot":
+        product_name = (sku or {}).get("product_name") or "当前商品"
+        sb = (sku or {}).get("video_storyboard")
+        ref_count = len((sku or {}).get("reference_rules") or [])
+        reply = (
+            f"已启用 LibTV「剧本转结构化分镜表」工作流，围绕「{product_name}」建立“脚本 → 分镜表 → 资产锁”闭环：\n"
+            "1. **结构化分镜拆解**：按 `钩子(hook) → 卖点实证(proof) → 场景演示(demo) → 收口(cta)` 自动拆出 5–6 镜，每镜含景别、运镜、四轮光学参数、画面提示词、口播与字幕安全区；\n"
+            f"2. **资产一致性锁定**：自动继承当前 SKU 的商品 DNA、品牌五色与参考规则板（已检测到 {ref_count} 条参考规则），确保全片商品外观不漂移；\n"
+            "3. **随时可演进**：分镜表持久化在当前 SKU 元数据中，后续可随时对任意一镜发起「剧情推演」或「单镜重拍」。"
+        )
+        rationale.append(
+            {
+                "title": "剧本到可执行分镜表映射",
+                "detail": (
+                    f"已同步当前分镜：{sb['platform']} · {sb['duration_sec']}s · {sb['shot_count']} 镜。"
+                    if isinstance(sb, dict)
+                    else "当前尚未生成结构化分镜表，打开分镜台后可 1 键按 SKU 卖点生成完整分镜与资产锁。"
+                ),
+                "metric": f"{sb['shot_count']} 镜" if isinstance(sb, dict) else "待生成",
+                "tone": "good" if isinstance(sb, dict) else "info",
+            }
+        )
+        actions.append(
+            {
+                "id": "open_sb_script_to_shot",
+                "label": "打开短视频分镜台生成结构化分镜",
+                "kind": "open_video_storyboard",
+                "payload": {"sku_id": sku["id"] if sku else None, "tab": "shots"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "帮我做剧情推演：在第 2 镜前后补一个过渡桥接镜",
+                "对比 3 组 3 秒黄金开头钩子方案",
+            ],
+            extra_placeholders=[
+                "自动拆解的口播文案与镜头时长为首版脚本草案，正式排片前请核对真实产品功能边界。"
+            ],
+        )
+
+    # LibTV Skill Intent J: Plot Deduction & Non-Destructive Single-Shot Reshoot
+    if skill_id == "plot-deduction":
+        product_name = (sku or {}).get("product_name") or "当前商品"
+        sb = (sku or {}).get("video_storyboard")
+        reply = (
+            f"已启用 LibTV「剧情推演与单镜重拍」精准导演控制，解决「{product_name}」传统整片重绘的算力浪费：\n"
+            "1. **前后剧情推演（Plot Deduction）**：在任意锚点镜头点击「向前推演」或「向后推演」，系统继承该镜机身/镜头/色温连续性插入 `bridge` 过渡镜并自动重排镜号；\n"
+            "2. **非破坏性单镜重拍（Single-Shot Re-Shoot）**：仅针对不满意的单一 `shot_id` 填写导演修改意见与光学微调，其余已审核镜头 **100% 保持原样不动**；\n"
+            "3. **重拍版本可追踪**：每次重拍自动递增 `reshoot_count` 并写入可复现的光学指令尾注，方便团队复盘。"
+        )
+        rationale.append(
+            {
+                "title": "非破坏性局部迭代保障",
+                "detail": (
+                    f"当前分镜共 {sb['shot_count']} 镜，其中推演桥接镜 {sb['deduced_count']} 镜、累计单镜重拍 {sb['reshoot_total']} 次。"
+                    if isinstance(sb, dict)
+                    else "先在短视频分镜台生成初版分镜，即可对任意单镜执行前后推演或单镜重拍。"
+                ),
+                "metric": (
+                    f"推演 {sb['deduced_count']} / 重拍 {sb['reshoot_total']}"
+                    if isinstance(sb, dict)
+                    else "局部迭代"
+                ),
+                "tone": "good",
+            }
+        )
+        actions.append(
+            {
+                "id": "open_sb_plot_deduction",
+                "label": "打开短视频分镜台执行推演 / 单镜重拍",
+                "kind": "open_video_storyboard",
+                "payload": {"sku_id": sku["id"] if sku else None, "tab": "shots"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "如何为单镜重拍单独切换 85mm 微距镜头与 3200K 暖光？",
+                "如何把九宫格合图切分后用作分镜首帧？",
+            ],
+            extra_placeholders=[
+                "剧情推演与单镜重拍会即时更新结构化分镜提示词与连续性约束，实际视频成片需在视频渲染节点放行后产出。"
+            ],
         )
 
     # Lovart Skill Intent A: E-Commerce Visual Strategy / 3-Step Clarification Wizard
@@ -980,7 +1315,7 @@ async def run_copilot_chat(
         "返回严格 JSON："
         '{"reply": "简洁清晰的中文回复", '
         '"rationale": [{"title": "依据标题", "detail": "基于上下文的数据事实与判断理由", "metric": "可选简短指标", "tone": "info|warn|good"}], '
-        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|open_listing_modal|distill_brand_skill|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
+        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|open_listing_modal|open_video_storyboard|slice_grid|distill_brand_skill|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
         '"placeholder_facts": ["可选：上线前需核实或替换的占位文案/参数"], '
         '"follow_ups": ["后续追问1", "后续追问2"]}'
     )

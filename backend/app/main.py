@@ -5,6 +5,7 @@ from pathlib import Path
 
 from arq.connections import ArqRedis, RedisSettings, create_pool
 from fastapi import (
+    Body,
     Depends,
     FastAPI,
     HTTPException,
@@ -63,6 +64,7 @@ from app.services.storage import (
     MEDIA_ROOT,
     ObjectStorageUnavailable,
     WORKSPACE_OBJECT_PREFIX,
+    sign_media_refs,
     workspace_object_prefix,
 )
 from app.services.task_control import render_job_id
@@ -74,7 +76,15 @@ from app.services.media_review import reference_sha256
 from app.services.video_evidence import (
     VIDEO_FRAME_ARTIFACT_TYPES, VideoEvidenceError, freeze_video_frame, read_artifact_frame,
 )
+from app.workbench.media_grid import slice_grid_image
 from app.workbench.service import WorkbenchError, prepare_approved_video, validate_video_plan, validate_video_plan_source
+from app.workbench.sse import hub as workbench_sse_hub
+from app.workbench.storyboard import (
+    deduce_storyboard_shot,
+    generate_or_save_storyboard,
+    get_sku_storyboard,
+    reshoot_storyboard_shot,
+)
 from app.telemetry import configure_telemetry, shutdown_telemetry
 
 logger = logging.getLogger(__name__)
@@ -582,6 +592,111 @@ async def approve_and_enqueue_videos(
         except Exception:
             logger.exception("failed to publish video approval event")
     return {"enqueued_video_task_ids": enqueued}
+
+
+@app.post("/api/media/slice-grid")
+async def post_media_slice_grid(
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """TapNow + LibTV 确定性多宫格分镜切片接口（2×2 ~ 4×4）。"""
+    try:
+        result = await slice_grid_image(db, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    sku_id = str(body.get("sku_id") or "").strip() if isinstance(body, dict) else ""
+    if sku_id and body.get("save_to_folder"):
+        await workbench_sse_hub.publish_invalidate(
+            current_workspace_id(),
+            reason="media_grid_slice",
+            sku_ids={sku_id},
+        )
+    return JSONResponse(await sign_media_refs(result), status_code=200)
+
+
+@app.get("/api/skus/{sku_id}/video-storyboard")
+async def get_video_storyboard(
+    sku_id: str,
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """读取当前 SKU 的商业短视频分镜表与 3 秒钩子 A/B 方案。"""
+    try:
+        result = await get_sku_storyboard(db, sku_id)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/video-storyboard")
+async def post_video_storyboard(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """生成或保存 SKU 商业短视频分镜表与 3 秒钩子 A/B 实验方案。"""
+    try:
+        result = await generate_or_save_storyboard(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="video_storyboard_updated",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/video-storyboard/deduce")
+async def post_video_storyboard_deduce(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """LibTV 剧情推演：围绕锚点镜头向前/向后插入继承光学连续性的桥接镜。"""
+    try:
+        result = await deduce_storyboard_shot(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="video_storyboard_deduced",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
+
+
+@app.post("/api/skus/{sku_id}/video-storyboard/reshoot")
+async def post_video_storyboard_reshoot(
+    sku_id: str,
+    body: dict = Body(default_factory=dict),
+    db: AsyncSession = Depends(get_db_session),
+) -> JSONResponse:
+    """LibTV 单镜重拍：仅重编译指定镜头参数与导演要求，其他镜头零变动。"""
+    try:
+        result = await reshoot_storyboard_shot(db, sku_id, body)
+    except WorkbenchError as exc:
+        return JSONResponse(
+            {"error": exc.message, "detail": exc.message},
+            status_code=exc.status,
+        )
+    await workbench_sse_hub.publish_invalidate(
+        current_workspace_id(),
+        reason="video_storyboard_reshoot",
+        sku_ids={sku_id},
+    )
+    return JSONResponse(result, status_code=200)
 
 
 @app.websocket("/ws/tasks")

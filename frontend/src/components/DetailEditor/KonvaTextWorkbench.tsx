@@ -20,10 +20,13 @@ import {
   EyeOff,
   FlipHorizontal2,
   FlipVertical2,
+  Grid2X2,
+  Grid3X3,
   ImagePlus,
   Italic,
   Languages,
   Layers,
+  Loader2,
   Lock,
   Maximize2,
   MoreHorizontal,
@@ -162,6 +165,7 @@ interface Props {
   onOutpaint?: (
     aspectRatio: '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
   ) => void;
+  onSliceGrid?: (rows: 2 | 3 | 4, cols: 2 | 3 | 4) => Promise<void>;
   onDetectText?: () => Promise<{
     lines: Array<{
       text: string;
@@ -404,6 +408,7 @@ export function KonvaTextWorkbench({
   onImageTransformCommit,
   onUploadSticker,
   onOutpaint,
+  onSliceGrid,
   onDetectText,
   onExportZip,
   onPersistPng,
@@ -458,6 +463,19 @@ export function KonvaTextWorkbench({
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrWarning, setOcrWarning] = useState('');
   const [uploadingSticker, setUploadingSticker] = useState(false);
+  const [slicingGrid, setSlicingGrid] = useState<'2x2' | '3x3' | null>(null);
+
+  const handleSliceGrid = async (rows: 2 | 3 | 4, cols: 2 | 3 | 4) => {
+    if (!onSliceGrid || slicingGrid) return;
+    const key: '2x2' | '3x3' = rows === 2 && cols === 2 ? '2x2' : '3x3';
+    setSlicingGrid(key);
+    try {
+      await onSliceGrid(rows, cols);
+    } finally {
+      setSlicingGrid(null);
+      setFloatingMoreOpen(false);
+    }
+  };
 
   const [imageTransform, setImageTransform] = useState<ImageTransform>({
     ...DEFAULT_IMAGE_TRANSFORM,
@@ -1883,6 +1901,41 @@ export function KonvaTextWorkbench({
                     </div>
                   </div>
                 )}
+                {onSliceGrid && (
+                  <div className="space-y-1.5 border-t border-[var(--ef-border)] pt-2.5">
+                    <div className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
+                      分镜拼图确定性切分
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(slicingGrid)}
+                        onClick={() => void handleSliceGrid(2, 2)}
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:border-[#E5A93C] disabled:opacity-45"
+                      >
+                        {slicingGrid === '2x2' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                        ) : (
+                          <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        )}
+                        {slicingGrid === '2x2' ? '切分中…' : '2×2 切分'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(slicingGrid)}
+                        onClick={() => void handleSliceGrid(3, 3)}
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] py-1.5 text-[11px] font-semibold text-[var(--ef-accent)] hover:bg-[#E5A93C]/20 disabled:opacity-45"
+                      >
+                        {slicingGrid === '3x3' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Grid3X3 className="h-3.5 w-3.5" />
+                        )}
+                        {slicingGrid === '3x3' ? '切分中…' : '3×3 切分'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2305,6 +2358,45 @@ export function KonvaTextWorkbench({
                   <ScanText className="h-3.5 w-3.5 text-emerald-500" />
                   {onDetectText ? (ocrBusy ? '识字中…' : '智能识字') : '促销贴片'}
                 </button>
+                {onSliceGrid && (
+                  <>
+                    <span className="h-3.5 w-px bg-[var(--ef-border)]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      data-testid="floating-slice-3x3-btn"
+                      disabled={Boolean(slicingGrid)}
+                      onClick={() => {
+                        setFloatingMoreOpen(false);
+                        void handleSliceGrid(3, 3);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                    >
+                      {slicingGrid === '3x3' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                      ) : (
+                        <Grid3X3 className="h-3.5 w-3.5 text-[#E5A93C]" />
+                      )}
+                      {slicingGrid === '3x3' ? '切分中…' : '九宫格切分 3×3'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="floating-slice-2x2-btn"
+                      disabled={Boolean(slicingGrid)}
+                      onClick={() => {
+                        setFloatingMoreOpen(false);
+                        void handleSliceGrid(2, 2);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                    >
+                      {slicingGrid === '2x2' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                      ) : (
+                        <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      )}
+                      {slicingGrid === '2x2' ? '切分中…' : '四宫格切分 2×2'}
+                    </button>
+                  </>
+                )}
               </>
             )}
 
@@ -2476,6 +2568,38 @@ export function KonvaTextWorkbench({
                         开启直播 60% 透明中心框
                       </button>
                     </>
+                  )}
+                  {onSliceGrid && (
+                    <div className="mt-1 space-y-0.5 border-t border-[var(--ef-border)] pt-1">
+                      <button
+                        type="button"
+                        data-testid="more-menu-slice-3x3-btn"
+                        disabled={Boolean(slicingGrid)}
+                        onClick={() => void handleSliceGrid(3, 3)}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                      >
+                        {slicingGrid === '3x3' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                        ) : (
+                          <Grid3X3 className="h-3.5 w-3.5 text-[#E5A93C]" />
+                        )}
+                        {slicingGrid === '3x3' ? '切分中…' : '九宫格切分 3×3'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="more-menu-slice-2x2-btn"
+                        disabled={Boolean(slicingGrid)}
+                        onClick={() => void handleSliceGrid(2, 2)}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                      >
+                        {slicingGrid === '2x2' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                        ) : (
+                          <Grid2X2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        )}
+                        {slicingGrid === '2x2' ? '切分中…' : '四宫格切分 2×2'}
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

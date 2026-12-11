@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { ArrowLeft, Download, ImageOff, ImagePlus, Loader2, PackageCheck, Plus, Sparkles } from 'lucide-react';
+import { ArrowLeft, Clapperboard, Download, ImageOff, ImagePlus, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
+import { sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { KonvaSchema, Locale } from '../types/domain';
 import type { RenderTask } from '../types/workbench';
 import { normalizedSafeAreaBox } from '../utils/artboard';
 import { KonvaTextWorkbench } from './DetailEditor/KonvaTextWorkbench';
+import { VideoStoryboardPanel } from './VideoStoryboardPanel';
 
 type LayoutPatch = Partial<Pick<
   RenderTask['prompt_payload'],
@@ -49,6 +51,7 @@ export function UnifiedKonvaWorkbench() {
     currentUser,
     updateTaskChecked,
     refreshSkus,
+    invalidateMediaReviews,
     saveRefinedArtifact,
     setNotice,
   } = useWorkbenchStore();
@@ -112,7 +115,27 @@ export function UnifiedKonvaWorkbench() {
   const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
   const [scratchPhoto, setScratchPhoto] = useState<{ url: string; name: string } | null>(null);
+  const [storyboardDrawerOpen, setStoryboardDrawerOpen] = useState(false);
   const scratchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onOpenStoryboard = () => setStoryboardDrawerOpen(true);
+    window.addEventListener('ecomflow:open-video-storyboard', onOpenStoryboard);
+    return () =>
+      window.removeEventListener(
+        'ecomflow:open-video-storyboard',
+        onOpenStoryboard
+      );
+  }, []);
+
+  useEffect(() => {
+    if (!storyboardDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setStoryboardDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [storyboardDrawerOpen]);
 
   const fallbackSkuPhotoUrl =
     !task
@@ -395,6 +418,21 @@ export function UnifiedKonvaWorkbench() {
               下载审校包
             </button>
           )}
+          {sku && (
+            <button
+              type="button"
+              aria-expanded={storyboardDrawerOpen}
+              onClick={() => setStoryboardDrawerOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                storyboardDrawerOpen
+                  ? 'border-[#E5A93C] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                  : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/60 hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              <Clapperboard className="h-3.5 w-3.5 text-[#E5A93C]" />
+              短视频分镜台
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -519,6 +557,40 @@ export function UnifiedKonvaWorkbench() {
                   ? () => ocrTask(task.id, task.output_url || '', 'auto')
                   : undefined
               }
+              onSliceGrid={
+                activeImageUrl
+                  ? async (rows: 2 | 3 | 4, cols: 2 | 3 | 4) => {
+                      const targetSkuId = task?.sku_id || sku?.id || null;
+                      try {
+                        const result = await sliceGridImage({
+                          image_url: activeImageUrl,
+                          rows,
+                          cols,
+                          sku_id: targetSkuId,
+                          save_to_folder: targetSkuId ? 'output' : null,
+                        });
+                        if (targetSkuId) {
+                          await refreshSkus([targetSkuId]);
+                          invalidateMediaReviews([targetSkuId]);
+                        }
+                        setNotice({
+                          type: 'info',
+                          text: `宫格切分完成（${result.rows}×${result.cols}）：已生成 ${result.total} 张独立单图${
+                            targetSkuId ? '并归档至 SKU 产出目录' : ''
+                          }`,
+                        });
+                      } catch (error) {
+                        setNotice({
+                          type: 'error',
+                          text:
+                            error instanceof Error
+                              ? error.message
+                              : '宫格切分失败',
+                        });
+                      }
+                    }
+                  : undefined
+              }
               onPersistPng={
                 task
                   ? async (dataUrl, fileName) => {
@@ -558,6 +630,47 @@ export function UnifiedKonvaWorkbench() {
           )}
         </div>
       </div>
+
+      {/* LibTV + TapNow Video Storyboard Slide-Over Drawer */}
+      {storyboardDrawerOpen && sku && (
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-black/45"
+          onClick={() => setStoryboardDrawerOpen(false)}
+        >
+          <aside
+            role="dialog"
+            aria-label="短视频分镜台"
+            onClick={(event) => event.stopPropagation()}
+            className="flex h-full w-full max-w-[720px] flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.22)]"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3">
+              <div className="flex items-center gap-2">
+                <Clapperboard className="h-4 w-4 text-[#E5A93C]" />
+                <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                  短视频分镜台 · {sku.sku_code}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭短视频分镜台"
+                onClick={() => setStoryboardDrawerOpen(false)}
+                className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto bg-[var(--ef-bg)] p-4">
+              <VideoStoryboardPanel
+                sku={sku}
+                brand={brand}
+                compact
+                onNotice={setNotice}
+                onStoryboardChange={() => void refreshSkus([sku.id])}
+              />
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

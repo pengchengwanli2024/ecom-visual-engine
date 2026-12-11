@@ -29,6 +29,8 @@ export type CopilotActionKind =
   | 'open_edit_sku'
   | 'open_engine_settings'
   | 'open_listing_modal'
+  | 'open_video_storyboard'
+  | 'slice_grid'
   | 'distill_brand_skill'
   | 'studio_add_element'
   | 'studio_add_text'
@@ -73,6 +75,7 @@ export async function sendCopilotChat(payload: {
 }): Promise<CopilotChatResponse> {
   const res = await fetch('/api/copilot/chat', {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
