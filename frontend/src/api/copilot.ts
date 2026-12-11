@@ -5,11 +5,31 @@ export interface CopilotRationaleItem {
   tone?: 'info' | 'warn' | 'good';
 }
 
+export interface CopilotTraceStep {
+  label: string;
+  detail: string;
+  status?: 'done' | 'warn';
+}
+
+export interface CopilotPinnedRef {
+  kind: 'sku' | 'studio_task' | 'canvas_node' | 'brand' | 'reference_board';
+  label: string;
+  id?: string;
+}
+
+export interface CopilotWizardAnswers {
+  channel: string;
+  visual_mode: string;
+  delivery_mode: string;
+}
+
 export type CopilotActionKind =
   | 'navigate'
   | 'open_new_sku'
   | 'open_edit_sku'
   | 'open_engine_settings'
+  | 'open_listing_modal'
+  | 'distill_brand_skill'
   | 'studio_add_element'
   | 'studio_add_text'
   | 'studio_update_title'
@@ -28,6 +48,9 @@ export interface CopilotChatResponse {
   rationale: CopilotRationaleItem[];
   actions: CopilotActionItem[];
   follow_ups: string[];
+  trace_steps?: CopilotTraceStep[];
+  placeholder_facts?: string[];
+  skill_used?: { id: string; label: string } | null;
   mode: 'live-llm' | 'local-advisor';
   context_label: string;
 }
@@ -35,11 +58,17 @@ export interface CopilotChatResponse {
 export async function sendCopilotChat(payload: {
   message: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  skill_id?: string | null;
+  pinned_refs?: CopilotPinnedRef[];
+  wizard_answers?: CopilotWizardAnswers | null;
   context: {
     active_view: string;
     sku_id?: string | null;
     task_id?: string | null;
     selected_node_id?: string | null;
+    skill_id?: string | null;
+    pinned_refs?: CopilotPinnedRef[];
+    wizard_answers?: CopilotWizardAnswers | null;
   };
 }): Promise<CopilotChatResponse> {
   const res = await fetch('/api/copilot/chat', {

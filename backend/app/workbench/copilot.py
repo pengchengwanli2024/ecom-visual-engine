@@ -35,11 +35,44 @@ _ALLOWED_ACTION_KINDS = {
     "open_new_sku",
     "open_edit_sku",
     "open_engine_settings",
+    "open_listing_modal",
+    "distill_brand_skill",
     "studio_add_element",
     "studio_add_text",
     "studio_update_title",
     "studio_apply_preset",
     "plan_sku",
+}
+
+LOVART_SKILL_CATALOG: dict[str, dict[str, str]] = {
+    "ecommerce-strategy": {
+        "label": "电商视觉策略师",
+        "summary": "卖点→分镜视觉证明映射 + 平台合规隔离",
+    },
+    "promo-badges": {
+        "label": "电商促销组件",
+        "summary": "可替换角标、价签卡与卖点指引线（不烤死在底图）",
+    },
+    "visual-polish": {
+        "label": "AI 质感清洗与直操精修",
+        "summary": "直操优先：采色遮盖/抹字→调色清洗→2x 导出，拒绝盲重绘",
+    },
+    "multi-size-safe-area": {
+        "label": "多平台安全区延展",
+        "summary": "先锁主视觉再扩 Ozon / Amazon / 小红书 / 直播透明区",
+    },
+    "video-commercial": {
+        "label": "商业短视频与同源抽帧",
+        "summary": "15s 统一主题分镜 + 产品 DNA 锁定 + 同源静帧降级",
+    },
+    "brand-vi-distill": {
+        "label": "品牌风格技能蒸馏",
+        "summary": "把品牌基因、字体留白与参考规则板封装为可复用 AI 技能",
+    },
+    "pricing-cfo": {
+        "label": "定价与毛利诊断",
+        "summary": "贡献毛利、盈亏广告上限与平台扣点优化",
+    },
 }
 
 
@@ -174,6 +207,7 @@ async def _gather_context(
                 "marketplace_profile": sku_meta.get("marketplace_profile") or "general",
                 "source_count": len(active_sku.source_images or []),
                 "competitor_count": len(active_sku.competitor_images or []),
+                "reference_rules": list(sku_meta.get("reference_rules") or []),
                 "total_tasks": len(tasks),
                 "completed_images": len(completed_images),
                 "preview_images": len(preview_images),
@@ -216,7 +250,92 @@ async def _gather_context(
             if selected_node
             else None
         ),
+        "skill_id": str(context.get("skill_id") or "").strip() or None,
+        "pinned_refs": [
+            {
+                "kind": str(ref.get("kind") or "ref")[:32],
+                "label": str(ref.get("label") or "")[:80],
+            }
+            for ref in (context.get("pinned_refs") or [])[:6]
+            if isinstance(ref, dict) and str(ref.get("label") or "").strip()
+        ],
+        "wizard_answers": (
+            context.get("wizard_answers")
+            if isinstance(context.get("wizard_answers"), dict)
+            else None
+        ),
     }
+
+
+def _build_trace_and_placeholders(
+    ctx: dict[str, Any],
+    skill_id: str | None = None,
+) -> tuple[list[dict[str, str]], list[str], dict[str, str] | None]:
+    sku = ctx.get("sku")
+    task = ctx.get("task")
+    runtime = ctx.get("runtime") or {}
+    pinned_refs = ctx.get("pinned_refs") or []
+    ref_rules = (sku or {}).get("reference_rules") or []
+
+    trace_steps: list[dict[str, str]] = [
+        {
+            "label": "实时工作台上下文读取完成",
+            "detail": (
+                f"当前位于「{ctx.get('view_label', '工作台')}」"
+                + (f"，锁定批次 {sku['sku_code']}（{sku['product_name']}）" if sku else "，当前尚未选中 SKU")
+            ),
+            "status": "done",
+        }
+    ]
+    skill_used: dict[str, str] | None = None
+    if skill_id and skill_id in LOVART_SKILL_CATALOG:
+        meta = LOVART_SKILL_CATALOG[skill_id]
+        skill_used = {"id": skill_id, "label": meta["label"]}
+        trace_steps.append(
+            {
+                "label": f"已加载专项技能：{meta['label']}",
+                "detail": meta["summary"],
+                "status": "done",
+            }
+        )
+    if pinned_refs:
+        trace_steps.append(
+            {
+                "label": f"已绑定 {len(pinned_refs)} 项点选/@引用对象",
+                "detail": " · ".join(ref["label"] for ref in pinned_refs),
+                "status": "done",
+            }
+        )
+    if ref_rules:
+        trace_steps.append(
+            {
+                "label": f"已校验参考板规则契约（{len(ref_rules)} 条）",
+                "detail": "自动按「允许引用 / 严禁复制」边界约束生成与精修建议",
+                "status": "done",
+            }
+        )
+    trace_steps.append(
+        {
+            "label": "引擎与交付合规核查",
+            "detail": (
+                "当前为本地离线预览模式（预览图仅用于排版验证，正式上架需接入真实生图通道）"
+                if runtime.get("preview_only")
+                else f"在线引擎已就绪（{runtime.get('vlm_provider', 'online')}）"
+            ),
+            "status": "warn" if runtime.get("preview_only") else "done",
+        }
+    )
+
+    placeholders: list[str] = []
+    if runtime.get("preview_only"):
+        placeholders.append("当前成图为本地离线预览合成图，正式提交平台前请接入真实生图引擎或上传实拍成片。")
+    if task and (task.get("design_element_count") or 0) > 0:
+        placeholders.append("画布中的促销价签、折扣数字与活动文案为模板占位值，上线前请核对真实售价与促销期。")
+    if sku and not (sku.get("selling_points") or []):
+        placeholders.append(f"{sku['sku_code']} 尚未填写核心卖点列表，当前文案建议为通用推断，建议先补全真实材质与参数。")
+    if sku and not ref_rules and ((sku.get("source_count") or 0) > 0 or (sku.get("competitor_count") or 0) > 0):
+        placeholders.append("该 SKU 尚未在「调研素材 → 参考规则板」标注单图约束规则，建议补充“仅学布光/严禁抄竞品文案”契约。")
+    return trace_steps, placeholders, skill_used
 
 
 def _build_local_advisor_response(
@@ -229,6 +348,46 @@ def _build_local_advisor_response(
     task = ctx["task"]
     runtime = ctx["runtime"]
     node = ctx["selected_node"]
+    skill_id = ctx.get("skill_id")
+    wizard = ctx.get("wizard_answers")
+
+    if not skill_id:
+        if lowered.startswith("/ecommerce-strategy") or "视觉策略" in text or wizard:
+            skill_id = "ecommerce-strategy"
+        elif lowered.startswith("/visual-polish") or any(k in lowered for k in ("质感清洗", "发丝去背", "去背景", "塑料感", "变清晰", "4k")):
+            skill_id = "visual-polish"
+        elif lowered.startswith("/multi-size-safe-area") or any(k in lowered for k in ("安全区", "多尺寸", "小红书", "直播", "延展")):
+            skill_id = "multi-size-safe-area"
+        elif lowered.startswith("/video-commercial") or any(k in lowered for k in ("短视频", "tvc", "抽帧", "视频脚本", "种草视频")):
+            skill_id = "video-commercial"
+        elif lowered.startswith("/brand-vi-distill") or any(k in lowered for k in ("蒸馏", "沉淀技能", "封装技能", "封装成技能")):
+            skill_id = "brand-vi-distill"
+        elif lowered.startswith("/promo-badges"):
+            skill_id = "promo-badges"
+        elif lowered.startswith("/pricing-cfo"):
+            skill_id = "pricing-cfo"
+
+    trace_steps, placeholders, skill_used = _build_trace_and_placeholders(ctx, skill_id)
+
+    def _finalize(
+        reply_text: str,
+        rat: list[dict[str, Any]],
+        acts: list[dict[str, Any]],
+        fups: list[str],
+        extra_placeholders: list[str] | None = None,
+    ) -> dict[str, Any]:
+        merged_placeholders = list(dict.fromkeys([*placeholders, *(extra_placeholders or [])]))
+        return {
+            "reply": reply_text,
+            "rationale": rat,
+            "actions": acts,
+            "follow_ups": fups,
+            "trace_steps": trace_steps,
+            "placeholder_facts": merged_placeholders,
+            "skill_used": skill_used,
+            "mode": "local-advisor",
+            "context_label": _context_label(ctx),
+        }
 
     rationale: list[dict[str, Any]] = []
     actions: list[dict[str, Any]] = []
@@ -268,6 +427,180 @@ def _build_local_advisor_response(
             }
         )
 
+    # Lovart Skill Intent A: E-Commerce Visual Strategy / 3-Step Clarification Wizard
+    if skill_id == "ecommerce-strategy" or wizard:
+        channel = str((wizard or {}).get("channel") or (sku or {}).get("marketplace_profile") or "Ozon 俄区")
+        visual_mode = str((wizard or {}).get("visual_mode") or "电商转化带可替换角标")
+        delivery_mode = str((wizard or {}).get("delivery_mode") or "完整可编辑套图（底图零文字+独立矢量层）")
+        sp_list = (sku or {}).get("selling_points") or ["核心材质与工艺细节", "真实使用场景代入", "核心参数对比优势"]
+        mapped_slots = "\n".join(
+            f"  - 视觉证明格 #{idx + 1}：围绕「{sp}」设计单焦点特写/场景，AI 底图严禁烤死文字与价格"
+            for idx, sp in enumerate(sp_list[:4])
+        )
+        channel_rule = (
+            "Amazon 首图强制纯白 `#FFFFFF` 无字无角标，A+ 禁止写限时折扣价；"
+            if "amazon" in channel.lower()
+            else "主图保留干净留白安全区，促销角标/价格卡统一放在精修台独立矢量层，大促换价无需重画底图；"
+        )
+        reply = (
+            f"已按 Lovart「电商视觉策略师」方法论，为「{(sku or {}).get('product_name') or '当前商品'}」生成可执行策略：\n"
+            f"• 渠道与模式：{channel} ｜ {visual_mode} ｜ {delivery_mode}\n"
+            f"• 卖点 → 视觉证明映射：\n{mapped_slots}\n"
+            f"• 渠道与风格隔离红线：{channel_rule}棚拍/生活场景图严格零文字，真实 UGC 绝不混入棚拍打光。\n"
+            f"• 建议先锁 1 张主图 Hero 审核通过，再一键批量延展其余 9 格分镜。"
+        )
+        rationale.append(
+            {
+                "title": "卖点前置转视觉策略",
+                "detail": f"已将 {len(sp_list)} 条卖点拆解为独立视觉证明格，避免重复构图与信息堆砌。",
+                "metric": f"{channel[:12]}",
+                "tone": "good",
+            }
+        )
+        if sku:
+            actions.append(
+                {
+                    "id": "strategy_plan_sku",
+                    "label": f"按策略规划 {sku['sku_code']} 10 格分镜",
+                    "kind": "plan_sku",
+                    "payload": {"sku_id": sku["id"], "auto_enqueue": True},
+                }
+            )
+        actions.append(
+            {
+                "id": "strategy_goto_studio",
+                "label": "进入精修台配置角标与留白",
+                "kind": "navigate",
+                "payload": {"view": "studio"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "帮我给当前主图加上 Ozon 俄语热卖角标和卢布价格卡",
+                "帮我把当前品牌基因与视觉规范沉淀为团队 AI 技能",
+            ],
+            extra_placeholders=[
+                "策略映射中的各格卖点文案与活动促销词需结合实际商品质检报告/详情页参数核实后再上线。"
+            ],
+        )
+
+    # Lovart Skill Intent B: Direct Visual Polish (17-Tool Atomic Sequence)
+    if skill_id == "visual-polish":
+        reply = (
+            "遵循 Lovart「直接操作优先，拒绝整图盲重绘」原则，建议按以下确定性精修顺序处理瑕疵：\n"
+            "1. **改字 / 去原图残字**：在精修台选中文字后点「采色遮盖原字」或「AI 抹字」，再用独立矢量文字重新排版（绝不靠整图重绘改中文字）；\n"
+            "2. **去杂与质感清洗**：切到「擦除重绘」或「底图调色」微调对比度与暗部层次，锁定商品几何轮廓不形变；\n"
+            "3. **无损装饰叠加**：所有促销角标、价格卡、指引线保持独立图层，随时可替换；\n"
+            "4. **高清输出**：确认无误后点击右下角「导出 2x PNG」获取高清晰成图。"
+        )
+        actions.append(
+            {
+                "id": "polish_goto_studio",
+                "label": "前往精修台执行直操微调",
+                "kind": "navigate",
+                "payload": {"view": "studio"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "底图自带的文字怎么快速遮盖或擦除替换？",
+                "帮我检查当前主图的留白与对比度",
+            ],
+        )
+
+    # Lovart Skill Intent C: Multi-Size Safe Area Extension
+    if skill_id == "multi-size-safe-area":
+        reply = (
+            "多平台尺寸延展建议遵循「先锁 1 张主视觉 Hero → 再按渠道安全区重组」：\n"
+            "• **Ozon 俄区主图**：`3:4` 竖图，商品主体占比 55%–65%，俄语核心卖点置入安全留白区；\n"
+            "• **Amazon 主图 & A+**：主图纯白 `#FFFFFF` 无字无角标，A+ 横幅 `1464×600` 仅放常青功能卖点；\n"
+            "• **小红书 / 社媒套图**：`3:4`（`1242×1660`），避开底部 15% 标题遮挡区与右侧互动图标区，逐页变换构图保持连续叙事；\n"
+            "• **直播贴片素材**：中心保留 ≥60% 透明通透区，不遮挡主播与实物展示。"
+        )
+        actions.append(
+            {
+                "id": "safearea_studio",
+                "label": "前往精修台切换安全区预览",
+                "kind": "navigate",
+                "payload": {"view": "studio"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "帮我加一套 Ozon 俄语热卖角标和卢布价格卡",
+                "进入产品文件夹查看多渠道交付包规格",
+            ],
+        )
+
+    # Lovart Skill Intent D: Commercial Video & Same-Source Frame Fallback
+    if skill_id == "video-commercial":
+        reply = (
+            "商业短视频建议按 Lovart「单主题分镜 + 不变主体 DNA + 同源抽帧降级」执行：\n"
+            "1. **先锁静帧再动**：先在批量矩阵确认达标场景图并勾选为视频首帧，再放行视频生成，避免纯文生视频导致商品变形；\n"
+            "2. **15s 四拍节奏**：0–3s 视觉钩子（材质微距）→ 3–8s 核心动作演示 → 8–12s 场景代入 → 12–15s 品牌标版与行动指引；\n"
+            "3. **同源抽帧降级**：落地页/详情页需静图封面时，直接从成片主视频抽帧，确保光影色温 100% 无跳变。"
+        )
+        actions.append(
+            {
+                "id": "video_goto_matrix",
+                "label": "前往批量矩阵勾选视频首帧",
+                "kind": "navigate",
+                "payload": {"view": "matrix"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "如何审批放行当前 SKU 的待审视频？",
+                "如何为当前商品制定 10 格电商视觉策略？",
+            ],
+        )
+
+    # Lovart Skill Intent E: Brand Style Skill Distiller
+    if skill_id == "brand-vi-distill":
+        brand_name = (ctx.get("brand") or {}).get("name") or "当前品牌"
+        reply = (
+            f"可以把「{brand_name}」的五色色板、字体搭配、布光镜头与当前 SKU 的参考规则板一键蒸馏沉淀为团队共享 AI 技能（Lovart Skill Distiller 闭环）：\n"
+            "• 沉淀后将持久化保存到「设置 → 技能与插件」，团队后续新建 SKU 时自动沿用相同视觉 DNA；\n"
+            "• 你也可以直接点击下方按钮立即把当前品牌风格写入团队技能库。"
+        )
+        actions.append(
+            {
+                "id": "distill_now",
+                "label": f"一键蒸馏「{brand_name}」为团队 AI 技能",
+                "kind": "distill_brand_skill",
+                "payload": {},
+            }
+        )
+        actions.append(
+            {
+                "id": "goto_brands",
+                "label": "前往品牌基因库微调参数",
+                "kind": "navigate",
+                "payload": {"view": "brands"},
+            }
+        )
+        return _finalize(
+            reply,
+            rationale,
+            actions,
+            [
+                "蒸馏后的团队技能在哪里管理和优化？",
+                "如何给参考图配置「允许引用 / 严禁复制」规则板？",
+            ],
+        )
+
     # Intent 1: Engine / configuration / offline troubleshooting
     if any(
         k in lowered
@@ -291,14 +624,7 @@ def _build_local_advisor_response(
             "如何用 Linux Docker 连接宿主机 Ollama / ComfyUI？",
             "本地离线模式下哪些功能可以直接交付使用？",
         ]
-        return {
-            "reply": reply,
-            "rationale": rationale,
-            "actions": actions,
-            "follow_ups": follow_ups,
-            "mode": "local-advisor",
-            "context_label": _context_label(ctx),
-        }
+        return _finalize(reply, rationale, actions, follow_ups)
 
     # Intent 2: Studio visual layout, text editing, badges, price tags, Lovart-style polish
     if view == "studio" or any(
@@ -411,14 +737,7 @@ def _build_local_advisor_response(
             "底图自带的文字怎么快速擦除并替换？",
             "导出 2x PNG 前需要注意哪些平台规范？",
         ]
-        return {
-            "reply": reply,
-            "rationale": rationale,
-            "actions": actions,
-            "follow_ups": follow_ups,
-            "mode": "local-advisor",
-            "context_label": _context_label(ctx),
-        }
+        return _finalize(reply, rationale, actions, follow_ups)
 
     # Intent 3: Node Canvas workflow explanation & node optimization
     if view == "canvas" or any(
@@ -472,14 +791,7 @@ def _build_local_advisor_response(
             "节点上方和下方的操作有什么分工？",
             "帮我检查当前 SKU 还缺哪些场景图或细节图",
         ]
-        return {
-            "reply": reply,
-            "rationale": rationale,
-            "actions": actions,
-            "follow_ups": follow_ups,
-            "mode": "local-advisor",
-            "context_label": _context_label(ctx),
-        }
+        return _finalize(reply, rationale, actions, follow_ups)
 
     # Intent 4: Commerce & Ops Intel decision support
     if view in {"commerce", "intel"} or any(
@@ -512,14 +824,7 @@ def _build_local_advisor_response(
             "Ozon 3:4 商品图上架有哪些必须通过的检查项？",
             "毛利率偏低时应该调价还是优化素材转化率？",
         ]
-        return {
-            "reply": reply,
-            "rationale": rationale,
-            "actions": actions,
-            "follow_ups": follow_ups,
-            "mode": "local-advisor",
-            "context_label": _context_label(ctx),
-        }
+        return _finalize(reply, rationale, actions, follow_ups)
 
     # Default / Matrix overview & next-step advisor
     if not sku:
@@ -589,14 +894,7 @@ def _build_local_advisor_response(
         "当前为什么是离线预览模式？怎么接真实模型？",
         "怎么用节点画布定制自己的出图工作流？",
     ]
-    return {
-        "reply": reply,
-        "rationale": rationale,
-        "actions": actions,
-        "follow_ups": follow_ups,
-        "mode": "local-advisor",
-        "context_label": _context_label(ctx),
-    }
+    return _finalize(reply, rationale, actions, follow_ups)
 
 
 def _context_label(ctx: dict[str, Any]) -> str:
@@ -662,6 +960,12 @@ async def run_copilot_chat(
         message = "分析当前工作台状态并告诉我下一步该做什么"
     history = body.get("history") if isinstance(body.get("history"), list) else []
     context_input = body.get("context") if isinstance(body.get("context"), dict) else {}
+    if body.get("skill_id") and not context_input.get("skill_id"):
+        context_input = {**context_input, "skill_id": body.get("skill_id")}
+    if isinstance(body.get("pinned_refs"), list) and not context_input.get("pinned_refs"):
+        context_input = {**context_input, "pinned_refs": body.get("pinned_refs")}
+    if isinstance(body.get("wizard_answers"), dict) and not context_input.get("wizard_answers"):
+        context_input = {**context_input, "wizard_answers": body.get("wizard_answers")}
 
     ctx = await _gather_context(session, context_input)
     local_result = _build_local_advisor_response(message, ctx)
@@ -671,12 +975,13 @@ async def run_copilot_chat(
 
     system_prompt = (
         "你是 EcomFlow Studio（跨境电商视觉生产与经营工作台）的全局 AI 副驾驶。\n"
-        "请严格基于提供的实时工作台 JSON 上下文回答用户问题，给出清晰可执行的建议、结构化决策依据（rationale）以及可一键执行的 actions。\n"
-        "绝不编造不存在的数据或指标；如果处于本地预览模式要明确提示。\n"
+        "请严格基于提供的实时工作台 JSON 上下文（含参考规则板 reference_rules、当前激活的 Lovart 专项技能 skill_id 与点选引用 pinned_refs）回答用户问题。\n"
+        "绝不编造不存在的数据或指标；对演示/占位文案与未核实参数，务必在 placeholder_facts 中坦诚列出「上线前需替换项」。\n"
         "返回严格 JSON："
         '{"reply": "简洁清晰的中文回复", '
         '"rationale": [{"title": "依据标题", "detail": "基于上下文的数据事实与判断理由", "metric": "可选简短指标", "tone": "info|warn|good"}], '
-        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
+        '"actions": [{"id": "唯一ID", "label": "按钮文案", "kind": "navigate|open_new_sku|open_edit_sku|open_engine_settings|open_listing_modal|distill_brand_skill|studio_add_element|studio_add_text|studio_update_title|studio_apply_preset|plan_sku", "payload": {}}], '
+        '"placeholder_facts": ["可选：上线前需核实或替换的占位文案/参数"], '
         '"follow_ups": ["后续追问1", "后续追问2"]}'
     )
     trimmed_history = [
@@ -701,11 +1006,20 @@ async def run_copilot_chat(
         if isinstance(llm_data.get("follow_ups"), list)
         else local_result["follow_ups"]
     )
+    raw_placeholders = llm_data.get("placeholder_facts")
+    llm_placeholders = (
+        [str(item)[:180] for item in raw_placeholders if str(item).strip()][:5]
+        if isinstance(raw_placeholders, list)
+        else []
+    )
     return {
         "reply": str(llm_data["reply"]).strip()[:2000],
         "rationale": _sanitize_rationale(llm_data.get("rationale"), local_result["rationale"]),
         "actions": _sanitize_actions(llm_data.get("actions"), local_result["actions"]),
         "follow_ups": follow_ups or local_result["follow_ups"],
+        "trace_steps": local_result.get("trace_steps") or [],
+        "placeholder_facts": list(dict.fromkeys([*(local_result.get("placeholder_facts") or []), *llm_placeholders])),
+        "skill_used": local_result.get("skill_used"),
         "mode": "live-llm",
         "context_label": _context_label(ctx),
     }

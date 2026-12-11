@@ -33,6 +33,7 @@ import type {
   MemoryTier,
   NodeModuleDefinition,
   OAuthProviderConfig,
+  ReferenceBoardRule,
   OAuthProviderId,
   OcrTextResult,
   OnlinePresence,
@@ -577,6 +578,7 @@ interface WorkbenchStore {
       notes?: string;
       selling_points?: string[];
       variants?: ProductVariant[];
+      reference_rules?: ReferenceBoardRule[];
       cutout_image_url?: string;
       marketplace_profile?: MarketplaceProfile;
       claim_evidence?: ProductClaimEvidence[];

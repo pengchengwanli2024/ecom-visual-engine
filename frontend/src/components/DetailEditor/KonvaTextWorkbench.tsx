@@ -25,6 +25,8 @@ import {
   Languages,
   Layers,
   Lock,
+  Maximize2,
+  MoreHorizontal,
   Move,
   Palette,
   Plus,
@@ -32,6 +34,7 @@ import {
   RotateCcw,
   ScanText,
   Shapes,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Type,
@@ -75,6 +78,40 @@ interface BrushStroke {
 
 type LeftPanelTab = 'elements' | 'text' | 'layers' | 'image' | 'inpaint';
 type SelectedKind = 'text' | 'element';
+type PlatformSafeGuide =
+  | 'off'
+  | 'ozon_3_4'
+  | 'xhs_social'
+  | 'amazon_white'
+  | 'livestream_60';
+
+const PLATFORM_SAFE_GUIDES: Array<{
+  id: PlatformSafeGuide;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'off', label: '安全区: 关', hint: '关闭多平台避让参考线' },
+  {
+    id: 'ozon_3_4',
+    label: 'Ozon 3:4 规范框',
+    hint: '四边 8% 呼吸留白 · 主体居中防裁切',
+  },
+  {
+    id: 'xhs_social',
+    label: '小红书 / 社媒避让区',
+    hint: '避让底部 15% 栏位与右侧 14% 互动图标',
+  },
+  {
+    id: 'amazon_white',
+    label: 'Amazon 85% 占比框',
+    hint: '商品主体建议占满内框 85% 且四周净白',
+  },
+  {
+    id: 'livestream_60',
+    label: '直播 ≥60% 透明中心',
+    hint: '中央 60% 区域严禁放贴片，仅放四周边框条幅',
+  },
+];
 
 interface HistoryEntry {
   layers: EditableTextLayer[];
@@ -411,6 +448,9 @@ export function KonvaTextWorkbench({
   const [stageZoom, setStageZoom] = useState(1);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [showSafeGuide, setShowSafeGuide] = useState(false);
+  const [platformSafeGuide, setPlatformSafeGuide] =
+    useState<PlatformSafeGuide>('off');
+  const [floatingMoreOpen, setFloatingMoreOpen] = useState(false);
 
   const [quickCommand, setQuickCommand] = useState('');
   const [translating, setTranslating] = useState(false);
@@ -819,6 +859,65 @@ export function KonvaTextWorkbench({
     const [moved] = next.splice(idx, 1);
     next.splice(target, 0, moved);
     commitLayers(next);
+  };
+
+  const bringSelectedToFront = () => {
+    if (selectedText) {
+      const idx = layers.findIndex((item) => item.id === selectedText.id);
+      if (idx < 0 || idx === layers.length - 1) return;
+      const next = [...layers];
+      const [moved] = next.splice(idx, 1);
+      next.push(moved);
+      commitLayers(next);
+      return;
+    }
+    if (selectedElement) {
+      const idx = elements.findIndex((item) => item.id === selectedElement.id);
+      if (idx < 0 || idx === elements.length - 1) return;
+      const next = [...elements];
+      const [moved] = next.splice(idx, 1);
+      next.push(moved);
+      commitElements(next);
+    }
+  };
+
+  const sampleCoverForSelectedText = () => {
+    if (!selectedText) return;
+    const sampled = sampleEdgeColor(
+      imageElement,
+      artboardWidth,
+      artboardHeight,
+      imageWidth,
+      imageHeight,
+      {
+        x: selectedText.x,
+        y: selectedText.y,
+        w: selectedText.width,
+        h: Math.max(24, selectedText.font_size * 1.4),
+      }
+    );
+    patchLayer(
+      selectedText.id,
+      {
+        background_fill: sampled,
+        background_radius: 6,
+        background_padding: 6,
+      },
+      true
+    );
+  };
+
+  const eraseSelectedTextWithAi = () => {
+    if (!selectedText) return;
+    onSubmitInpaintMask(
+      buildRectMaskDataUrl(artboardWidth, artboardHeight, {
+        x: selectedText.x,
+        y: selectedText.y,
+        w: selectedText.width,
+        h: Math.max(28, selectedText.font_size * 1.5),
+      }),
+      '抹除选中区域的底图原文字，无缝修复背景'
+    );
   };
 
   // Handle Copilot-dispatched live studio actions
@@ -1955,7 +2054,24 @@ export function KonvaTextWorkbench({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+              <select
+                aria-label="多平台安全区参考线"
+                value={platformSafeGuide}
+                onChange={(event) =>
+                  setPlatformSafeGuide(event.target.value as PlatformSafeGuide)
+                }
+                className="bg-transparent text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none"
+              >
+                {PLATFORM_SAFE_GUIDES.map((guide) => (
+                  <option key={guide.id} value={guide.id}>
+                    {guide.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               aria-pressed={compareOriginal}
@@ -1996,7 +2112,376 @@ export function KonvaTextWorkbench({
         </div>
 
         {/* Center Stage Container */}
-        <div className="relative flex flex-1 items-center justify-center overflow-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]/80 p-3">
+        <div className="relative flex flex-1 flex-col items-center justify-center gap-2.5 overflow-auto rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+          {/* Lovart-Style Floating Object Contextual Bar (4 High-Frequency Atomic Actions + ... Progressive Disclosure) */}
+          <div
+            data-testid="lovart-floating-object-bar"
+            className="relative z-20 flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)]"
+          >
+            <span className="rounded-lg bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
+              {selectedText
+                ? '文字对象'
+                : selectedElement
+                ? `元素 · ${selectedElement.name}`
+                : '底图直操'}
+            </span>
+            <span className="h-3.5 w-px bg-[var(--ef-border)]" aria-hidden="true" />
+
+            {selectedText ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    startInlineTextEdit(selectedText);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Type className="h-3.5 w-3.5 text-[#E5A93C]" />
+                  改文字
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    sampleCoverForSelectedText();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Palette className="h-3.5 w-3.5 text-emerald-500" />
+                  采色遮原字
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    eraseSelectedTextWithAi();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Eraser className="h-3.5 w-3.5 text-fuchsia-500" />
+                  AI 抹字
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    duplicateSelected();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                  复制
+                </button>
+              </>
+            ) : selectedElement ? (
+              <>
+                {selectedElement.kind !== 'sticker' &&
+                selectedElement.shape_variant !== 'gradient_bar' &&
+                selectedElement.shape_variant !== 'line' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingMoreOpen(false);
+                      startInlineElementEdit(selectedElement);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                  >
+                    <Type className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    改文案
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingMoreOpen(false);
+                      patchElement(
+                        selectedElement.id,
+                        { locked: !selectedElement.locked },
+                        true
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                  >
+                    {selectedElement.locked ? (
+                      <Unlock className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                    )}
+                    {selectedElement.locked ? '解锁' : '锁定'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    bringSelectedToFront();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <ArrowUp className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  置顶
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    duplicateSelected();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                  复制
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedElement.locked}
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    deleteSelected();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    setLeftTab('image');
+                    setLibraryOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <WandSparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
+                  质感调色
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    setLeftTab('inpaint');
+                    setLibraryOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Eraser className="h-3.5 w-3.5 text-fuchsia-500" />
+                  擦除重绘
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    if (onOutpaint) {
+                      onOutpaint('3:4');
+                    } else {
+                      setLeftTab('image');
+                      setLibraryOpen(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+                >
+                  <Maximize2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  AI 扩图 3:4
+                </button>
+                <button
+                  type="button"
+                  disabled={ocrBusy}
+                  onClick={() => {
+                    setFloatingMoreOpen(false);
+                    if (onDetectText) {
+                      void detectLayers();
+                    } else {
+                      setLeftTab('elements');
+                      setLibraryOpen(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                >
+                  <ScanText className="h-3.5 w-3.5 text-emerald-500" />
+                  {onDetectText ? (ocrBusy ? '识字中…' : '智能识字') : '促销贴片'}
+                </button>
+              </>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="更多对象快捷操作"
+                aria-expanded={floatingMoreOpen}
+                onClick={() => setFloatingMoreOpen((v) => !v)}
+                className={`rounded-xl p-1 text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] ${
+                  floatingMoreOpen ? 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]' : ''
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+              {floatingMoreOpen && (
+                <div
+                  data-testid="lovart-floating-more-menu"
+                  className="absolute right-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]"
+                >
+                  {selectedText ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bringSelectedToFront();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        置顶文字图层
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patchLayer(
+                            selectedText.id,
+                            {
+                              align: 'center',
+                              x: Math.max(
+                                12,
+                                Math.round((artboardWidth - selectedText.width) / 2)
+                              ),
+                            },
+                            true
+                          );
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <AlignCenter className="h-3.5 w-3.5 text-[#E5A93C]" />
+                        水平居中对齐
+                      </button>
+                      <button
+                        type="button"
+                        disabled={translating}
+                        onClick={() => {
+                          void translateTextLayers('en');
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
+                      >
+                        <Languages className="h-3.5 w-3.5 text-emerald-500" />
+                        一键转译英文版
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedText.locked}
+                        onClick={() => {
+                          deleteSelected();
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-rose-500 hover:bg-rose-500/10 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        删除文字图层
+                      </button>
+                    </>
+                  ) : selectedElement ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patchElement(
+                            selectedElement.id,
+                            { locked: !selectedElement.locked },
+                            true
+                          );
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        {selectedElement.locked ? (
+                          <Unlock className="h-3.5 w-3.5 text-[#E5A93C]" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+                        )}
+                        {selectedElement.locked ? '解锁该元素' : '锁定位置与大小'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patchElement(
+                            selectedElement.id,
+                            { opacity: (selectedElement.opacity ?? 1) < 0.9 ? 1 : 0.8 },
+                            true
+                          );
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        切换透明度 (80% / 100%)
+                      </button>
+                      {onAskCopilot && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAskCopilot(
+                              `请用 /promo-badges 检查我当前选中的「${selectedElement.name}」装饰角标位置与配色，并给出更符合平台规范的调整建议`
+                            );
+                            setFloatingMoreOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#E5A93C] hover:bg-[var(--ef-surface-subtle)]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          AI 点评此装饰元素
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {onAskCopilot && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAskCopilot(
+                              '请按 Lovart 精修优先规范，诊断当前主图的 AI 质感瑕疵、文字杂影与 4K 超分方案（不破坏主体几何）'
+                            );
+                            setFloatingMoreOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[#E5A93C] hover:bg-[var(--ef-surface-subtle)]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          AI 质感清洗诊断
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlatformSafeGuide('xhs_social');
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-rose-500" />
+                        开启小红书安全避让线
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlatformSafeGuide('livestream_60');
+                          setFloatingMoreOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                        开启直播 60% 透明中心框
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div
             className="relative shrink-0 shadow-[0_18px_48px_rgba(0,0,0,0.28)]"
             style={{
@@ -2282,6 +2767,66 @@ export function KonvaTextWorkbench({
                 ))}
               </Layer>
             </Stage>
+
+            {/* Non-Exported Multi-Platform Safe-Area Guide Overlay (Outside Konva Stage so 2x PNG stays 100% pure) */}
+            {platformSafeGuide !== 'off' && (
+              <div
+                data-testid="platform-safe-guide-overlay"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+              >
+                {platformSafeGuide === 'ozon_3_4' && (
+                  <div className="absolute inset-[8%] rounded-xl border-2 border-dashed border-sky-400/90 bg-sky-400/5">
+                    <span className="absolute left-2 top-2 rounded bg-sky-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      Ozon 3:4 核心安全区 (四边 8% 防裁切)
+                    </span>
+                  </div>
+                )}
+                {platformSafeGuide === 'xhs_social' && (
+                  <>
+                    <div className="absolute inset-x-0 bottom-0 h-[15%] border-t-2 border-dashed border-rose-400/90 bg-rose-500/15">
+                      <span className="absolute left-2 top-1.5 rounded bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        底部 15% 平台文案 / 操作栏避让区
+                      </span>
+                    </div>
+                    <div className="absolute bottom-[15%] right-0 top-[28%] w-[14%] border-l-2 border-dashed border-rose-400/90 bg-rose-500/15">
+                      <span className="absolute right-1 top-2 rounded bg-rose-600/90 px-1 py-0.5 text-[9px] font-semibold text-white">
+                        右侧点赞栏
+                      </span>
+                    </div>
+                    <div className="absolute left-[6%] right-[16%] top-[6%] bottom-[17%] rounded-lg border border-dashed border-emerald-400/80">
+                      <span className="absolute left-2 top-1.5 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        社媒视觉安全区
+                      </span>
+                    </div>
+                  </>
+                )}
+                {platformSafeGuide === 'amazon_white' && (
+                  <div className="absolute inset-[7.5%] rounded-lg border-2 border-dashed border-amber-400/95">
+                    <span className="absolute left-2 top-2 rounded bg-amber-500/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-950">
+                      Amazon 主图 85% 商品占比参考框 · 四周留纯白
+                    </span>
+                  </div>
+                )}
+                {platformSafeGuide === 'livestream_60' && (
+                  <>
+                    <div className="absolute inset-[11%] rounded-2xl border-2 border-dashed border-emerald-400/95 bg-emerald-400/5">
+                      <span className="absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        直播中央 ≥60% 透明展示窗（严禁放置促销文字/贴片）
+                      </span>
+                    </div>
+                    <div className="absolute left-2 top-2 rounded bg-slate-900/85 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
+                      左上角：安全贴片位
+                    </div>
+                    <div className="absolute bottom-2 left-2 right-2 flex justify-center">
+                      <span className="rounded bg-slate-900/85 px-2 py-0.5 text-[9px] font-medium text-amber-300">
+                        底部条幅带：价格利益点安全位
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* True Direct On-Canvas Inline Editor Overlay */}
             {inlineEdit && (

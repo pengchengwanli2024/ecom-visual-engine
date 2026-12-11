@@ -378,3 +378,105 @@ def test_build_state_includes_generated_task_and_brand_logo_assets(monkeypatch) 
     asyncio.run(scenario())
 
 
+def test_copilot_lovart_strategy_wizard_trace_and_placeholders(monkeypatch) -> None:
+    async def scenario() -> None:
+        doc = default_document()
+        doc["sku_meta"]["sku-1"] = {
+            "target_lang": "en",
+            "marketplace_profile": "amazon_product_image",
+            "reference_rules": [
+                {
+                    "url": "/media/demo.jpg",
+                    "role": "主商品几何锁真",
+                    "attach_when": "所有生图任务必挂",
+                    "never_use_for": "严禁抄袭竞品文案与 Logo",
+                }
+            ],
+        }
+        monkeypatch.setattr("app.workbench.copilot.load", lambda: doc)
+        monkeypatch.setattr("app.workbench.copilot.provider_ready", lambda: False)
+
+        sku = _make_sku("sku-1", "AMZ-778", "无线车载吸尘器")
+        task = _make_task("sku-1", "t-1", status="COMPLETED")
+        session = _FakeAsyncSession([[sku], [task]])
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "editor")
+        try:
+            reply = await run_copilot_chat(
+                session,
+                {
+                    "message": "按 3 步向导制定视觉策略",
+                    "skill_id": "ecommerce-strategy",
+                    "pinned_refs": [
+                        {
+                            "kind": "reference_board",
+                            "label": "参考规则板 (1 条)",
+                            "detail": "主商品几何锁真",
+                        }
+                    ],
+                    "wizard_answers": {
+                        "channel": "Amazon 主图/A+ (1:1 纯白+场景)",
+                        "delivery_mode": "纯净无字底图 + 精修台叠矢量字",
+                        "tone": "德系极简高客单科技感",
+                    },
+                    "history": [],
+                    "context": {
+                        "active_view": "studio",
+                        "sku_id": "sku-1",
+                        "task_id": "t-1",
+                    },
+                },
+            )
+            assert reply["skill_used"]["id"] == "ecommerce-strategy"
+            assert reply["skill_used"]["label"] == "电商视觉策略师"
+            assert "Amazon" in reply["reply"]
+            assert len(reply["trace_steps"]) >= 3
+            assert any(step["status"] == "done" for step in reply["trace_steps"])
+            assert isinstance(reply["placeholder_facts"], list)
+            assert len(reply["placeholder_facts"]) >= 1
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+def test_update_profile_persists_reference_rules(monkeypatch) -> None:
+    from app.workbench import service as wb_service
+
+    async def scenario() -> None:
+        doc = default_document()
+        saved_docs: list[dict] = []
+        monkeypatch.setattr(wb_service, "load", lambda: doc)
+        monkeypatch.setattr(wb_service, "save", lambda d: saved_docs.append(d))
+        sku = _make_sku("sku-ref-1", "REF-01", "折叠手冲壶")
+        sku.render_tasks = []
+        session = _FakeAsyncSession([[sku]])
+
+        tokens = set_workspace_context("user-1", DEFAULT_WORKSPACE_ID, "editor")
+        try:
+            res = await wb_service.update_profile(
+                session,
+                "sku-ref-1",
+                {
+                    "reference_rules": [
+                        {
+                            "url": "/media/demo.jpg",
+                            "role": "主商品几何锁真",
+                            "attach_when": "全流程首帧与场景生图必挂",
+                            "never_use_for": "禁止改变壶嘴比例或抄袭竞品标语",
+                        }
+                    ]
+                },
+            )
+            assert session.committed is True
+            assert len(saved_docs) == 1
+            assert len(res["reference_rules"]) == 1
+            assert res["reference_rules"][0]["role"] == "主商品几何锁真"
+            assert "禁止改变壶嘴比例" in res["reference_rules"][0]["never_use_for"]
+        finally:
+            reset_workspace_context(tokens)
+
+    asyncio.run(scenario())
+
+
+

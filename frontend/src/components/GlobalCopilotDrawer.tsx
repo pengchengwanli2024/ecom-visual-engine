@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  AtSign,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Compass,
+  FileWarning,
+  Image as ImageIcon,
   Info,
+  Layers,
   Loader2,
+  Palette,
   Send,
+  ShieldCheck,
+  Slash,
   Sparkles,
   Trash2,
   Wand2,
@@ -15,7 +24,10 @@ import {
 import {
   sendCopilotChat,
   type CopilotActionItem,
+  type CopilotPinnedRef,
   type CopilotRationaleItem,
+  type CopilotTraceStep,
+  type CopilotWizardAnswers,
 } from '../api/copilot';
 import {
   useWorkbenchStore,
@@ -29,9 +41,109 @@ interface ChatEntry {
   rationale?: CopilotRationaleItem[];
   actions?: CopilotActionItem[];
   followUps?: string[];
+  traceSteps?: CopilotTraceStep[];
+  placeholderFacts?: string[];
+  skillUsed?: { id: string; label: string } | null;
+  wizardSummary?: CopilotWizardAnswers | null;
   mode?: 'live-llm' | 'local-advisor';
   contextLabel?: string;
 }
+
+interface SlashSkillDef {
+  id: string;
+  command: string;
+  label: string;
+  desc: string;
+  defaultPrompt: string;
+}
+
+const SLASH_SKILLS: SlashSkillDef[] = [
+  {
+    id: 'ecommerce-strategy',
+    command: '/ecommerce-strategy',
+    label: '电商视觉策略师',
+    desc: '卖点转视觉证明格 + 平台合规隔离（启动 3 步向导）',
+    defaultPrompt: '请按电商视觉策略师方法论，将当前 SKU 卖点映射为 10 格分镜视觉证明方案',
+  },
+  {
+    id: 'promo-badges',
+    command: '/promo-badges',
+    label: '电商促销组件',
+    desc: '在独立矢量层添加可换角标、价签卡与卖点指引线',
+    defaultPrompt: '帮我加一套 Ozon 俄语热卖角标和卢布价格卡',
+  },
+  {
+    id: 'visual-polish',
+    command: '/visual-polish',
+    label: '质感清洗与直操精修',
+    desc: '直操优先：采色遮盖/抹字 → 调色清洗 → 2x 导出',
+    defaultPrompt: '底图有瑕疵或原图残字，请给出不盲目重绘的确定性直操精修步骤',
+  },
+  {
+    id: 'multi-size-safe-area',
+    command: '/multi-size-safe-area',
+    label: '多平台安全区延展',
+    desc: '先锁主视觉再延展 Ozon / Amazon / 小红书 / 直播透明区',
+    defaultPrompt: '请给出当前商品延展到 Ozon、Amazon、小红书与直播贴片的安全区与尺寸规范',
+  },
+  {
+    id: 'video-commercial',
+    command: '/video-commercial',
+    label: '商业短视频与抽帧',
+    desc: '15s 单主题分镜 + 产品 DNA 锁定 + 同源抽帧降级',
+    defaultPrompt: '请为当前商品规划 15 秒商业种草短视频分镜与同源静帧降级策略',
+  },
+  {
+    id: 'brand-vi-distill',
+    command: '/brand-vi-distill',
+    label: '品牌风格技能蒸馏',
+    desc: '把当前品牌色板、字体、布光与参考规则板沉淀为团队 AI 技能',
+    defaultPrompt: '请帮我把当前品牌基因与参考规则板蒸馏封装为可复用的团队 AI 技能',
+  },
+  {
+    id: 'pricing-cfo',
+    command: '/pricing-cfo',
+    label: '定价与毛利诊断',
+    desc: '贡献毛利率、盈亏广告上限与平台扣点优化建议',
+    defaultPrompt: '请结合经营测算给出当前商品的定价与降本增毛利建议',
+  },
+];
+
+const WIZARD_STEPS: Array<{
+  key: keyof CopilotWizardAnswers;
+  title: string;
+  options: string[];
+}> = [
+  {
+    key: 'channel',
+    title: '目标主战场平台',
+    options: [
+      'Ozon 俄区（3:4 竖图·产品锁真）',
+      'Amazon 美欧（纯白合规首图 + 常青 A+）',
+      '淘宝 / 天猫（高转化大促模块化套图）',
+      'TikTok / 小红书（连续叙事社媒套图）',
+    ],
+  },
+  {
+    key: 'visual_mode',
+    title: '视觉风格与转化档位',
+    options: [
+      '电商转化（无字底图 + 独立可换促销角标）',
+      '极简高端棚拍（零文字·克制光影）',
+      '真实生活 UGC（自然手机质感·绝不摆拍）',
+      '直播视觉套件（中心 ≥60% 透明通透区）',
+    ],
+  },
+  {
+    key: 'delivery_mode',
+    title: '交付与延展节奏',
+    options: [
+      '先锁 1 张主视觉 Hero 审核，再批量延展 9 格',
+      '纯背景留白底图（供矢量文字与多语套版）',
+      '完整可编辑套图 + 同步输出短视频首帧',
+    ],
+  },
+];
 
 function renderFormattedLine(line: string, lineIndex: number) {
   const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -89,12 +201,12 @@ const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
     '底图自带的文字怎么快速遮盖或擦除替换？',
   ],
   brands: [
-    '如何配置一套高转化跨境品牌基因包？',
+    '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
     '品牌配色与布光规则怎样影响后续出图？',
   ],
   assets: [
+    '如何给参考图配置「允许引用 / 严禁复制」规则板？',
     '如何把采集的竞品图和卖点导入当前 SKU？',
-    '国内网络下选品调研怎么提速？',
   ],
   commerce: [
     '怎么用贡献毛利测算判断是否值得上架？',
@@ -115,6 +227,7 @@ export function GlobalCopilotDrawer() {
     activeView,
     skus,
     tasks,
+    brands,
     selectedSkuId,
     selectedTaskId,
     isCopilotOpen,
@@ -126,14 +239,24 @@ export function GlobalCopilotDrawer() {
     setNewSkuModalOpen,
     setEditingSkuId,
     setEngineDrawerOpen,
+    openListingModal,
     dispatchStudioAction,
     runVlmPlan,
+    createSkill,
     setNotice,
   } = useWorkbenchStore();
 
   const activeSku = useMemo(
     () => skus.find((item) => item.id === selectedSkuId) ?? skus[0] ?? null,
     [skus, selectedSkuId]
+  );
+
+  const activeBrand = useMemo(
+    () =>
+      brands.find((item) => item.id === activeSku?.brand_id) ??
+      brands[0] ??
+      null,
+    [brands, activeSku?.brand_id]
   );
 
   const activeTask = useMemo(() => {
@@ -151,6 +274,94 @@ export function GlobalCopilotDrawer() {
       ) ?? null
     );
   }, [tasks, selectedTaskId, activeSku]);
+
+  const autoRefs = useMemo<CopilotPinnedRef[]>(() => {
+    const list: CopilotPinnedRef[] = [];
+    if (activeSku) {
+      list.push({
+        kind: 'sku',
+        id: activeSku.id,
+        label: `${activeSku.sku_code} · ${activeSku.product_name.slice(0, 12)}`,
+      });
+    }
+    if (activeView === 'studio' && activeTask) {
+      list.push({
+        kind: 'studio_task',
+        id: activeTask.id,
+        label: `精修层：${activeTask.title}`,
+      });
+    } else if (activeView === 'canvas' && copilotContextNodeId) {
+      list.push({
+        kind: 'canvas_node',
+        id: copilotContextNodeId,
+        label: `节点：${copilotContextNodeId}`,
+      });
+    }
+    if ((activeSku?.reference_rules?.length ?? 0) > 0) {
+      list.push({
+        kind: 'reference_board',
+        label: `参考规则板 (${activeSku?.reference_rules?.length})`,
+      });
+    }
+    return list;
+  }, [activeSku, activeTask, activeView, copilotContextNodeId]);
+
+  const mentionCandidates = useMemo<CopilotPinnedRef[]>(() => {
+    const items: CopilotPinnedRef[] = [];
+    if (activeSku) {
+      items.push({
+        kind: 'sku',
+        id: activeSku.id,
+        label: `@当前SKU · ${activeSku.sku_code}`,
+      });
+    }
+    if (activeTask) {
+      items.push({
+        kind: 'studio_task',
+        id: activeTask.id,
+        label: `@当前精修图 · ${activeTask.title}`,
+      });
+    }
+    if (activeBrand) {
+      items.push({
+        kind: 'brand',
+        id: activeBrand.id,
+        label: `@品牌基因 · ${activeBrand.name}`,
+      });
+    }
+    items.push({
+      kind: 'reference_board',
+      label: `@参考规则板 · ${activeSku?.reference_rules?.length ?? 0} 条契约`,
+    });
+    return items;
+  }, [activeBrand, activeSku, activeTask]);
+
+  const [dismissedRefKeys, setDismissedRefKeys] = useState<string[]>([]);
+  const [manualRefs, setManualRefs] = useState<CopilotPinnedRef[]>([]);
+  const [activeSkillId, setActiveSkillId] = useState<string | null>(null);
+  const [pickerMode, setPickerMode] = useState<null | 'slash' | 'at'>(null);
+
+  // 3-Step Clarification Wizard (Lovart pattern)
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState(0);
+  const [wizardDraft, setWizardDraft] = useState<CopilotWizardAnswers>({
+    channel: WIZARD_STEPS[0].options[0],
+    visual_mode: WIZARD_STEPS[1].options[0],
+    delivery_mode: WIZARD_STEPS[2].options[0],
+  });
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+
+  const effectiveRefs = useMemo(() => {
+    const merged: CopilotPinnedRef[] = [];
+    const seen = new Set<string>();
+    for (const ref of [...autoRefs, ...manualRefs]) {
+      const key = `${ref.kind}:${ref.id || ref.label}`;
+      if (dismissedRefKeys.includes(key) || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(ref);
+    }
+    return merged;
+  }, [autoRefs, dismissedRefKeys, manualRefs]);
 
   const contextSummary = useMemo(() => {
     const parts = [VIEW_LABELS[activeView] || activeView];
@@ -170,7 +381,7 @@ export function GlobalCopilotDrawer() {
       id: 'copilot_welcome',
       role: 'assistant',
       content:
-        '你好，我是 **EcomFlow AI 副驾驶**。我会实时感知你当前所在的页面、SKU 批次、精修图层和 AI 引擎运行状态。无论你想优化主图排版、排查出图配置，还是做上架决策，都可以直接问我，我会附带「决策依据」和一键执行按钮。',
+        '你好，我是 **EcomFlow AI 副驾驶**。支持像 Lovart 2.0 一样**点选自动挂芯片**、输入 `/` 调用 **7 大电商专项技能**、输入 `@` 精准引用参考规则板与品牌基因，也可直接开启「**3 步视觉策略向导**」。每次回复都会附带白盒轨迹、决策依据与诚实的「待替换占位事实」。',
     },
   ]);
   const [input, setInput] = useState('');
@@ -179,18 +390,28 @@ export function GlobalCopilotDrawer() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const handleSend = useCallback(
-    async (textOverride?: string) => {
+    async (
+      textOverride?: string,
+      options?: {
+        skillId?: string | null;
+        wizardAnswers?: CopilotWizardAnswers | null;
+      }
+    ) => {
       const content = (textOverride ?? input).trim();
       if (!content || sending) return;
 
+      const resolvedSkillId =
+        options?.skillId !== undefined ? options.skillId : activeSkillId;
       const userEntry: ChatEntry = {
         id: `u_${Date.now()}`,
         role: 'user',
         content,
+        wizardSummary: options?.wizardAnswers ?? null,
       };
       const nextHistory = [...messages, userEntry];
       setMessages(nextHistory);
       if (!textOverride) setInput('');
+      setPickerMode(null);
       setSending(true);
 
       try {
@@ -200,11 +421,17 @@ export function GlobalCopilotDrawer() {
             .filter((item) => item.id !== 'copilot_welcome')
             .slice(-8)
             .map((item) => ({ role: item.role, content: item.content })),
+          skill_id: resolvedSkillId,
+          pinned_refs: effectiveRefs,
+          wizard_answers: options?.wizardAnswers ?? null,
           context: {
             active_view: activeView,
             sku_id: activeSku?.id ?? null,
             task_id: activeTask?.id ?? null,
             selected_node_id: copilotContextNodeId,
+            skill_id: resolvedSkillId,
+            pinned_refs: effectiveRefs,
+            wizard_answers: options?.wizardAnswers ?? null,
           },
         });
         setMessages((prev) => [
@@ -216,6 +443,9 @@ export function GlobalCopilotDrawer() {
             rationale: result.rationale,
             actions: result.actions,
             followUps: result.follow_ups,
+            traceSteps: result.trace_steps,
+            placeholderFacts: result.placeholder_facts,
+            skillUsed: result.skill_used,
             mode: result.mode,
             contextLabel: result.context_label,
           },
@@ -237,17 +467,19 @@ export function GlobalCopilotDrawer() {
       }
     },
     [
+      activeSkillId,
       activeSku?.id,
       activeTask?.id,
       activeView,
       copilotContextNodeId,
+      effectiveRefs,
       input,
       messages,
       sending,
     ]
   );
 
-  // Auto-send seeded prompt when opened from Studio / Node toolbar
+  // Auto-send seeded prompt when opened from Studio / Node / Matrix / Intel toolbar
   useEffect(() => {
     if (isCopilotOpen && copilotSeedPrompt) {
       const prompt = copilotSeedPrompt;
@@ -260,17 +492,61 @@ export function GlobalCopilotDrawer() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, sending]);
+  }, [messages, sending, wizardOpen]);
 
-  // Escape closes drawer
+  // Escape closes picker first, then drawer
   useEffect(() => {
     if (!isCopilotOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setCopilotOpen(false);
+      if (event.key === 'Escape') {
+        if (pickerMode) {
+          setPickerMode(null);
+        } else {
+          setCopilotOpen(false);
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isCopilotOpen, setCopilotOpen]);
+  }, [isCopilotOpen, pickerMode, setCopilotOpen]);
+
+  const distillCurrentBrandSkill = async () => {
+    const b = activeBrand;
+    const rules = activeSku?.reference_rules || [];
+    const brandName = b?.name || activeSku?.product_name || '默认跨境品牌';
+    const instructions = [
+      `# ${brandName} 跨境视觉风格技能（Skill Distiller 沉淀）`,
+      `- 视觉调性：${(b?.voice_tone || []).join('、') || '克制专业、高转化商业摄影'}`,
+      `- 品牌色板：主色 ${b?.color_palette.primary || '#14161B'} / 强调色 ${b?.color_palette.accent || '#E5A93C'} / 底色 ${b?.color_palette.bg || '#F5F7FA'}`,
+      `- 字体搭配：展示标题 ${b?.display_font || 'Plus Jakarta Sans'} / 正文 ${b?.body_font || 'Inter'}`,
+      `- 布光与镜头：${b?.lighting_style || '自然北窗柔光 5200K'}；${b?.camera_lens || '50mm f/2.8 静物视角'}`,
+      `- 画面红线：AI 生图底图严禁烤死价格与促销文字，预留安全留白由精修台独立矢量层排版；禁止 ${b?.negative_prompts || '杂乱道具、廉价塑料反光'}`,
+      ...(rules.length > 0
+        ? [
+            '- 参考板契约：',
+            ...rules.map(
+              (r, i) =>
+                `  ${i + 1}. [${r.role}] 允许：${r.attach_when || '参考光影与质感'}；严禁：${r.never_use_for || '照抄竞品文案或标志'}`
+            ),
+          ]
+        : []),
+    ].join('\n');
+
+    const created = await createSkill({
+      name: `${brandName} · 视觉风格包`,
+      category: 'visual',
+      version: '1.0.0',
+      description: `从品牌基因与参考规则板自动蒸馏的可复用视觉规范（含色板、布光、留白与红线）。`,
+      instructions,
+      trigger_keywords: [brandName, activeSku?.sku_code || '主图精修', '风格复现'],
+    });
+    if (created) {
+      setNotice({
+        type: 'info',
+        text: `已将「${brandName}」蒸馏保存至「设置 → 技能与插件」，团队新批次可直接复用。`,
+      });
+    }
+  };
 
   const executeAction = async (msgId: string, action: CopilotActionItem) => {
     const key = `${msgId}:${action.id}`;
@@ -296,6 +572,12 @@ export function GlobalCopilotDrawer() {
       case 'open_engine_settings':
         setEngineDrawerOpen(true, 'engine');
         break;
+      case 'open_listing_modal':
+        openListingModal(String(action.payload.sku_id || '') || activeSku?.id || null);
+        break;
+      case 'distill_brand_skill':
+        await distillCurrentBrandSkill();
+        break;
       case 'studio_add_element':
         if (activeView !== 'studio') setActiveView('studio');
         dispatchStudioAction({
@@ -312,7 +594,7 @@ export function GlobalCopilotDrawer() {
           type: 'add_text',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: `已通过 AI 副驾驶新增文字层` });
+        setNotice({ type: 'info', text: '已通过 AI 副驾驶新增文字层' });
         break;
       case 'studio_update_title':
         if (activeView !== 'studio') setActiveView('studio');
@@ -321,7 +603,7 @@ export function GlobalCopilotDrawer() {
           type: 'update_title',
           payload: action.payload,
         });
-        setNotice({ type: 'info', text: `已更新精修台主标题` });
+        setNotice({ type: 'info', text: '已更新精修台主标题' });
         break;
       case 'studio_apply_preset':
         if (activeView !== 'studio') setActiveView('studio');
@@ -346,49 +628,89 @@ export function GlobalCopilotDrawer() {
 
   if (!isCopilotOpen) return null;
 
+  const activeSkillMeta = SLASH_SKILLS.find((s) => s.id === activeSkillId) || null;
   const quickPrompts =
     QUICK_PROMPTS_BY_VIEW[activeView] || QUICK_PROMPTS_BY_VIEW.matrix;
+
+  const completeWizard = () => {
+    const answers = { ...wizardDraft };
+    setWizardOpen(false);
+    setWizardStep(0);
+    setActiveSkillId('ecommerce-strategy');
+    void handleSend(
+      `按「3 步视觉策略向导」生成可执行方案：\n• 渠道：${answers.channel}\n• 风格：${answers.visual_mode}\n• 节奏：${answers.delivery_mode}`,
+      { skillId: 'ecommerce-strategy', wizardAnswers: answers }
+    );
+  };
 
   return (
     <aside
       role="complementary"
       aria-label="EcomFlow AI 副驾驶"
-      className="fixed bottom-0 right-0 top-13 z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.34)] sm:w-[404px]"
+      className="fixed bottom-0 right-0 top-13 z-40 flex w-full flex-col border-l border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[-16px_0_48px_rgba(0,0,0,0.22)] sm:w-[420px]"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#E5A93C]/18 text-[#E5A93C]">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]">
             <Sparkles className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
-              EcomFlow AI 副驾驶
+            <div className="flex items-center gap-1.5">
+              <h2 className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                EcomFlow AI 副驾驶
+              </h2>
               <span className="rounded bg-[var(--ef-surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                 ⌘J
               </span>
+              <span className="rounded-full border border-[#22C55E]/30 bg-[#22C55E]/10 px-1.5 py-0.5 text-[9px] font-medium text-[#15803D] dark:text-[#86EFAC]">
+                自动路由
+              </span>
             </div>
-            <div className="truncate text-[10px] text-[var(--ef-ink-muted)]">
-              实时感知上下文 · 决策依据 · 一键执行
-            </div>
+            <p className="truncate text-[10px] text-[var(--ef-ink-muted)]">
+              点选芯片 · /技能胶囊 · @引用 · 决策依据
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() =>
-              setMessages((prev) => (prev.length > 0 ? [prev[0]] : prev))
-            }
-            title="清空对话"
-            aria-label="清空 AI 副驾驶对话"
+            title="开启 3 步电商视觉策略澄清向导"
+            onClick={() => {
+              setWizardOpen((v) => !v);
+              setWizardStep(0);
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors ${
+              wizardOpen
+                ? 'border-[#E5A93C] bg-[#E5A93C]/18 text-[var(--ef-accent)]'
+                : 'border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]'
+            }`}
+          >
+            <Wand2 className="h-3 w-3 text-[#E5A93C]" />
+            策略向导
+          </button>
+          <button
+            type="button"
+            title="清空当前对话"
+            onClick={() => {
+              setMessages([
+                {
+                  id: 'copilot_welcome',
+                  role: 'assistant',
+                  content:
+                    '对话已清空。输入 `/` 可调用 7 大电商专项技能，输入 `@` 可精准绑定 SKU、精修层或参考规则板。',
+                },
+              ]);
+              setExecutedIds({});
+            }}
             className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setCopilotOpen(false)}
             aria-label="关闭 AI 副驾驶"
+            onClick={() => setCopilotOpen(false)}
             className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
           >
             <X className="h-4 w-4" />
@@ -407,126 +729,286 @@ export function GlobalCopilotDrawer() {
         </span>
       </div>
 
-      {/* Messages */}
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col gap-2 ${
-              msg.role === 'user' ? 'items-end' : 'items-start'
-            }`}
-          >
-            <div
-              className={`max-w-[94%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
-                msg.role === 'user'
-                  ? 'border border-[#E5A93C]/40 bg-[#E5A93C]/16 text-[var(--ef-ink)]'
-                  : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
-              }`}
-            >
-              {msg.role === 'assistant' && msg.mode && (
-                <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--ef-ink-muted)]">
-                  <Bot className="h-3 w-3 text-[#E5A93C]" />
-                  <span>
-                    {msg.mode === 'live-llm'
-                      ? '在线大模型深度分析'
-                      : '基于工作台实时数据的智能顾问'}
-                  </span>
-                </div>
-              )}
-              <div className="space-y-1">
-                {msg.content.split('\n').map((line, i) => (
-                  <p key={i}>{renderFormattedLine(line, i)}</p>
-                ))}
+      {/* Lovart-style Interactive 3-Step Clarification Wizard Card */}
+      {wizardOpen && (
+        <div className="border-b border-[var(--ef-border)] bg-[var(--ef-bg-subtle)] p-3.5">
+          <div className="rounded-2xl border border-[var(--ef-accent-border)] bg-[var(--ef-surface)] p-3.5 shadow-[var(--ef-shadow-sm)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-md bg-[#E5A93C]/18 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
+                  提问 {wizardStep + 1}/{WIZARD_STEPS.length}
+                </span>
+                <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                  {WIZARD_STEPS[wizardStep].title}
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setWizardOpen(false)}
+                className="text-[10px] text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]"
+              >
+                收起
+              </button>
             </div>
-
-            {/* Decision Rationale Cards */}
-            {msg.rationale && msg.rationale.length > 0 && (
-              <div className="w-[94%] space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ef-ink-muted)]">
-                  决策依据 ({msg.rationale.length})
-                </div>
-                {msg.rationale.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5"
+            <div className="mt-2.5 space-y-1.5">
+              {WIZARD_STEPS[wizardStep].options.map((opt, idx) => {
+                const key = WIZARD_STEPS[wizardStep].key;
+                const chosen = wizardDraft[key] === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setWizardDraft((prev) => ({ ...prev, [key]: opt }));
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition-colors ${
+                      chosen
+                        ? 'border-[#E5A93C] bg-[#E5A93C]/14 font-medium text-[var(--ef-ink)]'
+                        : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ef-ink)]">
-                        {item.tone === 'good' ? (
-                          <CheckCircle2 className="h-3 w-3 shrink-0 text-[#22C55E]" />
-                        ) : item.tone === 'warn' ? (
-                          <AlertTriangle className="h-3 w-3 shrink-0 text-[#F59E0B]" />
-                        ) : (
-                          <Info className="h-3 w-3 shrink-0 text-[#38BDF8]" />
-                        )}
-                        {item.title}
-                      </span>
-                      {item.metric && (
-                        <span className="shrink-0 rounded bg-[var(--ef-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
-                          {item.metric}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
-                      {item.detail}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Executable One-Click Action Chips */}
-            {msg.actions && msg.actions.length > 0 && (
-              <div className="flex w-[94%] flex-wrap gap-1.5">
-                {msg.actions.map((act) => {
-                  const done = Boolean(executedIds[`${msg.id}:${act.id}`]);
-                  return (
-                    <button
-                      key={act.id}
-                      type="button"
-                      onClick={() => void executeAction(msg.id, act)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                        done
-                          ? 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
-                          : 'border-[#E5A93C]/45 bg-[#E5A93C]/15 text-[var(--ef-ink)] hover:bg-[#E5A93C]/25'
+                    <span
+                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md font-mono-tabular text-[9px] font-semibold ${
+                        chosen
+                          ? 'bg-[#E5A93C] text-[#111827]'
+                          : 'bg-[var(--ef-surface)] text-[var(--ef-ink-muted)]'
                       }`}
                     >
-                      {done ? (
-                        <CheckCircle2 className="h-3 w-3" />
-                      ) : (
-                        <Wand2 className="h-3 w-3 text-[#E5A93C]" />
-                      )}
-                      {done ? `已执行 · ${act.label}` : act.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Follow-up suggestions */}
-            {msg.followUps && msg.followUps.length > 0 && (
-              <div className="flex w-[94%] flex-wrap gap-1">
-                {msg.followUps.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void handleSend(q)}
-                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-left text-[10px] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]"
-                  >
-                    ↳ {q}
+                      {String.fromCharCode(65 + idx)}
+                    </span>
+                    <span className="min-w-0 flex-1">{opt}</span>
                   </button>
-                ))}
+                );
+              })}
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (wizardStep > 0) setWizardStep((s) => s - 1);
+                  else setWizardOpen(false);
+                }}
+                className="rounded-lg px-2.5 py-1 text-[11px] text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+              >
+                {wizardStep > 0 ? '上一步' : '跳过'}
+              </button>
+              <div className="flex items-center gap-1.5">
+                {wizardStep < WIZARD_STEPS.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep((s) => s + 1)}
+                    className="rounded-lg bg-[#E5A93C] px-3 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                  >
+                    下一步
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={completeWizard}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#E5A93C] px-3 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#EEB854]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    生成视觉策略
+                  </button>
+                )}
               </div>
-            )}
+            </div>
           </div>
-        ))}
+        </div>
+      )}
+
+      {/* Messages */}
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+        {messages.map((msg) => {
+          const traceOpen = Boolean(expandedTraces[msg.id]);
+          return (
+            <div
+              key={msg.id}
+              className={`flex flex-col gap-2 ${
+                msg.role === 'user' ? 'items-end' : 'items-start'
+              }`}
+            >
+              {/* Collapsible White-Box Execution Trace (Lovart pattern) */}
+              {msg.role === 'assistant' && msg.traceSteps && msg.traceSteps.length > 0 && (
+                <div className="w-[94%]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedTraces((prev) => ({
+                        ...prev,
+                        [msg.id]: !prev[msg.id],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[10px] text-[var(--ef-ink-muted)] transition-colors hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]"
+                  >
+                    <ShieldCheck className="h-3 w-3 text-[#22C55E]" />
+                    <span>
+                      思考与核查完成（{msg.traceSteps.length} 步
+                      {msg.skillUsed ? ` · 技能：${msg.skillUsed.label}` : ''}）
+                    </span>
+                    {traceOpen ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                  </button>
+                  {traceOpen && (
+                    <div className="mt-1.5 space-y-1 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg-subtle)] p-2.5 text-[10px]">
+                      {msg.traceSteps.map((step, i) => (
+                        <div key={i} className="flex items-start gap-1.5">
+                          <span
+                            className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                              step.status === 'warn' ? 'bg-[#F59E0B]' : 'bg-[#22C55E]'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-semibold text-[var(--ef-ink)]">
+                              {step.label}
+                            </span>
+                            <span className="ml-1 text-[var(--ef-ink-muted)]">
+                              {step.detail}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div
+                className={`max-w-[94%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                  msg.role === 'user'
+                    ? 'border border-[#E5A93C]/40 bg-[#E5A93C]/16 text-[var(--ef-ink)]'
+                    : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
+                }`}
+              >
+                {msg.role === 'assistant' && msg.mode && (
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--ef-ink-muted)]">
+                    <Bot className="h-3 w-3 text-[#E5A93C]" />
+                    <span>
+                      {msg.mode === 'live-llm'
+                        ? '在线大模型深度分析'
+                        : '基于工作台实时数据的智能顾问'}
+                    </span>
+                  </div>
+                )}
+                {msg.wizardSummary ? (
+                  <div className="space-y-1 text-[11px]">
+                    <div className="font-semibold text-[var(--ef-accent)]">
+                      ✓ 已完成 3 步视觉策略澄清
+                    </div>
+                    <div>Q1 渠道：{msg.wizardSummary.channel}</div>
+                    <div>Q2 风格：{msg.wizardSummary.visual_mode}</div>
+                    <div>Q3 节奏：{msg.wizardSummary.delivery_mode}</div>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {msg.content.split('\n').map((line, i) => (
+                      <p key={i}>{renderFormattedLine(line, i)}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Decision Rationale Cards */}
+              {msg.rationale && msg.rationale.length > 0 && (
+                <div className="w-[94%] space-y-1.5 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ef-ink-muted)]">
+                    决策依据 ({msg.rationale.length})
+                  </div>
+                  {msg.rationale.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ef-ink)]">
+                          {item.tone === 'good' ? (
+                            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#22C55E]" />
+                          ) : item.tone === 'warn' ? (
+                            <AlertTriangle className="h-3 w-3 shrink-0 text-[#F59E0B]" />
+                          ) : (
+                            <Info className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                          )}
+                          {item.title}
+                        </span>
+                        {item.metric && (
+                          <span className="shrink-0 rounded bg-[var(--ef-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
+                            {item.metric}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--ef-ink-muted)]">
+                        {item.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Honest Placeholder Facts Block (Lovart pattern) */}
+              {msg.placeholderFacts && msg.placeholderFacts.length > 0 && (
+                <div className="w-[94%] rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/[0.07] p-2.5 text-[10px] leading-relaxed text-[#B45309] dark:text-[#FCD34D]">
+                  <div className="mb-1 flex items-center gap-1 font-semibold">
+                    <FileWarning className="h-3 w-3 shrink-0" />
+                    仍需核实或替换的占位事实
+                  </div>
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {msg.placeholderFacts.map((fact, idx) => (
+                      <li key={idx}>{fact}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* One-Click Actions */}
+              {msg.actions && msg.actions.length > 0 && (
+                <div className="flex w-[94%] flex-wrap gap-1.5">
+                  {msg.actions.map((action) => {
+                    const done = Boolean(executedIds[`${msg.id}:${action.id}`]);
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => void executeAction(msg.id, action)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                          done
+                            ? 'border-[#22C55E]/40 bg-[#22C55E]/12 text-[#15803D] dark:text-[#86EFAC]'
+                            : 'border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] text-[var(--ef-accent)] hover:bg-[#E5A93C]/22'
+                        }`}
+                      >
+                        <Wand2 className="h-3 w-3 shrink-0" />
+                        {done ? `已执行：${action.label}` : action.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Follow-up Suggestions */}
+              {msg.followUps && msg.followUps.length > 0 && (
+                <div className="flex w-[94%] flex-wrap gap-1">
+                  {msg.followUps.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => void handleSend(q)}
+                      className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-left text-[10px] text-[var(--ef-ink-secondary)] hover:border-[#E5A93C]/50 hover:text-[var(--ef-ink)]"
+                    >
+                      ↳ {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
 
         {sending && (
           <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ef-ink-secondary)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
-            正在结合当前页面数据整理决策依据…
+            正在读取上下文、技能与参考规则板…
           </div>
         )}
       </div>
@@ -548,35 +1030,207 @@ export function GlobalCopilotDrawer() {
         </div>
       </div>
 
-      {/* Chat Input */}
-      <div className="flex items-end gap-2 border-t border-[var(--ef-border)] p-3">
-        <textarea
-          rows={2}
-          aria-label="向 AI 副驾驶提问或下达操作指令"
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              void handleSend();
-            }
-          }}
-          placeholder="随时提问或下指令，如：加一个俄语促销角标 / 排查为什么还是离线预览..."
-          className="min-w-0 flex-1 resize-none rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-3 py-2 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:border-[#E5A93C] focus:outline-none"
-        />
-        <button
-          type="button"
-          disabled={sending || !input.trim()}
-          onClick={() => void handleSend()}
-          aria-label="发送消息给 AI 副驾驶"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E5A93C] text-[#111827] hover:bg-[#EEB854] disabled:opacity-45"
-        >
-          {sending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Send className="h-4 w-4" />
-          )}
-        </button>
+      {/* Lovart-style Point-and-Direct Context Chips + /Skill & @Mention Popover + Input */}
+      <div className="relative border-t border-[var(--ef-border)] p-3">
+        {/* Slash Skill / @Mention Popover */}
+        {pickerMode === 'slash' && (
+          <div
+            role="listbox"
+            aria-label="调用 Lovart 电商专项技能"
+            className="absolute bottom-full left-3 right-3 z-20 mb-2 max-h-64 overflow-y-auto rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
+          >
+            <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
+              <span>Lovart 融合技能胶囊（点击挂载）</span>
+              <button type="button" onClick={() => setPickerMode(null)}>
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            {SLASH_SKILLS.map((skill) => (
+              <button
+                key={skill.id}
+                type="button"
+                onClick={() => {
+                  setActiveSkillId(skill.id);
+                  setPickerMode(null);
+                  if (skill.id === 'ecommerce-strategy') {
+                    setWizardOpen(true);
+                    setWizardStep(0);
+                    setInput('');
+                  } else if (!input.trim() || input.trim() === '/') {
+                    setInput(skill.defaultPrompt);
+                  }
+                }}
+                className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--ef-surface-subtle)]"
+              >
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-ink)]">
+                    <span>{skill.label}</span>
+                    <span className="font-mono-tabular text-[9px] font-normal text-[var(--ef-ink-muted)]">
+                      {skill.command}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[var(--ef-ink-muted)]">{skill.desc}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {pickerMode === 'at' && (
+          <div
+            role="listbox"
+            aria-label="精准引用上下文对象"
+            className="absolute bottom-full left-3 right-3 z-20 mb-2 rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-1.5 shadow-[var(--ef-shadow-float)]"
+          >
+            <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-ink-muted)]">
+              <span>精准引用对象（@）</span>
+              <button type="button" onClick={() => setPickerMode(null)}>
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            {mentionCandidates.map((cand) => (
+              <button
+                key={`${cand.kind}:${cand.id || cand.label}`}
+                type="button"
+                onClick={() => {
+                  const key = `${cand.kind}:${cand.id || cand.label}`;
+                  setDismissedRefKeys((prev) => prev.filter((k) => k !== key));
+                  setManualRefs((prev) =>
+                    prev.some((r) => `${r.kind}:${r.id || r.label}` === key)
+                      ? prev
+                      : [...prev, cand]
+                  );
+                  if (input.endsWith('@')) setInput((prev) => prev.slice(0, -1));
+                  setPickerMode(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
+              >
+                {cand.kind === 'brand' ? (
+                  <Palette className="h-3.5 w-3.5 text-[#E5A93C]" />
+                ) : cand.kind === 'studio_task' ? (
+                  <ImageIcon className="h-3.5 w-3.5 text-[#38BDF8]" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5 text-[#22C55E]" />
+                )}
+                <span className="truncate">{cand.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Active Point-and-Direct Chips + Active Skill Capsule */}
+        {(effectiveRefs.length > 0 || activeSkillMeta) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1">
+            {activeSkillMeta && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#E5A93C]/50 bg-[#E5A93C]/16 px-2 py-0.5 text-[10px] font-semibold text-[var(--ef-accent)]">
+                <Sparkles className="h-2.5 w-2.5" />
+                {activeSkillMeta.label}
+                <button
+                  type="button"
+                  aria-label="取消挂载技能"
+                  onClick={() => setActiveSkillId(null)}
+                  className="ml-0.5 hover:opacity-70"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            )}
+            {effectiveRefs.map((ref) => {
+              const key = `${ref.kind}:${ref.id || ref.label}`;
+              return (
+                <span
+                  key={key}
+                  className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]"
+                >
+                  <ImageIcon className="h-2.5 w-2.5 shrink-0 text-[var(--ef-ink-muted)]" />
+                  <span className="truncate">{ref.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除引用 ${ref.label}`}
+                    onClick={() => setDismissedRefKeys((prev) => [...prev, key])}
+                    className="shrink-0 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Input Box + /Skill & @Mention triggers */}
+        <div className="rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-2 focus-within:border-[#E5A93C]">
+          <textarea
+            rows={2}
+            aria-label="向 AI 副驾驶提问或下达操作指令"
+            value={input}
+            onChange={(event) => {
+              const nextVal = event.target.value;
+              setInput(nextVal);
+              if (nextVal === '/') setPickerMode('slash');
+              else if (nextVal.endsWith('@')) setPickerMode('at');
+              else if (pickerMode && !nextVal.includes('/') && !nextVal.includes('@')) {
+                setPickerMode(null);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                void handleSend();
+              }
+            }}
+            placeholder="输入 / 调专项技能，@ 引用参考规则板，或直接提问..."
+            className="w-full resize-none bg-transparent px-1 text-xs text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-muted)] focus:outline-none"
+          />
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title="调用 Lovart 7 大专项技能 (/)"
+                onClick={() =>
+                  setPickerMode((prev) => (prev === 'slash' ? null : 'slash'))
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
+                  pickerMode === 'slash'
+                    ? 'border-[#E5A93C] bg-[#E5A93C]/16 text-[var(--ef-accent)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                }`}
+              >
+                <Slash className="h-3 w-3" />
+                技能
+              </button>
+              <button
+                type="button"
+                title="精准引用 SKU、精修层或参考规则板 (@)"
+                onClick={() =>
+                  setPickerMode((prev) => (prev === 'at' ? null : 'at'))
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium transition-colors ${
+                  pickerMode === 'at'
+                    ? 'border-[#E5A93C] bg-[#E5A93C]/16 text-[var(--ef-accent)]'
+                    : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)]'
+                }`}
+              >
+                <AtSign className="h-3 w-3" />
+                引用
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={sending || !input.trim()}
+              onClick={() => void handleSend()}
+              aria-label="发送消息给 AI 副驾驶"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#E5A93C] text-[#111827] hover:bg-[#EEB854] disabled:opacity-45"
+            >
+              {sending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
   );

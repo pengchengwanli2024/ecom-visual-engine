@@ -11,6 +11,7 @@ import {
   Trash2,
   Type,
   Upload,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -107,6 +108,7 @@ export function BrandLibraryView() {
     updateBrand,
     deleteBrand,
     generateAiBrand,
+    createSkill,
     uploadMediaFile,
     setNotice,
   } = useWorkbenchStore();
@@ -117,6 +119,8 @@ export function BrandLibraryView() {
   );
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [distillingSkill, setDistillingSkill] = useState(false);
+  const [distilledOk, setDistilledOk] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
 
@@ -150,6 +154,7 @@ export function BrandLibraryView() {
     setDraft(toDraft(activeBrand));
     setIsDirty(false);
     setConfirmDelete(false);
+    setDistilledOk(false);
   }, [activeBrand?.id, activeBrand?.updated_at]);
 
   const skuCountByBrand = useMemo(() => {
@@ -207,6 +212,57 @@ export function BrandLibraryView() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDistillBrandSkill = async () => {
+    if (!activeBrand || !draft) return;
+    setDistillingSkill(true);
+    try {
+      const brandName = draft.name.trim() || activeBrand.name;
+      const tone = draft.voice_tone_text.trim() || '克制专业、高转化商业质感';
+      const materials = draft.material_keywords_text.trim() || '细腻真实材质';
+      const instructions = [
+        `# ${brandName} 品牌视觉规范技能（Lovart Skill Distiller 蒸馏）`,
+        `- 品牌口号：${draft.tagline.trim() || '（待补充）'}`,
+        `- 目标人群：${draft.target_audience.trim() || '跨境中高端消费客群'}`,
+        `- 语气调性：${tone}`,
+        `- 严格色板（HEX）：主色 ${draft.primary} · 强调色 ${draft.accent} · 画布底色 ${draft.bg} · 辅助色 ${draft.secondary} · 文字色 ${draft.text}`,
+        `- 字体搭配：标题 ${draft.display_font} / 正文 ${draft.body_font}`,
+        `- 摄影布光与镜头：${draft.lighting_style.trim() || '自然柔光 5200K'}；${draft.camera_lens.trim() || '50mm f/2.8 静物微距'}`,
+        `- 材质关键词：${materials}`,
+        `- 构图与排版红线：${draft.visual_guidelines.trim() || '主体占比 55%-65%，预留干净留白区，禁止把价格与促销文字烤死在 AI 底图上'}`,
+        `- 负向禁词（Negative）：${draft.negative_prompts.trim() || 'text, watermark, cheap plastic sheen, cluttered props'}`,
+        ...(draft.moodboard_urls.length > 0
+          ? [`- 已绑定情绪板参考：${draft.moodboard_urls.length} 张（仅吸收光影与构图节奏，禁止复刻参考图商标或文字）`]
+          : []),
+      ].join('\n');
+
+      const created = await createSkill({
+        name: `${brandName} · 视觉风格技能`,
+        category: 'visual',
+        version: '1.0.0',
+        description: `由品牌基因「${brandName}」一键蒸馏的团队可复用 AI 视觉技能（含 5 色 HEX、字体、布光与负向红线）。`,
+        instructions,
+        trigger_keywords: [
+          brandName,
+          ...tone
+            .split(/[,，、/]/)
+            .map((item) => item.trim())
+            .filter(Boolean)
+            .slice(0, 3),
+          '视觉规范',
+        ],
+      });
+      if (created) {
+        setDistilledOk(true);
+        setNotice({
+          type: 'info',
+          text: `已将「${brandName}」蒸馏保存至「设置 → 技能与插件」，团队可在副驾驶 /brand-vi-distill 与新批次中一键复用。`,
+        });
+      }
+    } finally {
+      setDistillingSkill(false);
     }
   };
 
@@ -570,6 +626,30 @@ export function BrandLibraryView() {
                         删除品牌
                       </button>
                     ))}
+
+                  <button
+                    type="button"
+                    disabled={distillingSkill}
+                    onClick={() => void handleDistillBrandSkill()}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-45 ${
+                      distilledOk
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-500'
+                        : 'border-[#E5A93C]/45 bg-[#181B24] text-[#E5A93C] hover:bg-[#E5A93C]/15'
+                    }`}
+                  >
+                    {distillingSkill ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : distilledOk ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <WandSparkles className="h-3.5 w-3.5" />
+                    )}
+                    {distillingSkill
+                      ? '蒸馏技能中…'
+                      : distilledOk
+                      ? '已蒸馏至团队技能库'
+                      : '蒸馏为团队 AI 技能'}
+                  </button>
 
                   <button
                     type="button"

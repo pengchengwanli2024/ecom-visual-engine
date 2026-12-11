@@ -13,6 +13,7 @@ import {
   Plus,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -24,7 +25,14 @@ import {
   type DeliveryProfileId, type ExternalMediaProvider, type MediaReviewTarget,
 } from '../api/client';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { MediaReview, ProductVariant, RenderTask, SkuArtifact, SkuProject } from '../types/workbench';
+import type {
+  MediaReview,
+  ProductVariant,
+  ReferenceBoardRule,
+  RenderTask,
+  SkuArtifact,
+  SkuProject,
+} from '../types/workbench';
 import { ArtifactVideoDialog } from './ArtifactVideoDialog';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { ProductCompositeDialog } from './ProductCompositeDialog';
@@ -61,6 +69,46 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 function isVideoUrl(url: string): boolean {
   return /\.(mp4|webm|mov)(\?.*)?$/i.test(url) || url.startsWith('data:video/');
+}
+
+const REFERENCE_ROLE_OPTIONS: Array<{
+  value: ReferenceBoardRule['role'];
+  label: string;
+}> = [
+  { value: 'subject_lock', label: '主商品几何锁真' },
+  { value: 'lighting_palette', label: '布光与色温参考' },
+  { value: 'layout_reference', label: '构图版式参考' },
+  { value: 'selling_point', label: '卖点视觉参考' },
+];
+
+function buildDefaultReferenceRules(sku: SkuProject): ReferenceBoardRule[] {
+  const rules: ReferenceBoardRule[] = [];
+  const sourceList =
+    sku.source_images && sku.source_images.length > 0
+      ? sku.source_images
+      : sku.cutout_image_url
+      ? [sku.cutout_image_url]
+      : [];
+  sourceList.slice(0, 6).forEach((url, idx) => {
+    rules.push({
+      url,
+      role: idx === 0 ? 'subject_lock' : 'selling_point',
+      attach_when:
+        idx === 0
+          ? '所有 AI 生图、场景合成与视频首帧必挂，严格锁定外观比例与材质'
+          : '细节特写与多角度卖点出图时挂载参考',
+      never_use_for: '禁止随意变形、替换结构或改变原商品硬件接口',
+    });
+  });
+  (sku.competitor_images || []).slice(0, 6).forEach((url) => {
+    rules.push({
+      url,
+      role: 'layout_reference',
+      attach_when: '仅用于景别构图、光线氛围与留白节奏参考',
+      never_use_for: '严禁抄袭原图竞品文案、价格、水印与品牌 Logo',
+    });
+  });
+  return rules;
 }
 
 interface ProfileDraft {
@@ -124,6 +172,9 @@ export function ProductFoldersPanel() {
   const [saving, setSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [refRules, setRefRules] = useState<ReferenceBoardRule[]>([]);
+  const [refRulesDirty, setRefRulesDirty] = useState(false);
+  const [savingRefRules, setSavingRefRules] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -156,12 +207,16 @@ export function ProductFoldersPanel() {
     setDraftFor(activeSku.id);
     setDraft(skuToDraft(activeSku));
     setIsDirty(false);
+    setRefRules((activeSku.reference_rules || []).map((rule) => ({ ...rule })));
+    setRefRulesDirty(false);
   }
 
   useEffect(() => {
     if (!activeSku) {
       setDraft(null);
       setIsDirty(false);
+      setRefRules([]);
+      setRefRulesDirty(false);
       return;
     }
     if (selectedSkuId !== activeSku.id) {
@@ -169,6 +224,8 @@ export function ProductFoldersPanel() {
     }
     setDraft(skuToDraft(activeSku));
     setIsDirty(false);
+    setRefRules((activeSku.reference_rules || []).map((rule) => ({ ...rule })));
+    setRefRulesDirty(false);
   }, [activeSku?.id, activeSku?.created_at, activeSku?.folder_path]);
 
   const skuTasks = useMemo<RenderTask[]>(() => {
@@ -394,6 +451,91 @@ export function ProductFoldersPanel() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAutoPopulateRefRules = () => {
+    if (!activeSku) return;
+    const generated = buildDefaultReferenceRules(activeSku);
+    const existingUrls = new Set(refRules.map((r) => r.url));
+    const additions = generated.filter((r) => !existingUrls.has(r.url));
+    if (additions.length === 0 && refRules.length === 0) {
+      setRefRules([
+        {
+          url: `sku://${activeSku.sku_code}/hero-ref`,
+          role: 'subject_lock',
+          attach_when: '所有 AI 生图与精修出图时作为主体结构锚点',
+          never_use_for: '严禁抄袭竞品文案、价格标与无关水印',
+        },
+      ]);
+      setRefRulesDirty(true);
+      return;
+    }
+    if (additions.length > 0) {
+      setRefRules([...refRules, ...additions]);
+      setRefRulesDirty(true);
+    } else {
+      setNotice({ type: 'info', text: '当前所有货源原图与竞品图均已建立参考规则契约' });
+    }
+  };
+
+  const handleAddEmptyRefRule = () => {
+    const candidateUrl =
+      activeSku?.source_images?.[0] ||
+      activeSku?.competitor_images?.[0] ||
+      `sku://${activeSku?.sku_code || 'default'}/ref-${refRules.length + 1}`;
+    setRefRules([
+      ...refRules,
+      {
+        url: candidateUrl,
+        role: 'lighting_palette',
+        attach_when: '主图与场景图生成时参考色温与高光层次',
+        never_use_for: '严禁复刻原图文字、商标与价格标签',
+      },
+    ]);
+    setRefRulesDirty(true);
+  };
+
+  const handlePatchRefRule = (
+    idx: number,
+    patch: Partial<ReferenceBoardRule>
+  ) => {
+    setRefRules((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+    setRefRulesDirty(true);
+  };
+
+  const handleRemoveRefRule = (idx: number) => {
+    setRefRules((prev) => prev.filter((_, i) => i !== idx));
+    setRefRulesDirty(true);
+  };
+
+  const handleSaveRefRules = async () => {
+    if (!activeSku) return;
+    setSavingRefRules(true);
+    try {
+      const sanitized: ReferenceBoardRule[] = refRules
+        .map((rule): ReferenceBoardRule => ({
+          url: rule.url.trim(),
+          role: rule.role || 'layout_reference',
+          attach_when: rule.attach_when.trim(),
+          never_use_for: rule.never_use_for.trim(),
+        }))
+        .filter((rule) => Boolean(rule.url));
+      const updated = await updateSkuProfile(activeSku.id, {
+        reference_rules: sanitized,
+      });
+      if (updated) {
+        setRefRules((updated.reference_rules || sanitized).map((r) => ({ ...r })));
+        setRefRulesDirty(false);
+        setNotice({
+          type: 'info',
+          text: `已保存 ${sanitized.length} 条参考规则板契约，AI 副驾驶 @参考规则板 已同步生效。`,
+        });
+      }
+    } finally {
+      setSavingRefRules(false);
     }
   };
 
@@ -1189,6 +1331,153 @@ export function ProductFoldersPanel() {
                             </button>
                           </div>
                         )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Panel C: Lovart-Style Rule-Annotated Reference Board */}
+            <section
+              data-testid="reference-rules-board"
+              className="rounded-2xl border border-white/[0.08] bg-[#11131A] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#F3F4F6]">
+                    <ShieldCheck className="h-4 w-4 text-[#E5A93C]" />
+                    <span>参考规则板（Lovart 风格使用契约）</span>
+                    <span className="rounded-full bg-[#E5A93C]/15 px-2 py-0.5 font-mono-tabular text-[10px] text-[#E5A93C]">
+                      {refRules.length} 条契约
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#8B92A1]">
+                    为每张货源图或竞品参考图声明「角色、何时挂载、严禁复制边界」，防止 AI 盲抄竞品文字与 Logo；保存后自动注入 AI 副驾驶 <span className="font-mono-tabular text-[#E5A93C]">@参考规则板</span>。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAutoPopulateRefRules}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    按素材自动建规
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddEmptyRefRule}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11px] font-medium text-[#D1D5DB] hover:border-[#E5A93C]/60 hover:text-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    新增规则
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingRefRules || !refRulesDirty}
+                    onClick={() => void handleSaveRefRules()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3 py-1.5 text-[11px] font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+                  >
+                    {savingRefRules ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    保存参考规则板
+                  </button>
+                </div>
+              </div>
+
+              {refRules.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-white/[0.1] bg-[#090A0D] px-4 py-6 text-center text-xs text-[#7C8496]">
+                  尚未给当前 SKU 建立参考规则契约。点击右上角「按素材自动建规」即可一键为所有货源图/竞品图生成防侵权、防变形的使用规则。
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {refRules.map((rule, idx) => (
+                    <div
+                      key={`${rule.url}_${idx}`}
+                      className="grid grid-cols-1 gap-2.5 rounded-xl border border-white/[0.08] bg-[#090A0D] p-3 lg:grid-cols-12 lg:items-center"
+                    >
+                      <div className="flex items-center gap-2.5 lg:col-span-3">
+                        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#141720]">
+                          {/^https?:\/\/|^\/|^data:image\//i.test(rule.url) ? (
+                            <SafeImage
+                              src={rule.url}
+                              alt={rule.role}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-[#7C8496]">
+                              <ImageIcon className="h-4 w-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <label className="mb-1 block text-[10px] text-[#8B92A1]">
+                            参考角色
+                          </label>
+                          <select
+                            aria-label={`参考规则角色 ${idx + 1}`}
+                            value={rule.role}
+                            onChange={(e) =>
+                              handlePatchRefRule(idx, {
+                                role: e.target.value as ReferenceBoardRule['role'],
+                              })
+                            }
+                            className="w-full rounded-lg border border-white/[0.1] bg-[#11131A] px-2 py-1 text-[11px] font-medium text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                          >
+                            {REFERENCE_ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-4">
+                        <label className="mb-1 block text-[10px] text-[#8B92A1]">
+                          允许何时挂载（Attach When）
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`允许挂载场景 ${idx + 1}`}
+                          value={rule.attach_when}
+                          onChange={(e) =>
+                            handlePatchRefRule(idx, { attach_when: e.target.value })
+                          }
+                          placeholder="例：所有生图任务必挂以锁真主体几何"
+                          className="w-full rounded-lg border border-white/[0.1] bg-[#11131A] px-2.5 py-1.5 text-[11px] text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-4">
+                        <label className="mb-1 block text-[10px] font-medium text-rose-500">
+                          严禁复制边界（Never Use For）
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`严禁复制边界 ${idx + 1}`}
+                          value={rule.never_use_for}
+                          onChange={(e) =>
+                            handlePatchRefRule(idx, { never_use_for: e.target.value })
+                          }
+                          placeholder="例：严禁抄袭竞品价格、文案与商标"
+                          className="w-full rounded-lg border border-rose-500/25 bg-[#11131A] px-2.5 py-1.5 text-[11px] text-[#F3F4F6] focus:border-rose-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex justify-end lg:col-span-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRefRule(idx)}
+                          title="删除该参考规则"
+                          className="rounded-lg border border-white/[0.08] p-1.5 text-[#7C8496] hover:border-rose-500/40 hover:text-[#FCA5A5]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

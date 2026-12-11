@@ -695,6 +695,7 @@ def sku_to_studio(sku: Any, meta: dict, tasks: list[dict] | None = None) -> dict
         "source_images": list(sku.source_images or []),
         "cutout_image_url": sku.cutout_image_url or "",
         "competitor_images": list(sku.competitor_images or []),
+        "reference_rules": meta.get("reference_rules") or [],
         "competitor_layout_analysis": sku.competitor_analysis or "",
         "product_material_features": meta.get("product_material_features") or "",
         "canvas_json": draft_canvas,

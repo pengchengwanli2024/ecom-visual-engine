@@ -49,6 +49,13 @@ export interface ProductImageBrief {
   claims: ProductClaimEvidence[];
   delivery_checks: string[];
 }
+export interface ReferenceBoardRule {
+  url: string;
+  role: 'subject_lock' | 'lighting_palette' | 'layout_reference' | 'selling_point';
+  attach_when: string;
+  never_use_for: string;
+}
+
 export interface ProductClaimEvidence {
   claim: string;
   evidence: string;
@@ -464,6 +471,7 @@ export interface SkuProject {
   source_images: string[];
   cutout_image_url: string;
   competitor_images: string[];
+  reference_rules?: ReferenceBoardRule[];
   competitor_layout_analysis?: string;
   product_material_features?: string;
   canvas_json: CanvasJson;

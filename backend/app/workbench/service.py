@@ -772,6 +772,23 @@ async def update_profile(session: AsyncSession, sku_id: str, body: dict) -> dict
             meta[key] = body[key] or ""
     if "marketplace_profile" in body:
         meta["marketplace_profile"] = profile_to_meta(body["marketplace_profile"])
+    if isinstance(body.get("reference_rules"), list):
+        cleaned_rules: list[dict] = []
+        for item in body["reference_rules"][:40]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()[:1000]
+            if not url:
+                continue
+            cleaned_rules.append(
+                {
+                    "url": url,
+                    "role": str(item.get("role") or "subject_lock").strip()[:48],
+                    "attach_when": str(item.get("attach_when") or "").strip()[:240],
+                    "never_use_for": str(item.get("never_use_for") or "").strip()[:240],
+                }
+            )
+        meta["reference_rules"] = cleaned_rules
     if isinstance(body.get("claim_evidence"), list):
         from pydantic import ValidationError
 
