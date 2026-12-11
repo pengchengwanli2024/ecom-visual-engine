@@ -170,6 +170,15 @@ const nodeTypes = {
 
 const MAX_HISTORY = 40;
 
+const CANVAS_FIT_VIEW_OPTIONS = {
+  padding: {
+    top: '124px',
+    bottom: '116px',
+    left: '84px',
+    right: '84px',
+  },
+} as const;
+
 type DryRunMode = 'manual_preview' | 'auto_execute';
 
 interface DryRunPreviewPlan {
@@ -236,6 +245,61 @@ function mergeOpticsIntoPrompt(
     .trim();
   const block = `[Cinema Optics: ${compiledPrompt}]`;
   return cleaned ? `${cleaned}\n${block}` : block;
+}
+
+const LEGACY_AMBER_STROKES = new Set(['#E5A93C', '#C88318', '#F59E0B', '#D97706']);
+
+function monochromeCanvasStroke(
+  sourceHandle?: string | null,
+  explicitStroke?: string | null,
+  isActive = false
+): string {
+  if (isActive) return '#2563EB';
+  if (explicitStroke && !LEGACY_AMBER_STROKES.has(explicitStroke.toUpperCase())) {
+    return explicitStroke;
+  }
+  if (sourceHandle === 'image-out') return '#3B82F6';
+  if (sourceHandle === 'false-out') return '#DC2626';
+  return '#868C98';
+}
+
+function deoverlapStackedRenderNodes(
+  nodes: Node<CustomNodeData>[]
+): Node<CustomNodeData>[] {
+  const MIN_RENDER_ROW_PITCH = 286;
+  const colBuckets = new Map<number, Node<CustomNodeData>[]>();
+  for (const node of nodes) {
+    if (node.type !== 'renderNode') continue;
+    const colKey = Math.round(node.position.x / 260);
+    const list = colBuckets.get(colKey) || [];
+    list.push(node);
+    colBuckets.set(colKey, list);
+  }
+  const adjustedY = new Map<string, number>();
+  for (const colNodes of colBuckets.values()) {
+    if (colNodes.length < 2) continue;
+    const sorted = [...colNodes].sort((a, b) => a.position.y - b.position.y);
+    let hasOverlap = false;
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i].position.y - sorted[i - 1].position.y < 262) {
+        hasOverlap = true;
+        break;
+      }
+    }
+    if (!hasOverlap) continue;
+    let cursorY = sorted[0].position.y;
+    for (let i = 0; i < sorted.length; i++) {
+      const targetY = i === 0 ? cursorY : Math.max(sorted[i].position.y, cursorY + MIN_RENDER_ROW_PITCH);
+      adjustedY.set(sorted[i].id, targetY);
+      cursorY = targetY;
+    }
+  }
+  if (adjustedY.size === 0) return nodes;
+  return nodes.map((node) =>
+    adjustedY.has(node.id)
+      ? { ...node, position: { ...node.position, y: adjustedY.get(node.id)! } }
+      : node
+  );
 }
 
 function NodeCanvasInner() {
@@ -637,7 +701,7 @@ function NodeCanvasInner() {
       setWorkflowValidation(null);
       setWorkflowValidationOpen(false);
       setTimeout(() => {
-        void fitView({ padding: 0.14, duration: 260 });
+        void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 260 });
       }, 120);
     }
   }, [activeSku, discardWorkflowDraft, fitView]);
@@ -1905,9 +1969,7 @@ function NodeCanvasInner() {
       const targetTask = skuTaskMap.get(e.target);
       const isActive =
         targetTask?.status === 'RENDERING' || targetTask?.status === 'QA_CHECK';
-      const stroke = isActive
-        ? '#2563EB'
-        : e.strokeColor || defaultEdgeColor(e.sourceHandle);
+      const stroke = monochromeCanvasStroke(e.sourceHandle, e.strokeColor, isActive);
       return {
         id: e.id,
         source: e.source,
@@ -1925,7 +1987,7 @@ function NodeCanvasInner() {
       };
     });
 
-    setNodes(hydratedNodes);
+    setNodes(deoverlapStackedRenderNodes(hydratedNodes));
     setEdges(hydratedEdges);
   }, [serializedNodeKey, setNodes, setEdges]);
 
@@ -1954,9 +2016,7 @@ function NodeCanvasInner() {
           animated: isActive || Boolean(userAnim),
           style: {
             ...(e.style || {}),
-            stroke: isActive
-              ? '#2563EB'
-              : userStroke || defaultEdgeColor(e.sourceHandle),
+            stroke: monochromeCanvasStroke(e.sourceHandle, userStroke, isActive),
           },
         };
       })
@@ -2149,7 +2209,7 @@ function NodeCanvasInner() {
             setSelectedNodeId(created.nodeId);
             setSelectedEdgeId(null);
             requestAnimationFrame(() => {
-              void fitView({ padding: 0.16, duration: 260 });
+              void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 260 });
             });
           }
           return;
@@ -2259,7 +2319,7 @@ function NodeCanvasInner() {
           text: `已添加节点「${mod.name}」${autoEdges.length > 0 ? '并自动连线' : ''}`,
         });
         requestAnimationFrame(() => {
-          void fitView({ padding: 0.16, duration: 240 });
+          void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 240 });
         });
       } finally {
         setAddingModuleKey(null);
@@ -2421,7 +2481,7 @@ function NodeCanvasInner() {
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
           setTimeout(() => {
-            void fitView({ padding: 0.16, duration: 300 });
+            void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 300 });
           }, 120);
         }
       } finally {
@@ -2488,7 +2548,7 @@ function NodeCanvasInner() {
     rfSetNodes(arranged);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        void fitView({ padding: 0.16, duration: 240 });
+        void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 240 });
       });
     });
     setNotice({ type: 'info', text: '已自动对齐全部节点' });
@@ -2601,7 +2661,7 @@ function NodeCanvasInner() {
           serializeCanvasSnapshot(activeSku.id, hydratedNodes, hydratedEdges)
         );
         requestAnimationFrame(() => {
-          void fitView({ padding: 0.16, duration: 280 });
+          void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 280 });
         });
         setNotice({
           type: 'info',
@@ -2679,8 +2739,9 @@ function NodeCanvasInner() {
             onReconnect={onReconnect}
             isValidConnection={isValidConnection}
             nodeTypes={nodeTypes}
+            proOptions={{ hideAttribution: true }}
             fitView
-            fitViewOptions={{ padding: 0.24 }}
+            fitViewOptions={CANVAS_FIT_VIEW_OPTIONS}
             style={{ background: 'var(--ef-canvas-bg)' }}
           >
             <Background
@@ -2691,30 +2752,40 @@ function NodeCanvasInner() {
             />
             <Controls
               position="bottom-left"
+              fitViewOptions={CANVAS_FIT_VIEW_OPTIONS}
               className="hidden sm:flex"
               style={{ marginBottom: 16, marginLeft: 12 }}
             />
-            <MiniMap
-              position="bottom-right"
-              className="hidden lg:block"
-              style={{ width: 148, height: 92, marginBottom: 76, marginRight: 16 }}
-              nodeColor={(n) => {
-                if (n.type === 'plannerNode' || n.type === 'llmNode') return '#2563EB';
-                if (n.type === 'translateNode' || n.type === 'conditionNode') return '#64748B';
-                if (n.type === 'brandNode') return '#475569';
-                if (n.type === 'promptNode' || n.type === 'codeNode') return '#6366F1';
-                if (n.type === 'triggerNode') return '#16A34A';
-                if (
-                  n.type === 'exportNode' ||
-                  n.type === 'sourceNode' ||
-                  n.type === 'httpNode' ||
-                  n.type === 'mergeNode'
-                ) {
-                  return '#94A3B8';
-                }
-                return '#CBD5E1';
-              }}
-            />
+            {!inspectorOpen &&
+              !selectedEdge &&
+              !opticsPanelOpen &&
+              !isAgentPanelOpen &&
+              !autoLinkComposerOpen && (
+                <MiniMap
+                  position="bottom-right"
+                  className="hidden lg:block"
+                  style={{ width: 148, height: 88, marginBottom: 68, marginRight: 16 }}
+                  bgColor="var(--ef-surface)"
+                  maskColor="var(--ef-minimap-mask)"
+                  maskStrokeColor="var(--ef-border-strong)"
+                  nodeColor={(n) => {
+                    if (n.type === 'plannerNode' || n.type === 'llmNode') return '#2563EB';
+                    if (n.type === 'translateNode' || n.type === 'conditionNode') return '#64748B';
+                    if (n.type === 'brandNode') return '#475569';
+                    if (n.type === 'promptNode' || n.type === 'codeNode') return '#6366F1';
+                    if (n.type === 'triggerNode') return '#16A34A';
+                    if (
+                      n.type === 'exportNode' ||
+                      n.type === 'sourceNode' ||
+                      n.type === 'httpNode' ||
+                      n.type === 'mergeNode'
+                    ) {
+                      return '#717784';
+                    }
+                    return 'var(--ef-minimap-node)';
+                  }}
+                />
+              )}
           </ReactFlow>
 
           {nodes.length === 0 && (
@@ -3015,7 +3086,7 @@ function NodeCanvasInner() {
       )}
 
       {/* Monochrome Floating Canvas Header (2 crisp pills matching Lovart × TapNow) */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
+      <div className="no-scrollbar pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2 overflow-x-auto pb-1 sm:pb-0">
         {/* Left Floating Pill: Matrix Back + SKU Selector + Dual-Mode Segmented Control */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] p-1 shadow-[var(--ef-shadow-float)]">
           <button
@@ -3118,7 +3189,7 @@ function NodeCanvasInner() {
             ) : (
               <Cpu className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" />
             )}
-            <span>{computeBadge.shortLabel}</span>
+            <span className="hidden xl:inline">{computeBadge.shortLabel}</span>
             <span
               data-testid="workflow-cost-estimate"
               className="text-[var(--ef-ink-muted)]"
@@ -3177,7 +3248,7 @@ function NodeCanvasInner() {
               ) : (
                 <EyeOff className="h-3.5 w-3.5" />
               )}
-              {hideEdges ? '显线' : '隐线'}
+              <span className="hidden xl:inline">{hideEdges ? '显线' : '隐线'}</span>
             </button>
           )}
 
@@ -3221,7 +3292,7 @@ function NodeCanvasInner() {
             }`}
           >
             <AtSign className="h-3.5 w-3.5" />
-            AutoLink
+            <span className="hidden xl:inline">AutoLink</span>
           </button>
 
           <button
@@ -3237,13 +3308,13 @@ function NodeCanvasInner() {
             ) : (
               <BookmarkPlus className="h-3.5 w-3.5" />
             )}
-            存模板
+            <span className="hidden xl:inline">存模板</span>
           </button>
 
           <span className="h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
 
           <span
-            className="inline-flex items-center gap-1.5 px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)] whitespace-nowrap"
+            className="hidden items-center gap-1.5 px-2 py-1 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)] whitespace-nowrap xl:inline-flex"
             title={
               activeSku.workflow_published_at
                 ? `最近发布于 ${new Date(
@@ -3305,10 +3376,17 @@ function NodeCanvasInner() {
       </div>
 
       {/* Bottom-Right Floating Design Agent Trigger */}
-      {!selectedNode && !selectedEdge && !isAgentPanelOpen && !opticsPanelOpen && !autoLinkComposerOpen && (
+      {canvasViewMode === 'canvas' &&
+        !selectedNode &&
+        !selectedEdge &&
+        !isAgentPanelOpen &&
+        !opticsPanelOpen &&
+        !autoLinkComposerOpen && (
         <div className="pointer-events-none absolute bottom-4 right-4 z-20">
           <button
             type="button"
+            title="Design Agent"
+            aria-label="打开 Design Agent"
             onClick={() => {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
@@ -3316,10 +3394,10 @@ function NodeCanvasInner() {
               setAutoLinkComposerOpen(false);
               setIsAgentPanelOpen(true);
             }}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-xs font-semibold text-[var(--ef-ink)] whitespace-nowrap shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-2 text-xs font-semibold text-[var(--ef-ink)] whitespace-nowrap shadow-[var(--ef-shadow-float)] transition-colors hover:bg-[var(--ef-surface-subtle)] xl:px-3"
           >
             <Bot className="h-4 w-4 text-[var(--ef-ink)]" />
-            <span className="hidden sm:inline">Design Agent</span>
+            <span className="hidden xl:inline">Design Agent</span>
           </button>
         </div>
       )}
@@ -3736,7 +3814,7 @@ function NodeCanvasInner() {
               setSelectedNodeId(null);
               setSelectedEdgeId(null);
               setTimeout(() => {
-                void fitView({ padding: 0.16, duration: 320 });
+                void fitView({ ...CANVAS_FIT_VIEW_OPTIONS, duration: 320 });
               }, 140);
             }}
             onClose={() => setIsNlBuilderOpen(false)}
@@ -4151,11 +4229,12 @@ function NodeCanvasInner() {
           }}
         />
 
-        {/* Sleek Monochrome Floating Command Dock */}
+        {/* Sleek Monochrome Floating Command Dock (DAG Canvas Only) */}
+        {canvasViewMode === 'canvas' && (
         <div
           role="toolbar"
           aria-label="画布快捷操作栏"
-          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:flex-wrap sm:overflow-visible"
+          className="no-scrollbar pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] sm:flex-wrap sm:overflow-visible"
         >
           <button
             type="button"
@@ -4369,6 +4448,7 @@ function NodeCanvasInner() {
             保存
           </button>
         </div>
+        )}
       </div>
 
       {/* Right Floating Advanced Node Inspector (opened on demand via "高级" or Edge click) */}

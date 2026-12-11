@@ -21,6 +21,10 @@ import type {
 interface VideoTimelineDockProps {
   skuId: string;
   storyboard: VideoStoryboard;
+  playheadSec?: number;
+  onPlayheadChange?: (sec: number) => void;
+  selectedShotId?: string | null;
+  onSelectShot?: (shotId: string) => void;
   onTimelineSaved?: (
     timeline: VideoTimelineConfig,
     updatedStoryboard?: VideoStoryboard | null
@@ -144,16 +148,40 @@ function buildDefaultTimeline(storyboard: VideoStoryboard): VideoTimelineConfig 
 export function VideoTimelineDock({
   skuId,
   storyboard,
+  playheadSec: controlledPlayhead,
+  onPlayheadChange,
+  selectedShotId: controlledSelectedShotId,
+  onSelectShot,
   onTimelineSaved,
   onNotice,
 }: VideoTimelineDockProps) {
   const [timeline, setTimeline] = useState<VideoTimelineConfig>(() =>
     buildDefaultTimeline(storyboard)
   );
-  const [playheadSec, setPlayheadSec] = useState<number>(2);
-  const [selectedShotId, setSelectedShotId] = useState<string | null>(
+  const [internalPlayheadSec, setInternalPlayheadSec] = useState<number>(0);
+  const [internalSelectedShotId, setInternalSelectedShotId] = useState<string | null>(
     storyboard.shots?.[0]?.id ?? null
   );
+  const playheadSec =
+    typeof controlledPlayhead === 'number'
+      ? controlledPlayhead
+      : internalPlayheadSec;
+  const selectedShotId =
+    controlledSelectedShotId !== undefined
+      ? controlledSelectedShotId
+      : internalSelectedShotId;
+  const setPlayheadSec = (next: number | ((prev: number) => number)) => {
+    const resolved = typeof next === 'function' ? next(playheadSec) : next;
+    setInternalPlayheadSec(resolved);
+    onPlayheadChange?.(resolved);
+  };
+  const setSelectedShotId = (
+    next: string | null | ((prev: string | null) => string | null)
+  ) => {
+    const resolved = typeof next === 'function' ? next(selectedShotId) : next;
+    setInternalSelectedShotId(resolved);
+    if (resolved) onSelectShot?.(resolved);
+  };
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -356,7 +384,7 @@ export function VideoTimelineDock({
               <span
                 aria-hidden="true"
                 style={{ left: `${playheadPct}%` }}
-                className="pointer-events-none absolute -bottom-[3px] h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-[var(--ef-ink)]"
+                className="pointer-events-none absolute -bottom-[3px] z-20 h-2 w-2 -translate-x-1/2 rounded-full bg-[var(--ef-ink)]"
               />
             </div>
             <div className="flex h-9 items-center gap-1.5 border-l border-[var(--ef-border)] px-2.5">

@@ -89,6 +89,15 @@ export function BatchFolderImportModal({
     [previews]
   );
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !importing) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, importing, onClose]);
+
   if (!open) return null;
 
   const addFiles = (incoming: File[]) => {
@@ -179,20 +188,26 @@ export function BatchFolderImportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="batch-import-title"
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      onClick={() => {
+        if (!importing) onClose();
+      }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#11141B] shadow-[0_30px_100px_rgba(0,0,0,0.65)]">
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-5 py-4">
+      <div
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--ef-border)] px-5 py-4">
           <div>
             <h2
               id="batch-import-title"
-              className="flex items-center gap-2 text-sm font-semibold text-[#F3F4F6]"
+              className="flex items-center gap-2 text-sm font-semibold text-[var(--ef-ink)]"
             >
-              <FolderTree className="h-4 w-4 text-[#E5A93C]" />
+              <FolderTree className="h-4 w-4 text-[var(--ef-ink)]" />
               按 SKU 文件夹批量建档
             </h2>
-            <p className="mt-1 text-xs text-[#7C8496]">
-              每个子目录生成一个 SKU；目录中的「竞品」文件夹自动归入参考图。
+            <p className="mt-1 text-xs text-[var(--ef-ink-muted)]">
+              每个子目录生成一个 SKU；目录中「竞品」自动归入参考图。
             </p>
           </div>
           <button
@@ -200,7 +215,7 @@ export function BatchFolderImportModal({
             onClick={onClose}
             disabled={importing}
             aria-label="关闭文件夹导入"
-            className="rounded-lg p-1.5 text-[#7C8496] transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+            className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -220,26 +235,26 @@ export function BatchFolderImportModal({
             onDrop={handleDrop}
             className={`flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed px-5 py-6 text-center transition-colors ${
               dragging
-                ? 'border-[#E5A93C] bg-[#E5A93C]/10'
-                : 'border-white/[0.14] bg-[#090A0D] hover:border-[#E5A93C]/55'
+                ? 'border-[var(--ef-accent)] bg-[var(--ef-accent-tint)]'
+                : 'border-[var(--ef-border-strong)] bg-[var(--ef-bg)] hover:border-[var(--ef-ink)]'
             }`}
           >
             <UploadCloud
-              className={`h-7 w-7 ${dragging ? 'text-[#E5A93C]' : 'text-[#8B92A1]'}`}
+              className={`h-7 w-7 ${dragging ? 'text-[var(--ef-accent)]' : 'text-[var(--ef-ink-muted)]'}`}
             />
-            <p className="mt-2 text-xs font-medium text-[#F3F4F6]">
+            <p className="mt-2 text-xs font-medium text-[var(--ef-ink)]">
               {groups.length > 0
                 ? `已识别 ${groups.length} 个 SKU · ${totalFiles} 张图片`
-                : '拖入整个商品文件夹，或选择本地目录'}
+                : '拖入商品文件夹，或选择本地目录'}
             </p>
-            <p className="mt-1 text-[11px] text-[#7C8496]">
+            <p className="mt-1 text-[11px] text-[var(--ef-ink-muted)]">
               示例：batch/CUP-01/hero.png、batch/CUP-01/竞品/ref.jpg
             </p>
             <button
               type="button"
               disabled={importing}
               onClick={() => inputRef.current?.click()}
-              className="mt-3 rounded-lg border border-white/[0.12] bg-[#191C26] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] hover:border-white/25 disabled:opacity-50"
+              className="mt-3 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
             >
               选择文件夹
             </button>
@@ -261,9 +276,9 @@ export function BatchFolderImportModal({
               {groups.map((group, index) => (
                 <div
                   key={group.skuCode}
-                  className="flex min-w-0 items-center gap-3 rounded-xl border border-white/[0.08] bg-[#151820] p-2.5"
+                  className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5"
                 >
-                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#090A0D]">
+                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)]">
                     {previews[index] ? (
                       <img
                         src={previews[index] || ''}
@@ -271,21 +286,21 @@ export function BatchFolderImportModal({
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <Images className="m-3 h-5 w-5 text-[#7C8496]" />
+                      <Images className="m-3 h-5 w-5 text-[var(--ef-ink-muted)]" />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono-tabular text-xs font-semibold text-[#F3F4F6]">
+                    <div className="truncate font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
                       {group.skuCode}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[#7C8496]">
+                    <div className="mt-0.5 text-[11px] text-[var(--ef-ink-muted)]">
                       货源 {group.files.length} · 竞品 {group.competitors.length}
                     </div>
                   </div>
                   {group.files.length > 0 ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22C55E]" />
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--ef-verified)]" />
                   ) : (
-                    <span className="shrink-0 text-[10px] text-[#FCA5A5]">缺少货源图</span>
+                    <span className="shrink-0 text-[10px] text-[var(--ef-blocked)]">缺少货源图</span>
                   )}
                 </div>
               ))}
@@ -293,12 +308,12 @@ export function BatchFolderImportModal({
           )}
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="text-[11px] text-[#9CA3AF]">
+            <label className="text-[11px] text-[var(--ef-ink-muted)]">
               绑定品牌基因
               <select
                 value={brandId}
                 onChange={(event) => setBrandId(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
               >
                 {brands.map((brand) => (
                   <option key={brand.id} value={brand.id}>
@@ -307,38 +322,37 @@ export function BatchFolderImportModal({
                 ))}
               </select>
             </label>
-            <label className="text-[11px] text-[#9CA3AF]">
+            <label className="text-[11px] text-[var(--ef-ink-muted)]">
               默认卖点
               <input
                 value={sellingPointsText}
                 onChange={(event) => setSellingPointsText(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none"
               />
             </label>
           </div>
 
-          <label className="mt-4 flex cursor-pointer items-center gap-2 rounded-xl border border-[#E5A93C]/20 bg-[#E5A93C]/[0.06] px-3 py-2.5 text-xs text-[#FDE68A]">
+          <label className="mt-4 flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5 text-xs text-[var(--ef-ink)]">
             <input
               type="checkbox"
               checked={autoPlan}
               onChange={(event) => setAutoPlan(event.target.checked)}
-              className="accent-[#E5A93C]"
             />
-            <Sparkles className="h-3.5 w-3.5" />
-            建档后自动执行 VLM 策划与图片入队，视频继续等待人工审批
+            <Sparkles className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+            建档后自动执行 VLM 策划与图片入队
           </label>
 
           {importing && (
-            <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#090A0D] p-3">
-              <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
+            <div className="mt-4 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
+              <div className="flex items-center justify-between text-[11px] text-[var(--ef-ink-muted)]">
                 <span>{progress < 100 ? '正在上传素材' : '正在创建批次'}</span>
                 <span className="font-mono-tabular">
                   {completedFiles}/{totalFiles}
                 </span>
               </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--ef-border)]">
                 <div
-                  className="h-full rounded-full bg-[#E5A93C] transition-[width] duration-200"
+                  className="h-full rounded-full bg-[var(--ef-primary)] transition-[width] duration-200"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -346,16 +360,16 @@ export function BatchFolderImportModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] px-5 py-3.5">
-          <p className="text-[11px] text-[#7C8496]">
-            仅导入 PNG、JPG、WebP、GIF；单文件上限 15MB。
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-5 py-3.5">
+          <p className="text-[11px] text-[var(--ef-ink-muted)]">
+            PNG / JPG / WebP / GIF · 单文件 ≤ 15MB
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
               disabled={importing}
-              className="rounded-lg border border-white/[0.1] px-3.5 py-2 text-xs text-[#D1D5DB] hover:bg-white/[0.05] disabled:opacity-40"
+              className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-2 text-xs text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-40"
             >
               取消
             </button>
@@ -363,7 +377,7 @@ export function BatchFolderImportModal({
               type="button"
               onClick={() => void handleImport()}
               disabled={importing || importableGroups.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {importing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -1652,4 +1652,40 @@ describe('workbench runtime', () => {
       '密码已更新，其他设备的登录会话已失效'
     );
   });
+
+  it('opens the dedicated Video Director Studio view from the top navigation', async () => {
+    const waitForText = async (text: string) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (container.textContent?.includes(text)) return;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+      throw new Error(`Timed out waiting for ${text}`);
+    };
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    await waitForText('RUNTIME-01');
+    const videoTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('header button')
+    ).find((button) => button.textContent?.trim() === '视频导演');
+    expect(videoTab).toBeTruthy();
+    await act(async () => {
+      videoTab?.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await waitForText('本地样片');
+    expect(useWorkbenchStore.getState().activeView).toBe('video');
+    expect(
+      container.querySelector('select[aria-label="切换视频导演 SKU"]')
+    ).toBeTruthy();
+    expect(
+      container.querySelector('[data-testid="generate-video-storyboard-btn"]')
+    ).toBeTruthy();
+    expect(
+      container.querySelector('[data-testid="export-proposal-html-btn"]')
+    ).toBeTruthy();
+  });
 });

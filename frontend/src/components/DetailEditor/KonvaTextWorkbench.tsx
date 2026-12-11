@@ -566,6 +566,7 @@ export function KonvaTextWorkbench({
   const transformerRef = useRef<Konva.Transformer>(null);
   const imageRef = useRef<Konva.Image>(null);
   const nodeRefs = useRef<Record<string, Konva.Node>>({});
+  const stageWellRef = useRef<HTMLDivElement | null>(null);
   const stickerInputRef = useRef<HTMLInputElement | null>(null);
   const textInputChanged = useRef(false);
   const elementInputChanged = useRef(false);
@@ -591,7 +592,9 @@ export function KonvaTextWorkbench({
 
   const [historyPast, setHistoryPast] = useState<HistoryEntry[]>([]);
   const [historyFuture, setHistoryFuture] = useState<HistoryEntry[]>([]);
-  const [stageZoom, setStageZoom] = useState(1);
+  const [fitZoom, setFitZoom] = useState(1);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const stageZoom = manualZoom ?? fitZoom;
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [showSafeGuide, setShowSafeGuide] = useState(false);
   const [platformSafeGuide, setPlatformSafeGuide] =
@@ -674,6 +677,22 @@ export function KonvaTextWorkbench({
   const imageHeight = imageElement.naturalHeight * imageScale;
   const scaleX = artboardWidth / 640;
   const scaleY = artboardHeight / 640;
+
+  useEffect(() => {
+    const well = stageWellRef.current;
+    if (!well || artboardWidth <= 0 || artboardHeight <= 0) return;
+    const recompute = () => {
+      const availW = Math.max(200, well.clientWidth - 40);
+      const availH = Math.max(200, well.clientHeight - 32);
+      const nextFit = Math.min(1, availW / artboardWidth, availH / artboardHeight);
+      setFitZoom(Math.max(0.45, Number(nextFit.toFixed(3))));
+    };
+    recompute();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(recompute);
+    observer.observe(well);
+    return () => observer.disconnect();
+  }, [artboardWidth, artboardHeight]);
 
   const box = useMemo(() => {
     const side = safeArea === 'none' ? 'none' : safeArea;
@@ -2051,7 +2070,7 @@ export function KonvaTextWorkbench({
                       }
                       onMouseUp={commitImageInput}
                       onTouchEnd={commitImageInput}
-                      className="mt-1 w-full accent-[#2563EB]"
+                      className="mt-1 w-full accent-[var(--ef-primary)]"
                     />
                   </label>
                 ))}
@@ -2164,7 +2183,7 @@ export function KonvaTextWorkbench({
                     max={72}
                     value={brushSize}
                     onChange={(event) => setBrushSize(Number(event.target.value))}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
                 <label className="block text-[11px] text-[var(--ef-ink-secondary)]">
@@ -2204,147 +2223,10 @@ export function KonvaTextWorkbench({
         )}
       </div>
 
-      {/* Zone 2: Center Gallery Canvas + Lovart Monochrome 4-Key Pill */}
+      {/* Zone 2: Center Gallery Canvas + Lovart Floating Polish Pill + Bottom Mode Pill */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-        {/* Minimal Monochrome Micro-Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 shadow-[var(--ef-shadow-sm)]">
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              disabled={historyPast.length === 0}
-              onClick={handleUndo}
-              title="撤销 (⌘Z)"
-              aria-label="撤销"
-              className="rounded-lg p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-35"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={historyFuture.length === 0}
-              onClick={handleRedo}
-              title="重做 (⌘⇧Z)"
-              aria-label="重做"
-              className="rounded-lg p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-35"
-            >
-              <Redo2 className="h-3.5 w-3.5" />
-            </button>
-            <span className="mx-1 h-4 w-px bg-[var(--ef-border)]" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => addTextLayer()}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-            >
-              <Type className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-              + 文字
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                addElement(
-                  DESIGN_ELEMENT_PRESETS[0].build(
-                    artboardWidth,
-                    artboardHeight,
-                    accentColor
-                  )
-                )
-              }
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
-            >
-              <Shapes className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-              + 角标
-            </button>
-            {(selectedText ||
-              (selectedElement &&
-                selectedElement.kind !== 'sticker' &&
-                selectedElement.shape_variant !== 'gradient_bar' &&
-                selectedElement.shape_variant !== 'line')) && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedText) startInlineTextEdit(selectedText);
-                  else if (selectedElement) startInlineElementEdit(selectedElement);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
-              >
-                编辑选中文字
-              </button>
-            )}
-            {onAskCopilot && (
-              <button
-                type="button"
-                onClick={() =>
-                  onAskCopilot(
-                    '帮我点评当前这张精修主图的构图、文案层级和装饰元素，并给出可直接应用的优化方案'
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 排版
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <label className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
-              <select
-                aria-label="多平台安全区参考线"
-                value={platformSafeGuide}
-                onChange={(event) =>
-                  setPlatformSafeGuide(event.target.value as PlatformSafeGuide)
-                }
-                className="bg-transparent text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none"
-              >
-                {PLATFORM_SAFE_GUIDES.map((guide) => (
-                  <option key={guide.id} value={guide.id}>
-                    {guide.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              aria-pressed={compareOriginal}
-              onClick={() => setCompareOriginal((v) => !v)}
-              className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
-                compareOriginal
-                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
-                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
-              }`}
-            >
-              {compareOriginal ? '原图' : '对比原图'}
-            </button>
-            <span className="h-4 w-px bg-[var(--ef-border)]" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => setStageZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
-              aria-label="缩小画布"
-              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setStageZoom(1)}
-              className="min-w-[44px] rounded-lg px-1.5 py-0.5 text-center font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
-            >
-              {Math.round(stageZoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setStageZoom((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
-              aria-label="放大画布"
-              className="rounded-lg p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
         {/* Lovart Monochrome Floating 4-Key Direct Polish Pill (Pinned Outside Scroll Well) */}
-        <div className="relative z-30 flex shrink-0 flex-col items-center gap-1.5 py-0.5">
+        <div className="relative z-30 flex shrink-0 flex-col items-center gap-1.5">
           <div
             data-testid="lovart-floating-object-bar"
             className="relative flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 shadow-[var(--ef-shadow-float)] sm:overflow-visible"
@@ -2747,17 +2629,27 @@ export function KonvaTextWorkbench({
           )}
         </div>
 
-        {/* Center Gallery Scrollable Stage Well */}
-        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-start overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4">
+        {/* Center Gallery Scrollable Stage Well (Auto-Fit, Zero Bottom Clipping) */}
+        <div
+          ref={stageWellRef}
+          className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4"
+        >
           <div
-            className="relative my-auto shrink-0 shadow-[0_14px_40px_rgba(17,19,21,0.16)]"
+            className="relative shrink-0 shadow-[0_14px_40px_rgba(17,19,21,0.16)]"
             style={{
-              width: artboardWidth,
-              height: artboardHeight,
-              transform: `scale(${stageZoom})`,
-              transformOrigin: 'center center',
+              width: Math.round(artboardWidth * stageZoom),
+              height: Math.round(artboardHeight * stageZoom),
             }}
           >
+            <div
+              className="relative"
+              style={{
+                width: artboardWidth,
+                height: artboardHeight,
+                transform: `scale(${stageZoom})`,
+                transformOrigin: 'top left',
+              }}
+            >
             <Stage
               ref={stageRef}
               width={artboardWidth}
@@ -3151,6 +3043,133 @@ export function KonvaTextWorkbench({
                 />
               </div>
             )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Lovart Floating Mode & Zoom Dock (Match 03_studio_monochrome.png) */}
+        <div className="flex shrink-0 justify-center">
+          <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 shadow-[var(--ef-shadow-float)]">
+            <button
+              type="button"
+              disabled={historyPast.length === 0}
+              onClick={handleUndo}
+              title="撤销 (⌘Z)"
+              aria-label="撤销"
+              className="rounded-full p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={historyFuture.length === 0}
+              onClick={handleRedo}
+              title="重做 (⌘⇧Z)"
+              aria-label="重做"
+              className="rounded-full p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => addTextLayer()}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+            >
+              <Type className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
+              文字
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                addElement(
+                  DESIGN_ELEMENT_PRESETS[0].build(
+                    artboardWidth,
+                    artboardHeight,
+                    accentColor
+                  )
+                )
+              }
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-subtle)]"
+            >
+              <Shapes className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
+              角标
+            </button>
+            {(selectedText ||
+              (selectedElement &&
+                selectedElement.kind !== 'sticker' &&
+                selectedElement.shape_variant !== 'gradient_bar' &&
+                selectedElement.shape_variant !== 'line')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedText) startInlineTextEdit(selectedText);
+                  else if (selectedElement) startInlineElementEdit(selectedElement);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
+              >
+                改字
+              </button>
+            )}
+            <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+            <label className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]">
+              <ShieldCheck className="h-3 w-3" />
+              <select
+                aria-label="多平台安全区参考线"
+                value={platformSafeGuide}
+                onChange={(event) =>
+                  setPlatformSafeGuide(event.target.value as PlatformSafeGuide)
+                }
+                className="bg-transparent text-[11px] font-medium text-[var(--ef-ink)] focus:outline-none"
+              >
+                {PLATFORM_SAFE_GUIDES.map((guide) => (
+                  <option key={guide.id} value={guide.id}>
+                    {guide.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              aria-pressed={compareOriginal}
+              onClick={() => setCompareOriginal((v) => !v)}
+              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                compareOriginal
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]'
+              }`}
+            >
+              {compareOriginal ? '原图' : '对比原图'}
+            </button>
+            <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ef-border)]" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() =>
+                setManualZoom(Math.max(0.45, Number((stageZoom - 0.12).toFixed(2))))
+              }
+              aria-label="缩小画布"
+              className="rounded-full p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setManualZoom(null)}
+              title="点击自适应铺满画布"
+              className="min-w-[40px] rounded-full px-1.5 py-0.5 text-center font-mono-tabular text-[11px] text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)]"
+            >
+              {Math.round(stageZoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setManualZoom(Math.min(1.75, Number((stageZoom + 0.12).toFixed(2))))
+              }
+              aria-label="放大画布"
+              className="rounded-full p-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       </div>
@@ -3313,7 +3332,7 @@ export function KonvaTextWorkbench({
                     }
                     onMouseUp={commitTextInput}
                     onTouchEnd={commitTextInput}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -3372,7 +3391,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitTextInput}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
                 <label className="text-[11px] text-[var(--ef-ink-secondary)]">
@@ -3389,7 +3408,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitTextInput}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
               </div>
@@ -3850,7 +3869,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitElementInput}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
                 {selectedElement.kind !== 'sticker' && (
@@ -3867,7 +3886,7 @@ export function KonvaTextWorkbench({
                         })
                       }
                       onMouseUp={commitElementInput}
-                      className="mt-1 w-full accent-[#2563EB]"
+                      className="mt-1 w-full accent-[var(--ef-primary)]"
                     />
                   </label>
                 )}
@@ -3887,7 +3906,7 @@ export function KonvaTextWorkbench({
                       })
                     }
                     onMouseUp={commitElementInput}
-                    className="mt-1 w-full accent-[#2563EB]"
+                    className="mt-1 w-full accent-[var(--ef-primary)]"
                   />
                 </label>
               )}

@@ -65,8 +65,8 @@ export function InfoTip({
           e.stopPropagation();
           setPinned((v) => !v);
         }}
-        className={`inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#E5A93C] ${
-          open ? 'text-[#E5A93C]' : 'text-[#6B7280] hover:text-[#D1D5DB]'
+        className={`inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ef-accent)] ${
+          open ? 'text-[var(--ef-ink)]' : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
         }`}
       >
         <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
@@ -76,14 +76,14 @@ export function InfoTip({
         <div
           role="tooltip"
           onClick={(e) => e.stopPropagation()}
-          className={`absolute top-full z-50 mt-1.5 w-64 rounded-xl border border-white/[0.12] bg-[#141720]/98 p-3 text-left shadow-[0_14px_36px_rgba(0,0,0,0.65)] backdrop-blur-md ${posClass}`}
+          className={`absolute top-full z-50 mt-1.5 w-64 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3 text-left shadow-[var(--ef-shadow-float)] ${posClass}`}
         >
           {title && (
-            <div className="mb-1 text-[11px] font-semibold text-[#F3F4F6]">
+            <div className="mb-1 text-[11px] font-semibold text-[var(--ef-ink)]">
               {title}
             </div>
           )}
-          <div className="text-[11px] leading-relaxed text-[#9CA3AF]">
+          <div className="text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
             {content}
           </div>
         </div>

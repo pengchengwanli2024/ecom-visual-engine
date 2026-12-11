@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Circle,
@@ -23,8 +23,11 @@ const VIEW_LABEL: Record<string, string> = {
   matrix: '批量矩阵',
   canvas: '节点画布',
   studio: '精修排版',
+  video: '视频导演',
   brands: '品牌基因',
-  assets: '调研与素材',
+  assets: '调研素材',
+  commerce: '经营测算',
+  intel: '运营智能',
   settings: '系统设置',
 };
 
@@ -74,6 +77,15 @@ export function CollaborationDrawer() {
     }
     return Array.from(map.values());
   }, [onlinePresence]);
+
+  useEffect(() => {
+    if (!isCollabDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCollabDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCollabDrawerOpen, setCollabDrawerOpen]);
 
   if (!isCollabDrawerOpen) return null;
 
@@ -135,8 +147,7 @@ export function CollaborationDrawer() {
                 className="flex items-center gap-1.5 rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-0.5 text-[11px]"
               >
                 <span
-                  className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white"
-                  style={{ backgroundColor: p.avatar_color }}
+                  className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--ef-primary)] text-[9px] font-bold text-[var(--ef-primary-ink)]"
                 >
                   {p.name.slice(0, 1)}
                 </span>

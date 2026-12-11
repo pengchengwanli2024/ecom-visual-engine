@@ -91,7 +91,7 @@ export function WorkflowArchitectModal({
     {
       id: 'architect_welcome',
       role: 'assistant',
-      content: `请描述「${sku.sku_code} · ${sku.product_name}」的视觉目标。需求未明确时我会先逐轮追问并指出冲突或能力边界，全部确认后再构建工作流。`,
+      content: `描述「${sku.sku_code} · ${sku.product_name}」的视觉产出目标，确认后一键写入画布。`,
       created_at: new Date().toISOString(),
     },
   ]);
@@ -114,13 +114,21 @@ export function WorkflowArchitectModal({
       {
         id: `architect_welcome_${sku.id}`,
         role: 'assistant',
-        content: `请描述「${sku.sku_code} · ${sku.product_name}」的视觉目标。需求未明确时我会先逐轮追问并指出冲突或能力边界，全部确认后再构建工作流。`,
+        content: `描述「${sku.sku_code} · ${sku.product_name}」的视觉产出目标，确认后一键写入画布。`,
         created_at: new Date().toISOString(),
       },
     ]);
     setSelectedOptions({});
     setInput('');
-  }, [sku.id]);
+  }, [sku.id, sku.sku_code, sku.product_name]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const latestTurn = [...messages].reverse().find((m) => m.turn)?.turn;
   const latestChecklist: WorkflowChecklistItem[] = latestTurn?.checklist || [];
@@ -236,50 +244,55 @@ export function WorkflowArchitectModal({
   const selectedCount = Object.keys(selectedOptions).length;
 
   return (
-    <div className="pointer-events-auto flex max-h-[76vh] w-full max-w-[780px] flex-col overflow-hidden rounded-2xl border border-[#E5A93C]/40 bg-[#13151C]/96 text-[#F3F4F6] backdrop-blur-md shadow-[0_24px_68px_rgba(0,0,0,0.72)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="多轮对话工作流架构师"
+      className="pointer-events-auto flex max-h-[76vh] w-full max-w-[780px] flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
+    >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#181B24] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#E5A93C]/15 text-[#E5A93C]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]">
             <Compass className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-semibold text-[#F3F4F6]">
-                多轮对话工作流架构师
+              <span className="truncate text-xs font-semibold text-[var(--ef-ink)]">
+                工作流架构师
               </span>
               <InfoTip
                 align="left"
-                content="采用苏格拉底式多轮追问：先厘清市场语种、产出清单、画幅串联与同步链路，发现逻辑误区或能力边界时给出替代方案，确认无误后再写入画布。"
+                content="多轮确认市场语种、产出清单、画幅串联与同步链路，发现冲突或能力边界时给出替代方案，确认后写入画布。"
               />
               <span
                 className={`shrink-0 font-mono-tabular text-[10px] font-medium ${
                   latestStage === 'confirming' || latestStage === 'ready'
-                    ? 'text-[#86EFAC]'
+                    ? 'text-[var(--ef-verified)]'
                     : latestStage === 'capability_gap'
-                    ? 'text-[#FCA5A5]'
-                    : 'text-[#FDE68A]'
+                    ? 'text-[var(--ef-blocked)]'
+                    : 'text-[var(--ef-ink-muted)]'
                 }`}
               >
                 {latestStage === 'confirming' || latestStage === 'ready'
-                  ? '待确认创建'
+                  ? '待确认'
                   : latestStage === 'capability_gap'
-                  ? '存在能力边界'
-                  : '需求澄清中'}
+                  ? '能力边界'
+                  : '澄清中'}
               </span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#090A0D] p-0.5">
+          <div className="inline-flex items-center rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-0.5">
             <button
               type="button"
               onClick={() => setMode('replace')}
               className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 mode === 'replace'
-                  ? 'bg-[#E5A93C] text-[#090A0D]'
-                  : 'text-[#8B92A1] hover:text-white'
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
               }`}
             >
               替换画布
@@ -289,8 +302,8 @@ export function WorkflowArchitectModal({
               onClick={() => setMode('append')}
               className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 mode === 'append'
-                  ? 'bg-[#E5A93C] text-[#090A0D]'
-                  : 'text-[#8B92A1] hover:text-white'
+                  ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                  : 'text-[var(--ef-ink-muted)] hover:text-[var(--ef-ink)]'
               }`}
             >
               追加节点
@@ -300,8 +313,8 @@ export function WorkflowArchitectModal({
           <button
             type="button"
             onClick={handleReset}
-            title="重置对话，重新开始需求引导"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1 text-[11px] text-[#9CA3AF] whitespace-nowrap shrink-0 hover:text-white"
+            title="重置对话"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1 text-[11px] text-[var(--ef-ink-secondary)] whitespace-nowrap shrink-0 hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
           >
             <RotateCcw className="h-3 w-3" />
             新对话
@@ -311,7 +324,7 @@ export function WorkflowArchitectModal({
             type="button"
             onClick={onClose}
             aria-label="关闭工作流对话窗口"
-            className="rounded-lg p-1 text-[#7C8496] hover:bg-white/[0.08] hover:text-white"
+            className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-hover)] hover:text-[var(--ef-ink)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -320,27 +333,27 @@ export function WorkflowArchitectModal({
 
       {/* Live 5-Dimension Requirement Readiness Strip */}
       {latestChecklist.length > 0 && (
-        <div className="grid grid-cols-2 gap-1.5 border-b border-white/[0.07] bg-[#0E1016] px-4 py-2 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--ef-border)] bg-[var(--ef-bg)] px-4 py-2 sm:grid-cols-5">
           {latestChecklist.map((item, idx) => (
             <div
               key={`${item.dimension}_${idx}`}
-              className="min-w-0 rounded-lg border border-white/[0.06] bg-[#13151C] px-2 py-1.5"
+              className="min-w-0 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2 py-1.5"
             >
               <div className="flex items-center gap-1 text-[10px] font-medium">
                 {item.status === 'confirmed' ? (
-                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[#22C55E]" />
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--ef-verified)]" />
                 ) : item.status === 'unsupported' ? (
-                  <AlertTriangle className="h-3 w-3 shrink-0 text-[#F87171]" />
+                  <AlertTriangle className="h-3 w-3 shrink-0 text-[var(--ef-blocked)]" />
                 ) : (
-                  <HelpCircle className="h-3 w-3 shrink-0 text-[#E5A93C]" />
+                  <HelpCircle className="h-3 w-3 shrink-0 text-[var(--ef-ink-muted)]" />
                 )}
                 <span
                   className={`truncate ${
                     item.status === 'confirmed'
-                      ? 'text-[#E5E7EB]'
+                      ? 'text-[var(--ef-ink)]'
                       : item.status === 'unsupported'
-                      ? 'text-[#FCA5A5]'
-                      : 'text-[#FDE68A]'
+                      ? 'text-[var(--ef-blocked)]'
+                      : 'text-[var(--ef-ink-secondary)]'
                   }`}
                 >
                   {item.dimension}
@@ -348,7 +361,7 @@ export function WorkflowArchitectModal({
               </div>
               <div
                 title={item.detail}
-                className="mt-0.5 truncate text-[10px] text-[#7C8496]"
+                className="mt-0.5 truncate text-[10px] text-[var(--ef-ink-muted)]"
               >
                 {item.detail}
               </div>
@@ -379,8 +392,8 @@ export function WorkflowArchitectModal({
               <div
                 className={`max-w-[92%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                   msg.role === 'user'
-                    ? 'bg-[#E5A93C] font-medium text-[#090A0D]'
-                    : 'border border-white/[0.08] bg-[#090A0D] text-[#E5E7EB]'
+                    ? 'bg-[var(--ef-primary)] font-medium text-[var(--ef-primary-ink)]'
+                    : 'border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink)]'
                 }`}
               >
                 {msg.content}
@@ -388,26 +401,26 @@ export function WorkflowArchitectModal({
 
               {/* Capability Gaps & Actionable Workarounds */}
               {turn && turn.capability_gaps.length > 0 && (
-                <div className="mt-2.5 w-full max-w-[96%] space-y-2 rounded-xl border border-[#EF4444]/35 bg-[#EF4444]/8 p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FCA5A5]">
+                <div className="mt-2.5 w-full max-w-[96%] space-y-2 rounded-xl border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] p-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ef-blocked)]">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    能力边界提示与替代完成方式（{turn.capability_gaps.length} 项）
+                    能力边界提示与替代方式（{turn.capability_gaps.length} 项）
                   </div>
                   <div className="space-y-2">
                     {turn.capability_gaps.map((gap, gIdx) => (
                       <div
                         key={gIdx}
-                        className="rounded-lg border border-white/[0.07] bg-[#090A0D]/90 p-2.5 text-[11px]"
+                        className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5 text-[11px]"
                       >
-                        <div className="font-medium text-[#F3F4F6]">
+                        <div className="font-medium text-[var(--ef-ink)]">
                           超出原生画布能力：{gap.requested_feature}
                         </div>
-                        <div className="mt-1 text-[#9CA3AF]">
-                          <span className="text-[#FCA5A5]">原因：</span>
+                        <div className="mt-1 text-[var(--ef-ink-secondary)]">
+                          <span className="text-[var(--ef-blocked)]">原因：</span>
                           {gap.reason}
                         </div>
-                        <div className="mt-1 text-[#D1D5DB]">
-                          <span className="text-[#86EFAC]">推荐完成方式：</span>
+                        <div className="mt-1 text-[var(--ef-ink-secondary)]">
+                          <span className="text-[var(--ef-verified)]">替代方案：</span>
                           {gap.workaround}
                         </div>
                         {gap.recommended_entry && (
@@ -416,7 +429,7 @@ export function WorkflowArchitectModal({
                             onClick={() =>
                               handleJumpEntry(gap.recommended_entry!)
                             }
-                            className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 py-1 text-[11px] font-medium text-[#BAE6FD] transition-colors hover:bg-[#38BDF8]/22"
+                            className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] transition-colors hover:bg-[var(--ef-surface-hover)]"
                           >
                             {gap.recommended_entry === 'comfy' ? (
                               <Server className="h-3 w-3" />
@@ -434,19 +447,19 @@ export function WorkflowArchitectModal({
                 </div>
               )}
 
-              {/* Interactive Socratic Follow-up Questions (only active on latest assistant turn) */}
+              {/* Interactive Follow-up Questions */}
               {isLatestAssistant &&
                 turn &&
                 turn.questions.length > 0 &&
                 !msg.committed && (
-                  <div className="mt-2.5 w-full max-w-[96%] space-y-2 rounded-xl border border-[#E5A93C]/30 bg-[#181B24]/90 p-3">
+                  <div className="mt-2.5 w-full max-w-[96%] space-y-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface-subtle)] p-3">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#FDE68A]">
-                        <HelpCircle className="h-3.5 w-3.5 text-[#E5A93C]" />
-                        苏格拉底式需求确认（点选快捷答案或在下方自由回复）
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ef-ink)]">
+                        <HelpCircle className="h-3.5 w-3.5 text-[var(--ef-accent)]" />
+                        需求确认
                       </span>
-                      <span className="font-mono-tabular text-[10px] text-[#7C8496]">
-                        {turn.questions.length} 个待确认项
+                      <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                        {turn.questions.length} 项待确认
                       </span>
                     </div>
 
@@ -456,19 +469,19 @@ export function WorkflowArchitectModal({
                         return (
                           <div
                             key={q.id}
-                            className="rounded-xl border border-white/[0.07] bg-[#090A0D] p-2.5"
+                            className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-2.5"
                           >
                             <div className="flex items-start gap-2">
-                              <span className="mt-0.5 font-mono-tabular text-[10px] font-semibold text-[#E5A93C]">
+                              <span className="mt-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
                                 Q{qIdx + 1}
                               </span>
                               <div className="min-w-0 flex-1">
-                                <div className="text-[11px] font-medium text-[#F3F4F6]">
+                                <div className="text-[11px] font-medium text-[var(--ef-ink)]">
                                   {q.question}
                                 </div>
                                 {q.why_it_matters && (
-                                  <div className="mt-0.5 text-[10px] text-[#7C8496]">
-                                    为什么重要：{q.why_it_matters}
+                                  <div className="mt-0.5 text-[10px] text-[var(--ef-ink-muted)]">
+                                    {q.why_it_matters}
                                   </div>
                                 )}
                                 {q.options.length > 0 && (
@@ -492,8 +505,8 @@ export function WorkflowArchitectModal({
                                           }}
                                           className={`rounded-lg border px-2.5 py-1 text-[11px] text-left transition-colors ${
                                             active
-                                              ? 'border-[#E5A93C] bg-[#E5A93C] font-semibold text-[#090A0D]'
-                                              : 'border-white/[0.1] bg-[#13151C] text-[#D1D5DB] hover:border-[#E5A93C]/50 hover:text-white'
+                                              ? 'border-[var(--ef-primary)] bg-[var(--ef-primary)] font-semibold text-[var(--ef-primary-ink)]'
+                                              : 'border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)]'
                                           }`}
                                         >
                                           {opt}
@@ -513,67 +526,67 @@ export function WorkflowArchitectModal({
 
               {/* Confirmed Workflow Blueprint Preview & Commit Gate */}
               {turn?.ready_to_build && spec && (
-                <div className="mt-2.5 w-full max-w-[96%] space-y-2.5 rounded-xl border border-[#22C55E]/40 bg-[#0D1412] p-3.5">
+                <div className="mt-2.5 w-full max-w-[96%] space-y-2.5 rounded-xl border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-4 w-4 text-[#22C55E]" />
-                      <span className="text-xs font-semibold text-[#F3F4F6]">
-                        已确认工作流蓝图：{spec.workflow_name}
+                      <CheckCircle2 className="h-4 w-4 text-[var(--ef-verified)]" />
+                      <span className="text-xs font-semibold text-[var(--ef-ink)]">
+                        已确认蓝图：{spec.workflow_name}
                       </span>
                     </div>
-                    <span className="font-mono-tabular text-[10px] text-[#86EFAC]">
+                    <span className="font-mono-tabular text-[10px] text-[var(--ef-verified)]">
                       {getLanguageConfig(spec.target_lang || 'zh').nameZh} ·{' '}
-                      {spec.tasks.length} 个产出节点
+                      {spec.tasks.length} 节点
                     </span>
                   </div>
 
-                  <p className="text-[11px] leading-relaxed text-[#CBD5E1]">
+                  <p className="text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
                     {spec.summary}
                   </p>
 
                   {/* Pipeline Topology Preview */}
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#090A0D] px-2.5 py-2 text-[10px] text-[#D1D5DB]">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-2 text-[10px] text-[var(--ef-ink-secondary)]">
                     {spec.include_source && (
-                      <span className="inline-flex items-center gap-1 text-[#38BDF8]">
+                      <span className="inline-flex items-center gap-1 text-[var(--ef-ink)]">
                         <Layers className="h-3 w-3" />
                         货源输入
                       </span>
                     )}
                     {spec.include_brand && (
                       <>
-                        <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                        <span className="text-[#E5A93C]">品牌基因</span>
+                        <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                        <span className="text-[var(--ef-ink)]">品牌基因</span>
                       </>
                     )}
                     {spec.prompt_note && (
                       <>
-                        <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                        <span className="text-[#C4B5FD]">创意剧本</span>
+                        <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                        <span className="text-[var(--ef-ink)]">创意剧本</span>
                       </>
                     )}
                     {spec.include_planner && (
                       <>
-                        <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                        <span className="text-[#FDE68A]">VLM 策划</span>
+                        <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                        <span className="text-[var(--ef-accent)]">VLM 策划</span>
                       </>
                     )}
                     {spec.include_translate && (
                       <>
-                        <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                        <span className="inline-flex items-center gap-1 text-[#FDE68A]">
+                        <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                        <span className="inline-flex items-center gap-1 text-[var(--ef-ink)]">
                           <Languages className="h-3 w-3" />
                           多语锁定
                         </span>
                       </>
                     )}
-                    <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                    <span className="font-mono-tabular text-[#86EFAC]">
+                    <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                    <span className="font-mono-tabular font-semibold text-[var(--ef-verified)]">
                       {spec.tasks.length}× 生成节点
                     </span>
                     {spec.include_export && (
                       <>
-                        <ArrowRight className="h-3 w-3 text-[#4B5563]" />
-                        <span className="inline-flex items-center gap-1 text-[#38BDF8]">
+                        <ArrowRight className="h-3 w-3 text-[var(--ef-ink-muted)]" />
+                        <span className="inline-flex items-center gap-1 text-[var(--ef-accent)]">
                           <CloudUpload className="h-3 w-3" />
                           {spec.export_provider?.toUpperCase() || 'OAUTH'} 同步
                         </span>
@@ -586,23 +599,23 @@ export function WorkflowArchitectModal({
                     {spec.tasks.map((t, tIdx) => (
                       <div
                         key={tIdx}
-                        className="rounded-lg border border-white/[0.07] bg-[#090A0D] px-2.5 py-2 text-[11px]"
+                        className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-2 text-[11px]"
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate font-medium text-[#F3F4F6]">
+                          <span className="truncate font-medium text-[var(--ef-ink)]">
                             #{tIdx + 1} {t.title}
                           </span>
-                          <span className="shrink-0 font-mono-tabular text-[10px] text-[#E5A93C]">
+                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
                             {TASK_TYPE_LABELS[t.task_type] || t.task_type} ·{' '}
                             {t.aspect_ratio || '1:1'}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-[10px] text-[#7C8496]">
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-[var(--ef-ink-muted)]">
                           <span className="truncate">
                             留白：{t.safe_area} · {t.overlay_copy_title}
                           </span>
                           {typeof t.chain_from_index === 'number' && (
-                            <span className="ml-1 shrink-0 font-mono-tabular text-[#86EFAC]">
+                            <span className="ml-1 shrink-0 font-mono-tabular text-[var(--ef-verified)]">
                               首帧←#{t.chain_from_index + 1}
                             </span>
                           )}
@@ -613,42 +626,39 @@ export function WorkflowArchitectModal({
 
                   {/* Commit Controls */}
                   {msg.committed ? (
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#86EFAC]">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ef-verified)]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      已按确认蓝图创建到节点画布
+                      已创建到节点画布
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#CBD5E1]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ef-border)] pt-2.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ef-ink-secondary)]">
                         <input
                           type="checkbox"
                           checked={autoEnqueue}
                           onChange={(e) => setAutoEnqueue(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-white/20 bg-[#090A0D] accent-[#E5A93C]"
+                          className="h-3.5 w-3.5 rounded"
                         />
                         创建后自动入队渲染
                       </label>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-[#7C8496]">
-                          不满意可直接在下方继续对话调整
-                        </span>
-                        <button
-                          type="button"
-                          disabled={committingMsgId === msg.id}
-                          onClick={() => void handleCommitBlueprint(msg.id, spec)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#E5A93C] px-3.5 py-2 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EEB854] disabled:opacity-50"
-                        >
-                          {committingMsgId === msg.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Workflow className="h-3.5 w-3.5" />
-                          )}
-                          {committingMsgId === msg.id
-                            ? '正在创建节点流...'
-                            : `确认无误 · ${mode === 'append' ? '追加到画布' : '创建到画布'}`}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={committingMsgId === msg.id}
+                        onClick={() => void handleCommitBlueprint(msg.id, spec)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-primary-hover)] disabled:opacity-50"
+                      >
+                        {committingMsgId === msg.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Workflow className="h-3.5 w-3.5" />
+                        )}
+                        {committingMsgId === msg.id
+                          ? '创建中...'
+                          : mode === 'append'
+                          ? '追加到画布'
+                          : '创建到画布'}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -666,13 +676,13 @@ export function WorkflowArchitectModal({
                 type="button"
                 disabled={sending}
                 onClick={() => void handleSend(sc.prompt)}
-                className="rounded-xl border border-white/[0.08] bg-[#090A0D] p-2.5 text-left transition-colors hover:border-[#E5A93C]/50"
+                className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface-hover)]"
               >
-                <div className="flex items-center justify-between text-[10px] font-medium text-[#E5A93C]">
+                <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--ef-ink)]">
                   <span>{sc.tag}</span>
-                  <Sparkles className="h-3 w-3 opacity-70" />
+                  <Sparkles className="h-3 w-3 text-[var(--ef-ink-muted)]" />
                 </div>
-                <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#CBD5E1]">
+                <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--ef-ink-secondary)]">
                   {sc.prompt}
                 </div>
               </button>
@@ -681,28 +691,28 @@ export function WorkflowArchitectModal({
         )}
 
         {sending && (
-          <div className="flex items-center gap-2 text-[11px] text-[#9CA3AF]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
-            架构师正在审视业务流逻辑、排查冲突与能力边界...
+          <div className="flex items-center gap-2 text-[11px] text-[var(--ef-ink-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ef-accent)]" />
+            正在规划工作流拓扑...
           </div>
         )}
       </div>
 
       {/* Bottom Multi-Turn Composer */}
-      <div className="border-t border-white/[0.08] bg-[#181B24] p-3">
+      <div className="border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-3">
         {selectedCount > 0 && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2.5 py-1.5 text-[11px]">
-            <span className="truncate text-[#FDE68A]">
-              已点选 {selectedCount} 项追问回答（可补充文字说明后一起发送）
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ef-accent-border)] bg-[var(--ef-accent-tint)] px-2.5 py-1.5 text-[11px]">
+            <span className="truncate text-[var(--ef-accent)]">
+              已选 {selectedCount} 项回答
             </span>
             <button
               type="button"
               disabled={sending}
               onClick={() => void handleSend()}
-              className="inline-flex items-center gap-1 rounded-md bg-[#E5A93C] px-2.5 py-1 text-[10px] font-semibold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-[#EEB854]"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--ef-primary)] px-2.5 py-1 text-[10px] font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 hover:bg-[var(--ef-primary-hover)]"
             >
               <Wand2 className="h-3 w-3" />
-              发送已选回答
+              发送已选
             </button>
           </div>
         )}
@@ -720,16 +730,16 @@ export function WorkflowArchitectModal({
             }}
             placeholder={
               selectedCount > 0
-                ? '可在此补充更多细节，或直接按 Enter 发送已选回答...'
-                : '输入你的业务目标、回复架构师的追问，或对确认蓝图提出修改意见...'
+                ? '补充细节或按 Enter 发送...'
+                : '描述视觉产出目标，按 Enter 发送...'
             }
-            className="flex-1 resize-none rounded-xl border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs leading-relaxed text-[#F3F4F6] placeholder-[#6B7280] focus:border-[#E5A93C] focus:outline-none"
+            className="flex-1 resize-none rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--ef-ink)] placeholder:text-[var(--ef-ink-subtle)] focus:border-[var(--ef-accent)] focus:outline-none"
           />
           <button
             type="button"
             disabled={sending || (!input.trim() && selectedCount === 0)}
             onClick={() => void handleSend()}
-            className="inline-flex h-[54px] items-center gap-1.5 rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#090A0D] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EEB854] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-[54px] items-center gap-1.5 rounded-xl bg-[var(--ef-primary)] px-4 text-xs font-semibold text-[var(--ef-primary-ink)] whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--ef-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {sending ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

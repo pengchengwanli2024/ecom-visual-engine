@@ -88,6 +88,7 @@ export type WorkbenchView =
   | 'matrix'
   | 'canvas'
   | 'studio'
+  | 'video'
   | 'brands'
   | 'assets'
   | 'commerce'
@@ -216,6 +217,7 @@ interface WorkbenchStore {
   setSelectedSkuId: (skuId: string | null) => void;
   openCanvasForSku: (skuId: string) => void;
   openStudioForTask: (taskId: string) => void;
+  openVideoDirectorForSku: (skuId?: string | null) => void;
   openProductFolder: (skuId: string) => void;
   setNewSkuModalOpen: (open: boolean) => void;
   setEditingSkuId: (skuId: string | null) => void;
@@ -953,6 +955,14 @@ export const useWorkbenchStore = create<WorkbenchStore>()(
       activeView: 'studio',
     });
     void get().reportPresence('studio', nextSkuId);
+  },
+  openVideoDirectorForSku: (skuId) => {
+    const nextSkuId = skuId ?? get().selectedSkuId ?? get().skus[0]?.id ?? null;
+    set({
+      selectedSkuId: nextSkuId,
+      activeView: 'video',
+    });
+    void get().reportPresence('video', nextSkuId);
   },
   openProductFolder: (skuId) => {
     set({

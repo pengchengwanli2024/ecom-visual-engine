@@ -115,8 +115,8 @@ export function NodeExecutionFooter({ runState }: { runState?: NodeRunState }) {
 
   if (runState.status === 'running') {
     return (
-      <div className="flex items-center gap-1.5 border-t border-white/[0.06] bg-[#E5A93C]/10 px-3 py-1.5 text-[10px] text-[#FDE68A]">
-        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#E5A93C]" />
+      <div className="flex items-center gap-1.5 border-t border-[var(--ef-border)] bg-[var(--ef-accent-tint)] px-3 py-1.5 text-[10px] text-[var(--ef-accent)]">
+        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
         <span className="truncate">正在执行节点...</span>
       </div>
     );
@@ -124,7 +124,7 @@ export function NodeExecutionFooter({ runState }: { runState?: NodeRunState }) {
 
   if (runState.status === 'error') {
     return (
-      <div className="flex items-center gap-1.5 border-t border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-1.5 text-[10px] text-[#FCA5A5]">
+      <div className="flex items-center gap-1.5 border-t border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3 py-1.5 text-[10px] text-[var(--ef-blocked)]">
         <AlertCircle className="h-3 w-3 shrink-0" />
         <span className="truncate">{runState.error || runState.summary || '执行失败'}</span>
       </div>
@@ -132,13 +132,13 @@ export function NodeExecutionFooter({ runState }: { runState?: NodeRunState }) {
   }
 
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-[#22C55E]/25 bg-[#22C55E]/8 px-3 py-1.5 text-[10px]">
-      <span className="inline-flex min-w-0 items-center gap-1 text-[#86EFAC]">
-        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#22C55E]" />
+    <div className="flex items-center justify-between gap-2 border-t border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-3 py-1.5 text-[10px]">
+      <span className="inline-flex min-w-0 items-center gap-1 text-[var(--ef-verified)]">
+        <CheckCircle2 className="h-3 w-3 shrink-0" />
         <span className="truncate">{runState.summary || '执行成功'}</span>
       </span>
       {typeof runState.durationMs === 'number' && (
-        <span className="shrink-0 font-mono-tabular text-[9px] text-[#9CA3AF]">
+        <span className="shrink-0 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
           {runState.durationMs}ms
         </span>
       )}
@@ -162,17 +162,15 @@ export function LovartNodeToolbar({
   const showStepRun = !data.taskId && Boolean(data.onExecuteNode);
   const showInlineEditor = isVisible && inlineExpanded && !data.inspectorOpen;
 
-  const inlinePosition =
-    data.nodeType === 'sourceNode' ||
-    data.nodeType === 'plannerNode' ||
-    data.nodeType === 'brandNode'
-      ? Position.Bottom
-      : Position.Right;
-
   return (
     <>
-      <NodeToolbar isVisible={isVisible} position={Position.Top} offset={10}>
-        <div className="nodrag flex items-center gap-0.5 rounded-xl border border-white/[0.12] bg-[#13151C]/96 p-1 text-[11px] text-[#D1D5DB] shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md">
+      <NodeToolbar
+        isVisible={isVisible}
+        position={Position.Top}
+        offset={10}
+        style={{ zIndex: 40 }}
+      >
+        <div className="nodrag flex items-center gap-0.5 rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-glass-strong)] px-1.5 py-1 text-[11px] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] backdrop-blur-md">
           <button
             type="button"
             onClick={(e) => {
@@ -184,17 +182,17 @@ export function LovartNodeToolbar({
                 setInlineExpanded((open) => !open);
               }
             }}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors ${
               showInlineEditor
-                ? 'bg-[#E5A93C]/20 text-[#FDE68A]'
-                : 'hover:bg-white/[0.08] hover:text-white'
+                ? 'bg-[var(--ef-primary)] text-[var(--ef-primary-ink)]'
+                : 'text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]'
             }`}
-            title="在节点旁直接展开/收起快捷编辑"
+            title="在节点下方直接展开/收起快捷编辑"
           >
             {showInlineEditor ? (
-              <ChevronUp className="h-3 w-3 text-[#E5A93C]" />
+              <ChevronUp className="h-3 w-3" />
             ) : (
-              <ChevronDown className="h-3 w-3 text-[#E5A93C]" />
+              <ChevronDown className="h-3 w-3" />
             )}
             直编
           </button>
@@ -205,10 +203,10 @@ export function LovartNodeToolbar({
                 e.stopPropagation();
                 data.onEnqueueTask?.(data.taskId!);
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
               title="运行/重跑该视觉任务节点"
             >
-              <Play className="h-3 w-3" />
+              <Play className="h-3 w-3 text-[var(--ef-verified)]" />
               运行
             </button>
           )}
@@ -220,13 +218,13 @@ export function LovartNodeToolbar({
                 e.stopPropagation();
                 data.onExecuteNode?.(nodeId);
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#86EFAC] hover:bg-[#22C55E]/15 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-50"
               title="测试运行当前节点并查看输出"
             >
               {isRunning ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--ef-accent)]" />
               ) : (
-                <Play className="h-3 w-3" />
+                <Play className="h-3 w-3 text-[var(--ef-verified)]" />
               )}
               运行
             </button>
@@ -237,10 +235,10 @@ export function LovartNodeToolbar({
               e.stopPropagation();
               data.onAskCopilot?.(nodeId, data.label || nodeId);
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#FDE68A] hover:bg-[#E5A93C]/15"
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
             title="唤出 AI 副驾驶讨论并优化此节点"
           >
-            <Sparkles className="h-3 w-3 text-[#E5A93C]" />
+            <Sparkles className="h-3 w-3 text-[var(--ef-ink-secondary)]" />
             问 AI
           </button>
           {data.taskId && data.hasOutput && (
@@ -250,21 +248,21 @@ export function LovartNodeToolbar({
                 e.stopPropagation();
                 data.onOpenStudio?.(data.taskId!);
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/[0.08] hover:text-white"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
               title="进入精修排版台"
             >
-              <Paintbrush className="h-3 w-3 text-[#38BDF8]" />
+              <Paintbrush className="h-3 w-3 text-[var(--ef-accent)]" />
               精修
             </button>
           )}
-          <span className="mx-0.5 h-3.5 w-[1px] bg-white/[0.1]" aria-hidden="true" />
+          <span className="mx-0.5 h-3.5 w-[1px] bg-[var(--ef-border)]" aria-hidden="true" />
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               data.onOpenInspector?.(nodeId, 'params');
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             title="打开右侧高级属性（ComfyUI JSON、变量引用与历史补丁）"
           >
             <SlidersHorizontal className="h-3 w-3" />
@@ -276,7 +274,7 @@ export function LovartNodeToolbar({
               e.stopPropagation();
               data.onDuplicateNode?.(nodeId);
             }}
-            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            className="rounded-full p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             title="复制节点 (Ctrl/Cmd + D)"
           >
             <Copy className="h-3 w-3" />
@@ -287,12 +285,12 @@ export function LovartNodeToolbar({
               e.stopPropagation();
               data.onCommentNode?.(nodeId);
             }}
-            className="relative rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white"
+            className="relative rounded-full p-1.5 text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             title="添加或查看协作批注"
           >
             <MessageSquareText className="h-3 w-3" />
             {Boolean(data.commentCount && data.commentCount > 0) && (
-              <span className="ml-0.5 font-mono-tabular text-[10px] text-[#E5A93C]">
+              <span className="ml-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--ef-accent)]">
                 {data.commentCount}
               </span>
             )}
@@ -303,7 +301,7 @@ export function LovartNodeToolbar({
               e.stopPropagation();
               data.onDeleteNode?.(nodeId);
             }}
-            className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-[#EF4444]/15 hover:text-[#FCA5A5]"
+            className="rounded-full p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-blocked-bg)] hover:text-[var(--ef-blocked)]"
             title="删除节点 (Delete)"
           >
             <Trash2 className="h-3 w-3" />
@@ -311,7 +309,12 @@ export function LovartNodeToolbar({
         </div>
       </NodeToolbar>
 
-      <NodeToolbar isVisible={showInlineEditor} position={inlinePosition} offset={12}>
+      <NodeToolbar
+        isVisible={showInlineEditor}
+        position={Position.Bottom}
+        offset={12}
+        style={{ zIndex: 40 }}
+      >
         <NodeInlineQuickEditor
           nodeId={nodeId}
           data={data}
@@ -320,6 +323,33 @@ export function LovartNodeToolbar({
       </NodeToolbar>
     </>
   );
+}
+
+const EXTRA_NODE_SHELL =
+  'overflow-hidden rounded-2xl border bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-card)] transition-all';
+
+function extraNodeFrame(selected: boolean): string {
+  return selected
+    ? 'border-[var(--ef-accent)] ring-2 ring-[#2563EB]/20'
+    : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]';
+}
+
+const MONOCHROME_HANDLE =
+  '!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-ink-muted)]';
+
+const LEGACY_NODE_ACCENTS = new Set([
+  '#E5A93C',
+  '#C88318',
+  '#F59E0B',
+  '#F97316',
+  '#A78BFA',
+  '#EC4899',
+]);
+
+function normalizeNodeAccent(color?: string): string | null {
+  if (!color) return null;
+  if (LEGACY_NODE_ACCENTS.has(color.trim().toUpperCase())) return null;
+  return color;
 }
 
 export function TriggerNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>) {
@@ -335,25 +365,23 @@ export function TriggerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[244px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#22C55E] ring-1 ring-[#22C55E]/40' : 'border-[#22C55E]/40'
-      }`}
+      className={`w-[244px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#86EFAC]">
-          <Zap className="h-3.5 w-3.5 text-[#22C55E]" />
-          {data.label || '触发器 / 开始'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <Zap className="h-3.5 w-3.5 text-[var(--ef-verified)]" />
+          {data.label || '触发器'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#7C8496]">START</span>
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">START</span>
       </div>
       <div className="space-y-1.5 p-3 text-[11px]">
-        <div className="flex items-center justify-between text-[#D1D5DB]">
-          <span className="text-[#7C8496]">模式</span>
-          <span className="font-medium">{modeLabel}</span>
+        <div className="flex items-center justify-between text-[var(--ef-ink-secondary)]">
+          <span className="text-[var(--ef-ink-muted)]">模式</span>
+          <span className="font-medium text-[var(--ef-ink)]">{modeLabel}</span>
         </div>
         {mode === 'schedule' && data.cronExpr && (
-          <div className="rounded-lg bg-[#090A0D] px-2.5 py-1.5 font-mono-tabular text-[10px] text-[#9CA3AF]">
+          <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-1.5 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
             {data.cronExpr}
           </div>
         )}
@@ -363,7 +391,7 @@ export function TriggerNode({ id, data, selected }: NodeProps<Node<CustomNodeDat
         id="flow-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#22C55E]"
+        className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-verified)]"
       />
     </div>
   );
@@ -378,30 +406,28 @@ export function LlmNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>)
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[276px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#E5A93C] ring-1 ring-[#E5A93C]/40' : 'border-[#E5A93C]/40'
-      }`}
+      className={`w-[276px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
         id="flow-in"
         type="target"
         position={Position.Left}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]">
-          <Bot className="h-3.5 w-3.5 text-[#E5A93C]" />
-          {data.label || 'LLM 大模型节点'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <Bot className="h-3.5 w-3.5 text-[var(--ef-accent)]" />
+          {data.label || 'LLM 推理'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#E5A93C]">LLM</span>
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">LLM</span>
       </div>
       <div className="space-y-2 p-3 text-[11px]">
-        <div className="truncate font-mono-tabular text-[10px] text-[#7C8496]">
+        <div className="truncate font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
           {data.modelId || 'gemini-3-flash-preview'}
         </div>
-        <div className="line-clamp-3 rounded-lg bg-[#090A0D] px-2.5 py-2 leading-relaxed text-[#9CA3AF]">
-          {data.systemPrompt || data.userTemplate || '点击右侧面板配置提示词，或点运行测试输出'}
+        <div className="line-clamp-3 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 leading-relaxed text-[var(--ef-ink-secondary)]">
+          {data.systemPrompt || data.userTemplate || '点击配置提示词或运行测试'}
         </div>
       </div>
       <NodeExecutionFooter runState={data.runState} />
@@ -409,7 +435,7 @@ export function LlmNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>)
         id="llm-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#E5A93C]"
+        className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-accent)]"
       />
     </div>
   );
@@ -425,34 +451,32 @@ export function ConditionNode({ id, data, selected }: NodeProps<Node<CustomNodeD
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[260px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#F59E0B] ring-1 ring-[#F59E0B]/40' : 'border-[#F59E0B]/40'
-      }`}
+      className={`w-[260px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
         id="flow-in"
         type="target"
         position={Position.Left}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FCD34D]">
-          <GitBranch className="h-3.5 w-3.5 text-[#F59E0B]" />
-          {data.label || 'IF / ELSE 条件分支'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <GitBranch className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+          {data.label || '条件分支'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#7C8496]">IF/ELSE</span>
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">IF/ELSE</span>
       </div>
       <div className="space-y-2 p-3 text-[11px]">
-        <div className="rounded-lg bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-[#E5E7EB]">
+        <div className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 font-mono-tabular text-[var(--ef-ink)]">
           {data.field || 'qa_score'} {data.operator || '>='} {data.value || '8.0'}
         </div>
         <div className="flex items-center justify-between text-[10px]">
           <span
             className={
               activeBranch === 'true-out'
-                ? 'font-semibold text-[#22C55E]'
-                : 'text-[#86EFAC]/70'
+                ? 'font-semibold text-[var(--ef-verified)]'
+                : 'text-[var(--ef-ink-muted)]'
             }
           >
             {activeBranch === 'true-out' ? '● TRUE 命中' : 'TRUE ↗'}
@@ -460,8 +484,8 @@ export function ConditionNode({ id, data, selected }: NodeProps<Node<CustomNodeD
           <span
             className={
               activeBranch === 'false-out'
-                ? 'font-semibold text-[#EF4444]'
-                : 'text-[#FCA5A5]/70'
+                ? 'font-semibold text-[var(--ef-blocked)]'
+                : 'text-[var(--ef-ink-muted)]'
             }
           >
             {activeBranch === 'false-out' ? '● FALSE 命中' : 'FALSE ↘'}
@@ -474,7 +498,7 @@ export function ConditionNode({ id, data, selected }: NodeProps<Node<CustomNodeD
         type="source"
         position={Position.Right}
         style={{ top: '38%' }}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#22C55E]"
+        className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-verified)]"
         title="条件成立 (true-out)"
       />
       <Handle
@@ -482,7 +506,7 @@ export function ConditionNode({ id, data, selected }: NodeProps<Node<CustomNodeD
         type="source"
         position={Position.Right}
         style={{ top: '72%' }}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#EF4444]"
+        className="!h-3 !w-3 !border-2 !border-[var(--ef-surface)] !bg-[var(--ef-blocked)]"
         title="条件不成立 (false-out)"
       />
     </div>
@@ -498,26 +522,24 @@ export function CodeNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[268px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#A78BFA] ring-1 ring-[#A78BFA]/40' : 'border-[#A78BFA]/40'
-      }`}
+      className={`w-[268px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
         id="flow-in"
         type="target"
         position={Position.Left}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#DDD6FE]">
-          <Braces className="h-3.5 w-3.5 text-[#A78BFA]" />
-          {data.label || '代码与数据转换'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <Braces className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+          {data.label || '代码转换'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#7C8496]">CODE</span>
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">CODE</span>
       </div>
       <div className="p-3">
-        <pre className="line-clamp-3 overflow-hidden rounded-lg bg-[#090A0D] p-2 font-mono-tabular text-[10px] text-[#9CA3AF]">
+        <pre className="line-clamp-3 overflow-hidden rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
           {data.codeBody || 'return { ...input, ready: true };'}
         </pre>
       </div>
@@ -526,7 +548,7 @@ export function CodeNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>
         id="code-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#A78BFA]"
+        className={MONOCHROME_HANDLE}
       />
     </div>
   );
@@ -541,9 +563,7 @@ export function MergeNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[232px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#38BDF8] ring-1 ring-[#38BDF8]/40' : 'border-[#38BDF8]/35'
-      }`}
+      className={`w-[232px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
@@ -551,7 +571,7 @@ export function MergeNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
         type="target"
         position={Position.Left}
         style={{ top: '36%' }}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
         title="分支 A (branch-a)"
       />
       <Handle
@@ -559,25 +579,25 @@ export function MergeNode({ id, data, selected }: NodeProps<Node<CustomNodeData>
         type="target"
         position={Position.Left}
         style={{ top: '70%' }}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#A78BFA]"
+        className={MONOCHROME_HANDLE}
         title="分支 B (branch-b)"
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#BAE6FD]">
-          <GitMerge className="h-3.5 w-3.5 text-[#38BDF8]" />
-          {data.label || '数据聚合 Merge'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <GitMerge className="h-3.5 w-3.5 text-[var(--ef-ink-secondary)]" />
+          {data.label || '数据聚合'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#7C8496]">MERGE</span>
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">MERGE</span>
       </div>
-      <div className="p-3 text-[11px] text-[#9CA3AF]">
-        策略：<span className="font-mono-tabular text-[#F3F4F6]">{data.mergeMode || 'combine'}</span>
+      <div className="p-3 text-[11px] text-[var(--ef-ink-muted)]">
+        策略：<span className="font-mono-tabular text-[var(--ef-ink)]">{data.mergeMode || 'combine'}</span>
       </div>
       <NodeExecutionFooter runState={data.runState} />
       <Handle
         id="merge-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
     </div>
   );
@@ -592,28 +612,26 @@ export function HttpNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className={`w-[268px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors ${
-        selected ? 'border-[#38BDF8] ring-1 ring-[#38BDF8]/40' : 'border-[#38BDF8]/40'
-      }`}
+      className={`w-[268px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
         id="flow-in"
         type="target"
         position={Position.Left}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#BAE6FD]">
-          <Globe className="h-3.5 w-3.5 text-[#38BDF8]" />
-          {data.label || 'HTTP / Webhook 请求'}
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ef-ink)]">
+          <Globe className="h-3.5 w-3.5 text-[var(--ef-accent)]" />
+          {data.label || 'HTTP 接口'}
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#38BDF8]">
+        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
           {data.method || 'POST'}
         </span>
       </div>
       <div className="p-3">
-        <div className="truncate rounded-lg bg-[#090A0D] px-2.5 py-2 font-mono-tabular text-[10px] text-[#9CA3AF]">
+        <div className="truncate rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2.5 py-2 font-mono-tabular text-[10px] text-[var(--ef-ink-secondary)]">
           {data.endpointUrl || 'https://api.example.com/webhook'}
         </div>
       </div>
@@ -622,14 +640,14 @@ export function HttpNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>
         id="http-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
     </div>
   );
 }
 
 export function CustomModuleNode({ id, data, selected }: NodeProps<Node<CustomNodeData>>) {
-  const accent = data.accentColor || '#E5A93C';
+  const safeAccent = normalizeNodeAccent(data.accentColor);
   return (
     <div
       tabIndex={0}
@@ -638,38 +656,34 @@ export function CustomModuleNode({ id, data, selected }: NodeProps<Node<CustomNo
       onKeyDown={(event) =>
         activateNodeFromKeyboard(event, () => data.onSelectNode?.(id))
       }
-      className="w-[256px] overflow-hidden rounded-2xl border bg-[#13151C] text-[#F3F4F6] shadow-[0_14px_38px_rgba(0,0,0,0.45)] transition-colors"
-      style={{
-        borderColor: selected ? accent : 'rgba(255,255,255,0.12)',
-        boxShadow: selected ? `0 0 0 1px ${accent}55` : undefined,
-      }}
+      className={`w-[256px] ${EXTRA_NODE_SHELL} ${extraNodeFrame(Boolean(selected))}`}
     >
       <LovartNodeToolbar nodeId={id} selected={Boolean(selected)} data={data} />
       <Handle
         id="flow-in"
         type="target"
         position={Position.Left}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D] !bg-[#38BDF8]"
+        className={MONOCHROME_HANDLE}
       />
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#181B24] px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold text-[#F3F4F6]">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />
+      <div className="flex items-center justify-between border-b border-[var(--ef-divider)] bg-[var(--ef-surface-subtle)] px-3.5 py-2.5">
+        <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold text-[var(--ef-ink)]">
+          <Sparkles
+            className="h-3.5 w-3.5 shrink-0 text-[var(--ef-ink-secondary)]"
+            style={safeAccent ? { color: safeAccent } : undefined}
+          />
           <span className="truncate">{data.label || '自定义节点'}</span>
         </span>
-        <span
-          className="ml-2 shrink-0 font-mono-tabular text-[10px]"
-          style={{ color: accent }}
-        >
+        <span className="ml-2 shrink-0 font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
           {data.badge || 'CUSTOM'}
         </span>
       </div>
-      <div className="p-3 text-[11px] text-[#9CA3AF]">
+      <div className="p-3 text-[11px] text-[var(--ef-ink-secondary)]">
         {data.promptText ? (
-          <div className="line-clamp-3 rounded-lg bg-[#090A0D] p-2 text-[#D1D5DB]">
+          <div className="line-clamp-3 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-2 text-[var(--ef-ink)]">
             {data.promptText}
           </div>
         ) : (
-          <div className="text-[#7C8496]">点击右侧面板配置或运行测试</div>
+          <div className="text-[var(--ef-ink-muted)]">点击配置参数或运行测试</div>
         )}
       </div>
       <NodeExecutionFooter runState={data.runState} />
@@ -677,8 +691,7 @@ export function CustomModuleNode({ id, data, selected }: NodeProps<Node<CustomNo
         id="flow-out"
         type="source"
         position={Position.Right}
-        className="!h-3.5 !w-3.5 !border-2 !border-[#090A0D]"
-        style={{ backgroundColor: accent }}
+        className={MONOCHROME_HANDLE}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { ArrowLeft, Clapperboard, Download, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Clapperboard, ExternalLink, ImageOff, ImagePlus, Layers, Loader2, PackageCheck, Plus, Sparkles, X } from 'lucide-react';
 import { downloadSkuZip } from '../api/client';
 import { directPolishImage, sliceGridImage } from '../api/creative';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -43,6 +43,7 @@ export function UnifiedKonvaWorkbench() {
     selectedTaskId,
     setSelectedSkuId,
     openStudioForTask,
+    openVideoDirectorForSku,
     setActiveView,
     setNewSkuModalOpen,
     inpaintTask,
@@ -415,9 +416,7 @@ export function UnifiedKonvaWorkbench() {
               {aspectBadge}
             </span>
           )}
-          <span className="hidden text-xs font-medium text-[var(--ef-ink-muted)] lg:inline">
-            一体化 Konva 精修台
-          </span>
+          <span className="sr-only">一体化 Konva 精修台</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -454,23 +453,6 @@ export function UnifiedKonvaWorkbench() {
           {task && (
             <button
               type="button"
-              onClick={() =>
-                void downloadSkuZip(
-                  task.sku_id,
-                  `${sku?.sku_code || task.sku_id}.zip`
-                ).catch((error: Error) =>
-                  setNotice({ type: 'error', text: error.message })
-                )
-              }
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              审校包
-            </button>
-          )}
-          {task && (
-            <button
-              type="button"
               onClick={() => openListingModal(task.sku_id)}
               className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 text-xs font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             >
@@ -493,7 +475,7 @@ export function UnifiedKonvaWorkbench() {
         </div>
       </div>
 
-      <div className="studio-artboard-bg flex min-h-0 flex-1 flex-col overflow-auto p-3 sm:p-4">
+      <div className="studio-artboard-bg flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">
         <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
           {draft?.error && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-3">
@@ -792,14 +774,27 @@ export function UnifiedKonvaWorkbench() {
                   </button>
                 </div>
               </div>
-              <button
-                type="button"
-                aria-label="关闭短视频分镜台"
-                onClick={() => setStoryboardDrawerOpen(false)}
-                className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoryboardDrawerOpen(false);
+                    openVideoDirectorForSku(sku.id);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink-secondary)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  全屏导演台
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭短视频分镜台"
+                  onClick={() => setStoryboardDrawerOpen(false)}
+                  className="rounded-lg p-1.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto bg-[var(--ef-bg)] p-4">
               {drawerTab === 'storyboard' ? (

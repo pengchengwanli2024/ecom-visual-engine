@@ -415,7 +415,7 @@ export function GridSliceModal({
                         : 'bg-[#2563EB] group-hover:bg-[var(--ef-accent)]'
                     }`}
                   />
-                  <span className="absolute top-1.5 rounded-full border border-white bg-[var(--ef-primary)] px-1.5 py-0.5 font-mono-tabular text-[9px] font-medium text-[var(--ef-primary-ink)] shadow-sm">
+                  <span className="absolute bottom-1.5 rounded-full border border-white bg-[var(--ef-primary)] px-1.5 py-0.5 font-mono-tabular text-[9px] font-medium text-[var(--ef-primary-ink)] shadow-sm">
                     {split.toFixed(2)}
                   </span>
                 </div>

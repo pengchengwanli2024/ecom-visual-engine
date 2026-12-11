@@ -31,7 +31,12 @@ const BODY_FONTS = [
   'Manrope',
 ];
 
-const REF_TAGS = ['光影', '构图', '主体锁', '材质'] as const;
+const REF_AXIS_SLOTS = [
+  { tag: '光影', en: 'Lighting' },
+  { tag: '构图', en: 'Composition' },
+  { tag: '主体锁', en: 'Product Lock' },
+  { tag: '材质', en: 'Material' },
+] as const;
 
 function parseHexRgb(hex: string): [number, number, number] | null {
   const cleaned = hex.trim().replace(/^#/, '');
@@ -750,7 +755,7 @@ export function BrandLibraryView() {
                 </div>
               </div>
 
-              {/* Row 2: Full-Bleed Reference Photo Gallery (05_brand_monochrome.png) */}
+              {/* Row 2: 4-Axis Reference Rules Photo Gallery (05_brand_monochrome.png) */}
               <div>
                 <input
                   ref={moodboardInputRef}
@@ -760,46 +765,64 @@ export function BrandLibraryView() {
                   className="hidden"
                 />
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                  {draft.moodboard_urls.map((url, idx) => (
-                    <div
-                      key={`${url}_${idx}`}
-                      className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)]"
-                    >
-                      <SafeImage src={url} alt={`参考图 ${idx + 1}`} />
-                      <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-[var(--ef-glass-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)] backdrop-blur-sm">
-                        {REF_TAGS[idx % REF_TAGS.length]}
-                      </span>
+                  {Array.from({
+                    length: Math.max(4, draft.moodboard_urls.length + 1),
+                  }).map((_, idx) => {
+                    const url = draft.moodboard_urls[idx];
+                    const axis = REF_AXIS_SLOTS[idx % REF_AXIS_SLOTS.length];
+                    if (url) {
+                      return (
+                        <div
+                          key={`${url}_${idx}`}
+                          className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] shadow-[var(--ef-shadow-card)]"
+                        >
+                          <SafeImage src={url} alt={`参考图 ${idx + 1}`} />
+                          <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-[var(--ef-glass-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--ef-ink)] shadow-[var(--ef-shadow-sm)] backdrop-blur-sm">
+                            {axis.tag}
+                          </span>
+                          <button
+                            type="button"
+                            data-photo-scrim="true"
+                            onClick={() => {
+                              patchDraft({
+                                moodboard_urls: draft.moodboard_urls.filter(
+                                  (_, i) => i !== idx
+                                ),
+                              });
+                            }}
+                            title="移除"
+                            className="absolute right-2.5 top-2.5 rounded-lg bg-black/65 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
                       <button
+                        key={`ref-slot-${idx}`}
                         type="button"
-                        data-photo-scrim="true"
-                        onClick={() => {
-                          patchDraft({
-                            moodboard_urls: draft.moodboard_urls.filter(
-                              (_, i) => i !== idx
-                            ),
-                          });
-                        }}
-                        title="移除"
-                        className="absolute right-2.5 top-2.5 rounded-lg bg-black/65 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85"
+                        disabled={uploadingSlot === 'moodboard'}
+                        onClick={() => moodboardInputRef.current?.click()}
+                        className="group relative flex aspect-[3/4] flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-4 text-center transition-colors hover:border-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {uploadingSlot === 'moodboard' ? (
+                          <Loader2 className="h-5 w-5 animate-spin text-[var(--ef-ink-muted)]" />
+                        ) : (
+                          <ImagePlus className="h-5 w-5 text-[var(--ef-ink-muted)] transition-colors group-hover:text-[var(--ef-ink)]" />
+                        )}
+                        <span className="text-xs font-medium text-[var(--ef-ink-secondary)] group-hover:text-[var(--ef-ink)]">
+                          {idx < 4 ? `上传${axis.tag}参考` : '添加参考图'}
+                        </span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--ef-ink-muted)]">
+                          {axis.en}
+                        </span>
+                        <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ef-ink-secondary)]">
+                          {axis.tag}
+                        </span>
                       </button>
-                    </div>
-                  ))}
-
-                  <button
-                    type="button"
-                    disabled={uploadingSlot === 'moodboard'}
-                    onClick={() => moodboardInputRef.current?.click()}
-                    className="flex aspect-[3/4] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-xs font-medium text-[var(--ef-ink-muted)] transition-colors hover:border-[var(--ef-ink)] hover:text-[var(--ef-ink)]"
-                  >
-                    {uploadingSlot === 'moodboard' ? (
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                    ) : (
-                      <ImagePlus className="h-5 w-5" />
-                    )}
-                    <span>上传参考图</span>
-                  </button>
+                    );
+                  })}
                 </div>
               </div>
 

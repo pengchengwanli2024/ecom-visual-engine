@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
   Loader2,
+  Pause,
   Play,
   Radar,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   runRippleCheck,
   saveOrGenerateVideoStoryboard,
 } from '../api/creative';
+import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type {
   BrandPreset,
   RippleAlert,
@@ -31,6 +33,7 @@ import type {
   VideoStoryboardPlatform,
   VideoStoryboardShot,
 } from '../types/workbench';
+import { ContinuityLedgerPanel } from './ContinuityLedgerPanel';
 import { SafeImage } from './SafeImage';
 import { VideoTimelineDock } from './VideoTimelineDock';
 
@@ -38,6 +41,8 @@ interface Props {
   sku: SkuProject;
   brand?: BrandPreset | null;
   compact?: boolean;
+  fullPage?: boolean;
+  headerLeftSlot?: ReactNode;
   onNotice?: (notice: { type: 'info' | 'error'; text: string }) => void;
   onStoryboardChange?: (storyboard: VideoStoryboard) => void;
 }
@@ -118,9 +123,13 @@ export function VideoStoryboardPanel({
   sku,
   brand,
   compact = false,
+  fullPage = false,
+  headerLeftSlot,
   onNotice,
   onStoryboardChange,
 }: Props) {
+  const storeTasks = useWorkbenchStore((s) => s.tasks);
+  const engineConfig = useWorkbenchStore((s) => s.engineConfig);
   const [storyboard, setStoryboard] = useState<VideoStoryboard | null>(
     sku.video_storyboard ?? null
   );
@@ -128,6 +137,13 @@ export function VideoStoryboardPanel({
   const [generating, setGenerating] = useState(false);
   const [switchingHookId, setSwitchingHookId] = useState<string | null>(null);
   const [deducingKey, setDeducingKey] = useState<string | null>(null);
+
+  // Synced monitor & timeline playback state
+  const [playheadSec, setPlayheadSec] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(
+    sku.video_storyboard?.shots?.[0]?.id ?? null
+  );
 
   // Studio tabs: 分镜 | 拉片 | Ripple
   const [activeTab, setActiveTab] = useState<DirectorTab>('script');
@@ -251,16 +267,83 @@ export function VideoStoryboardPanel({
   }, [rippleResult]);
 
   const shotMediaPool = useMemo(() => {
-    const pool = [
+    const taskOutputs = storeTasks
+      .filter((t) => t.sku_id === sku.id && t.task_type !== 'video' && Boolean(t.output_url))
+      .sort((a, b) => a.slot_index - b.slot_index)
+      .map((t) => t.output_url as string);
+    const ordered = [
+      ...taskOutputs,
       ...(sku.source_images || []),
       ...(sku.cutout_image_url ? [sku.cutout_image_url] : []),
       ...(sku.competitor_images || []),
     ].filter(Boolean);
-    return pool;
-  }, [sku.source_images, sku.cutout_image_url, sku.competitor_images]);
+    return Array.from(new Set(ordered));
+  }, [storeTasks, sku.id, sku.source_images, sku.cutout_image_url, sku.competitor_images]);
 
-  const previewThumbUrl = shotMediaPool[0] || '';
+  const shotOffsets = useMemo(() => {
+    const offsets: Array<{ shot: VideoStoryboardShot; idx: number; start: number; end: number }> = [];
+    let cursor = 0;
+    (storyboard?.shots || []).forEach((shot, idx) => {
+      const dur = Math.max(1, Number(shot.duration_sec) || 3);
+      offsets.push({ shot, idx, start: cursor, end: cursor + dur });
+      cursor += dur;
+    });
+    return offsets;
+  }, [storyboard?.shots]);
+
+  const effectiveTotalSec = Math.max(totalShotSeconds || durationSec || 15, 3);
+
+  useEffect(() => {
+    if (!isPlaying || !storyboard?.shots?.length) return;
+    const timer = window.setInterval(() => {
+      setPlayheadSec((prev) => {
+        const next = Number((prev + 0.25).toFixed(2));
+        if (next >= effectiveTotalSec) {
+          setIsPlaying(false);
+          return 0;
+        }
+        return next;
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, storyboard?.shots?.length, effectiveTotalSec]);
+
+  const activePlaybackSlot = useMemo(() => {
+    if (!shotOffsets.length) return null;
+    return (
+      shotOffsets.find((slot) => playheadSec >= slot.start && playheadSec < slot.end) ??
+      shotOffsets.find((slot) => slot.shot.id === selectedShotId) ??
+      shotOffsets[0]
+    );
+  }, [shotOffsets, playheadSec, selectedShotId]);
+
+  useEffect(() => {
+    if (activePlaybackSlot && activePlaybackSlot.shot.id !== selectedShotId) {
+      setSelectedShotId(activePlaybackSlot.shot.id);
+    }
+  }, [activePlaybackSlot?.shot.id]);
+
+  const activeMonitorThumbUrl =
+    (activePlaybackSlot
+      ? shotMediaPool[activePlaybackSlot.idx % Math.max(1, shotMediaPool.length)]
+      : shotMediaPool[0]) || '';
+  const activeMonitorCaption =
+    activePlaybackSlot?.idx === 0 && activeHook?.on_screen_text
+      ? activeHook.on_screen_text
+      : activePlaybackSlot?.shot.voiceover || '';
   const activeAspect = platformToAspect(platform);
+  const monitorAspectClass =
+    activeAspect === '16:9'
+      ? 'aspect-[16/9] max-w-[280px]'
+      : activeAspect === '3:4'
+      ? 'aspect-[3/4] max-w-[228px]'
+      : 'aspect-[9/16] max-w-[214px]';
+  const computeTierLabel =
+    engineConfig.routing_policy === 'cloud_flagship'
+      ? '云端旗舰'
+      : engineConfig.routing_policy === 'hybrid_draft_local_final_cloud'
+      ? '混合终渲'
+      : '本地样片';
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -545,15 +628,26 @@ export function VideoStoryboardPanel({
   return (
     <div
       data-testid="video-storyboard-panel"
-      className="space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4 text-[var(--ef-ink)]"
+      className={
+        fullPage
+          ? 'flex h-full min-h-0 flex-col bg-[var(--ef-bg)] text-[var(--ef-ink)]'
+          : 'space-y-4 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-4 text-[var(--ef-ink)]'
+      }
     >
       {/* Slim Monochrome Top Bar (Match 04_video_monochrome.png) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] pb-3">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ef-border)] ${
+          fullPage ? 'shrink-0 bg-[var(--ef-surface)] px-5 py-2.5' : 'pb-3'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
-            {sku.sku_code} · 短视频
-          </span>
-          <div className="inline-flex rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-0.5">
+          {headerLeftSlot}
+          {!headerLeftSlot && (
+            <span className="font-mono-tabular text-xs font-semibold text-[var(--ef-ink)]">
+              {sku.sku_code} · 短视频
+            </span>
+          )}
+          <div className="inline-flex rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] p-0.5">
             {ASPECT_QUICK_PILLS.map((item) => {
               const selected = activeAspect === item.aspect;
               return (
@@ -592,7 +686,7 @@ export function VideoStoryboardPanel({
               className="h-1.5 w-1.5 rounded-full"
               style={{ backgroundColor: 'var(--ef-accent)' }}
             />
-            本地样片
+            {computeTierLabel}
           </span>
           <button
             type="button"
@@ -619,6 +713,9 @@ export function VideoStoryboardPanel({
           </button>
         </div>
       </div>
+
+      {/* Scrollable Upper Stage Container */}
+      <div className={fullPage ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-4' : 'space-y-4'}>
 
       {/* Collapsible Platform / Duration / Camera Specs Strip */}
       {configOpen && (
@@ -699,15 +796,17 @@ export function VideoStoryboardPanel({
         {/* Left: Vertical Monitor + Minimal Hook A/B/C Selector */}
         {storyboard && (
           <div
-            className={`flex flex-col gap-3 sm:flex-row ${
+            className={`flex flex-col items-start gap-3 self-start sm:flex-row sm:items-center ${
               compact ? '' : 'xl:col-span-4'
             }`}
           >
             {!compact && (
-              <div className="relative aspect-[9/16] w-full max-w-[200px] shrink-0 overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)]">
-                {previewThumbUrl ? (
+              <div
+                className={`relative w-full shrink-0 self-start overflow-hidden rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] shadow-[var(--ef-shadow-card)] ${monitorAspectClass}`}
+              >
+                {activeMonitorThumbUrl ? (
                   <SafeImage
-                    src={previewThumbUrl}
+                    src={activeMonitorThumbUrl}
                     alt={sku.product_name}
                     className="h-full w-full object-cover"
                   />
@@ -716,13 +815,41 @@ export function VideoStoryboardPanel({
                     <Video className="h-5 w-5" />
                   </div>
                 )}
+                {activePlaybackSlot && (
+                  <span
+                    data-photo-scrim="true"
+                    className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-black/65 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-white backdrop-blur-sm"
+                  >
+                    {String(activePlaybackSlot.shot.shot_no).padStart(2, '0')} · {activePlaybackSlot.shot.shot_size}
+                  </span>
+                )}
+                {activeMonitorCaption && (
+                  <div
+                    data-photo-scrim="true"
+                    className="pointer-events-none absolute inset-x-3 bottom-12 rounded-lg bg-black/65 px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-white backdrop-blur-sm"
+                  >
+                    <span className="line-clamp-2">{activeMonitorCaption}</span>
+                  </div>
+                )}
                 <div
                   data-photo-scrim="true"
-                  className="pointer-events-none absolute inset-x-2.5 bottom-2.5 flex items-center justify-between rounded-xl bg-black/75 px-2.5 py-1.5 font-mono-tabular text-[10px] text-white"
+                  className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between rounded-xl bg-black/80 px-2.5 py-1.5 font-mono-tabular text-[10px] text-white backdrop-blur-sm"
                 >
-                  <Play className="h-3 w-3 fill-current" />
+                  <button
+                    type="button"
+                    aria-label={isPlaying ? '暂停预览' : '播放分镜预览'}
+                    onClick={() => setIsPlaying((v) => !v)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/15"
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-3 w-3 fill-current" />
+                    ) : (
+                      <Play className="h-3 w-3 fill-current" />
+                    )}
+                  </button>
                   <span>
-                    00:00 / 00:{String(totalShotSeconds || durationSec).padStart(2, '0')}
+                    00:{String(Math.floor(playheadSec)).padStart(2, '0')} / 00:
+                    {String(Math.round(effectiveTotalSec)).padStart(2, '0')}
                   </span>
                 </div>
               </div>
@@ -918,9 +1045,16 @@ export function VideoStoryboardPanel({
                   <article
                     key={shot.id}
                     data-testid={`storyboard-shot-${shot.id}`}
-                    className={`flex flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] transition-colors ${
+                    onClick={() => {
+                      setSelectedShotId(shot.id);
+                      const slot = shotOffsets.find((s) => s.shot.id === shot.id);
+                      if (slot) setPlayheadSec(slot.start);
+                    }}
+                    className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[var(--ef-surface)] transition-colors ${
                       isReshootOpen || isExpanded
                         ? 'border-[var(--ef-ink)] sm:col-span-2'
+                        : selectedShotId === shot.id
+                        ? 'border-[var(--ef-accent)] ring-1 ring-[var(--ef-accent)]/25'
                         : 'border-[var(--ef-border)] hover:border-[var(--ef-border-strong)]'
                     }`}
                   >
@@ -1278,12 +1412,20 @@ export function VideoStoryboardPanel({
             </div>
           )}
 
-          {/* TAB 3: Cross-Shot Ripple Consistency */}
+          {/* TAB 3: Cross-Shot Ripple Consistency + 4-Lock Continuity Ledger */}
           {activeTab === 'ripple' && (
-            <div
-              data-testid="video-ripple-panel"
-              className="space-y-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
-            >
+            <div className="space-y-4">
+              {!compact && (
+                <ContinuityLedgerPanel
+                  sku={sku}
+                  brand={brand}
+                  onNotice={onNotice}
+                />
+              )}
+              <div
+                data-testid="video-ripple-panel"
+                className="space-y-2.5 rounded-2xl border border-[var(--ef-border)] bg-[var(--ef-surface)] p-4"
+              >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--ef-ink)]">
                   跨镜一致性校验
@@ -1358,25 +1500,40 @@ export function VideoStoryboardPanel({
                   })}
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
       </div>
+      </div>
 
       {/* Bottom Minimalist 4-Track Monochrome Timeline Dock */}
       {storyboard && (
-        <VideoTimelineDock
-          skuId={sku.id}
-          storyboard={storyboard}
-          onNotice={onNotice}
-          onTimelineSaved={(savedTimeline, updatedSb) => {
-            const nextSb = updatedSb
-              ? updatedSb
-              : { ...storyboard, timeline: savedTimeline };
-            setStoryboard(nextSb);
-            onStoryboardChange?.(nextSb);
-          }}
-        />
+        <div className={fullPage ? 'shrink-0 border-t border-[var(--ef-border)] bg-[var(--ef-surface)] px-5 py-3' : ''}>
+          <VideoTimelineDock
+            skuId={sku.id}
+            storyboard={storyboard}
+            playheadSec={playheadSec}
+            onPlayheadChange={(sec) => {
+              setIsPlaying(false);
+              setPlayheadSec(sec);
+            }}
+            selectedShotId={selectedShotId}
+            onSelectShot={(shotId) => {
+              setSelectedShotId(shotId);
+              const slot = shotOffsets.find((s) => s.shot.id === shotId);
+              if (slot) setPlayheadSec(slot.start);
+            }}
+            onNotice={onNotice}
+            onTimelineSaved={(savedTimeline, updatedSb) => {
+              const nextSb = updatedSb
+                ? updatedSb
+                : { ...storyboard, timeline: savedTimeline };
+              setStoryboard(nextSb);
+              onStoryboardChange?.(nextSb);
+            }}
+          />
+        </div>
       )}
     </div>
   );

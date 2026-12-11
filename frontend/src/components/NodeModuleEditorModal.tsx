@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Blocks, Plus, Save, Trash2, X } from 'lucide-react';
 import { NODE_MODULE_CATEGORIES } from '../constants/nodeModules';
 import type {
@@ -34,13 +34,12 @@ const NODE_TYPE_OPTIONS: Array<{ value: CanvasNodeType; label: string }> = [
 ];
 
 const ACCENT_SWATCHES = [
-  '#E5A93C',
-  '#38BDF8',
-  '#818CF8',
-  '#22C55E',
-  '#F97316',
-  '#14B8A6',
-  '#EC4899',
+  '#111315',
+  '#2563EB',
+  '#525866',
+  '#16A34A',
+  '#DC2626',
+  '#64748B',
 ];
 
 export function NodeModuleEditorModal({
@@ -57,7 +56,11 @@ export function NodeModuleEditorModal({
     initial?.nodeType || 'customNode'
   );
   const [badge, setBadge] = useState(initial?.badge || 'CUSTOM');
-  const [accentColor, setAccentColor] = useState(initial?.accentColor || '#E5A93C');
+  const [accentColor, setAccentColor] = useState(
+    initial?.accentColor && initial.accentColor.toUpperCase() !== '#E5A93C'
+      ? initial.accentColor
+      : '#2563EB'
+  );
   const [description, setDescription] = useState(initial?.description || '');
   const [taskType, setTaskType] = useState<TaskType>(initial?.taskType || 'scene');
   const [aspectRatio, setAspectRatio] = useState<
@@ -136,30 +139,44 @@ export function NodeModuleEditorModal({
     }
   };
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, saving]);
+
+  const inputClass =
+    'w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-3 py-2 text-xs text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={initial ? '编辑节点模块' : '新建自定义节点模块'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#12141C] shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+        className="flex max-h-[86vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[var(--ef-border)] px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Blocks className="h-4 w-4 text-[#E5A93C]" />
-            <span className="text-sm font-semibold text-[#F3F4F6]">
-              {initial ? '编辑节点模块' : '新建自定义节点模块'}
+            <Blocks className="h-4 w-4 text-[var(--ef-ink)]" />
+            <span className="text-sm font-semibold text-[var(--ef-ink)]">
+              {initial ? '编辑节点模块' : '新建节点模块'}
             </span>
             <InfoTip
-              title="模块化节点架构"
-              content="参考 Dify、LangFlow 与 n8n 节点规范：定义节点类型、输入输出端口与参数表单后，即可直接拖拽到画布编排工作流。"
+              title="自定义节点模块"
+              content="定义节点类型、输入输出端口与参数字段后，即可拖拽到画布编排工作流。"
             />
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-[#7C8496] hover:bg-white/[0.06] hover:text-white"
+            className="rounded-lg p-1 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
             aria-label="关闭"
           >
             <X className="h-4 w-4" />
@@ -169,34 +186,34 @@ export function NodeModuleEditorModal({
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">节点名称</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">节点名称</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="如：价格合规校验器"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">短标识 (Badge)</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">短标识 (Badge)</label>
               <input
                 type="text"
                 value={badge}
                 onChange={(e) => setBadge(e.target.value)}
                 placeholder="CUSTOM / CHECK"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">所属分组</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">所属分组</label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as NodeModuleCategory)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={inputClass}
               >
                 {NODE_MODULE_CATEGORIES.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -206,11 +223,11 @@ export function NodeModuleEditorModal({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">底层行为类型</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">底层行为类型</label>
               <select
                 value={nodeType}
                 onChange={(e) => setNodeType(e.target.value as CanvasNodeType)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={inputClass}
               >
                 {NODE_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -224,11 +241,11 @@ export function NodeModuleEditorModal({
           {nodeType === 'renderNode' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-[11px] text-[#9CA3AF]">渲染槽位类型</label>
+                <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">渲染槽位类型</label>
                 <select
                   value={taskType}
                   onChange={(e) => setTaskType(e.target.value as TaskType)}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                  className={inputClass}
                 >
                   <option value="main">主图重打光</option>
                   <option value="scene">场景图</option>
@@ -237,7 +254,7 @@ export function NodeModuleEditorModal({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-[#9CA3AF]">默认画幅</label>
+                <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">默认画幅</label>
                 <select
                   value={aspectRatio}
                   onChange={(e) =>
@@ -245,7 +262,7 @@ export function NodeModuleEditorModal({
                       e.target.value as '1:1' | '4:3' | '3:4' | '16:9' | '9:16'
                     )
                   }
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                  className={inputClass}
                 >
                   <option value="1:1">1:1</option>
                   <option value="4:3">4:3</option>
@@ -259,42 +276,42 @@ export function NodeModuleEditorModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                 输入端口（逗号分隔）
               </label>
               <input
                 type="text"
                 value={inputsText}
                 onChange={(e) => setInputsText(e.target.value)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
                 输出端口（逗号分隔）
               </label>
               <input
                 type="text"
                 value={outputsText}
                 onChange={(e) => setOutputsText(e.target.value)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 font-mono-tabular text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">英文副标题</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">英文副标题</label>
               <input
                 type="text"
                 value={subtitle}
                 onChange={(e) => setSubtitle(e.target.value)}
                 placeholder="Custom Processor"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+                className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9CA3AF]">节点识别色</label>
+              <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">节点识别色</label>
               <div className="flex items-center gap-2 pt-1.5">
                 {ACCENT_SWATCHES.map((hex) => (
                   <button
@@ -303,8 +320,8 @@ export function NodeModuleEditorModal({
                     onClick={() => setAccentColor(hex)}
                     className={`h-5 w-5 rounded-full border-2 transition-transform ${
                       accentColor === hex
-                        ? 'scale-110 border-white'
-                        : 'border-transparent opacity-75 hover:opacity-100'
+                        ? 'scale-110 border-[var(--ef-accent)] ring-2 ring-[var(--ef-accent-tint)]'
+                        : 'border-[var(--ef-border)] opacity-80 hover:opacity-100'
                     }`}
                     style={{ backgroundColor: hex }}
                     aria-label={hex}
@@ -315,28 +332,28 @@ export function NodeModuleEditorModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] text-[#9CA3AF]">
-              悬浮提示说明（收起在图标内）
+            <label className="mb-1 block text-[11px] text-[var(--ef-ink-muted)]">
+              说明（可选）
             </label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="简述该节点的功能与适用场景"
-              className="w-full resize-none rounded-lg border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs text-[#F3F4F6] focus:border-[#E5A93C] focus:outline-none"
+              className={`${inputClass} resize-none`}
             />
           </div>
 
           {nodeType === 'customNode' && (
-            <div className="space-y-2 border-t border-white/[0.07] pt-3">
+            <div className="space-y-2 border-t border-[var(--ef-border)] pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[#D1D5DB]">
+                <span className="text-[11px] font-medium text-[var(--ef-ink-secondary)]">
                   自定义参数字段
                 </span>
                 <button
                   type="button"
                   onClick={handleAddField}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] px-2 py-1 text-[11px] text-[#E5A93C] hover:bg-white/[0.05]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-2 py-1 text-[11px] text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]"
                 >
                   <Plus className="h-3 w-3" />
                   新增字段
@@ -355,7 +372,7 @@ export function NodeModuleEditorModal({
                       )
                     }
                     placeholder="字段名"
-                    className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 text-[11px] text-[#F3F4F6]"
+                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   />
                   <input
                     type="text"
@@ -366,7 +383,7 @@ export function NodeModuleEditorModal({
                       )
                     }
                     placeholder="key"
-                    className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#F3F4F6]"
+                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ef-ink)]"
                   />
                   <select
                     value={f.type}
@@ -379,7 +396,7 @@ export function NodeModuleEditorModal({
                         )
                       )
                     }
-                    className="rounded-lg border border-white/[0.09] bg-[#090A0D] px-2 py-1.5 text-[11px] text-[#F3F4F6]"
+                    className="rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2 py-1.5 text-[11px] text-[var(--ef-ink)]"
                   >
                     <option value="text">文本</option>
                     <option value="textarea">多行</option>
@@ -388,7 +405,7 @@ export function NodeModuleEditorModal({
                   <button
                     type="button"
                     onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))}
-                    className="flex items-center justify-center rounded-lg text-[#7C8496] hover:bg-white/[0.06] hover:text-[#EF4444]"
+                    className="flex items-center justify-center rounded-lg text-[var(--ef-ink-muted)] hover:bg-[var(--ef-blocked-bg)] hover:text-[var(--ef-blocked)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -398,11 +415,11 @@ export function NodeModuleEditorModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.07] bg-[#0B0D12] px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/[0.1] px-3.5 py-1.5 text-xs text-[#9CA3AF] hover:text-white"
+            className="rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] px-3.5 py-1.5 text-xs text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)]"
           >
             取消
           </button>
@@ -410,7 +427,7 @@ export function NodeModuleEditorModal({
             type="button"
             disabled={!name.trim() || saving}
             onClick={() => void handleSubmit()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-[#EEB854] disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ef-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-45"
           >
             <Save className="h-3.5 w-3.5" />
             {initial ? '保存修改' : '创建节点'}

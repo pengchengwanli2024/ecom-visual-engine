@@ -20,6 +20,11 @@ const StudioComposerView = lazy(() =>
     default: module.StudioComposerView,
   }))
 );
+const VideoDirectorView = lazy(() =>
+  import('./components/VideoDirectorView').then((module) => ({
+    default: module.VideoDirectorView,
+  }))
+);
 const BrandLibraryView = lazy(() =>
   import('./components/BrandLibraryView').then((module) => ({
     default: module.BrandLibraryView,
@@ -182,19 +187,29 @@ export default function App() {
       {notice && (
         <div
           role="status"
-          className={`flex items-center justify-between border-b px-6 py-2 text-xs ${
+          className={`flex items-center justify-between border-b px-5 py-2 text-xs ${
             notice.type === 'error'
-              ? 'border-[#EF4444]/25 bg-[#EF4444]/10 text-[#FCA5A5]'
-              : 'border-[#E5A93C]/25 bg-[#E5A93C]/10 text-[#FCD34D]'
+              ? 'border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
+              : 'border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink)]'
           }`}
         >
-          <span>{notice.text}</span>
+          <span className="flex items-center gap-2 font-medium">
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                notice.type === 'error'
+                  ? 'bg-[var(--ef-blocked)]'
+                  : 'bg-[var(--ef-verified)]'
+              }`}
+            />
+            {notice.text}
+          </span>
           <div className="flex items-center gap-1.5">
             {notice.type === 'error' && (
               <button
                 type="button"
                 onClick={() => void fetchState()}
-                className="inline-flex items-center gap-1 rounded-md border border-current/20 px-2 py-1 font-medium hover:bg-white/[0.06]"
+                className="inline-flex items-center gap-1 rounded-md border border-current/25 px-2 py-1 font-medium hover:bg-black/[0.04]"
               >
                 <RefreshCw className="h-3 w-3" />
                 重试同步
@@ -203,7 +218,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setNotice(null)}
-              className="rounded p-0.5 hover:bg-white/10"
+              className="rounded p-0.5 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
               aria-label="关闭通知"
             >
               <X className="h-3.5 w-3.5" />
@@ -226,6 +241,7 @@ export default function App() {
               {activeView === 'matrix' && <MatrixBoardView />}
               {activeView === 'canvas' && <NodeCanvasView />}
               {activeView === 'studio' && <StudioComposerView />}
+              {activeView === 'video' && <VideoDirectorView />}
               {activeView === 'brands' && <BrandLibraryView />}
               {activeView === 'assets' && <AssetLibraryView />}
               {activeView === 'commerce' && <CommerceOperationsView key={currentWorkspaceId ?? undefined} />}

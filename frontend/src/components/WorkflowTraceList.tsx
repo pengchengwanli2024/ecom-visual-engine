@@ -18,19 +18,17 @@ export function WorkflowTraceList({
           key={`${entry.nodeId}-${index}`}
           type="button"
           onClick={() => onSelect(entry.nodeId)}
-          className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.04]"
+          className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--ef-surface-subtle)]"
         >
           <span
             className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
               entry.status === 'ok'
-                ? 'bg-[#22C55E]/15 text-[#86EFAC]'
+                ? 'bg-[var(--ef-verified-bg)] text-[var(--ef-verified)]'
                 : entry.status === 'error'
-                  ? 'bg-[#EF4444]/15 text-[#FCA5A5]'
+                  ? 'bg-[var(--ef-blocked-bg)] text-[var(--ef-blocked)]'
                   : entry.status === 'running'
-                    ? 'bg-[#E5A93C]/15 text-[#FDE68A]'
-                    : entry.status === 'skipped'
-                      ? 'bg-white/[0.06] text-[#6B7280]'
-                      : 'bg-white/[0.04] text-[#6B7280]'
+                    ? 'bg-[var(--ef-accent-tint)] text-[var(--ef-accent)]'
+                    : 'bg-[var(--ef-surface-subtle)] text-[var(--ef-ink-muted)]'
             }`}
           >
             {entry.status === 'ok' ? (
@@ -45,10 +43,10 @@ export function WorkflowTraceList({
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center justify-between gap-2">
-              <span className="truncate text-[11px] font-medium text-[#E5E7EB]">
+              <span className="truncate text-[11px] font-medium text-[var(--ef-ink)]">
                 {index + 1}. {entry.label}
               </span>
-              <span className="shrink-0 font-mono-tabular text-[9px] text-[#6B7280]">
+              <span className="shrink-0 font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                 {entry.durationMs !== undefined
                   ? formatWorkflowDuration(entry.durationMs)
                   : entry.status}
@@ -56,7 +54,7 @@ export function WorkflowTraceList({
             </span>
             <span
               className={`mt-0.5 block truncate text-[10px] ${
-                entry.status === 'error' ? 'text-[#FCA5A5]' : 'text-[#7C8496]'
+                entry.status === 'error' ? 'text-[var(--ef-blocked)]' : 'text-[var(--ef-ink-muted)]'
               }`}
             >
               {entry.error ||

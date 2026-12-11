@@ -255,6 +255,7 @@ export function MatrixBoardView() {
     deleteSku,
     batchDeleteSkus,
     setEngineDrawerOpen,
+    openVideoDirectorForSku,
     openListingModal,
     setNotice,
   } = useWorkbenchStore();
@@ -777,7 +778,7 @@ export function MatrixBoardView() {
           const auditBadge = audit ? complianceMeta(audit.verdict) : null;
 
           return (
-            <div className="flex w-[264px] flex-col gap-2 py-0.5">
+            <div className="flex w-[284px] flex-col gap-2 py-0.5">
               <div>
                 <div className="flex items-center gap-1.5 text-[11px] text-[var(--ef-ink-muted)]">
                   <input
@@ -954,10 +955,30 @@ export function MatrixBoardView() {
                       ))}
                     </select>
                   </div>
+                  <button
+                    type="button"
+                    disabled={isLocalizing}
+                    onClick={async () => {
+                      setLocalizingSkuId(sku.id);
+                      try {
+                        await localizeSku(sku.id, langCfg.code, styleKey);
+                      } finally {
+                        setLocalizingSkuId(null);
+                      }
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--ef-border)] bg-[var(--ef-surface)] py-1 text-[10px] font-medium text-[var(--ef-ink-secondary)] hover:border-[var(--ef-border-strong)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  >
+                    {isLocalizing ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Languages className="h-3 w-3" />
+                    )}
+                    多语转译 ({langCfg.nameZh})
+                  </button>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <div className="flex flex-nowrap items-center gap-1 pt-0.5">
                 <button
                   type="button"
                   onClick={() => openCanvasForSku(sku.id)}
@@ -977,24 +998,12 @@ export function MatrixBoardView() {
                 </button>
                 <button
                   type="button"
-                  disabled={isLocalizing}
-                  title="多语转译"
-                  onClick={async () => {
-                    setLocalizingSkuId(sku.id);
-                    try {
-                      await localizeSku(sku.id, langCfg.code, styleKey);
-                    } finally {
-                      setLocalizingSkuId(null);
-                    }
-                  }}
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50"
+                  title="视频导演台"
+                  onClick={() => openVideoDirectorForSku(sku.id)}
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--ef-ink-muted)] transition-colors hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]"
                 >
-                  {isLocalizing ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Languages className="h-3 w-3" />
-                  )}
-                  转译
+                  <Film className="h-3 w-3" aria-hidden="true" />
+                  导演
                 </button>
                 <button
                   type="button"
@@ -1056,6 +1065,21 @@ export function MatrixBoardView() {
             const { sku } = info.row.original;
             const task = info.row.original.slots[slotIdx];
             if (!task) {
+              if (slotIdx >= 8) {
+                return (
+                  <button
+                    type="button"
+                    onClick={() => openVideoDirectorForSku(sku.id)}
+                    title={`打开 ${sku.sku_code} 视频导演台`}
+                    className="group flex h-[104px] w-[94px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[10px] text-[var(--ef-ink-muted)] transition-colors hover:border-[var(--ef-border-strong)] hover:bg-[var(--ef-surface)] hover:text-[var(--ef-ink)]"
+                  >
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--ef-border)] bg-[var(--ef-surface)] text-[var(--ef-ink-secondary)] transition-colors group-hover:border-[var(--ef-ink)] group-hover:text-[var(--ef-ink)]">
+                      <Play className="ml-0.5 h-2.5 w-2.5" aria-hidden="true" />
+                    </span>
+                    <span className="text-[10px] font-medium">导演台</span>
+                  </button>
+                );
+              }
               return (
                 <div className="flex h-[104px] w-[94px] items-center justify-center rounded-xl border border-dashed border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] text-[10px] text-[var(--ef-ink-subtle)]">
                   —
@@ -1176,21 +1200,21 @@ export function MatrixBoardView() {
                     </div>
                   )}
 
-                  {/* Whisper-quiet status overlay */}
+                  {/* Whisper-quiet status overlay (minimal corner badge, preserves full product photography) */}
                   {hasOutputPreview ? (
                     <div
                       data-photo-scrim="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/25 to-transparent px-1.5 pb-1 pt-4 text-[10px]"
+                      className="pointer-events-none absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1 text-[9px]"
                     >
                       <span
-                        className={`truncate font-mono-tabular font-medium ${getScoreScrimTone(
+                        className={`truncate rounded-md bg-black/55 px-1.5 py-0.5 font-mono-tabular font-medium backdrop-blur-sm ${getScoreScrimTone(
                           task
                         )}`}
                       >
                         {statusText}
                       </span>
                       {task.retry_count > 0 && (
-                        <span className="font-mono-tabular text-white/70">
+                        <span className="rounded-md bg-black/55 px-1 py-0.5 font-mono-tabular text-white/80 backdrop-blur-sm">
                           r{task.retry_count}
                         </span>
                       )}
@@ -1340,6 +1364,7 @@ export function MatrixBoardView() {
       cancelTask,
       canUploadMedia,
       currentWorkspaceId,
+      openVideoDirectorForSku,
     ]
   );
 

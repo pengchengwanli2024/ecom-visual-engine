@@ -73,38 +73,38 @@ export function MediaReviewDialog({ target, canReview, onClose, onReviewed }: Pr
     >
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
-          <h2 id="media-review-title" className="text-base font-semibold">商品素材审校</h2>
-          <p className="mt-1 text-sm text-[#9CA3AF]">{target.label}</p>
+          <h2 id="media-review-title" className="text-base font-semibold text-[var(--ef-ink)]">商品素材审校</h2>
+          <p className="mt-1 text-sm text-[var(--ef-ink-muted)]">{target.label}</p>
         </div>
-        <button type="button" aria-label="关闭素材审校" disabled={saving} onClick={onClose} className="rounded-md p-2 text-[#D1D5DB] hover:bg-white/10">
+        <button type="button" aria-label="关闭素材审校" disabled={saving} onClick={onClose} className="rounded-lg p-2 text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)]">
           <X className="h-4 w-4" />
         </button>
       </div>
       {error && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p role="alert" className="text-sm text-[#FCA5A5]">{error}</p>
+          <p role="alert" className="text-sm text-[var(--ef-blocked)]">{error}</p>
           <button
             type="button"
             disabled={saving}
             onClick={() => setReadAttempt((attempt) => attempt + 1)}
-            className="rounded-md border border-white/15 px-3 py-1.5 text-xs font-medium text-[#F3F4F6] hover:bg-white/10 disabled:opacity-45"
+            className="rounded-lg border border-[var(--ef-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-subtle)] disabled:opacity-45"
           >
             重新读取素材
           </button>
         </div>
       )}
-      {!detail && !error && <p role="status" className="text-sm text-[#9CA3AF]">正在读取原图和成品…</p>}
+      {!detail && !error && <p role="status" className="text-sm text-[var(--ef-ink-muted)]">正在读取原图和成品…</p>}
       {detail && (
         <Fragment key={`${target.id}:${readAttempt}`}>
           <div className="grid grid-cols-2 gap-3">
             <figure>
-              <figcaption className="mb-1.5 text-xs text-[#9CA3AF]">货源原图</figcaption>
+              <figcaption className="mb-1.5 text-xs text-[var(--ef-ink-muted)]">货源原图</figcaption>
               <a href={detail.source_url} target="_blank" rel="noopener" className={frameClass} aria-label="放大货源原图">
                 <img src={detail.source_url} alt="货源原图" className={imageClass} onLoad={() => setSourceReady(true)} onError={unavailable} />
               </a>
             </figure>
             <figure>
-              <figcaption className="mb-1.5 text-xs text-[#9CA3AF]">待审成品</figcaption>
+              <figcaption className="mb-1.5 text-xs text-[var(--ef-ink-muted)]">待审成品</figcaption>
               <div className={frameClass}>
                 {detail.is_video ? (
                   <video src={detail.output_url} onLoadedData={() => setOutputReady(true)} onError={unavailable}
@@ -117,27 +117,27 @@ export function MediaReviewDialog({ target, canReview, onClose, onReviewed }: Pr
               </div>
             </figure>
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-[#D1D5DB]">
+          <p className="mt-3 text-xs leading-relaxed text-[var(--ef-ink-secondary)]">
             核对商品轮廓、部件、标识、材质和文字。{detail.review
               ? `当前结论为${detail.review.status === 'APPROVED' ? '通过' : '退回'}。${detail.review.note ? ` ${detail.review.note}` : ''}`
               : detail.can_approve === false ? '请由另一位成员通过这份素材的审校。' : '通过后可纳入正式交付包。'}
           </p>
           {canReview && (
             <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <label className="w-full text-xs text-[#D1D5DB] sm:min-w-48 sm:flex-1">
+              <label className="w-full text-xs text-[var(--ef-ink-secondary)] sm:min-w-48 sm:flex-1">
                 审校备注
                 <textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={1000}
                   placeholder="退回时请写明需要修正的细节"
-                  className="mt-1 block w-full rounded-lg border border-white/15 bg-[#090A0D] px-2.5 py-2 text-sm" />
+                  className="mt-1 block w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-2 text-sm text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none" />
               </label>
               <div className="flex shrink-0 justify-end gap-2">
                 <button type="button" disabled={disabled || !note.trim()} onClick={() => void save('REJECTED')}
-                  className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/[0.06] px-3 py-2 text-xs font-medium text-[#FCA5A5] disabled:opacity-65">
+                  className="rounded-full border border-[var(--ef-blocked-border)] bg-[var(--ef-blocked-bg)] px-3.5 py-2 text-xs font-medium text-[var(--ef-blocked)] disabled:opacity-65">
                   退回
                 </button>
                 {detail.can_approve !== false && (
                   <button type="button" disabled={disabled} onClick={() => void save('APPROVED')}
-                    className="rounded-lg bg-[#E5A93C] px-3 py-2 text-xs font-semibold text-[#090A0D] disabled:opacity-65">
+                    className="rounded-full bg-[var(--ef-primary)] px-4 py-2 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-65">
                     {saving ? '正在保存…' : '通过审校'}
                   </button>
                 )}

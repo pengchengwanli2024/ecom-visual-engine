@@ -1111,3 +1111,27 @@ def test_wave2_main_route_handlers_end_to_end(monkeypatch, tmp_path: Path) -> No
             reset_workspace_context(tokens)
 
     asyncio.run(scenario())
+
+
+def test_studio_canvas_render_nodes_do_not_overlap_vertically():
+    from app.workbench.shape import studio_canvas
+
+    tasks = [
+        {"id": f"task-{idx}", "node_id": f"node-{idx}", "title": f"镜 {idx}", "status": "COMPLETED"}
+        for idx in range(8)
+    ]
+    canvas = studio_canvas("sku-layout-check", tasks)
+    render_nodes = [n for n in canvas["nodes"] if n["type"] == "renderNode"]
+    assert len(render_nodes) == 8
+
+    # Group by column x and assert every adjacent row has >= 260px vertical clearance
+    by_col: dict[int, list[int]] = {}
+    for node in render_nodes:
+        by_col.setdefault(int(node["position"]["x"]), []).append(int(node["position"]["y"]))
+
+    assert len(by_col) == 2
+    for ys in by_col.values():
+        ys_sorted = sorted(ys)
+        for prev_y, next_y in zip(ys_sorted, ys_sorted[1:]):
+            assert next_y - prev_y >= 260
+

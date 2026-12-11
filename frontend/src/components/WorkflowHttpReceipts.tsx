@@ -46,26 +46,26 @@ function ReceiptReview({ receipt, onReviewed }: {
     <>
       <button type="button" aria-expanded={expanded} aria-controls={formId} disabled={busy}
         onClick={() => setExpanded(!expanded)}
-        className="mt-3 rounded-md border border-[#E5A93C]/35 px-2.5 py-1.5 text-[11px] font-medium text-[#FDE68A] hover:bg-[#E5A93C]/12">
+        className="mt-3 rounded-lg border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ef-ink)] hover:bg-[var(--ef-surface-hover)]">
         记录未写入
       </button>
-      <form hidden={!expanded} id={formId} onSubmit={(event) => void submit(event)} className="mt-3 space-y-2.5 border-t border-white/[0.08] pt-3">
-        <label className="block max-w-sm text-xs text-[#E5E7EB]">
+      <form hidden={!expanded} id={formId} onSubmit={(event) => void submit(event)} className="mt-3 space-y-2.5 border-t border-[var(--ef-border)] pt-3">
+        <label className="block max-w-sm text-xs text-[var(--ef-ink-secondary)]">
           接收端证据编号
           <input ref={evidenceField} required maxLength={200} readOnly={busy} autoComplete="off" spellCheck={false}
             aria-invalid={emptyEvidence} aria-describedby={emptyEvidence ? `${formId}-error` : undefined}
             onChange={() => { setError(''); setEmptyEvidence(false); }}
-            className="mt-1.5 block w-full rounded-md border border-white/15 bg-[#0D1016] px-2.5 py-2 leading-4 text-[#F3F4F6] outline-offset-2 aria-[invalid=true]:border-[#FCA5A5]" />
+            className="mt-1.5 block w-full rounded-lg border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-2 leading-4 text-[var(--ef-ink)] outline-offset-2 focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none aria-[invalid=true]:border-[var(--ef-blocked)]" />
         </label>
-        <label className="flex items-start gap-2 text-xs leading-5 text-[#D1D5DB]">
-          <input type="checkbox" required disabled={busy} className="mt-1 h-3.5 w-3.5 shrink-0 accent-[#E5A93C]" />
+        <label className="flex items-start gap-2 text-xs leading-5 text-[var(--ef-ink-secondary)]">
+          <input type="checkbox" required disabled={busy} className="mt-1 h-3.5 w-3.5 shrink-0" />
           {receipt.restored_hold
             ? '我已核对接收端原请求和备份之后的同一业务动作，确认未写入。'
             : '我已核对原请求编号，接收端明确确认未写入。'}
         </label>
-        <p id={`${formId}-error`} role="alert" className={error ? 'text-xs text-[#FCA5A5]' : 'sr-only'}>{error}</p>
+        <p id={`${formId}-error`} role="alert" className={error ? 'text-xs text-[var(--ef-blocked)]' : 'sr-only'}>{error}</p>
         <button type="submit" disabled={busy}
-          className="rounded-md bg-[#E5A93C] px-3 py-1.5 text-xs font-medium text-[#16110A] hover:bg-[#F3BD58] disabled:opacity-50">
+          className="rounded-full bg-[var(--ef-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50">
           {busy ? '正在保存…' : '提交核对结果'}
         </button>
       </form>
@@ -127,49 +127,49 @@ export function WorkflowHttpReceipts({ skuId, onShowRun }: { skuId: string; onSh
   return (
     <div className="max-h-[min(55dvh,420px)] space-y-2.5 overflow-y-auto px-3 py-3 sm:px-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-medium text-[#E5E7EB]">待核对的 HTTP 写入</h3>
+        <h3 className="text-xs font-medium text-[var(--ef-ink)]">待核对的 HTTP 写入</h3>
         <button type="button" disabled={loading} onClick={() => void refresh(true)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[#A6ADBC] hover:bg-white/5 hover:text-white disabled:opacity-50">
+          className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[var(--ef-ink-muted)] hover:bg-[var(--ef-surface-subtle)] hover:text-[var(--ef-ink)] disabled:opacity-50">
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
           刷新回执
         </button>
       </div>
-      <p role="status" tabIndex={-1} ref={successFeedback} className={reviewed ? 'rounded-md bg-[#22C55E]/10 px-2.5 py-2 text-xs text-[#86EFAC]' : 'sr-only'}>
+      <p role="status" tabIndex={-1} ref={successFeedback} className={reviewed ? 'rounded-lg border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-2.5 py-2 text-xs text-[var(--ef-verified)]' : 'sr-only'}>
         {reviewed}
       </p>
-      {error && <p role="alert" className="text-xs text-[#FCA5A5]">{error}</p>}
+      {error && <p role="alert" className="text-xs text-[var(--ef-blocked)]">{error}</p>}
       {receipts.length === 0 && !error && !reviewed && (
-        <p className="py-2 text-xs text-[#A6ADBC]">{loading ? '正在读取回执…' : '当前商品没有待核对的 HTTP 写入。'}</p>
+        <p className="py-2 text-xs text-[var(--ef-ink-muted)]">{loading ? '正在读取回执…' : '当前商品没有待核对的 HTTP 写入。'}</p>
       )}
       {receipts.map((receipt) => (
-        <article key={receipt.request_id} className="rounded-lg border border-white/[0.08] bg-[#151922] px-3 py-2.5">
+        <article key={receipt.request_id} className="rounded-xl border border-[var(--ef-border)] bg-[var(--ef-surface-subtle)] px-3 py-2.5">
           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
-            <h4 className="min-w-0 font-mono text-[11px] text-[#E5E7EB] [overflow-wrap:anywhere]">
+            <h4 className="min-w-0 font-mono text-[11px] text-[var(--ef-ink)] [overflow-wrap:anywhere]">
               {receipt.method} {receipt.target_host}
             </h4>
             <span className={receipt.resume_ready
-              ? 'rounded bg-[#22C55E]/10 px-1.5 py-0.5 text-[10px] text-[#86EFAC]'
-              : 'rounded bg-[#E5A93C]/10 px-1.5 py-0.5 text-[10px] text-[#FDE68A]'}>
+              ? 'rounded-full border border-[var(--ef-verified-border)] bg-[var(--ef-verified-bg)] px-2 py-0.5 text-[10px] text-[var(--ef-verified)]'
+              : 'rounded-full border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] px-2 py-0.5 text-[10px] text-[var(--ef-ink-secondary)]'}>
               {receipt.restored_hold ? '备份恢复待复核' : receipt.resume_ready ? '已核对，可断点续跑'
                 : receipt.awaiting_response ? '等待接收端回执' : '结果待核对'}
             </span>
           </div>
-          <p className="mt-2 text-[11px] text-[#A6ADBC]">原请求编号</p>
-          <code className="mt-0.5 block select-all text-xs text-[#E5E7EB] [overflow-wrap:anywhere]">{receipt.request_id}</code>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#A6ADBC]">
+          <p className="mt-2 text-[11px] text-[var(--ef-ink-muted)]">原请求编号</p>
+          <code className="mt-0.5 block select-all text-xs text-[var(--ef-ink)] [overflow-wrap:anywhere]">{receipt.request_id}</code>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ef-ink-muted)]">
             <time dateTime={receipt.started_at}>{formatWorkflowTimestamp(receipt.started_at)}</time>
             {receipt.run_id && (
-              <button type="button" onClick={() => onShowRun(receipt.run_id!)} className="text-[#7DD3FC] hover:underline">
+              <button type="button" onClick={() => onShowRun(receipt.run_id!)} className="text-[var(--ef-accent)] hover:underline">
                 查看原运行
               </button>
             )}
           </div>
           {receipt.restored_hold && (
-            <p className="mt-2 text-[11px] leading-4 text-[#A6ADBC]">请核对备份之后接收端的写入记录。</p>
+            <p className="mt-2 text-[11px] leading-4 text-[var(--ef-ink-muted)]">请核对备份之后接收端的写入记录。</p>
           )}
           {!receipt.awaiting_response && !receipt.resume_ready && (receipt.can_review
             ? <ReceiptReview receipt={receipt} onReviewed={markReviewed} />
-            : <p className="mt-2 text-[11px] leading-4 text-[#A6ADBC]">请由另一位工作区管理员核对接收端记录。</p>)}
+            : <p className="mt-2 text-[11px] leading-4 text-[var(--ef-ink-muted)]">请由另一位工作区管理员核对接收端记录。</p>)}
         </article>
       ))}
     </div>

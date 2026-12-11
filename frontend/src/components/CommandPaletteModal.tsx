@@ -3,6 +3,7 @@ import {
   Blocks,
   Brain,
   Calculator,
+  Clapperboard,
   CornerDownLeft,
   Cpu,
   FolderOpen,
@@ -114,6 +115,15 @@ export function CommandPaletteModal({
         keywords: 'studio konva 精修 排版 重绘 inpaint rtl',
         icon: Paintbrush,
         run: () => navGo('studio'),
+      },
+      {
+        id: 'view_video',
+        group: '工作台视图',
+        label: '视频导演台',
+        subtitle: '分镜推演、3s 钩子 A/B、4 维拉片、连续性锁与 4 轨时间线',
+        keywords: 'video director storyboard hook timeline 视频 导演 分镜 拉片 时间线',
+        icon: Clapperboard,
+        run: () => navGo('video'),
       },
       {
         id: 'view_brands',

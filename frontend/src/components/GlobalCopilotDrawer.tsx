@@ -242,6 +242,7 @@ const VIEW_LABELS: Record<WorkbenchView, string> = {
   matrix: '批量矩阵',
   canvas: '节点画布',
   studio: '精修排版台',
+  video: '视频导演台',
   brands: '品牌基因',
   assets: '调研素材',
   commerce: '经营测算',
@@ -264,6 +265,11 @@ const QUICK_PROMPTS_BY_VIEW: Record<WorkbenchView, string[]> = {
     '点评当前精修画面，给出一键加角标和底条方案',
     '帮我加一套 Ozon 俄语热卖角标和卢布价格卡',
     '底图自带的文字怎么快速遮盖或擦除替换？',
+  ],
+  video: [
+    '/hook-ab-lab 生成 3 组 TikTok 0-3 秒反差钩子并锁定中段',
+    '/plot-deduction 在第 2 镜后推演一条微距材质衔接镜头',
+    '校验当前分镜的跨镜色温与 @Image1 单品防串锁',
   ],
   brands: [
     '帮我把当前品牌基因蒸馏封装为团队 AI 技能',
@@ -755,22 +761,11 @@ export function GlobalCopilotDrawer() {
             text: '已在精修台打开「短视频分镜台」抽屉',
           });
         } else {
-          setActiveView('assets');
-          setAssetHubTab('folders');
+          setActiveView('video');
           setNotice({
             type: 'info',
-            text: '已跳转至「调研素材 → 短视频剧本分镜与 3 秒钩子 A/B 实验室」',
+            text: '已进入「视频导演台」',
           });
-          if (typeof window !== 'undefined') {
-            window.setTimeout(() => {
-              const section = document.querySelector(
-                '[data-testid="product-video-storyboard-section"]'
-              );
-              if (section && typeof section.scrollIntoView === 'function') {
-                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }, 150);
-          }
         }
         break;
       case 'open_continuity_ledger':

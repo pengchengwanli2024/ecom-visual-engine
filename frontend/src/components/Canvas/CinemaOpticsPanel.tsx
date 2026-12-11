@@ -612,7 +612,7 @@ export function CinemaOpticsPanel({
                   onChange={(e) =>
                     setOptics((prev) => ({ ...prev, kelvin: Number(e.target.value) }))
                   }
-                  className="h-1.5 w-full cursor-pointer accent-[var(--ef-accent)]"
+                  className="h-1.5 w-full cursor-pointer accent-[var(--ef-primary)]"
                 />
                 <div className="flex justify-between font-mono-tabular text-[9px] text-[var(--ef-ink-muted)]">
                   <span>2800K</span>

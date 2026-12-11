@@ -87,8 +87,8 @@ def studio_canvas(sku_id: str, tasks: list[dict], *, translate: bool = False, ex
     brand_id = f"{sku_id}_brand"
     planner_id = f"{sku_id}_planner"
     nodes = [
-        {"id": source_id, "type": "sourceNode", "position": {"x": 40, "y": 120}, "data": {"skuId": sku_id, "label": "货源图"}},
-        {"id": brand_id, "type": "brandNode", "position": {"x": 40, "y": 420}, "data": {"skuId": sku_id, "label": "品牌基因"}},
+        {"id": source_id, "type": "sourceNode", "position": {"x": 40, "y": 110}, "data": {"skuId": sku_id, "label": "货源图"}},
+        {"id": brand_id, "type": "brandNode", "position": {"x": 40, "y": 430}, "data": {"skuId": sku_id, "label": "品牌基因"}},
         {"id": planner_id, "type": "plannerNode", "position": {"x": 420, "y": 240}, "data": {"skuId": sku_id, "label": "视觉策划"}},
     ]
     edges = [
@@ -139,7 +139,7 @@ def studio_canvas(sku_id: str, tasks: list[dict], *, translate: bool = False, ex
             {
                 "id": node_id,
                 "type": "renderNode",
-                "position": {"x": 980 + col * 320, "y": 20 + row * 190},
+                "position": {"x": 900 + col * 310, "y": 40 + row * 290},
                 "data": {"skuId": sku_id, "taskId": task["id"], "label": task.get("title") or "生成"},
             }
         )

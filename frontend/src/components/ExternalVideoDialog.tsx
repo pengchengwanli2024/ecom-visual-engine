@@ -52,39 +52,39 @@ export function ExternalVideoDialog({ task, ratio, duration, onClose, onImported
       aria-describedby={formatId}
       onCancel={(event) => { if (saving) event.preventDefault(); }}
       onClose={() => { if (!dialog.current?.open) onClose(); }}
-      className="max-h-[90dvh] w-[min(calc(100vw_-_2rem),440px)] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#141821] p-5 text-[#F3F4F6] shadow-2xl backdrop:bg-black/75 backdrop:overscroll-contain backdrop:overflow-hidden sm:p-6"
+      className="max-h-[90dvh] w-[min(calc(100vw_-_2rem),440px)] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ef-border-strong)] bg-[var(--ef-surface)] p-5 text-[var(--ef-ink)] shadow-[var(--ef-shadow-float)] backdrop:bg-black/55 backdrop:overscroll-contain backdrop:overflow-hidden sm:p-6"
     >
       <h2 id={titleId} className="text-base font-semibold">{task.video_check?.origin ? '替换外部成片' : '导入外部成片'}</h2>
-      <p className="mt-1 break-words text-sm text-[#D1D5DB]">{task.title}</p>
-      <p id={formatId} className="mt-2 text-sm text-[#9CA3AF]">
+      <p className="mt-1 break-words text-sm text-[var(--ef-ink-secondary)]">{task.title}</p>
+      <p id={formatId} className="mt-2 text-sm text-[var(--ef-ink-muted)]">
         {task.video_plan && `${videoPlanLabel(task.video_plan)} · `}
         {ratio} · {duration.replace('s', ' 秒')} · MP4 或 WebM · ≤20 MB
       </p>
       <form onSubmit={(event) => void submit(event)} className="mt-4 space-y-4">
-        <label className="block text-sm text-[#D1D5DB]">
+        <label className="block text-sm text-[var(--ef-ink-secondary)]">
           成片来源
           <select ref={providerSelect} value={provider} disabled={saving}
             onChange={(event) => setProvider(event.target.value as ExternalVideoProvider)}
-            className="mt-1.5 block w-full rounded-lg border border-white/15 bg-[#090A0D] px-2.5 py-2 text-[#F3F4F6]">
+            className="mt-1.5 block w-full rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] px-2.5 py-2 text-[var(--ef-ink)] focus:border-[var(--ef-accent)] focus:bg-[var(--ef-surface)] focus:outline-none">
             <option value="lovart">{EXTERNAL_MEDIA_PROVIDER_LABEL.lovart}</option>
             <option value="other">{EXTERNAL_MEDIA_PROVIDER_LABEL.other}</option>
           </select>
         </label>
-        <label className="block text-sm text-[#D1D5DB]">
+        <label className="block text-sm text-[var(--ef-ink-secondary)]">
           视频文件
           <input type="file" accept="video/mp4,video/webm,.mp4,.webm" required disabled={saving}
             onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(''); }}
-            className="mt-1.5 block w-full min-w-0 rounded-lg border border-white/15 bg-[#090A0D] p-2 text-xs file:mr-2 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-[#F3F4F6]" />
+            className="mt-1.5 block w-full min-w-0 rounded-xl border border-[var(--ef-border)] bg-[var(--ef-bg)] p-2 text-xs text-[var(--ef-ink)] file:mr-2 file:rounded-lg file:border-0 file:bg-[var(--ef-surface-subtle)] file:px-2 file:py-1 file:text-[var(--ef-ink)]" />
         </label>
-        {error && <p role="alert" className="text-sm text-[#FCA5A5]">{error}</p>}
-        <p className="text-xs leading-relaxed text-[#9CA3AF]">导入后可在此视频格审校，通过后纳入正式交付包。</p>
+        {error && <p role="alert" className="text-sm text-[var(--ef-blocked)]">{error}</p>}
+        <p className="text-xs leading-relaxed text-[var(--ef-ink-muted)]">导入后可审校并纳入交付包。</p>
         <div className="flex justify-end gap-2">
           <button type="button" disabled={saving} onClick={() => dialog.current?.close()}
-            className="rounded-lg border border-white/15 px-3 py-2 text-sm text-[#D1D5DB] disabled:opacity-50">
+            className="rounded-full border border-[var(--ef-border)] px-3.5 py-2 text-sm text-[var(--ef-ink-secondary)] hover:text-[var(--ef-ink)] disabled:opacity-50">
             取消
           </button>
           <button type="submit" disabled={saving || !file}
-            className="rounded-lg bg-[#E5A93C] px-3 py-2 text-sm font-semibold text-[#090A0D] disabled:opacity-50">
+            className="rounded-full bg-[var(--ef-primary)] px-4 py-2 text-sm font-semibold text-[var(--ef-primary-ink)] hover:bg-[var(--ef-primary-hover)] disabled:opacity-50">
             {saving ? '正在检查成片…' : '导入成片'}
           </button>
         </div>
